@@ -539,7 +539,6 @@ fn has_trailing_placeholder(cmd: &str) -> bool {
     t == "-" || t.ends_with(" -")
 }
 
-
 /// `cmd` with every here-string (`<<<` plus its content) removed.
 /// Here-string content is literal data, not command syntax: a `-`
 /// payload (`<<< -`) is not a trailing placeholder, and a quoted
@@ -610,14 +609,38 @@ pub fn preprocess_repl_line(line: &str) -> Result<ReplInput> {
         let after = &line[heredoc_start + 2..];
         // Check it's not <<< (here-string)
         if !after.starts_with('<') {
-            let delimiter = after.trim().to_owned();
-            if !delimiter.is_empty() {
+            let after = after.trim_start();
+            if !after.is_empty() {
+                let delimiter_end = after
+                    .char_indices()
+                    .find(|(_, ch)| ch.is_whitespace())
+                    .map(|(index, _)| index)
+                    .unwrap_or(after.len());
+                let raw_delimiter = &after[..delimiter_end];
+                let trailing = after[delimiter_end..].trim();
+                if !trailing.is_empty() {
+                    bail!("unexpected trailing text after heredoc delimiter: {trailing}");
+                }
+
+                let delimiter = raw_delimiter
+                    .strip_prefix('\'')
+                    .and_then(|value| value.strip_suffix('\''))
+                    .or_else(|| {
+                        raw_delimiter
+                            .strip_prefix('"')
+                            .and_then(|value| value.strip_suffix('"'))
+                    })
+                    .unwrap_or(raw_delimiter);
+                if delimiter.is_empty() {
+                    bail!("heredoc delimiter cannot be empty");
+                }
+
                 let original_line = line[..heredoc_start].trim().to_owned();
                 if has_trailing_placeholder(&original_line) {
                     return Err(trailing_placeholder_error());
                 }
                 return Ok(ReplInput::NeedMore {
-                    delimiter,
+                    delimiter: delimiter.to_owned(),
                     lines: Vec::new(),
                     original_line,
                 });
@@ -1005,6 +1028,30 @@ mod tests {
     }
 
     #[test]
+    fn test_preprocess_heredoc_single_quoted_delimiter() {
+        match preprocess_repl_line("put - name <<'EOF'").unwrap() {
+            ReplInput::NeedMore { delimiter, .. } => assert_eq!(delimiter, "EOF"),
+            _ => panic!("expected NeedMore"),
+        }
+    }
+
+    #[test]
+    fn test_preprocess_heredoc_double_quoted_delimiter() {
+        match preprocess_repl_line("put - name <<\"EOF\"").unwrap() {
+            ReplInput::NeedMore { delimiter, .. } => assert_eq!(delimiter, "EOF"),
+            _ => panic!("expected NeedMore"),
+        }
+    }
+
+    #[test]
+    fn test_preprocess_heredoc_refuses_trailing_tokens() {
+        let error = preprocess_repl_line("put - name <<EOF extra tokens")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("extra tokens"), "{error}");
+    }
+
+    #[test]
     fn test_preprocess_here_string() {
         match preprocess_repl_line("put - name <<< 'hello'").unwrap() {
             ReplInput::Ready(s) => assert!(s.contains("__STDIN_CONTENT__:hello")),
@@ -1047,10 +1094,12 @@ mod tests {
         for quote in ['\'', '"'] {
             let line = format!("echo $(exit 3) <<< {quote}literal |> -{quote} |> put name -");
             let error = preprocess_repl_line(&line).unwrap_err().to_string();
-            assert!(error.contains("trailing '-' content placeholder"), "{error}");
+            assert!(
+                error.contains("trailing '-' content placeholder"),
+                "{error}"
+            );
         }
     }
-
 
     #[test]
     fn test_pipe_rhs_here_string_dash_payload_is_literal() {
@@ -1120,15 +1169,10 @@ mod tests {
         // the placeholder error must win and the file must not exist:
         // rejection precedes every stage that executes shell code
         // (Codex review, PR #3096).
-        let marker = std::env::temp_dir().join(format!(
-            "mcpx-repl-side-effect-{}",
-            std::process::id()
-        ));
+        let marker =
+            std::env::temp_dir().join(format!("mcpx-repl-side-effect-{}", std::process::id()));
         let _ = std::fs::remove_file(&marker);
-        let line = format!(
-            "echo $(touch {}) |> put name -",
-            marker.display()
-        );
+        let line = format!("echo $(touch {}) |> put name -", marker.display());
         let result = preprocess_repl_line(&line);
         assert!(
             result

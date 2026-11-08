@@ -970,6 +970,80 @@ fn test_an_admin_scoped_device_grant_stands_under_weak_remove() {
     );
 }
 
+/// Issue #162 (Drew's 2026-10-29 Option 1): authority is judged at the event's causal past in
+/// strong-remove (default) groups too — removal strength governs only voiding. An Admin
+/// authorizes an Admin-scoped device without having seen their own demotion to Write; the
+/// Admin status at the grant's position is what counts, so the grant stands. The demotion
+/// itself still takes effect at the head.
+#[test]
+fn test_an_admin_scoped_device_grant_stands_under_strong_remove_with_a_concurrent_demotion() {
+    let g = id("g");
+    let events = vec![
+        custom("g", 1, &[], with_removal(Removal::Strong, None)),
+        add("a0", 1, g, 2, Role::Admin, &["g"]),
+        device_add("dv0", 2, g, 50, Role::Admin, &["a0"]),
+        set_role("s0", 1, g, 2, Role::Write, &["a0"]),
+    ];
+    let strong = project(&events);
+    assert_eq!(outcome(&strong, "dv0"), Outcome::Applied);
+    assert!(
+        strong.active_devices(&g, &key(2)).contains(&key(50)),
+        "strong remove stands an Admin-scoped device grant concurrent with the Admin's demotion"
+    );
+    assert_eq!(outcome(&strong, "s0"), Outcome::Applied);
+    assert_eq!(
+        role_of(&strong, g, 2),
+        Some(Role::Write),
+        "the demotion itself still takes effect at the head"
+    );
+}
+
+/// Issue #162: the same causal-past rule for the access level. A Manage member adds a member
+/// without having seen their own demotion to Read; their role at the add's position is
+/// Manage, so the add stands under strong remove.
+
+#[test]
+fn test_a_member_add_stands_under_strong_remove_with_a_concurrent_demotion() {
+    let g = id("g");
+    let events = vec![
+        custom("g", 1, &[], with_removal(Removal::Strong, None)),
+        add("a0", 1, g, 2, Role::Manage, &["g"]),
+        add("a1", 2, g, 4, Role::Read, &["a0"]),
+        set_role("s0", 1, g, 2, Role::Read, &["a0"]),
+    ];
+    let strong = project(&events);
+    assert_eq!(
+        outcome(&strong, "a1"),
+        Outcome::Applied,
+        "the add is judged by the author's Manage standing at its own position"
+    );
+    assert_eq!(
+        role_of(&strong, g, 2),
+        Some(Role::Read),
+        "the demotion itself still takes effect at the head"
+    );
+}
+
+/// Issue #162 negative control: an event in the demotion's causal future IS judged at the
+/// demoted standing — causal-past judging honours only what the author had not seen, it
+/// does not freeze their original role forever.
+#[test]
+fn test_an_event_after_a_demotion_is_judged_at_the_demoted_role_under_strong_remove() {
+    let g = id("g");
+    let events = vec![
+        custom("g", 1, &[], with_removal(Removal::Strong, None)),
+        add("a0", 1, g, 2, Role::Admin, &["g"]),
+        set_role("s0", 1, g, 2, Role::Manage, &["a0"]),
+        add("a1", 2, g, 3, Role::Admin, &["s0"]),
+    ];
+    let strong = project(&events);
+    assert_eq!(
+        outcome(&strong, "a1"),
+        Outcome::Refused(Refusal::NotAdmin),
+        "an author who has seen their demotion may not add an Admin"
+    );
+}
+
 #[test]
 fn test_keep_prior_lets_a_grant_made_before_the_removal_stand() {
     let g = id("g");
@@ -995,6 +1069,102 @@ fn test_keep_prior_lets_a_grant_made_before_the_removal_stand() {
         .expect("the kept grant is visible");
     assert_eq!(retained.from, Some(key(2)));
     assert!(retained.retained);
+}
+
+#[test]
+fn test_keep_prior_readd_does_not_revive_grants_the_member_made() {
+    // Issue #169 (ruling 2026-11-03): revival is refused. 2 is removed after d1 and then
+    // re-added; at the head d1 is no link, so 3 has no chain.
+    let g = id("g");
+    let mut events = chain_base(Some(Delegation::KeepPrior));
+    events.push(member(
+        "x0",
+        1,
+        g,
+        MemberOp::Remove {
+            member: key(2),
+            mode: RemoveMode::KeepPrior,
+        },
+        &["d1"],
+    ));
+    events.push(add("a2", 1, g, 2, Role::Write, &["x0"]));
+    events.push(delegate("d2", 3, g, 4, Role::Read, false, &["a2"]));
+    let p = project(&events);
+    assert_eq!(
+        outcome(&p, "a2"),
+        Outcome::Applied,
+        "the re-add itself applies"
+    );
+    assert!(
+        !p.grant_in_force(&id("d1")),
+        "a grant made before the removal does not revive on re-add"
+    );
+    assert_eq!(
+        outcome(&p, "d2"),
+        Outcome::Refused(Refusal::NoChain),
+        "3 has no chain once d1 is cut"
+    );
+}
+
+#[test]
+fn test_keep_prior_readd_does_not_revive_grants_the_member_received() {
+    // The other direction of issue #169: d0 is the owner's grant TO 2. 2's removal and
+    // re-add cut it too - the re-added member starts clean, holding only its role.
+    let g = id("g");
+    let mut events = chain_base(Some(Delegation::KeepPrior));
+    events.push(member(
+        "x0",
+        1,
+        g,
+        MemberOp::Remove {
+            member: key(2),
+            mode: RemoveMode::KeepPrior,
+        },
+        &["d1"],
+    ));
+    events.push(add("a2", 1, g, 2, Role::Write, &["x0"]));
+    let p = project(&events);
+    assert!(
+        !p.grant_in_force(&id("d0")),
+        "a grant received before the removal does not revive on re-add"
+    );
+}
+
+#[test]
+fn test_keep_prior_readd_starts_clean_and_a_reissued_grant_stands() {
+    // After the re-add the owner re-issues the grant; the new chain carries authority
+    // and the pre-removal grant stays cut.
+    let g = id("g");
+    let mut events = chain_base(Some(Delegation::KeepPrior));
+    events.push(member(
+        "x0",
+        1,
+        g,
+        MemberOp::Remove {
+            member: key(2),
+            mode: RemoveMode::KeepPrior,
+        },
+        &["d1"],
+    ));
+    events.push(add("a2", 1, g, 2, Role::Write, &["x0"]));
+    events.push(delegate("d3", 1, g, 2, Role::Write, true, &["a2"]));
+    events.push(delegate("d4", 2, g, 3, Role::Write, true, &["d3"]));
+    events.push(delegate("d5", 3, g, 4, Role::Read, false, &["d4"]));
+    let p = project(&events);
+    assert_eq!(
+        outcome(&p, "d5"),
+        Outcome::Applied,
+        "the re-issued chain carries 3"
+    );
+    assert!(
+        p.grant_in_force(&id("d3")),
+        "a grant issued after the re-add stands"
+    );
+    assert!(p.grant_in_force(&id("d4")));
+    assert!(
+        !p.grant_in_force(&id("d1")),
+        "the pre-removal grant stays cut after the re-issue"
+    );
 }
 
 #[test]
@@ -1668,6 +1838,25 @@ proptest! {
                     _ => None,
                 })
                 .collect();
+            // Issue #169 mirror: a KeepPrior removal of the grantor that contains the
+            // grant, followed by a re-add of the grantor, cuts the grant at the head.
+            // Mirrors Engine::cut_by_readd for the grantor endpoint (this property
+            // tracks only the grantor's removals).
+            let cut_by_readd = !superseding_modes.is_empty()
+                && superseding_modes
+                    .iter()
+                    .all(|mode| *mode == RemoveMode::KeepPrior)
+                && removals
+                    .iter()
+                    .filter(|r| pasts[&r.id].contains(&grant.id))
+                    .any(|r| {
+                        events.iter().any(|a| {
+                            a.group == Some(group)
+                                && matches!(a.body, Body::Member(MemberOp::Add { member: m, .. }) if m == grantor)
+                                && p.takes_effect(&a.id)
+                                && pasts[&a.id].contains(&r.id)
+                        })
+                    });
             if !vetoed && !concurrent && !superseding_modes.is_empty() {
                 if superseding_modes.contains(&RemoveMode::Revoke)
                     || superseding_modes
@@ -1675,6 +1864,11 @@ proptest! {
                         .any(|mode| matches!(mode, RemoveMode::Transfer(_)))
                 {
                     prop_assert!(!in_force, "revoke/transfer supersedes the original grant");
+                } else if cut_by_readd {
+                    prop_assert!(
+                        !in_force,
+                        "keep-prior: a re-add cuts pre-removal grants (issue #169)"
+                    );
                 } else {
                     prop_assert!(in_force, "keep-prior/reassign retains the grant");
                 }
