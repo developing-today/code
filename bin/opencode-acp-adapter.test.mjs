@@ -197,6 +197,26 @@ test('initialize negotiates ACP v1 and advertises prompt capabilities', async (t
   assert.equal(init.agentInfo.name, 'opencode-acp-adapter');
 });
 
+test('a JSON null line on stdin is ignored and the adapter keeps answering (#6919)', async (t) => {
+  const { acp } = await setup(t, textEvents());
+  // `null` is valid JSON but not a message object; before the fix its
+  // destructure in dispatch threw and the process exited (code 1), so
+  // every later request went unanswered. Other non-object JSON values
+  // (42, "hi", true) were already harmless no-ops.
+  acp.child.stdin.write('null\n');
+  acp.child.stdin.write('42\n');
+  await sleep(150);
+  assert.equal(acp.child.exitCode, null, 'adapter still running after a null line');
+  const again = await Promise.race([
+    acp.request('initialize', { protocolVersion: 1, clientCapabilities: {} }),
+    sleep(3000).then(() => {
+      throw new Error('adapter did not answer initialize after a null line');
+    }),
+  ]);
+  assert.equal(again.protocolVersion, 1);
+  assert.equal(again.agentInfo.name, 'opencode-acp-adapter');
+});
+
 test('session/new creates the session on the shared serve with cwd as directory', async (t) => {
   const { stub, acp } = await setup(t, textEvents());
   const result = await acp.request('session/new', { cwd: '/home/user/code', mcpServers: [] });
@@ -277,6 +297,25 @@ test('session/cancel interrupts on the serve and the prompt resolves cancelled',
     stub.calls.find((c) => c.pathname === `/api/session/${SESSION_ID}/interrupt`),
     'stub serve saw POST interrupt',
   );
+});
+
+test('a cancel arriving after a finished prompt does not mark the next prompt cancelled (#4618)', async (t) => {
+  const { acp } = await setup(t, textEvents());
+  await acp.request('session/new', { cwd: '/home/user/code', mcpServers: [] });
+  const first = await acp.request('session/prompt', {
+    sessionId: SESSION_ID,
+    prompt: [{ type: 'text', text: 'first' }],
+  });
+  assert.equal(first.stopReason, 'end_turn');
+  acp.notify('session/cancel', { sessionId: SESSION_ID });
+  // Let the stray cancel handler run against a completed prompt before the
+  // next prompt starts; the regression is deterministic without a pause.
+  await sleep(50);
+  const second = await acp.request('session/prompt', {
+    sessionId: SESSION_ID,
+    prompt: [{ type: 'text', text: 'second' }],
+  });
+  assert.equal(second.stopReason, 'end_turn');
 });
 
 // ---------------------------------------------------------------------------
