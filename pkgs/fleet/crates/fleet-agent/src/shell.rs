@@ -214,19 +214,8 @@ pub struct Options {
 /// "make" stay conservative because their recipes can hide Cargo builds.
 fn may_invoke_cargo(command: &str) -> bool {
     const COMPILE_ACTIONS: &[&str] = &[
-        "build",
-        "check",
-        "test",
-        "bench",
-        "clippy",
-        "run",
-        "install",
-        "doc",
-        "rustc",
-        "nextest",
-        "fix",
-        "package",
-        "publish",
+        "build", "check", "test", "bench", "clippy", "run", "install", "doc", "rustc", "nextest",
+        "fix", "package", "publish",
     ];
     const CARGO_FLAGS: &[&str] = &[
         "--locked",
@@ -397,7 +386,7 @@ for index, word in enumerate(words):
                         sleep 0.1
                         grace=$((grace + 1))
                       done
-                      if kill -0 -- "-$worker_pgid" 2>/dev/null; then
+                      if kill -0 "-$worker_pgid" 2>/dev/null; then
                         echo "fleet shell: terminating unresponsive build process group" >&2
                         kill -KILL "-$worker_pgid" 2>/dev/null || :
                         if [ -n "$worker_pid" ]; then kill -KILL "$worker_pid" 2>/dev/null || :; fi
@@ -406,7 +395,7 @@ for index, word in enumerate(words):
                     if [ -n "$worker_pid" ]; then
                       wait "$worker_pid" >/dev/null 2>&1 || :
                     fi
-                    while kill -0 -- "-$worker_pgid" 2>/dev/null; do sleep 0.05; done
+                    while kill -0 "-$worker_pgid" 2>/dev/null; do sleep 0.05; done
                     ;;
                 esac
               elif [ -n "$worker_pid" ]; then

@@ -1117,9 +1117,7 @@ fn manifest_selected_cargo_builds_use_the_selected_workspace_lane() {
     .unwrap();
     let command = plan.args.last().unwrap();
     assert!(command.contains("--workspace-cwd"));
-    assert!(
-        command.contains("locate-project --workspace --message-format plain --manifest-path")
-    );
+    assert!(command.contains("locate-project --workspace --message-format plain --manifest-path"));
     assert!(command.contains(manifest));
 }
 
@@ -1260,7 +1258,10 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!checked_in_early, "target lease returned while Cargo was active");
+    assert!(
+        !checked_in_early,
+        "target lease returned while Cargo was active"
+    );
     assert!(home.join("finished").exists());
     assert_eq!(
         std::fs::read_to_string(home.join("broker.log")).unwrap(),
@@ -1328,18 +1329,14 @@ fn a_leased_cargo_run_preserves_the_callers_stdin() {
                 std::env::var("PATH").unwrap_or_default()
             ),
         )
+        .current_dir(&home)
         .env_remove("CARGO_TARGET_DIR")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
     use std::io::Write;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"payload\n")
-        .unwrap();
+    child.stdin.take().unwrap().write_all(b"payload\n").unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),
@@ -1506,7 +1503,7 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fleet-build-lock");
     let manifest = workspace.join("Cargo.toml").display().to_string();
     let output = std::process::Command::new("/bin/bash")
-        .arg(lock_script)
+        .arg(&lock_script)
         .args([
             "cargo",
             "test",
@@ -1576,7 +1573,11 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
             .current_dir(&caller)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert_eq!(
             std::fs::read_to_string(home.join("broker.log")).unwrap(),
             initial_broker_log
@@ -1612,7 +1613,7 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
     );
     assert_eq!(
         std::fs::read_to_string(home.join("cargo.log")).unwrap(),
-        format!("{}||2|install some-crate\\n", caller.display())
+        format!("{}||2|install some-crate\n", caller.display())
     );
 
     let path_install = std::process::Command::new("/bin/bash")
@@ -1640,7 +1641,7 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
     assert_eq!(
         std::fs::read_to_string(home.join("broker.log")).unwrap(),
         format!(
-            "exec --repo id --profile release --workspace-cwd {} --wait 900 -- cargo install --path {}\\n",
+            "exec --repo id --profile release --workspace-cwd {} --wait 900 -- cargo install --path {}\n",
             workspace.display(),
             workspace.display()
         )
@@ -1648,7 +1649,7 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
     assert_eq!(
         std::fs::read_to_string(home.join("cargo.log")).unwrap(),
         format!(
-            "{}|{}|2|install --path {}\\n",
+            "{}|{}|2|install --path {}\n",
             caller.display(),
             home.join("leased-target").display(),
             workspace.display()
@@ -1678,7 +1679,11 @@ printf '%s|%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$CARGO_BUILD_JOBS" "$*" > "$H
             .current_dir(&caller)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let log = std::fs::read_to_string(home.join("broker.log")).unwrap();
         let cargo_args = args[1..].join(" ");
         assert_eq!(
@@ -1777,7 +1782,7 @@ printf '%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$*" >> "$HOME/cargo.log"
     std::fs::write(
         &broker,
         format!(
-            "#!/bin/sh\ncase \"$1\" in checkout) printf '%s\\n' \"$*\" >> \"$HOME/broker.log\"; printf '{{\\"path\\":\\"{}\\",\\"lease\\":\\"lease-1\\"}}\\n' ;; checkin) printf '%s\\n' \"$*\" >> \"$HOME/broker.log\" ;; esac\n",
+            "#!/bin/sh\ncase \"$1\" in checkout) printf '%s\\n' \"$*\" >> \"$HOME/broker.log\"; printf '{{\"path\":\"{}\",\"lease\":\"lease-1\"}}\\n' ;; checkin) printf '%s\\n' \"$*\" >> \"$HOME/broker.log\" ;; esac\n",
             home.join("target").display()
         ),
     )
@@ -1788,9 +1793,8 @@ printf '%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$*" >> "$HOME/cargo.log"
     }
 
     let manifest = "../code/pkgs/id/Cargo.toml";
-    let command = format!(
-        "cargo test --manifest-path {manifest} && cargo check --manifest-path {manifest}"
-    );
+    let command =
+        format!("cargo test --manifest-path {manifest} && cargo check --manifest-path {manifest}");
     let plan = shell::plan(
         Target::Local,
         "test".into(),
@@ -1815,7 +1819,10 @@ printf '%s|%s|%s\n' "$PWD" "$CARGO_TARGET_DIR" "$*" >> "$HOME/cargo.log"
         caller.display(),
         home.join("target").display()
     );
-    assert_eq!(std::fs::read_to_string(home.join("cargo.log")).unwrap(), expected);
+    assert_eq!(
+        std::fs::read_to_string(home.join("cargo.log")).unwrap(),
+        expected
+    );
     assert_eq!(
         std::fs::read_to_string(home.join("broker.log")).unwrap(),
         format!(
