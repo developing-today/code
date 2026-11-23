@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/stateguard"
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
