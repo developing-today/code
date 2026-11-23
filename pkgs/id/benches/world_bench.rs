@@ -41,20 +41,28 @@
 //!   attributes its latency without external tooling.
 //! - `fuel_spin_isolation` — F12.10's exit-criterion measurement (#1067): one
 //!   victim world accepts inputs in a calm phase and again while hostile Wasm
-//!   worlds spin until their fuel budget is exhausted. Prints each phase's
-//!   victim command p99, their ratio, and `target_ratio=1.10`; it measures
-//!   the scheduling gap only and implements no scheduler, quota, or
-//!   back-pressure. It also prints one `profile fuel_spin_isolation ...`
-//!   line attributing each phase's victim latency: the driver's wake
-//!   lateness versus the input acknowledgement wait, plus the victim
-//!   actor's own journal-append and command latency histograms, so a run
-//!   shows where the spinning phase's added latency sits. Since the
-//!   admission slice (#1067 slice 2) the profile line also carries the
-//!   guest burn budget's counters (bound, in-flight high-water mark,
-//!   and the victim key's admissions and waits); setting
+//!   worlds spin. Prints each phase's victim command p99, their ratio, and
+//!   `target_ratio=1.10`; it measures the scheduling gap only and implements
+//!   no scheduler, quota, or back-pressure. It also prints one
+//!   `profile fuel_spin_isolation ...` line attributing each phase's victim
+//!   latency: the driver's wake lateness versus the input acknowledgement
+//!   wait, plus the victim actor's own journal-append and command latency
+//!   histograms, so a run shows where the spinning phase's added latency
+//!   sits. Since the admission slice (#1067 slice 2) the profile line also
+//!   carries the guest burn budget's counters (bound, in-flight high-water
+//!   mark, and the victim key's admissions and waits); setting
 //!   `ID_BENCH_GUEST_BURN_CONCURRENCY` runs the workload's guests on a
 //!   dedicated budget of that size instead of the shared default, for
-//!   sizing experiments.
+//!   sizing experiments. Setting `ID_BENCH_PERSISTENT_SPINNERS` selects the
+//!   persistent-spinner variant (one world per spinner worker, each update a
+//!   bounded loop that returns normally and is immediately re-driven, so the
+//!   phase measures sustained burn without the ~800 world spawn/shutdown
+//!   cycles/sec of the default trap mode); `ID_BENCH_PERSISTENT_SPIN_ITERS`
+//!   sizes the bounded loop per update. Persistent runs append
+//!   `spinner_mode=persistent spin_iters=<n>` to the `bench` line only —
+//!   the default trap-mode line is byte-identical, so
+//!   `.github/scripts/id-bench-compare.sh` and the nightly id-bench
+//!   workflow keep parsing it unchanged.
 //! - `stress_gen` — the #6304 scale & performance stress program's
 //!   seeded world generator (#13083): materializes a world directory
 //!   set for a scale tier (quick smoke, 1x, 10x, 100x — the design's
@@ -724,6 +732,95 @@ const FUEL_SPIN_WAT: &str = r#"
       (func (export "plaza_out_len") (result i32) (i32.const 0)))
 "#;
 
+/// A Plaza guest whose `plaza_update` burns a bounded loop and returns
+/// normally (#1067 slice 1, persistent-spinner variant): the same
+/// trivial alloc/init/view/out_len surface as the trap fixture, but the
+/// update accumulates `iters` additions and returns the model instead of
+/// trapping. One persistent world per spinner worker re-drives this
+/// update back-to-back, so the spinning phase measures sustained guest
+/// burn with no world spawn/shutdown churn — the separation the
+/// admission verdict in BASELINES.md asks for before choosing the next
+/// lever. Fuel accounting is unchanged: each call runs under the same
+/// `SandboxLimits.fuel` allowance (so admission prices the same
+/// worst case) and settles its measured spend, which stays well under
+/// the allowance by construction.
+fn persistent_spin_wat(iters: u32) -> String {
+    format!(
+        r#"
+    (module
+      (memory (export "memory") 1 1)
+      (func (export "plaza_alloc") (param i32) (result i32) (i32.const 0))
+      (func (export "plaza_free") (param i32 i32))
+      (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+      (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+        (local $i i32)
+        (local $acc i32)
+        (block $done
+          (loop $again
+            (br_if $done (i32.ge_u (local.get $i) (i32.const {iters})))
+            (local.set $acc (i32.add (local.get $acc) (local.get $i)))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br $again)))
+        (i32.const 0))
+      (func (export "plaza_view") (param i32) (result i32) (i32.const 0))
+      (func (export "plaza_out_len") (result i32) (i32.const 0)))
+"#
+    )
+}
+
+/// Which spinner driver the spinning phase uses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpinnerMode {
+    /// Default: every spin is a fresh world whose update traps on fuel
+    /// exhaustion, then the world is shut down and replaced (~800
+    /// spawn/shutdown cycles/sec of task and syscall churn alongside
+    /// the burn itself).
+    Trap,
+    /// Persistent: one world per spinner worker, each update a bounded
+    /// loop returning normally, re-driven until the phase ends. Same
+    /// charge keys and burn-budget wiring as trap mode; only the churn
+    /// is gone.
+    Persistent,
+}
+
+impl SpinnerMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Trap => "trap",
+            Self::Persistent => "persistent",
+        }
+    }
+}
+
+/// Select the spinner driver: `ID_BENCH_PERSISTENT_SPINNERS` set to a
+/// truthy value (`1`/`true`/`yes`/`persistent`, case-insensitive)
+/// selects the persistent variant; anything else (including unset)
+/// keeps the default trap mode, whose output lines stay byte-identical.
+fn spinner_mode() -> SpinnerMode {
+    match std::env::var("ID_BENCH_PERSISTENT_SPINNERS")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "1" | "true" | "yes" | "persistent" => SpinnerMode::Persistent,
+        _ => SpinnerMode::Trap,
+    }
+}
+
+/// Bounded-loop iterations per persistent update, from
+/// `ID_BENCH_PERSISTENT_SPIN_ITERS` or the mode default (full vs quick).
+/// The burn per update scales linearly with this; the default keeps the
+/// measured spend an order of magnitude under the sandbox fuel allowance
+/// so persistent updates return instead of trapping.
+fn persistent_spin_iters(quick: bool) -> u32 {
+    let default = if quick { 20_000 } else { 200_000 };
+    std::env::var("ID_BENCH_PERSISTENT_SPIN_ITERS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|iters| *iters > 0)
+        .unwrap_or(default)
+}
+
 #[derive(Clone, Copy)]
 struct FuelSpinConfig {
     /// Duration of each phase (calm, then spinning).
@@ -840,6 +937,19 @@ fn fuel_spin_sandbox(fuel: u64) -> Result<Sandbox> {
     .context("compile fuel-spin guest")
 }
 
+fn persistent_spin_sandbox(fuel: u64, iters: u32) -> Result<Sandbox> {
+    let wat = persistent_spin_wat(iters);
+    let wasm = wat::parse_str(&wat).context("parse persistent-spin WAT fixture")?;
+    Sandbox::compile(
+        &wasm,
+        SandboxLimits {
+            fuel,
+            ..SandboxLimits::default()
+        },
+    )
+    .context("compile persistent-spin guest")
+}
+
 /// Keep hostile Wasm worlds spinning until their fuel budget is exhausted.
 ///
 /// The stack poisons a program instance after a trapping call, so each world
@@ -891,6 +1001,50 @@ async fn spin_worlds(
     Ok(spins)
 }
 
+/// Keep one persistent hostile world per worker burning bounded updates.
+///
+/// The trap-mode driver above replaces the world after every spin, so its
+/// spinning phase pays ~800 world spawn/shutdown cycles/sec of task and
+/// syscall churn on top of the guest burn. This driver instantiates once
+/// per worker and re-drives the same world's bounded-loop update until the
+/// phase ends: the burn stays (each update runs `spin_iters` guest
+/// iterations under the same fuel allowance and burn-budget wiring — same
+/// per-worker charge keys, same dedicated-or-shared budget), while the
+/// churn goes away. Every update must succeed: a trap here means the
+/// bounded loop outgrew its fuel allowance, which is a harness bug, not a
+/// measurement. The world shuts down once, after the phase.
+async fn spin_persistent_worlds(
+    sandbox: Sandbox,
+    stop: Arc<AtomicBool>,
+    worker: usize,
+) -> Result<u64> {
+    let mut guest = sandbox.instantiate(worker as u64)?;
+    // Same per-worker charge keys as trap mode, so the burn budget's
+    // attained-service ordering sees the same heavy keys (#1067).
+    guest.set_charge_key(format!("fuel-spin-{worker}"));
+    if let Some(budget) = bench_burn_budget() {
+        guest.set_burn_budget(budget);
+    }
+    let world = spawn_guest_world(
+        &format!("fuel-spin-persistent-{worker}"),
+        "bench-spinner",
+        Box::new(guest),
+    )?;
+    let mut spins = 0u64;
+    while !stop.load(Ordering::Relaxed) {
+        world
+            .handle
+            .input(world.token.clone(), b"spin bounded".to_vec())
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!("persistent-spin guest trapped (bounded loop exceeded its fuel): {error:#}")
+            })?;
+        spins += 1;
+    }
+    let _ = world.handle.shutdown().await;
+    Ok(spins)
+}
+
 /// Submit `ticks` victim inputs on absolute deadlines. Each sample is the
 /// triple the `many_worlds` driver records — (deadline-to-acknowledgement,
 /// wake lateness, input acknowledgement wait) — so a late acknowledgement
@@ -929,22 +1083,34 @@ async fn run_calm_phase(
 }
 
 /// Run the victim load while hostile worlds spin, returning the victim's
-/// samples and how many fuel-exhausted spins the phase observed.
+/// samples and how many spins the phase observed (fuel-exhausted spins in
+/// trap mode, successful bounded updates in persistent mode).
 async fn run_spinning_phase(
     victim: &BenchWorld,
     config: FuelSpinConfig,
+    mode: SpinnerMode,
+    spin_iters: u32,
 ) -> Result<(Vec<(Duration, Duration, Duration)>, u64)> {
-    let sandbox = fuel_spin_sandbox(config.spin_fuel)?;
     let stop = Arc::new(AtomicBool::new(false));
     let phase = Duration::from_millis(config.phase_millis);
     // The stop flag ends a healthy run; the hard deadline only bounds a
-    // pathological one (a spin wider than the whole phase).
+    // pathological trap-mode spin (a spin wider than the whole phase).
     let hard_deadline = Instant::now() + phase + Duration::from_secs(10);
     let mut spinners = tokio::task::JoinSet::new();
-    for worker in 0..config.spinners {
-        let sandbox = sandbox.clone();
-        let stop = Arc::clone(&stop);
-        spinners.spawn(spin_worlds(sandbox, stop, hard_deadline, worker));
+    if mode == SpinnerMode::Persistent {
+        let sandbox = persistent_spin_sandbox(config.spin_fuel, spin_iters)?;
+        for worker in 0..config.spinners {
+            let sandbox = sandbox.clone();
+            let stop = Arc::clone(&stop);
+            spinners.spawn(spin_persistent_worlds(sandbox, stop, worker));
+        }
+    } else {
+        let sandbox = fuel_spin_sandbox(config.spin_fuel)?;
+        for worker in 0..config.spinners {
+            let sandbox = sandbox.clone();
+            let stop = Arc::clone(&stop);
+            spinners.spawn(spin_worlds(sandbox, stop, hard_deadline, worker));
+        }
     }
 
     let start = Instant::now() + Duration::from_millis(100);
@@ -960,7 +1126,14 @@ async fn run_spinning_phase(
 }
 
 /// F12.10 exit measurement (#1067): the victim world's command p99 calm
-/// versus while hostile Wasm worlds spin until their fuel budget is gone.
+/// versus while hostile Wasm worlds spin.
+///
+/// Trap mode (default) spins until the fuel budget is gone, replacing the
+/// world after every trap. Persistent mode (`ID_BENCH_PERSISTENT_SPINNERS`
+/// truthy) keeps one world per spinner worker on bounded-loop updates that
+/// return normally, isolating sustained burn from spawn/shutdown churn
+/// (see `spinner_mode`); both modes share the victim driver, charge keys,
+/// and burn-budget wiring, so the ratio stays comparable across modes.
 ///
 /// This slice measures the gap only. It implements no fair scheduler,
 /// per-account quota, or slow-client back-pressure, so an unmet target is
@@ -976,6 +1149,8 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
     } else {
         FuelSpinConfig::full(worker_threads)
     };
+    let mode = spinner_mode();
+    let spin_iters = persistent_spin_iters(quick);
     let victim = spawn_guest_world("fuel-spin-victim", "bench-victim", counter_program()?)?;
     let metrics_start = victim.handle.metrics().await?;
 
@@ -985,7 +1160,7 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
     let metrics_after_calm = victim.handle.metrics().await?;
 
     let spinning_started = Instant::now();
-    let (spinning, spins) = run_spinning_phase(&victim, config).await?;
+    let (spinning, spins) = run_spinning_phase(&victim, config, mode, spin_iters).await?;
     let spinning_elapsed = spinning_started.elapsed().as_secs_f64();
     let metrics_after_spinning = victim.handle.metrics().await?;
 
@@ -1010,10 +1185,17 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         "spinning phase acknowledged {} of {expected} victim inputs",
         spinning.len()
     );
-    ensure!(
-        spins > 0,
-        "fuel_spin_isolation observed no fuel-exhausted spinning world"
-    );
+    if mode == SpinnerMode::Persistent {
+        ensure!(
+            spins > 0,
+            "fuel_spin_isolation observed no persistent spinning update"
+        );
+    } else {
+        ensure!(
+            spins > 0,
+            "fuel_spin_isolation observed no fuel-exhausted spinning world"
+        );
+    }
 
     let split = |samples: &[(Duration, Duration, Duration)], index: usize| -> Vec<Duration> {
         samples
@@ -1045,15 +1227,31 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         f64::INFINITY
     };
     let target_met = ratio <= TARGET_P99_RATIO;
-    println!(
-        "bench fuel_spin_isolation unit=ms_per_command median={spinning_p50:.3} min={spinning_min:.3} reps=1 victim_p99_ms_calm={calm_p99:.3} victim_p99_ms_spinning={spinning_p99:.3} ratio={ratio:.3} target_ratio=1.10 target_met={target_met} calm_samples={} spinning_samples={} spins={spins} spinners={} phase_ms={} commands_per_second={} spin_fuel={} calm_elapsed_secs={calm_elapsed:.3} spinning_elapsed_secs={spinning_elapsed:.3}",
-        calm.len(),
-        spinning.len(),
-        config.spinners,
-        config.phase_millis,
-        config.commands_per_second,
-        config.spin_fuel,
-    );
+    // Trap mode keeps the exact historical line: the compare script and the
+    // nightly workflow parse `bench fuel_spin_isolation ...` positionally,
+    // so persistent-only fields (`spinner_mode`, `spin_iters`) are appended
+    // only in persistent mode, after the historical fields.
+    if mode == SpinnerMode::Persistent {
+        println!(
+            "bench fuel_spin_isolation unit=ms_per_command median={spinning_p50:.3} min={spinning_min:.3} reps=1 victim_p99_ms_calm={calm_p99:.3} victim_p99_ms_spinning={spinning_p99:.3} ratio={ratio:.3} target_ratio=1.10 target_met={target_met} calm_samples={} spinning_samples={} spins={spins} spinners={} phase_ms={} commands_per_second={} spin_fuel={} calm_elapsed_secs={calm_elapsed:.3} spinning_elapsed_secs={spinning_elapsed:.3} spinner_mode=persistent spin_iters={spin_iters}",
+            calm.len(),
+            spinning.len(),
+            config.spinners,
+            config.phase_millis,
+            config.commands_per_second,
+            config.spin_fuel,
+        );
+    } else {
+        println!(
+            "bench fuel_spin_isolation unit=ms_per_command median={spinning_p50:.3} min={spinning_min:.3} reps=1 victim_p99_ms_calm={calm_p99:.3} victim_p99_ms_spinning={spinning_p99:.3} ratio={ratio:.3} target_ratio=1.10 target_met={target_met} calm_samples={} spinning_samples={} spins={spins} spinners={} phase_ms={} commands_per_second={} spin_fuel={} calm_elapsed_secs={calm_elapsed:.3} spinning_elapsed_secs={spinning_elapsed:.3}",
+            calm.len(),
+            spinning.len(),
+            config.spinners,
+            config.phase_millis,
+            config.commands_per_second,
+            config.spin_fuel,
+        );
+    }
 
     let calm_journal = delta_histogram(
         &metrics_after_calm.journal_append_latency,

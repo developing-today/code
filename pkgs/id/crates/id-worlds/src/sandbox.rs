@@ -1242,6 +1242,82 @@ mod tests {
         }
     }
 
+    /// A bounded-loop guest whose update returns, compiled from the
+    /// persistent-spinner shape in `pkgs/id/benches/world_bench.rs`.
+    /// `iters` is the loop bound; the allowance stays the sandbox fuel
+    /// limit, so admission prices the worst case while the charge is the
+    /// measured spend.
+    const BOUNDED_ITERS: u32 = 20_000;
+    const BOUNDED_WAT_TEMPLATE: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 0))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            (local $i i32)
+            (local $acc i32)
+            (block $done
+              (loop $again
+                (br_if $done (i32.ge_u (local.get $i) (i32.const ITER)))
+                (local.set $acc (i32.add (local.get $acc) (local.get $i)))
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br $again)))
+            (i32.const 0))
+          (func (export "plaza_view") (param i32) (result i32) (i32.const 0))
+          (func (export "plaza_out_len") (result i32) (i32.const 0)))
+    "#;
+
+    #[test]
+    fn a_bounded_burn_guest_updates_repeatedly_without_poisoning() {
+        // Oracle (#1067 slice 1, persistent-spinner profile variant):
+        // unlike the trapping SPIN fixture above, a bounded loop returns
+        // normally, so one instance serves many updates with no poison
+        // and no re-instantiation. Each update settles its measured fuel
+        // (strictly under the allowance), and the per-key charge is the
+        // sum of the measured spends — the property the persistent bench
+        // driver relies on to separate sustained burn from spawn churn.
+        const FUEL: u64 = 2_000_000;
+        let wat = BOUNDED_WAT_TEMPLATE.replace("ITER", &BOUNDED_ITERS.to_string());
+        let wasm = wat::parse_str(&wat).unwrap();
+        let runner = Sandbox::compile(
+            &wasm,
+            SandboxLimits {
+                fuel: FUEL,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap();
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        let mut world = runner.instantiate(11).unwrap();
+        world.set_charge_key("persistent-spinner".to_owned());
+        world.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        const UPDATES: u64 = 5;
+        for _ in 0..UPDATES {
+            world.update(1, b"spin bounded").unwrap();
+        }
+        // The instance is still live: one more update and a view succeed.
+        world.update(1, b"spin bounded").unwrap();
+        assert_eq!(world.view().unwrap(), vec![0; 0]);
+
+        let per_update = world.last_fuel(GuestCall::Update);
+        assert!(
+            per_update > 0 && per_update < FUEL,
+            "a bounded update burns fuel without exhausting its {FUEL} allowance: {per_update}"
+        );
+        let snapshot = budget.snapshot();
+        let charge = &snapshot.keys["persistent-spinner"];
+        assert_eq!(charge.admitted, UPDATES + 1);
+        assert_eq!(charge.waits, 0, "no contention on a dedicated budget of two");
+        assert_eq!(
+            charge.settled_fuel,
+            per_update * (UPDATES + 1),
+            "every bounded update settles the same measured spend"
+        );
+        assert_eq!(snapshot.in_flight, 0);
+    }
+
     #[test]
     fn a_registry_entry_charges_the_registry_account() {
         // Oracle (#1067 per-account quotas): a world with an admin
