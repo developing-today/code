@@ -725,9 +725,11 @@ export const PROPOSAL_THRESHOLD = 0.1;
 
 /** The send's timestamp: the ledger's insert-time column. Rows the
  * store writes carry no explicit timestamp, so the row's defaulted
- * created_at is the send time; sent_at wins when a row carries one. */
+ * column is the send time; sent_at wins when a row carries one. The
+ * live Turso table names that defaulted column `at` (#15090) — it is
+ * the fallback that dates the rows the store actually writes. */
 export function sendTimestamp(row: NotificationSendRow): string | null {
-  return row.sent_at ?? row.created_at ?? null;
+  return row.sent_at ?? row.created_at ?? row.at ?? null;
 }
 
 export interface NotificationWeekRollup {

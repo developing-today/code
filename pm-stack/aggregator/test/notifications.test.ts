@@ -406,6 +406,24 @@ describe("rollupNotificationSends", () => {
     const rollup = rollupNotificationSends([row], NOW);
     expect(rollup.classes[0].weeks[0].sent).toBe(1);
   });
+
+  test("an at-only row (the live ledger shape) is dated by at; sent_at and created_at still win over at", () => {
+    // #15090: the live Turso alerts_notification_sends table carries no
+    // sent_at/created_at — the send time is the defaulted `at` column.
+    const atOnly = send({ sent_at: null, created_at: null, at: "2026-11-01T00:00:00Z" });
+    expect(sendTimestamp(atOnly)).toBe("2026-11-01T00:00:00Z");
+    const rollup = rollupNotificationSends([atOnly], NOW);
+    expect(rollup.undated).toBe(0);
+    expect(rollup.classes[0].sent).toBe(1);
+    const withCreated = send({ created_at: "2026-11-02T00:00:00Z", at: "2026-10-07T00:00:00Z" });
+    expect(sendTimestamp(withCreated)).toBe("2026-11-02T00:00:00Z");
+    const withSent = send({
+      sent_at: "2026-10-07T00:00:00Z",
+      created_at: "2026-11-02T00:00:00Z",
+      at: "2026-11-01T00:00:00Z",
+    });
+    expect(sendTimestamp(withSent)).toBe("2026-10-07T00:00:00Z");
+  });
 });
 
 describe("AlertsStore.listSends", () => {
