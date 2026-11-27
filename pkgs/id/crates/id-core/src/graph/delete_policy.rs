@@ -54,7 +54,7 @@ pub fn authorizes_clear_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::{ClearAuthority, ClearMarker, ServerDeletePolicy, authorizes_clear_delete};
+    use super::{authorizes_clear_delete, ClearAuthority, ClearMarker, ServerDeletePolicy};
     use std::collections::BTreeSet;
 
     use proptest::prelude::*;
@@ -72,6 +72,30 @@ mod tests {
         };
 
         assert!(authorizes_clear_delete(Some(&policy), &marker, 160));
+    }
+
+    #[test]
+    fn unconfigured_authority_and_unelapsed_grace_are_not_authorized() {
+        let policy = ServerDeletePolicy {
+            id: "server-policy-1".to_owned(),
+            clear_authorities: BTreeSet::from([ClearAuthority::ClaimAuthor]),
+            grace_period_seconds: 60,
+        };
+        let unauthorized = ClearMarker {
+            authority: ClearAuthority::GroupAdmin,
+            created_at: 100,
+        };
+        let too_fresh = ClearMarker {
+            authority: ClearAuthority::ClaimAuthor,
+            created_at: 100,
+        };
+
+        assert!(!authorizes_clear_delete(
+            Some(&policy),
+            &unauthorized,
+            1_000
+        ));
+        assert!(!authorizes_clear_delete(Some(&policy), &too_fresh, 159));
     }
 
     proptest! {
