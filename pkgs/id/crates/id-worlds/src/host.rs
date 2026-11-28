@@ -897,6 +897,23 @@ impl HostLifecycle {
         Ok(())
     }
 
+    /// Adopt the journal-bearing directory `name` under the data root
+    /// as an asleep world recorded by `actor`, and save: the copy-in
+    /// step of the deployment pack (#10697), for a world directory
+    /// copied into the root while the world was asleep.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::adopt`]; nothing is recorded when it fails.
+    pub fn adopt(&self, name: &str, actor: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.adopt(&self.root, name, actor)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
     /// Set the host-wide snapshot policy, or one world's own, and save
     /// (#13739).
     ///
@@ -2526,6 +2543,34 @@ mod tests {
         assert_eq!(host.state("shelved"), Some(LifecycleState::Archived));
         assert!(host.admit_wake("nobody").is_err());
         assert_eq!(host.state("nobody"), None);
+    }
+
+    #[test]
+    fn host_lifecycle_adopt_records_a_copied_in_directory_as_asleep() {
+        let root = data_root_with(&["resident"]);
+        let host = HostLifecycle::open(root.path()).unwrap();
+        // A world directory copied into the root after the host opened
+        // it is not a world until the operator adopts it (#10697).
+        let dir = root.path().join("arrived");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+        assert_eq!(host.state("arrived"), None);
+
+        host.adopt("arrived", actor()).unwrap();
+        assert_eq!(host.state("arrived"), Some(LifecycleState::Asleep));
+        let saved = HostFile::load(root.path()).unwrap();
+        let record = &saved.worlds["arrived"];
+        assert_eq!(record.state, LifecycleState::Asleep);
+        assert_eq!(record.history.len(), 1);
+        assert_eq!(record.history[0].actor, actor());
+
+        // Already recorded, missing, and journal-less directories are
+        // refused and record nothing.
+        assert!(host.adopt("arrived", actor()).is_err());
+        assert!(host.adopt("missing", actor()).is_err());
+        std::fs::create_dir_all(root.path().join("notaworld")).unwrap();
+        assert!(host.adopt("notaworld", actor()).is_err());
+        assert_eq!(HostFile::load(root.path()).unwrap().worlds.len(), 2);
     }
 
     #[test]
