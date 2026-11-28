@@ -1252,6 +1252,7 @@ export class Edge {
         seen: at,
         quiet: at === null || this.now() - at >= HOST_QUIET_MS,
         version: kept?.version ?? null,
+        tree: kept?.tree ?? null,
         actions: said?.actions ?? [],
         sections: said?.sections ?? [],
         ...(differs.length > 0 ? { differs } : {}),
@@ -2279,6 +2280,7 @@ export class Edge {
         seen: now,
         seq: msg.at,
         version,
+        tree,
         machine: said,
         settingsRev,
       } satisfies MachineHost);
