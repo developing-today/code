@@ -37,6 +37,11 @@ export interface MachineHost {
   seen: number;
   seq: number;
   version: string | null;
+  /** The full Git tree OID its last report carried, kept as the first
+   * machine's is; null when it has not said one (a checkout, a dev run,
+   * or a console older than the saying). Records kept before this field
+   * existed read back without it, which the answer says as null. */
+  tree: string | null;
   machine: unknown;
   settingsRev: number | null;
 }
