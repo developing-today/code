@@ -10,7 +10,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
 import { route } from "./entry.ts";
-import { probeWorkers, selfCheck, workerCheckTargets, type WorkerBinding } from "./worker-checks.ts";
+import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
+import { QUEUE_BROKER_URL } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
 
 interface Env {
@@ -18,6 +19,7 @@ interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   PUBLIC_HOST: string;
   VERSION?: string;
+  DEPLOYED_AT?: string;
   /** What lets the edge do the core itself. The tokens are Worker
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
@@ -47,7 +49,6 @@ interface Env {
    * console tests hold it to workers.json and to wrangler.jsonc. */
   PM_NOTIFY?: WorkerBinding;
   MCPX?: WorkerBinding;
-  QUEUE_TRANSPORT_ALERT?: WorkerBinding;
   GITHUB_CI?: WorkerBinding;
   VOICE_LINE?: WorkerBinding;
   MUSE_AGENT_HANDOFF?: WorkerBinding;
@@ -61,6 +62,18 @@ interface Env {
   PKARR?: WorkerBinding;
   LAB_OPS_HUB?: WorkerBinding;
   CF_CONTAINER_HELLO?: WorkerBinding;
+  /** The queue transport watch (#13503 slice 2, #16242): the broker's
+   * public route (a var; the platform's own address unless a run says
+   * another) and the Cloudflare Access service token that may ask it
+   * (Worker secrets, put there by infra/pm-cloudflare's apply by name
+   * from the vault — the same named Access token the retired
+   * queue-transport-alert Worker's deploy used, provisioned by name,
+   * never copied off it). With the token, the object probes the
+   * broker itself on the scheduled tick; without it, the probe is
+   * skipped, never an alert. */
+  QUEUE_BROKER_URL?: string;
+  QUEUE_BROKER_ACCESS_ID?: string;
+  QUEUE_BROKER_ACCESS_SECRET?: string;
   /** The decision-events Worker (#13491): its address and the shared
    * secret its reads take, the secret a Worker secret like the two
    * tokens. With both, the edge reads the Questions discovery section
@@ -166,6 +179,13 @@ export class PmEdge extends DurableObject<Env> {
         githubApi: env.GITHUB_API_ORIGIN,
         queueDb: env.QUEUE_DB_ORIGIN,
         fetchImpl: fetch,
+      },
+      // The queue transport watch (#13503 slice 2): the object probes
+      // the broker itself with these, on the scheduled tick.
+      transport: {
+        brokerUrl: env.QUEUE_BROKER_URL ?? QUEUE_BROKER_URL,
+        accessId: env.QUEUE_BROKER_ACCESS_ID,
+        accessSecret: env.QUEUE_BROKER_ACCESS_SECRET,
       },
       ledgerPages:
         env.LEDGER_PAGES === "on"
@@ -296,6 +316,7 @@ export default {
       act: (r, ms) => ask(r, ms, env.HOST_ORIGIN),
       publicHost: env.PUBLIC_HOST,
       version: env.VERSION ?? null,
+      deployedAt: env.DEPLOYED_AT ?? null,
       later: (work) => ctx.waitUntil(work),
       now: Date.now,
     });
@@ -311,10 +332,7 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const askedAt = Date.now();
     const byBinding = env as unknown as Record<string, WorkerBinding | undefined>;
-    const targets = workerCheckTargets((binding) => byBinding[binding]);
-    const set = await probeWorkers(targets, askedAt);
-    set.checks.push(selfCheck("pm-console-edge", env.VERSION, askedAt));
-    set.checks.sort((a, b) => a.name.localeCompare(b.name));
+    const set = await runCheckRound((binding) => byBinding[binding], "pm-console-edge", env.VERSION, askedAt);
     const stub = env.PM.get(env.PM.idFromName("pm"));
     ctx.waitUntil(
       stub.fetch(
@@ -324,6 +342,17 @@ export default {
           body: JSON.stringify(set),
         }),
       ),
+    );
+    // The queue transport's health (#13503 slice 2, #16242): the
+    // object probes the broker itself — the retired
+    // queue-transport-alert Worker's job, taken over. The object
+    // holds the probe state and the Access token, so the tick only
+    // asks it to run one pass; the verdict it leaves is what its
+    // health answer shows and its alarm tells the owner from. A
+    // probe that cannot authenticate itself is skipped inside the
+    // pass and keeps nothing new.
+    ctx.waitUntil(
+      stub.fetch(new Request("https://pm.internal/internal/queue-transport-probe", { method: "POST" })),
     );
   },
 };

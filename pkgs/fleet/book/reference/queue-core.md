@@ -202,6 +202,13 @@ parked by-ID claim still refuses; queued and handed-off by-ID claims keep their
 ordinary behavior. Attempt-capped overrides and supervision handling are separate
 slices.
 
+**Resume hint (storage, #9178 §1).** A packet may carry `resume_session_id`
+(a non-empty session-id string; absent/null means no hint). The broker validates
+the shape at enqueue and persists the trimmed hint on the task row, where it is
+returned on reads and recorded on the `enqueued` event. The claim wire — session
+continuation, fallbacks, and requested-vs-actual audit — is a separate slice;
+until it lands, hinted and hint-less tasks claim exactly as before.
+
 ## fleet queue release
 
 ```text
@@ -238,7 +245,7 @@ usage: repo-queue show <task-id> [--limit <n>] [--json]
 | `--limit`                | integer  | 10       | History tail length; validated with the list-limit rule (1..=500), rejected outside, exit 2. |
 | `--json`                 | boolean  | off      | Print the details + history as JSON instead of the rendered form.                            |
 
-**Behaviour.** Shows one task's current details + recent history: the rich `/list` row for the task is the source of truth for mutable state, plus the tail of the same 14-kind event timeline `timeline` reads (see [inspection and admin](queue-admin.md)). Task not found: stderr `repo-queue show: task <id> not found`, exit 1. A broker without `/events-list`: exit 3.
+**Behaviour.** Shows one task's current details + recent history: the rich `/list` row for the task is the source of truth for mutable state, plus the tail of the same 19-kind event timeline `timeline` reads (see [inspection and admin](queue-admin.md)). Task not found: stderr `repo-queue show: task <id> not found`, exit 1. A broker without `/events-list`: exit 3.
 
 Exit codes: 0 ok · 1 task not found · 2 usage · 3 transport / broker does not serve `/events-list` · 4 broker store failure.
 

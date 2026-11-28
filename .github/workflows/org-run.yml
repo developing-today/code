@@ -301,6 +301,23 @@ jobs:
                 end
             ]' <<<"$legs") || fail "jobs validation failed (see the error above)"
 
+          # Reject abbreviated commit SHAs as refs (#15768): a hex
+          # ref shorter than 40 chars is not a branch or tag, so
+          # checkout turns it into a wildcard refspec
+          # (+refs/heads/<prefix>*) that matches nothing and the leg
+          # dies at fetch with a bare git exit 1. A full 40-char SHA
+          # is fine (checkout fetches it directly); anything shorter
+          # must fail here, in setup, with the reason stated.
+          bad_refs=$(jq -r '
+            [ .[] |
+              if .mode == "together" then
+                .checkouts[] | select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
+              else
+                select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
+              end
+            ] | join(", ")' <<<"$matrix")
+          [ -z "$bad_refs" ] || fail "ref looks like an abbreviated commit SHA: $bad_refs — pass the full 40-character SHA, or a branch or tag name"
+
           echo "resolved $count leg(s):"
           jq -r '.[] |
             if .mode == "together" then
@@ -424,6 +441,18 @@ jobs:
             # image already ships without the listing.
             usermod --append --groups nixbld "$user"
           done
+      - name: Provide native build dependencies
+        run: |
+          set -euo pipefail
+          # Cargo legs across the fleet repos link native libraries
+          # through *-sys build scripts (openssl-sys needs OpenSSL
+          # headers, wayland-sys needs wayland-client). The fleet-build
+          # image does not ship them, so every dispatched command had
+          # to apt-get its own workarounds — and the one that forgot a
+          # library failed opaquely in a build script (#16282). Provide
+          # the common set once, here, instead.
+          apt-get update -qq
+          apt-get install -y -qq pkg-config libssl-dev libwayland-dev
       - name: Run command
         if: ${{ matrix.mode == 'single' }}
         env:

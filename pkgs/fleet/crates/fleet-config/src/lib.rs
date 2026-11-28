@@ -104,12 +104,21 @@ pub struct SearchConfig {
     pub url: Option<String>,
 }
 
-/// `[gh]` — the gh domain's credential-cache view (code#10742).
-/// All optional: with no section the client tries the localhost
-/// daemon at the default port, then the laptop daemon (the proxy's
-/// reach target) at the same port. Both are preferences between
-/// working routes, never a disable: an unreachable daemon falls
-/// back to in-process resolution with a visible note.
+/// `[gh]` — the gh domain's credential-cache view (code#10742)
+/// and its token rotation (code#10311 ask (a)).
+///
+/// Cache: all optional. With no section the client tries the
+/// localhost daemon at the default port, then the laptop daemon
+/// (the proxy's reach target) at the same port. Both are
+/// preferences between working routes, never a disable: an
+/// unreachable daemon falls back to in-process resolution with a
+/// visible note.
+///
+/// Rotation: `order` and `owners` persist what used to be env-only,
+/// so the rotation survives shells and machines. The env
+/// variables (`FLEET_GH_ORDER` and `FLEET_GH_<SLUG>_OWNERS`)
+/// stay per-process overrides and beat the file, the same
+/// env-beats-file direction as `[gh] cache_*`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GhConfig {
@@ -122,6 +131,24 @@ pub struct GhConfig {
     /// rule. On the laptop itself localhost IS the laptop, so the
     /// same localhost-then-laptop order serves both machines.
     pub cache_laptop: Option<String>,
+    /// The persistent rotation order: entries in the `FLEET_GH_ORDER`
+    /// grammar (`personal`, built-in `app:<owner>`,
+    /// `devtoday:<owner>`, `backup:<owner>`, or configured
+    /// `<slug>:<owner>`), given as a TOML array. When set it
+    /// replaces the whole rotation exactly, exactly as the env
+    /// variable does — so enumerating the entries here also
+    /// *selects* the enabled set (an App left out is not tried).
+    /// `FLEET_GH_ORDER` beats it per process. Absent means the
+    /// compiled-in rotation.
+    pub order: Option<Vec<String>>,
+    /// Per-App owner lists, keyed by App slug (`app`, `devtoday`,
+    /// `backup`): `[gh.owners] app = [...]`. An entry replaces
+    /// that App's compiled-in owners; `FLEET_GH_<SLUG>_OWNERS`
+    /// beats it per process. A key naming no known App is a loud
+    /// load error (#5460: a typo'd slug must not silently fall
+    /// back to the compiled-in owners).
+    #[serde(default)]
+    pub owners: BTreeMap<String, Vec<String>>,
     /// Additional GitHub Apps, declared without a fleet binary
     /// change (code#10311 ask (b)). Existing built-in Apps remain
     /// available; configured entries extend them by slug.
@@ -184,9 +211,10 @@ pub const DEFAULT_BRIDGE_FLEET_TOKEN_NAME: &str = "message-bridge.fleet-token";
 /// with no section fleet falls through to the tool's standard local
 /// endpoint. Resolution order for every tool is flag → this setting →
 /// env (`FLEET_<TOOL>_ENDPOINT`) → standard local endpoint (see
-/// [`resolve_tool_endpoint`]). The standard endpoints themselves are
-/// still TBD pending per-service confirmation — the next slice fills
-/// them in; this slice lands the mechanism plus its tests.
+/// [`resolve_tool_endpoint`]). The per-service standards live in
+/// [`Pass1Tool::standard_local_endpoint`] (confirmed values from the
+/// pass-1 design record; [`resolve_pass1_tool_endpoint`] runs the full
+/// chain for one tool).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToolEndpointConfig {
@@ -204,6 +232,83 @@ pub const OPENCHAMBER_ENDPOINT_ENV: &str = "FLEET_OPENCHAMBER_ENDPOINT";
 pub const FLEET_ID_ENDPOINT_ENV: &str = "FLEET_ID_ENDPOINT";
 /// Env var holding an explicit mcpx endpoint.
 pub const MCPX_ENDPOINT_ENV: &str = "FLEET_MCPX_ENDPOINT";
+
+/// Confirmed standard-local OpenCode endpoint (design mill #10389,
+/// pass 1 #10390): the existing fleet session-probe fallback, adopted
+/// by the pass-1 design record
+/// (`doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md` §4) as
+/// OpenCode's standard-local target. Evidence in code:
+/// `pkgs/fleet/crates/fleet/src/session_state.rs`
+/// (`resolve_opencode_base_url` falls back to this value).
+pub const OPENCODE_STANDARD_LOCAL_ENDPOINT: &str = "http://127.0.0.1:13420";
+
+/// Pass-1 tool identity for standard-local endpoint lookup (#10390).
+/// The standard-local target is adapter-owned, never guessed by the
+/// generic resolver: OpenCode has a confirmed HTTP standard above;
+/// OpenChamber, ID and mcpx have none — fleet delegates to the
+/// installed native CLI / the tool's own socket and endpoint
+/// resolution (design record §4 table; open question §8.1 for a
+/// future OpenChamber standalone base).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass1Tool {
+    /// OpenCode: standard-local HTTP endpoint confirmed.
+    OpenCode,
+    /// OpenChamber: no fleet-owned standard; use the installed CLI.
+    OpenChamber,
+    /// ID tool: no single global HTTP endpoint; explicit node/world
+    /// addressing through the installed CLI.
+    Id,
+    /// mcpx: no fleet-guessed endpoint; the daemon client owns local
+    /// socket and remote `ssh://` resolution.
+    Mcpx,
+}
+
+impl Pass1Tool {
+    /// Env var holding an explicit endpoint for this tool (between the
+    /// `[tool]` setting and the standard local endpoint).
+    pub fn endpoint_env(self) -> &'static str {
+        match self {
+            Pass1Tool::OpenCode => OPENCODE_ENDPOINT_ENV,
+            Pass1Tool::OpenChamber => OPENCHAMBER_ENDPOINT_ENV,
+            Pass1Tool::Id => FLEET_ID_ENDPOINT_ENV,
+            Pass1Tool::Mcpx => MCPX_ENDPOINT_ENV,
+        }
+    }
+
+    /// Confirmed standard-local target for this tool, or `None` where
+    /// the design record establishes no fleet-owned standard. `None`
+    /// is a deliberate delegation marker, not a gap: callers must not
+    /// substitute a guessed port or another service's endpoint.
+    pub fn standard_local_endpoint(self) -> Option<&'static str> {
+        match self {
+            Pass1Tool::OpenCode => Some(OPENCODE_STANDARD_LOCAL_ENDPOINT),
+            Pass1Tool::OpenChamber | Pass1Tool::Id | Pass1Tool::Mcpx => None,
+        }
+    }
+}
+
+/// Resolve one pass-1 tool endpoint end to end through the #10390
+/// chain: flag → `[tool]` setting → `FLEET_<TOOL>_ENDPOINT` env →
+/// the tool's confirmed standard-local target. Blank levels count as
+/// unset (see [`resolve_tool_endpoint`]). Returns `None` where the
+/// tool has no fleet-owned standard and nothing explicit was given —
+/// the caller then delegates to the native CLI instead of dialling a
+/// guessed endpoint.
+pub fn resolve_pass1_tool_endpoint(
+    tool: Pass1Tool,
+    flag: Option<&str>,
+    setting: Option<&str>,
+    env: Option<&str>,
+) -> Option<String> {
+    for candidate in [flag, setting, env] {
+        if let Some(value) = candidate {
+            if !value.trim().is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    tool.standard_local_endpoint().map(str::to_string)
+}
 
 /// Resolve one pass-1 tool endpoint in flag → setting → env → standard
 /// order (#10390). Blank levels (empty or whitespace-only) count as
@@ -577,6 +682,16 @@ pub struct SecretsConfig {
     /// as unset. Setting a vault with no store is a load-time parse
     /// error.
     pub vault: Option<String>,
+    /// 1Password vault the client-side [`OpSource`](fleet_secrets::OpSource)
+    /// reads through (`op read op://<vault>/<name>/<field>`, #14151).
+    /// Env `FLEET_OP_VAULT` beats this file value when both are set.
+    /// The generalized `[secrets] store`/`vault` (#10358) covers the
+    /// same ground; this alias stays so the #14151 packet's
+    /// documented spelling keeps working.
+    pub op_vault: Option<String>,
+    /// 1Password item field holding the value (`credential` when
+    /// unset). Env `FLEET_OP_FIELD` beats this file value.
+    pub op_field: Option<String>,
 }
 
 /// `[<role>]` — a broker role's local transport view (#6215,
@@ -1029,6 +1144,8 @@ impl Config {
             (&self.proxy.cf_access_file, "[proxy] cf_access_file"),
             (&self.proxy.connect_udp_listen, "[proxy] connect_udp_listen"),
             (&self.secrets.token_file, "[secrets] token_file"),
+            (&self.secrets.op_vault, "[secrets] op_vault"),
+            (&self.secrets.op_field, "[secrets] op_field"),
             (&self.dispatch.url, "[dispatch] url"),
             (&self.dispatch.token_name, "[dispatch] token_name"),
             (&self.gh.cache_local, "[gh] cache_local"),
@@ -1047,6 +1164,44 @@ impl Config {
                         "{field} must not be empty or blank; omit the field for the default"
                     ),
                 });
+            }
+        }
+        // [gh] rotation (code#10311 ask (a)): an order entry or
+        // an owner entry that is empty or blank is the #6405
+        // misspelling class — a templated config rendering a
+        // variable that came out empty. Reject at load, naming
+        // the field; omitting the field (or the key) keeps the
+        // compiled-in default. An empty owner LIST (`app = []`)
+        // is allowed: it disables that App's legs.
+        if let Some(order) = &self.gh.order {
+            for entry in order {
+                if entry.trim().is_empty() {
+                    return Err(ConfigError::Parse {
+                        path: path.to_path_buf(),
+                        message: "[gh] order must not contain an empty or blank entry; omit the field for the default"
+                            .to_string(),
+                    });
+                }
+            }
+        }
+        for (slug, owners) in &self.gh.owners {
+            if !matches!(slug.as_str(), "app" | "devtoday" | "backup") {
+                return Err(ConfigError::Parse {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "[gh.owners] {slug:?} is not a known rotation App; known slugs: app, devtoday, backup"
+                    ),
+                });
+            }
+            for owner in owners {
+                if owner.trim().is_empty() {
+                    return Err(ConfigError::Parse {
+                        path: path.to_path_buf(),
+                        message: format!(
+                            "[gh.owners] {slug:?} must not contain an empty or blank owner; use an empty list to disable that App"
+                        ),
+                    });
+                }
             }
         }
         // [[gh.apps]] (#10311 ask (b)): these records are a
@@ -1803,12 +1958,119 @@ impl Config {
         }
     }
 
+    /// The persistent gh rotation order (code#10311 ask (a)):
+    /// `FLEET_GH_ORDER` beats `[gh] order` beats the compiled-in
+    /// rotation (`None` for the last leg). The file form is a TOML
+    /// array in the same grammar as the env comma list; it is
+    /// joined here so the gh module parses one grammar once. An
+    /// empty env value or an empty/all-blank file list counts as
+    /// unset and falls through, exactly as an empty parsed order
+    /// falls through to the default rotation in `gh.rs`.
+    pub fn gh_rotation_order(&self) -> Option<String> {
+        Self::gh_rotation_order_from(
+            std::env::var("FLEET_GH_ORDER").ok().as_deref(),
+            self.gh.order.as_ref(),
+        )
+    }
+
+    /// `gh_rotation_order`, pure over its two sources so the
+    /// precedence is pinnable in tests without env mutation
+    /// races: a non-blank env value wins outright; otherwise the
+    /// file list (blank entries dropped — the loader already
+    /// rejects them) joins in file order; empty everywhere means
+    /// the compiled-in rotation (`None`).
+    fn gh_rotation_order_from(env: Option<&str>, file: Option<&Vec<String>>) -> Option<String> {
+        if let Some(raw) = env {
+            if !raw.trim().is_empty() {
+                return Some(raw.to_string());
+            }
+        }
+        file.and_then(|order| {
+            let kept: Vec<String> = order
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            (!kept.is_empty()).then(|| kept.join(","))
+        })
+    }
+
+    /// The per-App owner override for one rotation App slug
+    /// (code#10311 ask (a)): `FLEET_GH_APP_OWNERS` /
+    /// `FLEET_GH_DEVTODAY_OWNERS` / `FLEET_GH_BACKUP_OWNERS` beat
+    /// `[gh.owners] app` / `devtoday` / `backup` beat the
+    /// compiled-in defaults. `None` means no override (the
+    /// compiled-in owners rule); `Some(vec![])` disables that
+    /// App's legs. Slugs are the gh module's rotation slugs;
+    /// this crate maps only the three documented env names and
+    /// reads the file table by key, so an unknown slug resolves
+    /// from the file alone (the caller decides what it means).
+    pub fn gh_owners_for(&self, slug: &str) -> Option<Vec<String>> {
+        let env_name = match slug {
+            "app" => Some("FLEET_GH_APP_OWNERS"),
+            "devtoday" => Some("FLEET_GH_DEVTODAY_OWNERS"),
+            "backup" => Some("FLEET_GH_BACKUP_OWNERS"),
+            _ => None,
+        };
+        let env = env_name.and_then(|name| std::env::var(name).ok());
+        Self::gh_owners_for_from(env.as_deref(), self.gh.owners.get(slug))
+    }
+
+    /// `gh_owners_for`, pure over its two sources so tests pin the
+    /// precedence without env mutation races: env set wins
+    /// (splitting the comma list, so even an all-blank value is a
+    /// `Some(vec![])` disable, matching the pre-config behavior);
+    /// env unset falls through to the file entry; both absent is
+    /// `None` (the compiled-in owners rule).
+    fn gh_owners_for_from(env: Option<&str>, file: Option<&Vec<String>>) -> Option<Vec<String>> {
+        if let Some(raw) = env {
+            return Some(
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+            );
+        }
+        file.map(|owners| {
+            owners
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+    }
+
     /// The secrets-broker token *file path* (never its contents).
     pub fn secrets_token_file(&self) -> PathBuf {
         match &self.secrets.token_file {
             Some(p) => resolve_under_home(p),
             None => resolve_under_home(DEFAULT_SECRETS_TOKEN_FILE),
         }
+    }
+
+    /// The 1Password vault for the client-side op source (#14151),
+    /// if the operator named one in `[secrets]`. Env
+    /// `FLEET_OP_VAULT` beats this value; see
+    /// `fleet_secrets::OpSource::from_config`.
+    pub fn secrets_op_vault(&self) -> Option<String> {
+        self.secrets
+            .op_vault
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The 1Password item field for the client-side op source
+    /// (#14151), if the operator named one in `[secrets]`. Env
+    /// `FLEET_OP_FIELD` beats this value.
+    pub fn secrets_op_field(&self) -> Option<String> {
+        self.secrets
+            .op_field
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
     }
 
     /// `~/.local/state/fleet` (or `$XDG_STATE_HOME/fleet`).
@@ -1992,6 +2254,64 @@ mod tests {
     }
 
     #[test]
+    fn standard_endpoints_match_pass1_design_record() {
+        // Oracle: doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md
+        // §4 table. OpenCode's standard is the existing session-probe
+        // fallback (pkgs/fleet/crates/fleet/src/session_state.rs); the
+        // other three tools have no fleet-owned standard URL — they
+        // delegate to the native CLI / the tool's own resolution, so a
+        // guessed port or a reused credential must never appear here.
+        assert_eq!(
+            Pass1Tool::OpenCode.standard_local_endpoint(),
+            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT)
+        );
+        assert_eq!(OPENCODE_STANDARD_LOCAL_ENDPOINT, "http://127.0.0.1:13420");
+        assert_eq!(Pass1Tool::OpenChamber.standard_local_endpoint(), None);
+        assert_eq!(Pass1Tool::Id.standard_local_endpoint(), None);
+        assert_eq!(Pass1Tool::Mcpx.standard_local_endpoint(), None);
+    }
+
+    #[test]
+    fn standard_endpoints_resolve_through_precedence() {
+        // The confirmed standards resolve through the same flag →
+        // setting → env → standard chain: nothing set falls through to
+        // the standard, and every explicit level still wins in order.
+        let cfg = Config::default();
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::OpenCode, None, None, None),
+            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT.to_string())
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(
+                Pass1Tool::OpenCode,
+                None,
+                cfg.opencode.endpoint.as_deref(),
+                Some("http://env:13420"),
+            ),
+            Some("http://env:13420".to_string())
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(
+                Pass1Tool::OpenCode,
+                Some("http://flag:13420"),
+                Some("http://file:13420"),
+                Some("http://env:13420"),
+            ),
+            Some("http://flag:13420".to_string())
+        );
+        // No fleet-owned standard and nothing explicit: no guessed
+        // endpoint — the caller delegates to the native CLI.
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::Mcpx, None, None, None),
+            None
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::Id, None, None, Some("http://env:1"),),
+            Some("http://env:1".to_string())
+        );
+    }
+
+    #[test]
     fn connect_udp_is_dark_by_default() {
         // #6109: the spike capability must not listen anywhere
         // a config has not deliberately enabled it.
@@ -2089,6 +2409,94 @@ mod tests {
             match Config::load_from(&path) {
                 Err(ConfigError::Parse { message, .. }) => {
                     assert!(message.contains("[gh]"), "{message}");
+                }
+                other => panic!("expected Parse error for {contents:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn gh_rotation_order_parses_and_sets_precedence() {
+        // Oracle: code#10311 ask (a) — `[gh] order` persists the
+        // FLEET_GH_ORDER grammar; env beats the file; empty
+        // everywhere means the compiled-in rotation (None).
+        let (_dir, path) = write_temp("[gh]\norder = [\"app:dezren39\", \"personal\"]\n");
+        let cfg = Config::load_from(&path).unwrap();
+        // Env is empirically unset in this test (no mutation here,
+        // so no race): the file value rules.
+        assert_eq!(
+            Config::gh_rotation_order_from(None, cfg.gh.order.as_ref()).as_deref(),
+            Some("app:dezren39,personal")
+        );
+        // Env wins outright when non-blank.
+        assert_eq!(
+            Config::gh_rotation_order_from(
+                Some("devtoday:developing-today"),
+                cfg.gh.order.as_ref()
+            )
+            .as_deref(),
+            Some("devtoday:developing-today")
+        );
+        // A blank env value falls through to the file.
+        assert_eq!(
+            Config::gh_rotation_order_from(Some("   "), cfg.gh.order.as_ref()).as_deref(),
+            Some("app:dezren39,personal")
+        );
+        // Empty everywhere is the compiled-in rotation.
+        assert_eq!(Config::gh_rotation_order_from(None, None), None);
+        assert_eq!(
+            Config::gh_rotation_order_from(Some(""), Some(&vec![])),
+            None
+        );
+    }
+
+    #[test]
+    fn gh_owners_parses_and_sets_precedence() {
+        // Oracle: code#10311 ask (a) — `[gh.owners]` persists the
+        // per-App owner lists; env set wins (even to an empty
+        // disable); env unset falls through to the file; both
+        // absent is None (compiled-in owners).
+        let (_dir, path) = write_temp("[gh.owners]\napp = [\"dezren39\"]\ndevtoday = []\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            Config::gh_owners_for_from(None, cfg.gh.owners.get("app")),
+            Some(vec!["dezren39".to_string()])
+        );
+        // An empty file list disables that App's legs.
+        assert_eq!(
+            Config::gh_owners_for_from(None, cfg.gh.owners.get("devtoday")),
+            Some(vec![])
+        );
+        // No file entry is no override.
+        assert_eq!(
+            Config::gh_owners_for_from(None, cfg.gh.owners.get("backup")),
+            None
+        );
+        // Env set wins, even to an empty disable.
+        assert_eq!(
+            Config::gh_owners_for_from(Some("a,b"), cfg.gh.owners.get("app")),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+        assert_eq!(
+            Config::gh_owners_for_from(Some(""), cfg.gh.owners.get("app")),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn gh_rotation_config_rejects_typos_loudly() {
+        // Oracle: the #5460/#6405 loud-error rules — a blank
+        // order entry, a blank owner entry, and an unknown owner
+        // slug are all misspelling-class load errors.
+        for (contents, fragment) in [
+            ("[gh]\norder = [\"\"]\n", "[gh] order"),
+            ("[gh.owners]\napp = [\"dezren39\", \"  \"]\n", "[gh.owners]"),
+            ("[gh.owners]\nwarp = [\"x\"]\n", "[gh.owners]"),
+        ] {
+            let (_dir, path) = write_temp(contents);
+            match Config::load_from(&path) {
+                Err(ConfigError::Parse { message, .. }) => {
+                    assert!(message.contains(fragment), "{message}");
                 }
                 other => panic!("expected Parse error for {contents:?}, got {other:?}"),
             }
@@ -2805,6 +3213,10 @@ socket = "rel/s.sock"
             ),
             ("[secrets]\ntoken_file = \"\"\n", "[secrets] token_file"),
             ("[secrets]\ntoken_file = \"  \"\n", "[secrets] token_file"),
+            ("[secrets]\nop_vault = \"\"\n", "[secrets] op_vault"),
+            ("[secrets]\nop_vault = \"  \"\n", "[secrets] op_vault"),
+            ("[secrets]\nop_field = \"\"\n", "[secrets] op_field"),
+            ("[secrets]\nop_field = \"  \"\n", "[secrets] op_field"),
             ("[dispatch]\nurl = \"\"\n", "[dispatch] url"),
             ("[dispatch]\nurl = \"  \"\n", "[dispatch] url"),
             ("[dispatch]\ntoken_name = \"\"\n", "[dispatch] token_name"),
@@ -2898,6 +3310,20 @@ socket = "rel/s.sock"
             }
             other => panic!("expected Parse error for unknown store, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn secrets_op_vault_and_field_parse() {
+        // #14151: the op backend selection is visible in fleet.toml.
+        let (_dir, path) = write_temp("[secrets]\nop_vault = \"Dev\"\nop_field = \"password\"\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_op_vault().as_deref(), Some("Dev"));
+        assert_eq!(cfg.secrets_op_field().as_deref(), Some("password"));
+        // Omitted keeps the op source off.
+        let (_dir2, path2) = write_temp("");
+        let cfg2 = Config::load_from(&path2).unwrap();
+        assert_eq!(cfg2.secrets_op_vault(), None);
+        assert_eq!(cfg2.secrets_op_field(), None);
     }
 
     // ---- [host] manifest + location resolution (#6770, #5687) ----

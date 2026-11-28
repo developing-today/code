@@ -41,7 +41,16 @@ import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
 import { resolveBwsSecret } from "./secrets.ts";
-import { openMetadataStore, type EpicSlugMap, type IngestionItem } from "./metadata-ingestion.ts";
+import {
+  buildEpicSlugMap,
+  isConfirmedParentAbsent,
+  openMetadataStore,
+  parseNativeParentResponse,
+  type EpicSlugMap,
+  type IngestionItem,
+  type NativeParentLookup,
+} from "./metadata-ingestion.ts";
+import { fleetMetadataDbPath } from "./metadata-db.ts";
 import { createMetadataWebhookHandler } from "./webhook-listener.ts";
 import { requireHome } from "./home.ts";
 import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
@@ -112,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
 import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
@@ -237,14 +247,15 @@ async function withMetadataTempFile<T>(prefix: string, content: string, run: (pa
   }
 }
 
-const metadataDbPath =
-  process.env.PM_METADATA_DB_PATH ??
-  join(requireHome("PM_METADATA_DB_PATH"), ".local/state/pm-aggregator/pm-metadata.sqlite");
+const metadataDbPath = fleetMetadataDbPath();
 const metadataDb = openMetadataStore(metadataDbPath, (path) => new Database(path));
 const metadataWebhookHandler = createMetadataWebhookHandler({
   secret: () => resolveBwsSecret("pm-aggregator.github-webhook-secret"),
   db: metadataDb,
   epicSlugs: async (item: IngestionItem): Promise<EpicSlugMap> => {
+    // #16011: server-side kind/epic filtering, so the catalog covers all
+    // matching epics instead of filtering after an unfiltered 1000-item
+    // scan window.
     const output = await runMetadataFleet([
       "gh",
       "issue",
@@ -253,6 +264,8 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
       item.repo,
       "--state",
       "all",
+      "--label",
+      "kind/epic",
       "--limit",
       "1000",
       "--json",
@@ -260,17 +273,25 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
     ]);
     const rows: unknown = JSON.parse(output);
     if (!Array.isArray(rows)) throw new Error(`unexpected epic list shape for ${item.repo}`);
-    const slugs: EpicSlugMap = new Map();
-    for (const row of rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[]) {
-      if (!Number.isSafeInteger(row.number) || (row.number as number) < 1) continue;
-      const labels = (row.labels ?? []).map((label) => (typeof label === "string" ? label : String(label.name ?? "")));
-      if (!labels.includes("kind/epic")) continue;
-      for (const label of labels) {
-        const slug = /^epic\/(.+)$/.exec(label)?.[1]?.trim().toLowerCase();
-        if (slug && !slugs.has(slug)) slugs.set(slug, { repo: item.repo, number: row.number as number });
-      }
+    return buildEpicSlugMap(rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[], item.repo);
+  },
+  resolveNativeParent: async (item: { repo: string; number: number }): Promise<NativeParentLookup> => {
+    // #16011: same authoritative contract as the sweeper — a confirmed
+    // 404 means no native parent (null); anything else is retryable
+    // (undefined) and the handler answers non-2xx without writes.
+    let stdout: string;
+    try {
+      stdout = await runMetadataFleet([
+        "gh",
+        "api",
+        `repos/${item.repo}/issues/${item.number}/parent`,
+        "--jq",
+        "{number: .number, repo_url: .repository_url}",
+      ]);
+    } catch (error) {
+      return isConfirmedParentAbsent(error) ? null : undefined;
     }
-    return slugs;
+    return parseNativeParentResponse(stdout);
   },
   writeBack: async (item, body) => {
     await withMetadataTempFile("pm-metadata-webhook-", body, async (path) => {
@@ -286,12 +307,95 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
       ]);
     });
   },
+  readCurrent: async (item) => {
+    // Stale-snapshot protection (issue #16012): re-read the live item
+    // the snapshot check ran on, mapped like the sweeper's fetchOne so
+    // the recompute sees the same shape. Null (fetch failure or
+    // unparseable shape) skips the write-back; the stored row stands
+    // and the sweeper converges on its next pass. The native parent is
+    // carried over: the webhook path never resolves it (the sweeper's
+    // native-parent lookup covers that on its pass).
+    const command = item.kind === "issue" ? "issue" : "pr";
+    const fields =
+      item.kind === "issue"
+        ? "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt"
+        : "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt,mergedAt";
+    let raw: unknown;
+    try {
+      const output = await runMetadataFleet([
+        "gh",
+        command,
+        "view",
+        String(item.number),
+        "--repo",
+        item.repo,
+        "--json",
+        fields,
+      ]);
+      raw = JSON.parse(output) as unknown;
+    } catch {
+      return null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const viewed = raw as {
+      number?: unknown;
+      title?: unknown;
+      body?: unknown;
+      labels?: (string | { name?: unknown })[];
+      milestone?: { title?: unknown; dueOn?: unknown } | null;
+      state?: unknown;
+      author?: { login?: unknown } | null;
+      createdAt?: unknown;
+      updatedAt?: unknown;
+      closedAt?: unknown;
+      mergedAt?: unknown;
+    };
+    if (!Number.isSafeInteger(viewed.number) || (viewed.number as number) !== item.number) return null;
+    if (
+      typeof viewed.title !== "string" ||
+      typeof viewed.createdAt !== "string" ||
+      typeof viewed.updatedAt !== "string"
+    ) {
+      return null;
+    }
+    return {
+      repo: item.repo,
+      number: item.number,
+      kind: item.kind,
+      title: viewed.title,
+      body: typeof viewed.body === "string" ? viewed.body : null,
+      labels: (viewed.labels ?? [])
+        .map((label) => (typeof label === "string" ? label : String(label.name ?? "")))
+        .filter(Boolean),
+      milestoneTitle: typeof viewed.milestone?.title === "string" ? viewed.milestone.title : null,
+      milestoneDueOn: typeof viewed.milestone?.dueOn === "string" ? viewed.milestone.dueOn : null,
+      state: String(viewed.state ?? "OPEN").toUpperCase(),
+      author: typeof viewed.author?.login === "string" ? viewed.author.login : "unknown",
+      createdAt: viewed.createdAt,
+      updatedAt: viewed.updatedAt,
+      closedAt:
+        typeof viewed.closedAt === "string"
+          ? viewed.closedAt
+          : typeof viewed.mergedAt === "string"
+            ? viewed.mergedAt
+            : null,
+      nativeParent: item.nativeParent ?? null,
+    };
+  },
   enqueueTriage: async (packet) => {
     await withMetadataTempFile("pm-metadata-triage-", JSON.stringify(packet, null, 2), async (path) => {
       await runMetadataFleet(["queue", "enqueue", path, "--queue", "repo-health-code-pilot"]);
     });
   },
 });
+
+/** #14084 S2: the census read behind /api/push-census.json and the
+ * /api/health pushCensus field. Null store reads as unavailable. */
+async function readPushCensusForHealth(): Promise<unknown> {
+  const store = await getAlertsStore();
+  if (!store) return { available: false };
+  return readPushCensus(store.registryClient(), store.itemStages());
+}
 
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
@@ -1718,8 +1822,27 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #3976: push health (journal + reconciler state) reaches the
     // machine surface too, from the same assembly /health renders.
     body.push = view.push;
+    // #14084 S2: the push census (live endpoints by transport/client,
+    // last successful send, needs-user backlog) rides the same machine
+    // surface. Fail-soft: a store failure reports unavailable, never a
+    // 500 for the whole health read.
+    try {
+      body.pushCensus = await readPushCensusForHealth();
+    } catch {
+      body.pushCensus = { available: false };
+    }
     body.degraded = view.degraded;
     return json(body);
+  }
+
+  if (path === "/api/push-census.json") {
+    // #14084 S2: the one census read — endpoints by transport/client,
+    // last successful send, needs-user backlog with blocked-by totals.
+    try {
+      return json(await readPushCensusForHealth());
+    } catch {
+      return json({ available: false, error: "push registry unavailable" }, 503);
+    }
   }
 
   const itemJsonMatch = /^\/api\/item\/(.+)\.json$/.exec(path);

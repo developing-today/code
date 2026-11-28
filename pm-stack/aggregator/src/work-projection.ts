@@ -49,6 +49,10 @@ export type Fact<T> =
       revision?: string;
       observed_at?: string;
       freshness: "live" | "stale";
+      /** Present facts carry no state marker; the state variants below
+       *  are the ones with something to say. Declared here so `.state`
+       *  is readable on the union without narrowing first. */
+      state?: undefined;
     }
   | { state: "absent"; freshness: "absent" }
   | { state: "error"; source: string; revision?: string; freshness: "error" }
@@ -87,6 +91,10 @@ export interface WorkProjectionInput {
   workflow_state?: Sourced<string>;
   project_status?: Sourced<string>;
   github_state?: Sourced<"open" | "closed" | "merged">;
+  /** Issue/PR updated_at (ISO-8601). Feeds MOB-03 recent/cold_backlog (F1). */
+  github_updated_at?: Sourced<string>;
+  /** Issue/PR labels. Feeds MOB-03 needs_triage (F2). */
+  github_labels?: Sourced<string[]>;
   /** Queue/eligibility facet, from the fleet-queue broker read. */
   queue?: {
     eligible?: boolean;
@@ -132,6 +140,8 @@ export interface WorkView {
     workflow_state: Fact<string>;
     project: Fact<string>;
     github_state: Fact<string>;
+    github_updated_at: Fact<string>;
+    github_labels: Fact<string[]>;
     eligibility: Fact<string> & { hard_blocker_refs: string[] };
     claim: Fact<string> & { worker?: string; lane?: string };
     session: Fact<string>;
@@ -193,6 +203,8 @@ export function projectWorkView(
       })()
     : ({ state: "absent", freshness: "absent" } as Fact<string>);
   const github = toFact(input.github_state);
+  const githubUpdatedAt = toFact(input.github_updated_at);
+  const githubLabels = toFact(input.github_labels);
 
   const manualOnly = input.queue?.manual_only === true;
   const eligible = input.queue?.eligible === true && hardBlockers.length === 0;
@@ -239,15 +251,17 @@ export function projectWorkView(
   const terminalSignal = ("value" in github && (github.value === "closed" || github.value === "merged")) || false;
 
   let column: BoardColumn;
-  if (verifiedDone) {
-    column = "Done";
-    reasons.add("verified_terminal_receipt");
-  } else if (parked) {
+  if (parked) {
     column = "Parked";
     reasons.add("parked_with_reason");
   } else if (blocked) {
     column = "Blocked";
     reasons.add(hardBlockers.length > 0 ? "hard_blockers_present" : "queue_blocked");
+  } else if (verifiedDone) {
+    // A verified receipt projects Done only when no held facet
+    // contradicts it (MOB-02 R1..R3): parked/blocked keep their column.
+    column = "Done";
+    reasons.add("verified_terminal_receipt");
   } else if (
     claimFresh &&
     input.claim?.session_binding === "verified" &&
@@ -259,9 +273,10 @@ export function projectWorkView(
     reasons.add("fresh_authoritative_claim");
     reasons.add("verified_session_binding");
   } else if (terminalSignal) {
-    // Terminal signal without a verified receipt: conflict/pending,
-    // never Done.
-    column = "Backlog";
+    // Terminal signal without a verified receipt: Review pending the
+    // completion policy's verified receipt (MOB-02 R5), never Done and
+    // never Backlog.
+    column = "Review";
     reasons.add("completion_unverified");
     conflicts.push({
       code: "completion_unverified",
@@ -297,7 +312,7 @@ export function projectWorkView(
   // numbers under different repository ids stay distinct.
   const refMap = new Map<string, SourceRef>();
   for (const r of input.source_refs ?? []) {
-    refMap.set(`${r.kind} ${r.repository_id} ${r.resource_id}`, r);
+    refMap.set(`${r.kind}^@${r.repository_id}^@${r.resource_id}`, r);
   }
   const source_refs = [...refMap.values()].sort((a, b) =>
     `${a.kind}:${a.repository_id}:${a.resource_id}`.localeCompare(`${b.kind}:${b.repository_id}:${b.resource_id}`),
@@ -311,6 +326,8 @@ export function projectWorkView(
     workflow_state: factFreshness(workflow),
     project: factFreshness(project),
     github_state: factFreshness(github),
+    github_updated_at: factFreshness(githubUpdatedAt),
+    github_labels: factFreshness(githubLabels),
   };
   const overall = Object.values(facetFreshness).reduce<FactFreshness>(
     (worst, f) => (FRESHNESS_RANK[f] > FRESHNESS_RANK[worst] ? f : worst),
@@ -331,6 +348,8 @@ export function projectWorkView(
       workflow_state: workflow,
       project,
       github_state: github,
+      github_updated_at: githubUpdatedAt,
+      github_labels: githubLabels,
       eligibility,
       claim,
       session,

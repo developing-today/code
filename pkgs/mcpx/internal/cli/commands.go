@@ -224,7 +224,10 @@ func (a *App) CmdTypes(ctx context.Context, args []string) error {
 	return nil
 }
 
-// ensureSchemas triggers a fetch for namespaces that have never been read.
+// ensureSchemas blocks for the selected namespaces when they have never been
+// read. An explicit --ns selection is a first use (#1868 point 3 slice 2):
+// it awaits that namespace's schema read instead of serving a stub, while
+// the implicit ensureAnySchemas path only starts the read in the background.
 //
 // Selectors may name a tool ("chrome_devtools.click"); only the namespace part
 // is validated here, because whether a tool exists is a question for the
@@ -798,7 +801,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if err := a.ensureSchemas(ctx, c, ns); err != nil {
 			return err
 		}
-	} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+	} else if err := a.ensureRunSchemas(ctx, c); err != nil {
 		return err
 	}
 
@@ -1115,6 +1118,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	opts.TypeCheckDefaulted = shape.checkDefaulted
 	opts.TypeCheckOnError = shape.checkOnError
 	opts.TypeCheckOnUnsupported = shape.checkOnUnsupported
+	opts.CheckJs = shape.checkJs
 	opts.Imports = shape.imports
 	opts.ImportsOnDynamic = shape.importsOnDynamic
 	opts.ImportsOnMissing = shape.importsOnMissing
@@ -1400,14 +1404,15 @@ func firstNonEmpty(v ...string) string {
 	return ""
 }
 
-// ensureAnySchemas fetches schemas when a namespace has none yet.
+// ensureAnySchemas starts a schema read when a namespace has none yet and
+// returns without waiting for it (#1868 point 3 slice 2).
 //
-// It used to stop at the first namespace that was cached, so a server whose
-// first fetch was still in flight -- an adapter, which is mcpx spawning
-// itself, is reliably slower than a small upstream -- was silently missing
-// from the generated client while its neighbours were present. A namespace
-// whose fetch failed has an error to show instead and is not retried here,
-// or every command would pay for one broken server.
+// Cached namespaces serve immediately from the generated typed stubs (PR
+// #12027); the first use of a cold namespace awaits its schema read
+// daemon-side via CallGenerated, so no entry path pays a blocking full
+// Refresh up front. A namespace whose fetch failed has an error to show
+// instead and is not retried here, or every command would pay for one
+// broken server; its error surfaces via `mcpx ls` without hanging.
 func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 	known, err := c.Namespaces(ctx, a.Profile)
 	if err != nil {
@@ -1417,6 +1422,49 @@ func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 	for _, n := range known {
 		if !n.Cached && n.Error == "" {
 			missing = true
+		}
+	}
+	if !missing {
+		return nil
+	}
+	a.notice("reading tool schemas in the background; cached namespaces are ready now...")
+	a.startBackgroundRefresh(c)
+	return nil
+}
+
+// startBackgroundRefresh re-reads schemas without making the caller wait.
+// The context is detached: cancelling the invoking command must not cancel
+// the read another command is about to use. Errors stay on the daemon and
+// surface through the next `mcpx ls` instead of failing this command.
+func (a *App) startBackgroundRefresh(c *Client) {
+	timeout := a.Settings().Duration("daemon.refreshTimeout")
+	if timeout <= 0 {
+		timeout = defaults.RefreshTimeout
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_, _ = c.Refresh(ctx)
+	}()
+}
+
+// ensureRunSchemas blocks until every mounted namespace has schemas.
+// A script reads the generated client (tool listings, describe) locally,
+// so serving it a cold empty client is wrong even though tool *calls*
+// would await their schema read daemon-side via CallGenerated. This is
+// the pre-#1868 blocking behavior, kept for run only: every other
+// implicit path backgrounds the refresh (ensureAnySchemas), and an
+// explicit --ns selection blocks in ensureSchemas.
+func (a *App) ensureRunSchemas(ctx context.Context, c *Client) error {
+	known, err := c.Namespaces(ctx, a.Profile)
+	if err != nil {
+		return err
+	}
+	missing := false
+	for _, n := range known {
+		if !n.Cached && n.Error == "" {
+			missing = true
+			break
 		}
 	}
 	if !missing {
@@ -1747,7 +1795,15 @@ func (a *App) reapStoppedSupervisors(stateDir, configPath string) {
 		names = append(names, name)
 	}
 	var outcomes []mcpclient.SupervisorScanOutcome
-	for attempt := 0; ; attempt++ {
+	// A stopped daemon's detach lands only once its pools finish
+	// draining, which takes up to limits.execDrainTimeout after the
+	// shutdown began — while waitUntilStopped above already returned,
+	// because the HTTP listener closes first. So a refusal can persist
+	// for the whole drain window; retry until it is over rather than
+	// for a fixed few attempts, or the reap gives up mid-drain and the
+	// child outlives the stop it was cut by.
+	deadline := time.Now().Add(defaults.ExecDrainTimeout + defaults.ExecDrainGrace)
+	for {
 		outcomes = mcpclient.ReapSupervisors(stateDir, names, nil)
 		refused := false
 		for _, o := range outcomes {
@@ -1755,7 +1811,7 @@ func (a *App) reapStoppedSupervisors(stateDir, configPath string) {
 				refused = true
 			}
 		}
-		if !refused || attempt >= 20 {
+		if !refused || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(defaults.SupervisorReapRetry)
@@ -2485,6 +2541,7 @@ type scriptShape struct {
 	// checkDefaulted says the check is on only because run's
 	// per-command default switched it on (#1868 point 4).
 	checkDefaulted             bool
+	checkJs                    bool
 	imports, importsOnDynamic  string
 	importsOnMissing           string
 	importsCrossProject        string
@@ -2612,6 +2669,7 @@ func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape
 	sh.typecheck = scriptCheckFor(f.command, a.Settings().String("script.check"), checkExplicit)
 	sh.checkOnError = a.Settings().String("script.checkOnError")
 	sh.checkOnUnsupported = a.Settings().String("script.checkOnUnsupported")
+	sh.checkJs = a.Settings().Bool("script.checkJs")
 
 	// No short flag spelling: the registry value is the whole story, from
 	// the generated --script-imports flag, a variable, or the config file.

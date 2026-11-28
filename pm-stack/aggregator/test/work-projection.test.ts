@@ -38,6 +38,26 @@ describe("pm_work_view/v1 golden shape and provenance", () => {
     expect(view.facts.effective_pressure.state).toBe("not_yet_defined_by_9200");
   });
 
+  test("github_updated_at_is_carried_as_a_fact_with_provenance", () => {
+    // MOB-01 F1 (#9468 follow-up): the issue/PR updated_at rides the
+    // read model so MOB-03 recent/cold_backlog are decidable.
+    const view = projectWorkView({
+      ...base,
+      github_updated_at: { value: GEN, source: "github", revision: "sha-2", observed_at: GEN },
+    });
+    expect(view.facts.github_updated_at).toMatchObject({ value: GEN, source: "github", revision: "sha-2" });
+    expect(view.freshness.facets.github_updated_at).toBe("live");
+    // Absent stays absent, never zero or epoch.
+    const absent = projectWorkView(base);
+    expect(absent.facts.github_updated_at).toEqual({ state: "absent", freshness: "absent" });
+    // Stale is carried, never zeroed.
+    const stale = projectWorkView({
+      ...base,
+      github_updated_at: { value: GEN, source: "github", freshness: "stale" },
+    });
+    expect(stale.facts.github_updated_at).toMatchObject({ value: GEN, freshness: "stale" });
+  });
+
   test("stale_and_error_facts_are_not_zeroed", () => {
     const stale = projectWorkView({
       ...base,
@@ -51,6 +71,30 @@ describe("pm_work_view/v1 golden shape and provenance", () => {
     });
     expect(err.facts.intrinsic_urgency.state).toBe("error");
     expect(err.freshness.state).toBe("error");
+  });
+
+  test("github_labels_are_carried_as_a_fact_with_provenance", () => {
+    // MOB-01 F2 (#9468 follow-up): issue/PR labels ride the read model
+    // so MOB-03 needs_triage is decidable.
+    const view = projectWorkView({
+      ...base,
+      github_labels: { value: ["needs-triage", "kind/design"], source: "github", revision: "sha-3", observed_at: GEN },
+    });
+    expect(view.facts.github_labels).toMatchObject({
+      value: ["needs-triage", "kind/design"],
+      source: "github",
+      revision: "sha-3",
+    });
+    expect(view.freshness.facets.github_labels).toBe("live");
+    // Absent stays absent, never an empty list.
+    const absent = projectWorkView(base);
+    expect(absent.facts.github_labels).toEqual({ state: "absent", freshness: "absent" });
+    // Stale is carried, never zeroed.
+    const stale = projectWorkView({
+      ...base,
+      github_labels: { value: ["needs-triage"], source: "github", freshness: "stale" },
+    });
+    expect(stale.facts.github_labels).toMatchObject({ value: ["needs-triage"], freshness: "stale" });
   });
 
   test("equal_number_refs_under_different_repositories_do_not_merge", () => {
@@ -87,6 +131,40 @@ describe("column projection matrix (oracle: design §3.1)", () => {
       completion: { verified_terminal_receipt: true },
     });
     expect(receipt.projection.column).toBe("Done");
+  });
+
+  test("held_work_keeps_its_column_despite_a_verified_receipt_per_mob02_r2_r3", () => {
+    // MOB-02 R1 requires "no present facet contradicting it" before Done;
+    // a parked/blocked queue facet contradicts it, so R2/R3 win over the
+    // receipt (policy: projectLifecycleColumn, R1..R3). The receipt is not
+    // a promoting input that un-parks or un-blocks work.
+    const parkedWithReceipt = projectWorkView({
+      ...base,
+      github_state: { value: "closed", source: "github" },
+      queue: { eligible: true, high_or_above: true, parked: { reason: "waiting on vendor" } },
+      completion: { verified_terminal_receipt: true },
+    });
+    expect(parkedWithReceipt.projection.column).toBe("Parked");
+    expect(parkedWithReceipt.projection.reason_codes).toContain("parked_with_reason");
+    const blockedWithReceipt = projectWorkView({
+      ...base,
+      github_state: { value: "closed", source: "github" },
+      queue: { eligible: true, high_or_above: true, hard_blocker_refs: ["fleet://work/9"] },
+      completion: { verified_terminal_receipt: true },
+    });
+    expect(blockedWithReceipt.projection.column).toBe("Blocked");
+    expect(blockedWithReceipt.projection.reason_codes).toContain("hard_blockers_present");
+  });
+
+  test("unverified_terminal_signal_projects_review_per_mob02_r5", () => {
+    // MOB-02 R5: terminal signal without a verified receipt is Review
+    // with `completion_unverified`, never Done and never Backlog.
+    const closed = projectWorkView({ ...base, github_state: { value: "closed", source: "github" } });
+    expect(closed.projection.column).toBe("Review");
+    expect(closed.projection.reason_codes).toContain("completion_unverified");
+    const merged = projectWorkView({ ...base, github_state: { value: "merged", source: "github" } });
+    expect(merged.projection.column).toBe("Review");
+    expect(merged.projection.conflicts.map((c) => c.code)).toContain("completion_unverified");
   });
 
   test("parked_and_blocked_are_never_promoted_by_urgency", () => {
@@ -132,7 +210,11 @@ describe("column projection matrix (oracle: design §3.1)", () => {
     const claim = { state: "claimed", worker: "lane-1", fresh: true, session_binding: "verified" } as const;
     const cases: WorkProjectionInput[] = [
       { ...base, claim },
-      { ...base, claim, session: { value: { provider: "opencode", state: "active" }, source: "session-adapter", freshness: "stale" } },
+      {
+        ...base,
+        claim,
+        session: { value: { provider: "opencode", state: "active" }, source: "session-adapter", freshness: "stale" },
+      },
       { ...base, claim, session: { value: { provider: "opencode", state: "terminal" }, source: "session-adapter" } },
     ];
     for (const input of cases) expect(projectWorkView(input).projection.column).not.toBe("In Progress");

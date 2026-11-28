@@ -22,7 +22,6 @@
   coldStoreRehydratorDeploy,
   labOpsHubDeploy,
   cfContainerHelloDeploy,
-  queueTransportAlertDeploy,
   messageBridgeDeploy,
   agentInboxDeploy,
   webhookGatewayDeploy,
@@ -30,6 +29,7 @@
   pmAggregator,
   pmProjector,
   pmTunnel,
+  irohRelay,
   readyForAgent,
 }:
 {
@@ -54,6 +54,15 @@
     user = "user";
     ports = [ 4801 ];
     restart = "on-failure";
+    # #15533: the in-process bind guard (PR #15570) covers the pure
+    # bind path, but a fast exit for any other reason in the boot
+    # window would restart-loop at systemd's 100ms default and hit
+    # the default start limit (5 starts per 10s) — the start-limit-hit
+    # that kept the broker down in the 2026-11-25 outage. Space
+    # restarts 5s apart and disable the start limit entirely so the
+    # manager never gives up on this boot-critical daemon.
+    restartDelaySec = 5;
+    startLimitIntervalSec = 0;
     healthCheck = "http://100.99.113.103:4801/healthz";
     # Release attestation (release-workflow design §3 part 2,
     # #13306): the fleet app's own test workflow sits outside the
@@ -78,6 +87,10 @@
     user = "user";
     ports = [ 4800 ];
     restart = "on-failure";
+    # #15533: same boot-window start-limit guard as queue-broker —
+    # 5s restart spacing, no systemd start limit.
+    restartDelaySec = 5;
+    startLimitIntervalSec = 0;
     healthCheck = "http://100.99.113.103:4800/health";
     # Release attestation (release-workflow design §3 part 2,
     # #13306): the fleet app's own test workflow sits outside the
@@ -105,6 +118,12 @@
     # 2026-11-16 daemon-death episode (code#2879) showed on-failure
     # does not restart a clean (SIGTERM/success) exit.
     restart = "always";
+    # #15533: same boot-window start-limit guard as queue-broker —
+    # 5s restart spacing, no systemd start limit. With Restart=always
+    # the start limit is the only mechanism that can permanently stop
+    # this daemon at boot.
+    restartDelaySec = 5;
+    startLimitIntervalSec = 0;
     # No unauthenticated health endpoint exists: /health requires the
     # daemon token (401 without it), which the deploy probe cannot
     # present, so healthCheck stays null (the session-proxy/mcpx
@@ -269,22 +288,6 @@
   cf-container-hello = {
     package = cfContainerHelloDeploy;
     entryPoint = "bin/cf-container-hello-deploy";
-    args = [ ];
-    environment = { };
-    secrets = [ ]; # resolved by the deploy app itself at deploy time
-    user = "user";
-    ports = [ ];
-    restart = "no";
-    healthCheck = null;
-    targets = [ "cloudflare" ];
-    class = "cloudflare";
-  };
-
-  # code#6369: probes the broker's public route every 10 minutes from a
-  # Cloudflare cron and files/closes a GitHub incident on an outage.
-  queue-transport-alert = {
-    package = queueTransportAlertDeploy;
-    entryPoint = "bin/queue-transport-alert-deploy";
     args = [ ];
     environment = { };
     secrets = [ ]; # resolved by the deploy app itself at deploy time
@@ -507,6 +510,43 @@
     # connection (the pm-tunnel watchdog reads the same endpoint).
     healthCheck = "http://127.0.0.1:20242/ready";
     targets = [ "laptop" ];
+    class = "systemd";
+  };
+
+  # Self-hosted iroh relay, tunnel mode - issue #14719, slice 1:
+  # the first deployable service for the fleet-transport pilot
+  # (#13752 §2.5). Tunnel mode (setup A in the connectivity
+  # design): cloudflared terminates TLS at the edge and forwards to
+  # the relay's plain HTTP origin on loopback, so the relay needs no
+  # certificate and no inbound port; QUIC address discovery stays off
+  # (the Tunnel carries no UDP). The tunnel-mode config rides inside
+  # the package (iroh-relay.nix bundles the relay kit's tunnel.toml),
+  # so the generic renderer deploys this target from the entry alone.
+  # Registration only: activation (unit install, the iroh-relay
+  # user, the tunnel hostname) is a later slice.
+  # Slice 2 carries the kit unit's stop behavior into the rendered
+  # unit: KillSignal=SIGINT (the relay ignores SIGTERM and exits
+  # cleanly on SIGINT) and RestartSec=3. No live DNS or secret values
+  # are touched here: the relay holds no keys and sees no plaintext
+  # (design §2.4).
+  iroh-relay = {
+    package = irohRelay;
+    entryPoint = "bin/iroh-relay";
+    args = [ ];
+    environment = {
+      RUST_LOG = "info"; # the kit unit's Environment
+    };
+    secrets = [ ];
+    user = "iroh-relay"; # the kit unit's User; created at activation time
+    ports = [
+      3340 # relay HTTP origin, loopback (tunnel.toml http_bind_addr)
+      9090 # metrics, loopback (tunnel.toml metrics_bind_addr)
+    ];
+    restart = "always"; # the kit unit's Restart
+    restartDelaySec = 3; # the kit unit's RestartSec
+    killSignal = "SIGINT"; # the kit unit's KillSignal
+    healthCheck = "http://127.0.0.1:3340/ping"; # the relay's own ping route
+    targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
     class = "systemd";
   };
 
