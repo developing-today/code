@@ -38,6 +38,26 @@ describe("pm_work_view/v1 golden shape and provenance", () => {
     expect(view.facts.effective_pressure.state).toBe("not_yet_defined_by_9200");
   });
 
+  test("github_updated_at_is_carried_as_a_fact_with_provenance", () => {
+    // MOB-01 F1 (#9468 follow-up): the issue/PR updated_at rides the
+    // read model so MOB-03 recent/cold_backlog are decidable.
+    const view = projectWorkView({
+      ...base,
+      github_updated_at: { value: GEN, source: "github", revision: "sha-2", observed_at: GEN },
+    });
+    expect(view.facts.github_updated_at).toMatchObject({ value: GEN, source: "github", revision: "sha-2" });
+    expect(view.freshness.facets.github_updated_at).toBe("live");
+    // Absent stays absent, never zero or epoch.
+    const absent = projectWorkView(base);
+    expect(absent.facts.github_updated_at).toEqual({ state: "absent", freshness: "absent" });
+    // Stale is carried, never zeroed.
+    const stale = projectWorkView({
+      ...base,
+      github_updated_at: { value: GEN, source: "github", freshness: "stale" },
+    });
+    expect(stale.facts.github_updated_at).toMatchObject({ value: GEN, freshness: "stale" });
+  });
+
   test("stale_and_error_facts_are_not_zeroed", () => {
     const stale = projectWorkView({
       ...base,
@@ -51,6 +71,30 @@ describe("pm_work_view/v1 golden shape and provenance", () => {
     });
     expect(err.facts.intrinsic_urgency.state).toBe("error");
     expect(err.freshness.state).toBe("error");
+  });
+
+  test("github_labels_are_carried_as_a_fact_with_provenance", () => {
+    // MOB-01 F2 (#9468 follow-up): issue/PR labels ride the read model
+    // so MOB-03 needs_triage is decidable.
+    const view = projectWorkView({
+      ...base,
+      github_labels: { value: ["needs-triage", "kind/design"], source: "github", revision: "sha-3", observed_at: GEN },
+    });
+    expect(view.facts.github_labels).toMatchObject({
+      value: ["needs-triage", "kind/design"],
+      source: "github",
+      revision: "sha-3",
+    });
+    expect(view.freshness.facets.github_labels).toBe("live");
+    // Absent stays absent, never an empty list.
+    const absent = projectWorkView(base);
+    expect(absent.facts.github_labels).toEqual({ state: "absent", freshness: "absent" });
+    // Stale is carried, never zeroed.
+    const stale = projectWorkView({
+      ...base,
+      github_labels: { value: ["needs-triage"], source: "github", freshness: "stale" },
+    });
+    expect(stale.facts.github_labels).toMatchObject({ value: ["needs-triage"], freshness: "stale" });
   });
 
   test("equal_number_refs_under_different_repositories_do_not_merge", () => {
@@ -230,5 +274,31 @@ describe("column projection matrix (oracle: design §3.1)", () => {
       github_author: { value: "octocat", source: "github", freshness: "stale" },
     });
     expect(stale.facts.github_author).toMatchObject({ value: "octocat", freshness: "stale" });
+  });
+
+  test("project_area_and_horizon_are_carried_as_facts_with_provenance", () => {
+    // MOB-01 F3 (#9468 follow-up): the Project Area/Horizon
+    // single-selects ride the read model so MOB-03 triage is
+    // decidable. Explicit null = read on the board and empty (never
+    // zeroed, never guessed); omitted = not read.
+    const view = projectWorkView({
+      ...base,
+      project_area: { value: "PM Stack", source: "github_project_4", revision: "fv-1", observed_at: GEN },
+      project_horizon: { value: null, source: "github_project_4", observed_at: GEN },
+    });
+    expect(view.facts.project_area).toMatchObject({ value: "PM Stack", source: "github_project_4", revision: "fv-1" });
+    expect(view.facts.project_horizon).toMatchObject({ value: null, source: "github_project_4" });
+    expect(view.freshness.facets.project_area).toBe("live");
+    expect(view.freshness.facets.project_horizon).toBe("live");
+    // Absent stays absent, never guessed.
+    const absent = projectWorkView(base);
+    expect(absent.facts.project_area).toEqual({ state: "absent", freshness: "absent" });
+    expect(absent.facts.project_horizon).toEqual({ state: "absent", freshness: "absent" });
+    // Stale is carried, never zeroed.
+    const stale = projectWorkView({
+      ...base,
+      project_area: { value: "PM Stack", source: "github_project_4", freshness: "stale" },
+    });
+    expect(stale.facts.project_area).toMatchObject({ value: "PM Stack", freshness: "stale" });
   });
 });

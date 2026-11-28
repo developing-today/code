@@ -22,7 +22,6 @@
   coldStoreRehydratorDeploy,
   labOpsHubDeploy,
   cfContainerHelloDeploy,
-  queueTransportAlertDeploy,
   messageBridgeDeploy,
   agentInboxDeploy,
   webhookGatewayDeploy,
@@ -300,22 +299,6 @@
     class = "cloudflare";
   };
 
-  # code#6369: probes the broker's public route every 10 minutes from a
-  # Cloudflare cron and files/closes a GitHub incident on an outage.
-  queue-transport-alert = {
-    package = queueTransportAlertDeploy;
-    entryPoint = "bin/queue-transport-alert-deploy";
-    args = [ ];
-    environment = { };
-    secrets = [ ]; # resolved by the deploy app itself at deploy time
-    user = "user";
-    ports = [ ];
-    restart = "no";
-    healthCheck = null;
-    targets = [ "cloudflare" ];
-    class = "cloudflare";
-  };
-
   # Remote MCP connector for Claude that sends and receives messages,
   # with a history page; one SQLite Durable Object holds the messages.
   message-bridge = {
@@ -540,10 +523,12 @@
   # the package (iroh-relay.nix bundles the relay kit's tunnel.toml),
   # so the generic renderer deploys this target from the entry alone.
   # Registration only: activation (unit install, the iroh-relay
-  # user, the tunnel hostname) is a later slice, and it must carry
-  # the kit unit's KillSignal=SIGINT — the rendered unit has no field
-  # for it. No live DNS or secret values are touched here: the relay
-  # holds no keys and sees no plaintext (design §2.4).
+  # user, the tunnel hostname) is a later slice.
+  # Slice 2 carries the kit unit's stop behavior into the rendered
+  # unit: KillSignal=SIGINT (the relay ignores SIGTERM and exits
+  # cleanly on SIGINT) and RestartSec=3. No live DNS or secret values
+  # are touched here: the relay holds no keys and sees no plaintext
+  # (design §2.4).
   iroh-relay = {
     package = irohRelay;
     entryPoint = "bin/iroh-relay";
@@ -558,6 +543,8 @@
       9090 # metrics, loopback (tunnel.toml metrics_bind_addr)
     ];
     restart = "always"; # the kit unit's Restart
+    restartDelaySec = 3; # the kit unit's RestartSec
+    killSignal = "SIGINT"; # the kit unit's KillSignal
     healthCheck = "http://127.0.0.1:3340/ping"; # the relay's own ping route
     targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
     class = "systemd";
