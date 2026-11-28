@@ -3627,6 +3627,35 @@ fn test_cli_parse_host_pin_and_wake_mode() {
 }
 
 #[test]
+fn test_cli_parse_host_adopt() {
+    let cli = Cli::parse_from(["id", "host", "adopt", "/data", "arrived"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { world, actor, .. })) => {
+            assert_eq!(world, "arrived");
+            assert_eq!(actor, "operator");
+        }
+        _ => panic!("Expected host adopt"),
+    }
+    let cli = Cli::parse_from([
+        "id",
+        "host",
+        "adopt",
+        "/data",
+        "arrived",
+        "--actor",
+        "alice",
+        "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { actor, json, .. })) => {
+            assert_eq!(actor, "alice");
+            assert!(json);
+        }
+        _ => panic!("Expected host adopt"),
+    }
+}
+
+#[test]
 fn test_cli_parse_host_snapshots() {
     let cli = Cli::parse_from([
         "id",
