@@ -91,6 +91,8 @@ export interface WorkProjectionInput {
   workflow_state?: Sourced<string>;
   project_status?: Sourced<string>;
   github_state?: Sourced<"open" | "closed" | "merged">;
+  /** F5 (#9201 MOB-01 slice 5): author identity facet for owner grouping and saved-filter owner. */
+  github_author?: Sourced<string>;
   /** Project Area/Horizon single-selects. Explicit null = read on the
    *  board and empty; omitted = not read. Feeds MOB-03 triage (F3). */
   project_area?: Sourced<string | null>;
@@ -144,6 +146,7 @@ export interface WorkView {
     workflow_state: Fact<string>;
     project: Fact<string>;
     github_state: Fact<string>;
+    github_author: Fact<string>;
     project_area: Fact<string | null>;
     project_horizon: Fact<string | null>;
     github_updated_at: Fact<string>;
@@ -209,6 +212,7 @@ export function projectWorkView(
       })()
     : ({ state: "absent", freshness: "absent" } as Fact<string>);
   const github = toFact(input.github_state);
+  const githubAuthor = toFact(input.github_author);
   const projectArea = toFact(input.project_area);
   const projectHorizon = toFact(input.project_horizon);
   const githubUpdatedAt = toFact(input.github_updated_at);
@@ -334,6 +338,7 @@ export function projectWorkView(
     workflow_state: factFreshness(workflow),
     project: factFreshness(project),
     github_state: factFreshness(github),
+    github_author: factFreshness(githubAuthor),
     project_area: factFreshness(projectArea),
     project_horizon: factFreshness(projectHorizon),
     github_updated_at: factFreshness(githubUpdatedAt),
@@ -358,6 +363,7 @@ export function projectWorkView(
       workflow_state: workflow,
       project,
       github_state: github,
+      github_author: githubAuthor,
       project_area: projectArea,
       project_horizon: projectHorizon,
       github_updated_at: githubUpdatedAt,
