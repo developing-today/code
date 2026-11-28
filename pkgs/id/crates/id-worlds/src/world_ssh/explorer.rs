@@ -9,6 +9,8 @@ use crate::directory_view::{
 
 use super::{Caller, Login, ResolveError, WorldHub, terminal_text};
 
+use std::fmt::Write;
+
 const MAX_WORLD_TERMINAL_LINE: usize = 1024;
 pub(super) const MAX_RECORDS_TERMINAL_BYTES: usize = 384 * 1024;
 /// Total rendered bytes a single `/records` drain may produce across all its
