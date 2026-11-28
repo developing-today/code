@@ -1236,6 +1236,20 @@
       "note": "Codex adapter decided integration record (#1861): tool access through the existing MCP server, no adapter added; the Codex counterpart of the Claude Code feasibility record"
     },
     {
+      "path": "docs/adapters/manus.md",
+      "chapter": "research-and-findings",
+      "role": "chapter-source",
+      "lines": 118,
+      "note": "Manus adapter feasibility record: a hosted agent product whose only integration surface is its Connectors system; the Manus counterpart of the Claude Code feasibility record"
+    },
+    {
+      "path": "docs/adapters/pi.md",
+      "chapter": "research-and-findings",
+      "role": "chapter-source",
+      "lines": 118,
+      "note": "Pi adapter feasibility record: tool access through the existing MCP server, no Pi-specific plugin needed; the Pi counterpart of the Claude Code feasibility record"
+    },
+    {
       "path": "docs/record-and-replay.md",
       "chapter": "designs",
       "role": "chapter-source",
