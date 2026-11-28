@@ -124,9 +124,13 @@ class EvaluateTests(unittest.TestCase):
     def package(self, directory, before=None, during=None, after=None, **window):
         args = [
             "--before",
-            self.write(directory, "before.json", before if before is not None else BEFORE),
+            self.write(
+                directory, "before.json", before if before is not None else BEFORE
+            ),
             "--during",
-            self.write(directory, "during.json", during if during is not None else DURING),
+            self.write(
+                directory, "during.json", during if during is not None else DURING
+            ),
             "--after",
             self.write(directory, "after.json", after if after is not None else AFTER),
         ]
@@ -200,6 +204,22 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "incomplete")
         self.assertTrue(
             any("during" in gap for gap in verdict["gaps"]), verdict["gaps"]
+        )
+
+    def test_observation_without_ordered_timestamps_is_rejected(self):
+        stripped = dict(DURING)
+        stripped["observations"] = [
+            {k: v for k, v in obs.items() if k not in ("startedAt", "finishedAt")}
+            for obs in DURING["observations"]
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_evaluate(*self.package(directory, during=stripped))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["verdict"], "incomplete")
+        self.assertTrue(
+            any("startedAt/finishedAt" in gap for gap in verdict["gaps"]),
+            verdict["gaps"],
         )
 
     def test_strict_arguments_before_file_reads(self):

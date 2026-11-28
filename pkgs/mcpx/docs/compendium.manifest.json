@@ -686,7 +686,7 @@
       "path": "docs/SUMMARY.md",
       "chapter": null,
       "role": "not-compendium",
-      "lines": 105,
+      "lines": 106,
       "note": "mdBook navigation index for the .#mcpx-docs book (#1939 Approach C); the generator reads it, it is not a chapter"
     },
     {
@@ -1201,6 +1201,13 @@
       "note": "High-level roadmap for the Code Book programme #13905"
     },
     {
+      "path": "docs/session-lifecycle.md",
+      "chapter": "designs",
+      "role": "chapter-source",
+      "lines": 160,
+      "note": "session identity, release vs termination contract for #1931 slice 1 (#15959)"
+    },
+    {
       "path": "docs/worker.md",
       "chapter": "designs",
       "role": "chapter-source",
@@ -1220,6 +1227,13 @@
       "role": "chapter-source",
       "lines": 104,
       "note": "Claude Code adapter feasibility research; findings and assumptions, not an adapter design"
+    },
+    {
+      "path": "docs/adapters/codex.md",
+      "chapter": "research-and-findings",
+      "role": "chapter-source",
+      "lines": 81,
+      "note": "Codex adapter decided integration record (#1861): tool access through the existing MCP server, no adapter added; the Codex counterpart of the Claude Code feasibility record"
     },
     {
       "path": "docs/record-and-replay.md",

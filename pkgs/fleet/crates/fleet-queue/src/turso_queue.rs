@@ -56,6 +56,7 @@ mod hrana_double;
 mod label_enrich;
 mod lifecycle;
 mod lifecycle_limits;
+mod lifecycle_park;
 mod links;
 mod notes;
 mod placement_coord;
@@ -75,6 +76,7 @@ pub use core::*;
 pub use label_enrich::*;
 pub use lifecycle::*;
 pub use lifecycle_limits::*;
+pub use lifecycle_park::*;
 pub use links::*;
 pub use notes::*;
 pub use placement_coord::*;
@@ -102,6 +104,7 @@ mod tests {
             include_str!("turso_queue/label_enrich.rs"),
             include_str!("turso_queue/lifecycle.rs"),
             include_str!("turso_queue/lifecycle_limits.rs"),
+            include_str!("turso_queue/lifecycle_park.rs"),
             include_str!("turso_queue/placement_coord.rs"),
             include_str!("turso_queue/admin.rs"),
             include_str!("turso_queue/stacks_outbox.rs"),
@@ -1103,8 +1106,9 @@ mod tests {
     /// enrichment — and its backend call — is skipped).
     fn packet_16349(issue: i64) -> Value {
         let mut p = packet_13091(issue);
-        p["dedupe_key"] =
-            json!(format!("repo-health:v1:triage:developing-today/code:issue:{issue}"));
+        p["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{issue}"
+        ));
         p["payload"]["kind"] = json!("triage");
         p["payload"]["timebox_minutes"] = json!(20);
         p
@@ -1253,10 +1257,7 @@ mod tests {
                 task_select_reply_13091(vec![done_fix.clone()]),
             ),
             ("= 'small_fix'", task_select_reply_13091(vec![done_fix])),
-            (
-                "dedupe_key = ?",
-                task_select_reply_13091(vec![done_triage]),
-            ),
+            ("dedupe_key = ?", task_select_reply_13091(vec![done_triage])),
             ("status IN (", task_select_reply_13091(vec![])),
             ("status = 'done'", task_select_reply_13091(vec![])),
             ("INSERT INTO tasks", insert_ok_13091(4243)),

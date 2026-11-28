@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyEdgeAnswer, tokenHashOf, type EdgeAnswer } from "../src/needs-drew-answer.ts";
 import { getNeedsDrew, raiseNeedsDrew, recordAnswer } from "../src/needs-drew.ts";
-import { handleDecisionRoutes } from "../src/server-decision-routes.ts";
 import type { NotificationCandidate } from "../src/notifications.ts";
 import { NotifyRelayClient, notificationMirrorEvent } from "../src/notify-relay.ts";
 
@@ -105,6 +104,27 @@ const needsDrewCandidate = (
   }) as NotificationCandidate;
 
 test("the new needs-user answer URL uses the same token gate as the legacy URL", async () => {
+  // server-decision-routes pulls in server-wiring, whose top-level
+  // loadConfig() refuses fixture mode outside explicit dev mode when
+  // PM_AGG_SOURCE is unset (#1195 gate, the source-gate-1195 suite's
+  // subprocesses set the env explicitly). This suite runs with neither
+  // variable set, so a static import of the routes module throws at
+  // load time and takes the whole file down as an unhandled error.
+  // Set the dev switch just for the dynamic import (the module is
+  // cached with a fixtures config afterwards) and restore the
+  // environment for the other suites sharing this process.
+  const prevDev = process.env.PM_AGG_DEV;
+  const prevSource = process.env.PM_AGG_SOURCE;
+  if (prevSource !== "live" && prevSource !== "fixtures" && prevDev !== "1") {
+    process.env.PM_AGG_DEV = "1";
+  }
+  let handleDecisionRoutes: typeof import("../src/server-decision-routes.ts").handleDecisionRoutes;
+  try {
+    ({ handleDecisionRoutes } = await import("../src/server-decision-routes.ts"));
+  } finally {
+    if (prevDev === undefined) delete process.env.PM_AGG_DEV;
+    else process.env.PM_AGG_DEV = prevDev;
+  }
   const ledgerId = `compat-probe-${Date.now()}`;
   const path = `/api/needs-user/${ledgerId}/answer`;
   const request = new Request(`https://pm.example${path}`, {
