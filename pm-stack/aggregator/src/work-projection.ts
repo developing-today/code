@@ -93,6 +93,8 @@ export interface WorkProjectionInput {
   github_state?: Sourced<"open" | "closed" | "merged">;
   /** Issue/PR updated_at (ISO-8601). Feeds MOB-03 recent/cold_backlog (F1). */
   github_updated_at?: Sourced<string>;
+  /** Issue/PR labels. Feeds MOB-03 needs_triage (F2). */
+  github_labels?: Sourced<string[]>;
   /** Queue/eligibility facet, from the fleet-queue broker read. */
   queue?: {
     eligible?: boolean;
@@ -139,6 +141,7 @@ export interface WorkView {
     project: Fact<string>;
     github_state: Fact<string>;
     github_updated_at: Fact<string>;
+    github_labels: Fact<string[]>;
     eligibility: Fact<string> & { hard_blocker_refs: string[] };
     claim: Fact<string> & { worker?: string; lane?: string };
     session: Fact<string>;
@@ -201,6 +204,7 @@ export function projectWorkView(
     : ({ state: "absent", freshness: "absent" } as Fact<string>);
   const github = toFact(input.github_state);
   const githubUpdatedAt = toFact(input.github_updated_at);
+  const githubLabels = toFact(input.github_labels);
 
   const manualOnly = input.queue?.manual_only === true;
   const eligible = input.queue?.eligible === true && hardBlockers.length === 0;
@@ -308,7 +312,7 @@ export function projectWorkView(
   // numbers under different repository ids stay distinct.
   const refMap = new Map<string, SourceRef>();
   for (const r of input.source_refs ?? []) {
-    refMap.set(`${r.kind} ${r.repository_id} ${r.resource_id}`, r);
+    refMap.set(`${r.kind}^@${r.repository_id}^@${r.resource_id}`, r);
   }
   const source_refs = [...refMap.values()].sort((a, b) =>
     `${a.kind}:${a.repository_id}:${a.resource_id}`.localeCompare(`${b.kind}:${b.repository_id}:${b.resource_id}`),
@@ -323,6 +327,7 @@ export function projectWorkView(
     project: factFreshness(project),
     github_state: factFreshness(github),
     github_updated_at: factFreshness(githubUpdatedAt),
+    github_labels: factFreshness(githubLabels),
   };
   const overall = Object.values(facetFreshness).reduce<FactFreshness>(
     (worst, f) => (FRESHNESS_RANK[f] > FRESHNESS_RANK[worst] ? f : worst),
@@ -344,6 +349,7 @@ export function projectWorkView(
       project,
       github_state: github,
       github_updated_at: githubUpdatedAt,
+      github_labels: githubLabels,
       eligibility,
       claim,
       session,

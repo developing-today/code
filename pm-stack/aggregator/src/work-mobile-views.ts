@@ -18,8 +18,10 @@
 //   carries (F1 landed): rows with a usable timestamp are in or out,
 //   rows without one are `undecided`, and the view is `unavailable`
 //   only when no row carries the dimension at all.
-// - `needs_triage` needs issue labels, which `WorkView` does not carry:
-//   `unavailable` until MOB-01 carries them (follow-up F2).
+// - `needs_triage` uses the `github.labels` fact MOB-01 carries
+//   (F2 landed): rows carrying the verbatim `needs-triage` label
+//   match, rows without it are out, and the view is `unavailable`
+//   only when no row carries the dimension at all.
 // - `triage` needs Area/Horizon beside Project Status; `WorkView`
 //   carries neither, so a decidable-status row is still `undecided`
 //   with `policy_undefined` (follow-up F3).
@@ -43,8 +45,10 @@
 //   carries (F1 landed): rows with a usable timestamp are in or out,
 //   rows without one are `undecided`, and the view is `unavailable`
 //   only when no row carries the dimension at all.
-// - `needs_triage` needs issue labels, which `WorkView` does not carry:
-//   `unavailable` until MOB-01 carries them (follow-up F2).
+// - `needs_triage` uses the `github.labels` fact MOB-01 carries
+//   (F2 landed): rows carrying the verbatim `needs-triage` label
+//   match, rows without it are out, and the view is `unavailable`
+//   only when no row carries the dimension at all.
 // - `triage` needs Area/Horizon beside Project Status; `WorkView`
 //   carries neither, so a decidable-status row is still `undecided`
 //   with `policy_undefined` (follow-up F3).
@@ -183,6 +187,21 @@ const updatedAtOf = (view: WorkView): { ok: true; ms: number } | { ok: false; st
   return { ok: true, ms };
 };
 
+/** F2: read the carried github_labels, or say why they are unusable. */
+const labelsOf = (view: WorkView): { ok: true; labels: string[] } | { ok: false; state: UndecidedState } => {
+  const fact = view.facts.github_labels;
+  if (!fact || !("value" in fact)) {
+    const st = factState(fact);
+    return { ok: false, state: (st === "present" ? "absent" : st) as UndecidedState };
+  }
+  const st = factState(fact);
+  if (st !== "present") return { ok: false, state: st as UndecidedState };
+  if (!Array.isArray(fact.value) || !fact.value.every((l) => typeof l === "string")) {
+    return { ok: false, state: "invalid" };
+  }
+  return { ok: true, labels: fact.value };
+};
+
 /** D5: column order, then updated_at descending (F1), then key. Rows
  *  without a usable timestamp sort after dated rows in the same column. */
 const orderRefs = (
@@ -248,7 +267,21 @@ export function mobileView(
   }
 
   // Views whose deciding dimension is absent from the V1 read model.
-  if (id === "needs_triage") return { ...unavailable("github.labels"), undecided };
+  // F2 landed: needs_triage is decided per row below from the carried
+  // github_labels fact. The view is unavailable only when no row
+  // carries the dimension at all (D2 pattern, as for claims).
+  if (id === "needs_triage") {
+    const anyLabels = known.some((v) => labelsOf(v).ok);
+    if (!anyLabels) {
+      return {
+        id,
+        refs,
+        undecided,
+        unavailable: { reason: "fact_not_sourced", fact: "github.labels" },
+        freshness: "absent",
+      };
+    }
+  }
   // F1 landed: recent/cold_backlog are decided per row below from the
   // carried github_updated_at fact. The view is unavailable only when no
   // row carries the dimension at all (D2 pattern, as for claims).
@@ -364,9 +397,19 @@ export function mobileView(
         }
         break;
       }
-      case "needs_triage":
-        // Labels are still not carried by pm_work_view/v1 (F2).
+      case "needs_triage": {
+        // F2: decidable now that MOB-01 carries github_labels. The
+        // record reads the `needs-triage` label verbatim; a row whose
+        // labels are missing or unusable is undecided (D3), a row
+        // without the label is decidably out, never undecided.
+        const ls = labelsOf(view);
+        if (!ls.ok) {
+          hold("github.labels", ls.state);
+          break;
+        }
+        if (ls.labels.includes("needs-triage")) refs.push(ref);
         break;
+      }
     }
   }
 
