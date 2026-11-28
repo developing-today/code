@@ -5,8 +5,8 @@
 //! opener records every wake and idle close in the root's host file
 //! ([`HostLifecycle`]). A deployed node is that one process, so it answers
 //! the same control socket `id host run` binds: `id host start`, `stop`,
-//! `archive`, `restore`, `list`, `inspect`, `pin`, `wake`, `export` and
-//! `import` act on the worlds the node is serving, with the same request
+//! `archive`, `restore`, `adopt`, `list`, `inspect`, `pin`, `wake`,
+//! `export` and `import` act on the worlds the node is serving, with the same request
 //! and response lines ([`ControlRequest`], [`ControlResponse`]). `id host
 //! snapshots` sets the node's snapshot policy, and the node takes and
 //! prunes scheduled sets of its live worlds as `id host run` does
@@ -117,6 +117,10 @@ impl NodeControl {
                     LifecycleState::Asleep,
                     &actor,
                 )?;
+                Ok(state_body(&world, LifecycleState::Asleep))
+            }
+            ControlRequest::Adopt { world, actor } => {
+                self.host.adopt(&world, &actor)?;
                 Ok(state_body(&world, LifecycleState::Asleep))
             }
             ControlRequest::SetPinned { world, pinned } => {
