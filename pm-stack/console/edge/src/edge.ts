@@ -373,6 +373,7 @@ export class Edge {
   private sure = 0;
   private unsure = 0;
   private hostVersion: string | null = null;
+  private hostTree: string | null = null;
   /** What the machine that reports says of itself: its name and what
    * it can do. Null until one has said, or from a console older than
    * the saying. */
@@ -1233,6 +1234,7 @@ export class Edge {
               seen,
               quiet: this.now() - seen >= HOST_QUIET_MS,
               version: this.hostVersion,
+              tree: this.hostTree,
               actions: this.machine?.actions ?? [],
               sections: this.machine?.sections ?? [],
               ...(differs.length > 0 ? { differs } : {}),
@@ -1370,6 +1372,7 @@ export class Edge {
             seq: number;
             confirmed?: Record<string, { hash: string; at: number; error: string | null }>;
             version?: string | null;
+            tree?: string | null;
             machine?: unknown;
             settingsRev?: number | null;
           }
@@ -1378,6 +1381,7 @@ export class Edge {
       this.hostSeq = host?.seq ?? 0;
       this.confirmed = host?.confirmed ?? {};
       this.hostVersion = host?.version ?? null;
+      this.hostTree = typeof host?.tree === "string" && /^[0-9a-f]{40}$/.test(host.tree) ? host.tree : null;
       this.machine = machineReport(host?.machine);
       this.hostSettingsRev = settingsRevSaid(host?.settingsRev);
       // When each enrolled second machine last reported, so a new object
@@ -2243,12 +2247,14 @@ export class Edge {
     // current it says each section is. A second machine's time is kept
     // under its own key, so the two never trip each other's replay line.
     const version = typeof msg.version === "string" && /^[0-9a-f]{7,40}$/.test(msg.version) ? msg.version : null;
+    const tree = typeof msg.tree === "string" && /^[0-9a-f]{40}$/.test(msg.tree) ? msg.tree : null;
     const said = machineReport(msg.machine);
     const settingsRev = settingsRevSaid(msg.settingsRev);
     if (first) {
       this.hostSeen = now;
       this.hostSeq = msg.at;
       this.hostVersion = version;
+      this.hostTree = tree;
       this.machine = said;
       this.hostSettingsRev = settingsRev;
       await this.kv.put("host", {
@@ -2256,6 +2262,7 @@ export class Edge {
         seq: msg.at,
         confirmed: this.confirmed,
         version: this.hostVersion,
+        tree: this.hostTree,
         machine: this.machine,
         settingsRev: this.hostSettingsRev,
       });
@@ -2681,8 +2688,10 @@ export class Edge {
         // probe has run.
         queueTransport: await this.lastQueueTransport(),
         hostSeen: this.hostSeen || null,
-        // The commit the host's console is running, as it last said.
+        // The commit and full tree of the host's active console release,
+        // as last reported. The tree is validated as a full Git object ID.
         hostVersion: this.hostVersion,
+        hostTree: this.hostTree,
         // How many copies of the app are connected to be told of
         // changes as they happen.
         listening: this.listening(),
