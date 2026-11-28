@@ -52,7 +52,18 @@ export const PUSH_REGISTRY_COPY_TABLES: readonly PushRegistryCopyTable[] = [
   {
     table: "push_sends",
     key: "id",
-    columns: ["id", "endpoint_id", "class", "object_ref", "incident_id", "outcome", "push_status", "sent_at", "acted_on_at", "group_ref"],
+    columns: [
+      "id",
+      "endpoint_id",
+      "class",
+      "object_ref",
+      "incident_id",
+      "outcome",
+      "push_status",
+      "sent_at",
+      "acted_on_at",
+      "group_ref",
+    ],
   },
   {
     table: "push_item_stages",

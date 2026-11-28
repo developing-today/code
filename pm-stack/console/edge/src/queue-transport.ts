@@ -349,7 +349,9 @@ export function incidentBody(state: TransportProbeState, nowMs: number, probeDes
 }
 
 function clip(text: unknown): string {
-  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const t = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
   return t.length <= 200 ? t : `${t.slice(0, 197)}...`;
 }
 
@@ -401,10 +403,7 @@ export type BrokerProbe = { ok: boolean; detail: string } | { skipped: string };
  * is the retired Worker's, kept deliberately. The deadline is
  * timed()'s, not AbortSignal.timeout's: a timer left running keeps
  * the object in memory (see src/timed.ts). */
-export async function probeBroker(
-  fetchImpl: typeof fetch,
-  config: TransportProbeConfig,
-): Promise<BrokerProbe> {
+export async function probeBroker(fetchImpl: typeof fetch, config: TransportProbeConfig): Promise<BrokerProbe> {
   const accessId = config.accessId;
   const accessSecret = config.accessSecret;
   if (!accessId || !accessSecret) {
@@ -584,8 +583,7 @@ export async function runTransportPass(
   opts: { threshold?: number; repo?: string; probeDesc?: string } = {},
 ): Promise<{ state: TransportProbeState; event: string; message: string; errors: string[] }> {
   const repo = opts.repo ?? QUEUE_TRANSPORT_REPO;
-  const probeDesc =
-    opts.probeDesc ?? "GET the broker's /healthz through Cloudflare Access, from the PM console edge";
+  const probeDesc = opts.probeDesc ?? "GET the broker's /healthz through Cloudflare Access, from the PM console edge";
   const { github, enqueue } = clients;
   const stepped = stepProbe(
     prev || emptyProbeState(),
@@ -675,7 +673,11 @@ export async function runTransportPass(
  * and the health answer shows: the retired Worker's publicStatus,
  * mapped. Stale is derived at read time from the last probe, exactly
  * as the Worker's /status derived it. */
-export function transportVerdict(state: TransportProbeState, nowMs: number, repo = QUEUE_TRANSPORT_REPO): QueueTransport {
+export function transportVerdict(
+  state: TransportProbeState,
+  nowMs: number,
+  repo = QUEUE_TRANSPORT_REPO,
+): QueueTransport {
   const lastProbeMs = state.last_probe ? Date.parse(state.last_probe) : null;
   let status: string;
   if (!lastProbeMs) status = "unknown";

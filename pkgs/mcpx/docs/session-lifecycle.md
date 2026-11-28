@@ -11,11 +11,11 @@ behavior.
 
 `session` names three different things. The contract keeps them apart:
 
-| Kind | Who mints it | What it identifies | Where it lives |
-|---|---|---|---|
-| Leasing session (caller handle) | The caller's host (`MCPX_SESSION_ID`, `--session`, or `_meta` key in `transport.sessionMetaKeys`) | The caller on whose behalf pool keys were created | `Registry.leases[CallID]`, `config.CallContext.SessionID` |
-| Plugin session | The daemon (`POST /v1/plugin-sessions`) | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close |
-| Upstream MCP session | The upstream server / protocol era probe | One protocol conversation with one upstream process | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
+| Kind                            | Who mints it                                                                                      | What it identifies                                                                     | Where it lives                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Leasing session (caller handle) | The caller's host (`MCPX_SESSION_ID`, `--session`, or `_meta` key in `transport.sessionMetaKeys`) | The caller on whose behalf pool keys were created                                      | `Registry.leases[CallID]`, `config.CallContext.SessionID`  |
+| Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                                           | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
+| Upstream MCP session            | The upstream server / protocol era probe                                                          | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
 
 A fourth identifier rides below all three: the pool instance key, the
 scope-resolved value one live process serves (`internal/config/scope.go`,
@@ -98,15 +98,15 @@ Observed today:
 
 ## Release versus termination
 
-| | Release (`session_release`) | Termination (`session_kill` shape) |
-|---|---|---|
-| Addresses | Caller session handle (lease key) | Same caller session handle, never an instance id |
-| Lease record | Deleted | Deleted |
-| Idle owned instance | Stopped | Stopped |
-| Held (busy) owned instance | Left alone | Ended, client closed (streams/subs end with it) |
-| Shared (not caller-owned) instance | Untouched | Untouched |
-| Unknown handle | `200 {"released": 0}` | `404 unknown session` |
-| Privilege | Admin (another caller's servers stop) | Admin + destructive (cannot be undone) |
+|                                    | Release (`session_release`)           | Termination (`session_kill` shape)               |
+| ---------------------------------- | ------------------------------------- | ------------------------------------------------ |
+| Addresses                          | Caller session handle (lease key)     | Same caller session handle, never an instance id |
+| Lease record                       | Deleted                               | Deleted                                          |
+| Idle owned instance                | Stopped                               | Stopped                                          |
+| Held (busy) owned instance         | Left alone                            | Ended, client closed (streams/subs end with it)  |
+| Shared (not caller-owned) instance | Untouched                             | Untouched                                        |
+| Unknown handle                     | `200 {"released": 0}`                 | `404 unknown session`                            |
+| Privilege                          | Admin (another caller's servers stop) | Admin + destructive (cannot be undone)           |
 
 Rule: release detaches; kill ends. Neither ever touches a key the
 caller does not own, and neither addresses an instance by id — both

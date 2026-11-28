@@ -351,8 +351,6 @@ export default {
     // health answer shows and its alarm tells the owner from. A
     // probe that cannot authenticate itself is skipped inside the
     // pass and keeps nothing new.
-    ctx.waitUntil(
-      stub.fetch(new Request("https://pm.internal/internal/queue-transport-probe", { method: "POST" })),
-    );
+    ctx.waitUntil(stub.fetch(new Request("https://pm.internal/internal/queue-transport-probe", { method: "POST" })));
   },
 };

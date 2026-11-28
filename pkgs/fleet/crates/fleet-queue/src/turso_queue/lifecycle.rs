@@ -2119,7 +2119,6 @@ pub(crate) fn verb_checkpoint(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
-
 // Park/wait-condition verbs (wait_kind, wait floors, verb_park) live in
 // lifecycle_park.rs (split for #16255); re-exported through turso_queue.
 

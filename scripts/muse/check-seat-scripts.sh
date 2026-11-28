@@ -29,17 +29,27 @@ TRACKED_DIR="${2:-$(cd "$(dirname "$0")" && pwd)}"
 fail=0
 for f in init.sh init-ensure.sh; do
   if [ ! -f "$TRACKED_DIR/$f" ]; then
-    echo "MISSING tracked: $TRACKED_DIR/$f"; fail=1; continue
+    echo "MISSING tracked: $TRACKED_DIR/$f"
+    fail=1
+    continue
   fi
   if [ ! -f "$TOOLS_DIR/$f" ]; then
-    echo "MISSING installed: $TOOLS_DIR/$f (tracked copy exists)"; fail=1; continue
+    echo "MISSING installed: $TOOLS_DIR/$f (tracked copy exists)"
+    fail=1
+    continue
   fi
   t=$(sha256sum "$TRACKED_DIR/$f" | cut -d' ' -f1)
   i=$(sha256sum "$TOOLS_DIR/$f" | cut -d' ' -f1)
-  if [ "$t" = "$i" ]; then echo "MATCH $f $t"; else echo "DRIFT $f tracked=$t installed=$i"; fail=1; fi
+  if [ "$t" = "$i" ]; then echo "MATCH $f $t"; else
+    echo "DRIFT $f tracked=$t installed=$i"
+    fail=1
+  fi
 done
 _marker() { # file pattern label
-  if grep -q "$2" "$TRACKED_DIR/$1" 2>/dev/null; then echo "MARKER ok ($3)"; else echo "MARKER MISSING ($3) in $1"; fail=1; fi
+  if grep -q "$2" "$TRACKED_DIR/$1" 2>/dev/null; then echo "MARKER ok ($3)"; else
+    echo "MARKER MISSING ($3) in $1"
+    fail=1
+  fi
 }
 _marker init.sh '9>&-' 'a: flock fd closed in spawned child'
 _marker init-ensure.sh 'BROKER_PROXY_ENV' 'b: broker proxy env leg'

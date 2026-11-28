@@ -21,9 +21,9 @@ if [ -f "$STATUS" ]; then
   RESULT=$(grep '^result=' "$STATUS" 2>/dev/null | cut -d= -f2- || echo "")
   LAST_REPORTED=""
   [ -f "$REPORTED" ] && LAST_REPORTED=$(cat "$REPORTED" 2>/dev/null || echo "")
-  if [ -n "$RESULT" ] && [ "$RESULT" != "SUCCESS" ] && [ -n "$END_DT" ] \
-     && [ "$END_DT" != "$LAST_REPORTED" ]; then
-    printf '%s\n' "$END_DT" > "$REPORTED"
+  if [ -n "$RESULT" ] && [ "$RESULT" != "SUCCESS" ] && [ -n "$END_DT" ] &&
+    [ "$END_DT" != "$LAST_REPORTED" ]; then
+    printf '%s\n' "$END_DT" >"$REPORTED"
     echo "init: previous init run FAILED ($END_DT): result=$RESULT (see $LOG)"
     exit 2
   fi
@@ -64,20 +64,26 @@ done
   if [ ! -s "$SB_TOKEN" ] && [ -s /home/hatch/.config/bitwarden/access-token ]; then
     BWS_BIN=""
     for bcand in /home/hatch/.local/share/hatch-recovery/bin/bws /home/hatch/tools/bin/bws bws; do
-      if command -v "$bcand" >/dev/null 2>&1; then BWS_BIN="$bcand"; break; fi
+      if command -v "$bcand" >/dev/null 2>&1; then
+        BWS_BIN="$bcand"
+        break
+      fi
     done
     if [ -n "$BWS_BIN" ]; then
       mkdir -p /home/hatch/.config/secrets-broker
-      SB_SID=$(BWS_ACCESS_TOKEN="$(cat /home/hatch/.config/bitwarden/access-token)" timeout 30 "$BWS_BIN" secret list 2>/dev/null \
-        | python3 -c 'import json,sys
+      SB_SID=$(BWS_ACCESS_TOKEN="$(cat /home/hatch/.config/bitwarden/access-token)" timeout 30 "$BWS_BIN" secret list 2>/dev/null |
+        python3 -c 'import json,sys
 try:
     [print(s["id"]) for s in json.load(sys.stdin) if s.get("key")=="secrets-broker.token"]
 except Exception:
     pass' 2>/dev/null | head -1)
       if [ -n "$SB_SID" ]; then
-        ( umask 077; BWS_ACCESS_TOKEN="$(cat /home/hatch/.config/bitwarden/access-token)" timeout 30 "$BWS_BIN" secret get "$SB_SID" 2>/dev/null \
-          | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"], end="")' > "$SB_TOKEN.tmp" 2>/dev/null \
-          && mv "$SB_TOKEN.tmp" "$SB_TOKEN" ) || rm -f "$SB_TOKEN.tmp"
+        (
+          umask 077
+          BWS_ACCESS_TOKEN="$(cat /home/hatch/.config/bitwarden/access-token)" timeout 30 "$BWS_BIN" secret get "$SB_SID" 2>/dev/null |
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["value"], end="")' >"$SB_TOKEN.tmp" 2>/dev/null &&
+            mv "$SB_TOKEN.tmp" "$SB_TOKEN"
+        ) || rm -f "$SB_TOKEN.tmp"
         chmod 600 "$SB_TOKEN" 2>/dev/null || true
       fi
     fi
@@ -158,8 +164,8 @@ except Exception:
   SB_SOCK=/home/hatch/.config/secrets-broker/broker.sock
   SB_LOG=/home/hatch/.cache/secrets-broker/broker.log
   SB_PID=$(pgrep -f 'fleet serve secrets-broker' 2>/dev/null | sort -n | head -1)
-  if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] \
-    && ! curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null | grep -q '"serving":true'; then
+  if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] &&
+    ! curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null | grep -q '"serving":true'; then
     SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
     # A broker mid-refresh is alive, not dead: a cold refresh shells
     # out to bws per secret (242 fetches) and takes ~4 min, longer
@@ -169,7 +175,10 @@ except Exception:
     # AND has no live bws children counts as stuck.
     if [ "${SB_AGE:-0}" -ge 900 ] && ! pgrep -P "$SB_PID" -f 'bws secret' >/dev/null 2>&1; then
       kill "$SB_PID" 2>/dev/null
-      for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$SB_PID" 2>/dev/null || break; sleep 0.5; done
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$SB_PID" 2>/dev/null || break
+        sleep 0.5
+      done
       rm -f "$SB_SOCK"
     fi
   fi
@@ -207,8 +216,8 @@ except Exception:
 # secrets-broker leg.
 {
   GH_CACHE_LOG=/home/hatch/logs/gh-cache-daemon.log
-  if ! pgrep -f 'fleet gh cache-serve' >/dev/null 2>&1 \
-    || ! timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4802' 2>/dev/null; then
+  if ! pgrep -f 'fleet gh cache-serve' >/dev/null 2>&1 ||
+    ! timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4802' 2>/dev/null; then
     mkdir -p /home/hatch/logs /home/hatch/.cache/gh-cache
     exec 9>"/home/hatch/.cache/gh-cache/.daemon-ensure.lock"
     if flock -n 9; then
@@ -291,13 +300,13 @@ except Exception:
   if [ ! -f "$OP_STAMP_DIR/$OP_BOOT" ]; then
     OP_FLEET="${FLEET_BIN_OK:-/home/hatch/tools/fleet}"
     OP_TOKEN=$(timeout 30 "$OP_FLEET" secrets get onepassword.service-account-token 2>/dev/null || true)
-    if [ -n "$OP_TOKEN" ] \
-      && OP_SERVICE_ACCOUNT_TOKEN="$OP_TOKEN" timeout 30 /home/hatch/tools/bin/op vault list >/dev/null 2>&1; then
+    if [ -n "$OP_TOKEN" ] &&
+      OP_SERVICE_ACCOUNT_TOKEN="$OP_TOKEN" timeout 30 /home/hatch/tools/bin/op vault list >/dev/null 2>&1; then
       mkdir -p "$OP_STAMP_DIR"
-      : > "$OP_STAMP_DIR/$OP_BOOT"
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: 1Password reachable (broker-held service account; op vault list OK)" >> "$LOG"
+      : >"$OP_STAMP_DIR/$OP_BOOT"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: 1Password reachable (broker-held service account; op vault list OK)" >>"$LOG"
     else
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING 1Password reachability check failed (op vault list via broker-held service-account token)" >> "$LOG"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING 1Password reachability check failed (op vault list via broker-held service-account token)" >>"$LOG"
     fi
     OP_TOKEN=""
   fi
@@ -319,8 +328,8 @@ except Exception:
   GC_TARGET=/home/hatch/hatch-personal/configs/gitconfig
   if [ -f "$GC_TARGET" ]; then
     if [ -L /home/hatch/.gitconfig ]; then
-      [ "$(readlink /home/hatch/.gitconfig)" != "$GC_TARGET" ] \
-        && ln -sfn "$GC_TARGET" /home/hatch/.gitconfig
+      [ "$(readlink /home/hatch/.gitconfig)" != "$GC_TARGET" ] &&
+        ln -sfn "$GC_TARGET" /home/hatch/.gitconfig
     elif [ ! -e /home/hatch/.gitconfig ]; then
       ln -s "$GC_TARGET" /home/hatch/.gitconfig
     fi
@@ -328,8 +337,8 @@ except Exception:
     if [ -f "$GC_BRIDGE" ]; then
       for kv in "merge.autoStash true" "rebase.autoStash true" "pull.rebase false"; do
         set -- $kv
-        [ "$(git config --file "$GC_BRIDGE" --get "$1" 2>/dev/null || echo none)" = "$2" ] \
-          || git config --file "$GC_BRIDGE" "$1" "$2" 2>/dev/null || true
+        [ "$(git config --file "$GC_BRIDGE" --get "$1" 2>/dev/null || echo none)" = "$2" ] ||
+          git config --file "$GC_BRIDGE" "$1" "$2" 2>/dev/null || true
       done
       # Credential helper (Drew, 2026-11-28): github.com answers via
       # the fleet-first helper — fleet git-credential when the binary
@@ -341,8 +350,8 @@ except Exception:
       GC_WRAPPER_SRC=/home/hatch/hatch-personal/scripts/git-credential/git-credential-fleet-first.sh
       GC_WRAPPER=/home/hatch/tools/git-credential-fleet-first.sh
       if [ -f "$GC_WRAPPER_SRC" ]; then
-        cmp -s "$GC_WRAPPER_SRC" "$GC_WRAPPER" 2>/dev/null \
-          || install -m 0755 "$GC_WRAPPER_SRC" "$GC_WRAPPER" 2>/dev/null || true
+        cmp -s "$GC_WRAPPER_SRC" "$GC_WRAPPER" 2>/dev/null ||
+          install -m 0755 "$GC_WRAPPER_SRC" "$GC_WRAPPER" 2>/dev/null || true
       fi
       GC_CUR=$(git config --file "$GC_BRIDGE" --get-all credential.https://github.com.helper 2>/dev/null | paste -sd'|' -)
       if [ "$GC_CUR" != "|!/home/hatch/tools/git-credential-fleet-first.sh" ]; then
@@ -350,8 +359,8 @@ except Exception:
         git config --file "$GC_BRIDGE" --add credential.https://github.com.helper "" 2>/dev/null || true
         git config --file "$GC_BRIDGE" --add credential.https://github.com.helper "!/home/hatch/tools/git-credential-fleet-first.sh" 2>/dev/null || true
       fi
-      [ "$(git config --file "$GC_BRIDGE" --get credential.https://github.com.useHttpPath 2>/dev/null || echo none)" = "true" ] \
-        || git config --file "$GC_BRIDGE" credential.https://github.com.useHttpPath true 2>/dev/null || true
+      [ "$(git config --file "$GC_BRIDGE" --get credential.https://github.com.useHttpPath 2>/dev/null || echo none)" = "true" ] ||
+        git config --file "$GC_BRIDGE" credential.https://github.com.useHttpPath true 2>/dev/null || true
     fi
   fi
 } 2>/dev/null || true
@@ -370,17 +379,17 @@ except Exception:
   AGENT_DIR=/home/hatch/hatch-personal/workspace/agents/muse/archer
   if [ -d "$AGENT_DIR" ]; then
     if [ ! -f "$AGENT_DIR/overrides/Metadata.md" ]; then
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING agent overrides Metadata.md missing at $AGENT_DIR/overrides/ — installs fail fast until it is generated per the playbook" >> "$LOG"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING agent overrides Metadata.md missing at $AGENT_DIR/overrides/ — installs fail fast until it is generated per the playbook" >>"$LOG"
     fi
     mkdir -p "$AGENT_DIR/logs"
-    [ -f "$AGENT_DIR/logs/install-update.md" ] || : > "$AGENT_DIR/logs/install-update.md"
+    [ -f "$AGENT_DIR/logs/install-update.md" ] || : >"$AGENT_DIR/logs/install-update.md"
   fi
 } 2>/dev/null || true
 
 # --- Warm check: marker matches this boot AND backstop timer installed ---
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
-if [ -f "$MARKER" ] && [ "$(cat "$MARKER" 2>/dev/null || echo none)" = "$BOOT_ID" ] \
-   && [ -f "$TIMER_UNIT" ]; then
+if [ -f "$MARKER" ] && [ "$(cat "$MARKER" 2>/dev/null || echo none)" = "$BOOT_ID" ] &&
+  [ -f "$TIMER_UNIT" ]; then
   exit 0
 fi
 
@@ -397,7 +406,7 @@ if ! flock -n 7; then
     INIT_AGE=$(ps -o etimes= -p "$INIT_PID" 2>/dev/null | tr -d ' ')
     if [ -n "${INIT_AGE:-}" ] && [ "$INIT_AGE" -gt "$STALE_INIT_SECS" ] 2>/dev/null; then
       echo "init: WARNING init.sh (pid $INIT_PID) has held the init lock for ${INIT_AGE}s (> ${STALE_INIT_SECS}s) — it appears stuck; see $LOG"
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: stale init detected pid=$INIT_PID age=${INIT_AGE}s" >> "$LOG"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: stale init detected pid=$INIT_PID age=${INIT_AGE}s" >>"$LOG"
     fi
   fi
 fi
@@ -410,7 +419,7 @@ if [ ! -x "$INIT" ]; then
 fi
 exec 8>"$ENSURE_LOCK"
 if ! flock -n 8; then
-  exit 0   # another ensure already spawned init; nothing more to do
+  exit 0 # another ensure already spawned init; nothing more to do
 fi
-setsid nohup bash "$INIT" >>"$LOG" 2>&1 < /dev/null &
+setsid nohup bash "$INIT" >>"$LOG" 2>&1 </dev/null &
 exit 0

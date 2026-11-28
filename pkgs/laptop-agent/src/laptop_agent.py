@@ -2272,9 +2272,7 @@ class Handler(BaseHTTPRequestHandler):
                         temp.unlink()
                 elif have > size:
                     temp.unlink()
-            with open(source, "rb") as f, open(
-                temp, "ab" if offset else "wb"
-            ) as out:
+            with open(source, "rb") as f, open(temp, "ab" if offset else "wb") as out:
                 f.seek(offset)
                 for block in iter(lambda: f.read(1 << 20), b""):
                     out.write(block)

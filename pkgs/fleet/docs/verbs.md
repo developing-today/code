@@ -19,12 +19,12 @@ Invocation is `fleet <domain> <verb> [args...]`. The executable aliases `repo-qu
 
 ## Built-in commands
 
-| Command               | Purpose                                                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `fleet init`          | Start this host's configured Fleet roles when they are not already running.                                      |
-| `fleet version`       | Print the build, derived version, source revision, and enabled capabilities. `--version` and `-V` are supported. |
-| `fleet capabilities`  | Print the full registry and this binary's effective capability set as JSON.                                      |
-| `fleet help [DOMAIN]` | Print all-domain help or the registry entry for one domain.                                                      |
+| Command                | Purpose                                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet init`           | Start this host's configured Fleet roles when they are not already running.                                                                                           |
+| `fleet version`        | Print the build, derived version, source revision, and enabled capabilities. `--version` and `-V` are supported.                                                      |
+| `fleet capabilities`   | Print the full registry and this binary's effective capability set as JSON.                                                                                           |
+| `fleet help [DOMAIN]`  | Print all-domain help or the registry entry for one domain.                                                                                                           |
 | `fleet git-credential` | Git credential helper over the gh token rotation: answers git's credential queries for github.com, skipping credentials that cannot see the target repo (code#16577). |
 
 ## `queue` — work queue and remote execution

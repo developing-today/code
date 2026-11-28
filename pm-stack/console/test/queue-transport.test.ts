@@ -15,7 +15,10 @@ import { readFileSync } from "node:fs";
 // Oracle: Cloudflare versions upload/deploy does not apply Cron Triggers;
 // the Actions deploy must explicitly apply the configured schedule afterwards.
 test("the Actions version release also applies the probe's Cron Trigger", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/pm-console-edge-deploy.yml", import.meta.url), "utf8");
+  const workflow = readFileSync(
+    new URL("../../../.github/workflows/pm-console-edge-deploy.yml", import.meta.url),
+    "utf8",
+  );
   expect(workflow).toMatch(/node release\.mjs --sha "\$GITHUB_SHA"[\s\S]*npx wrangler triggers deploy/);
 });
 import { Edge } from "../edge/src/edge.ts";
@@ -199,7 +202,10 @@ describe("stepProbe (the retired Worker's step)", () => {
   });
 });
 
-function standInGitHub(existing: number | null = null, fail: Partial<Record<"find" | "file" | "comment", boolean>> = {}) {
+function standInGitHub(
+  existing: number | null = null,
+  fail: Partial<Record<"find" | "file" | "comment", boolean>> = {},
+) {
   const calls: { filed: { title: string; body: string }[]; commented: { number: number; body: string }[] } = {
     filed: [],
     commented: [],
@@ -368,16 +374,17 @@ describe("makeIncidentGitHub", () => {
   }
 
   test("find returns the open incident whose title carries the prefix", async () => {
-    const { fetchImpl } = githubFetch(() =>
-      new Response(
-        JSON.stringify({
-          items: [
-            { title: "Queue transport incident (old format)", number: 5 },
-            { title: `${INCIDENT_TITLE_PREFIX} repo-queue broker unreachable since then`, number: 7009 },
-          ],
-        }),
-        { status: 200 },
-      ),
+    const { fetchImpl } = githubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              { title: "Queue transport incident (old format)", number: 5 },
+              { title: `${INCIDENT_TITLE_PREFIX} repo-queue broker unreachable since then`, number: 7009 },
+            ],
+          }),
+          { status: 200 },
+        ),
     );
     const github = makeIncidentGitHub("token", "developing-today/code", fetchImpl);
     expect(await github.find()).toBe(7009);
@@ -449,7 +456,15 @@ describe("the Edge probes the transport itself", () => {
           ? { brokerUrl: "https://broker.example" }
           : { brokerUrl: "https://broker.example", accessId: "id", accessSecret: "secret" },
     });
-    return { edge, store, alarms, now, setProbe: (probe: "up" | "down") => { mode.probe = probe; } };
+    return {
+      edge,
+      store,
+      alarms,
+      now,
+      setProbe: (probe: "up" | "down") => {
+        mode.probe = probe;
+      },
+    };
   }
 
   const probePass = (edge: Edge) =>
@@ -467,7 +482,13 @@ describe("the Edge probes the transport itself", () => {
       messages.push(message.title);
       return { sent: failed ? 0 : 1, gone: 0, failed: failed ? 1 : 0 };
     };
-    return { ...w, messages, fail: (value: boolean) => { failed = value; } };
+    return {
+      ...w,
+      messages,
+      fail: (value: boolean) => {
+        failed = value;
+      },
+    };
   }
 
   test("a healthy probe leaves an up verdict the health read gives back", async () => {

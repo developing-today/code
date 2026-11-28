@@ -209,11 +209,7 @@ const labelsOf = (view: WorkView): { ok: true; labels: string[] } | { ok: false;
 
 /** D5: column order, then updated_at descending (F1), then key. Rows
  *  without a usable timestamp sort after dated rows in the same column. */
-const orderRefs = (
-  refs: WorkKey[],
-  rank: Map<string, number>,
-  recency: Map<string, number>,
-): void => {
+const orderRefs = (refs: WorkKey[], rank: Map<string, number>, recency: Map<string, number>): void => {
   refs.sort((a, b) => {
     const ka = a.authority_id + "|" + a.work_id;
     const kb = b.authority_id + "|" + b.work_id;
@@ -236,11 +232,7 @@ const recencyOf = (views: readonly WorkView[]): Map<string, number> => {
   return recency;
 };
 
-export function mobileView(
-  views: readonly WorkView[],
-  id: MobileViewId,
-  ctx: ViewContext,
-): MobileViewResult {
+export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: ViewContext): MobileViewResult {
   const refs: WorkKey[] = [];
   const undecided: UndecidedRow[] = [];
   const unavailable = (fact: MobileFactKey): MobileViewResult => ({
@@ -310,7 +302,13 @@ export function mobileView(
   if (id === "recent" || id === "cold_backlog") {
     const anyTs = known.some((v) => updatedAtOf(v).ok);
     if (!anyTs) {
-      return { id, refs, undecided, unavailable: { reason: "fact_not_sourced", fact: "github.updated_at" }, freshness: "absent" };
+      return {
+        id,
+        refs,
+        undecided,
+        unavailable: { reason: "fact_not_sourced", fact: "github.updated_at" },
+        freshness: "absent",
+      };
     }
   }
 
