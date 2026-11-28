@@ -91,6 +91,10 @@ export interface WorkProjectionInput {
   workflow_state?: Sourced<string>;
   project_status?: Sourced<string>;
   github_state?: Sourced<"open" | "closed" | "merged">;
+  /** Project Area/Horizon single-selects. Explicit null = read on the
+   *  board and empty; omitted = not read. Feeds MOB-03 triage (F3). */
+  project_area?: Sourced<string | null>;
+  project_horizon?: Sourced<string | null>;
   /** Issue/PR updated_at (ISO-8601). Feeds MOB-03 recent/cold_backlog (F1). */
   github_updated_at?: Sourced<string>;
   /** Issue/PR labels. Feeds MOB-03 needs_triage (F2). */
@@ -140,6 +144,8 @@ export interface WorkView {
     workflow_state: Fact<string>;
     project: Fact<string>;
     github_state: Fact<string>;
+    project_area: Fact<string | null>;
+    project_horizon: Fact<string | null>;
     github_updated_at: Fact<string>;
     github_labels: Fact<string[]>;
     eligibility: Fact<string> & { hard_blocker_refs: string[] };
@@ -203,6 +209,8 @@ export function projectWorkView(
       })()
     : ({ state: "absent", freshness: "absent" } as Fact<string>);
   const github = toFact(input.github_state);
+  const projectArea = toFact(input.project_area);
+  const projectHorizon = toFact(input.project_horizon);
   const githubUpdatedAt = toFact(input.github_updated_at);
   const githubLabels = toFact(input.github_labels);
 
@@ -326,6 +334,8 @@ export function projectWorkView(
     workflow_state: factFreshness(workflow),
     project: factFreshness(project),
     github_state: factFreshness(github),
+    project_area: factFreshness(projectArea),
+    project_horizon: factFreshness(projectHorizon),
     github_updated_at: factFreshness(githubUpdatedAt),
     github_labels: factFreshness(githubLabels),
   };
@@ -348,6 +358,8 @@ export function projectWorkView(
       workflow_state: workflow,
       project,
       github_state: github,
+      project_area: projectArea,
+      project_horizon: projectHorizon,
       github_updated_at: githubUpdatedAt,
       github_labels: githubLabels,
       eligibility,
