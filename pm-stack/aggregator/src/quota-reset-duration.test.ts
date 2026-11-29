@@ -265,11 +265,12 @@ describe("resetObservationsFor — snapshot history joined per forecast window",
     expect([...obs.keys()]).toEqual([KEY]);
   });
 
-  test("no snapshot history yields an empty observation list, so the honesty state is no_basis", () => {
+  test("a forecast with no history yields an empty observation list, so the honesty state is no_basis", () => {
     const forecast = fforecast({ claude: [fpool([fwindow()])] });
     const obs = resetObservationsFor(forecast, []);
     expect(obs.get(KEY)).toEqual([]);
-    expect(deriveResetDurationRecords(forecast, obs)[0].state).toBe("no_basis");
+    const records = deriveResetDurationRecords(forecast, obs);
+    expect(records[0].state).toBe("no_basis");
   });
 });
 

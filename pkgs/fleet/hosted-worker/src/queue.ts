@@ -25,11 +25,7 @@
 // claim+lane+bind, all present here), the sweep and
 // quarantine-recheck background verbs (dep-recheck IS ported,
 // including wake's forced recheck), merge-intent stack verbs,
-// creation-outbox verbs, signal-count, coverage. The sweep's
-// absence does not extend to claim eligibility: #13091's
-// parked-term exclusion IS ported in eligibleDefault (#16424) —
-// broker-owned-condition and person_answer parks are withheld
-// from the timer release and leave only via wake.
+// creation-outbox verbs, signal-count, coverage.
 
 import {
   asI64,
@@ -137,16 +133,16 @@ export function parsePlatform(v: Json | undefined): string | null {
 // Events and audit marks
 // ---------------------------------------------------------------------------
 
-async function emit(
+function emit(
   store: QueueStore,
   env: QueueEnv,
   worker: string | null,
   taskId: number | null,
   kind: string,
   detail: JsonObject,
-): Promise<void> {
+): void {
   const d = env.bindingId ? { ...detail, binding_id: env.bindingId } : detail;
-  await store.appendEvent(worker, taskId, kind, d, nowIso(env));
+  store.appendEvent(worker, taskId, kind, d, nowIso(env));
 }
 
 function auditMarks(task: TaskRow): JsonObject {
@@ -164,15 +160,15 @@ function auditMarks(task: TaskRow): JsonObject {
   };
 }
 
-async function emitMarked(
+function emitMarked(
   store: QueueStore,
   env: QueueEnv,
   worker: string | null,
   task: TaskRow,
   kind: string,
   detail: JsonObject,
-): Promise<void> {
-  await emit(store, env, worker, task.id, kind, mergeObj(auditMarks(task), detail));
+): void {
+  emit(store, env, worker, task.id, kind, mergeObj(auditMarks(task), detail));
 }
 
 function progressOf(task: TaskRow): JsonObject {
@@ -227,42 +223,42 @@ function clearedSessionId(task: TaskRow): string | null {
   return null;
 }
 
-async function onBindingCleared(
+function onBindingCleared(
   store: QueueStore,
   env: QueueEnv,
   worker: string | null,
   task: TaskRow,
   sessionId: string,
   via: string,
-): Promise<void> {
-  const ledger = await store.getLedger(task.id);
+): void {
+  const ledger = store.getLedger(task.id);
   if (ledger && ledger.session_id !== null) {
-    await store.updateLedger(task.id, { session_id: null, updated_at: nowIso(env) });
+    store.updateLedger(task.id, { session_id: null, updated_at: nowIso(env) });
   }
-  await emit(store, env, worker, task.id, "session_binding_cleared", { session_id: sessionId, via });
-  await emit(store, env, worker, task.id, "session_unbound", { session_id: sessionId, via });
+  emit(store, env, worker, task.id, "session_binding_cleared", { session_id: sessionId, via });
+  emit(store, env, worker, task.id, "session_unbound", { session_id: sessionId, via });
 }
 
-async function recordSessionBound(
+function recordSessionBound(
   store: QueueStore,
   env: QueueEnv,
   worker: string,
   task: TaskRow,
   sessionId: string,
   trigger: string,
-): Promise<void> {
-  await emitMarked(store, env, worker, task, "session_bound", { session_id: sessionId, trigger });
+): void {
+  emitMarked(store, env, worker, task, "session_bound", { session_id: sessionId, trigger });
 }
 
-async function recordSessionUnbound(
+function recordSessionUnbound(
   store: QueueStore,
   env: QueueEnv,
   worker: string,
   task: TaskRow,
   sessionId: string,
   trigger: string,
-): Promise<void> {
-  await emitMarked(store, env, worker, task, "session_unbound", { session_id: sessionId, trigger });
+): void {
+  emitMarked(store, env, worker, task, "session_unbound", { session_id: sessionId, trigger });
 }
 
 export interface ClaimedModel {
@@ -302,24 +298,24 @@ export function parseClaimModel(req: Req): ClaimedModel | null {
   return { provider, model, variant, sessionId };
 }
 
-async function stampClaimModel(
+function stampClaimModel(
   store: QueueStore,
   env: QueueEnv,
   worker: string,
   taskId: number,
   model: ClaimedModel,
   trigger: string,
-): Promise<void> {
-  await store.updateTask(taskId, {
+): void {
+  store.updateTask(taskId, {
     claim_provider: model.provider,
     claim_model: model.model,
     claim_variant: model.variant,
     claim_session_id: model.sessionId,
     updated_at: nowIso(env),
   });
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (!row) return;
-  await emitMarked(store, env, worker, row, "model_stamp", {
+  emitMarked(store, env, worker, row, "model_stamp", {
     session_id: model.sessionId,
     provider: model.provider,
     model: model.model,
@@ -349,16 +345,16 @@ function claimGuardReason(env: QueueEnv, row: TaskRow): string | null {
   return null;
 }
 
-async function quarantineTask(store: QueueStore, env: QueueEnv, taskId: number, reason: string): Promise<void> {
-  await store.updateTask(taskId, {
+function quarantineTask(store: QueueStore, env: QueueEnv, taskId: number, reason: string): void {
+  store.updateTask(taskId, {
     status: "blocked",
     worker_id: null,
     lease_until: null,
     last_error: reason,
     updated_at: nowIso(env),
   });
-  await store.deleteLease(taskId);
-  await emit(store, env, null, taskId, "blocked", { reason, via: "claim_payload_quarantine" });
+  store.deleteLease(taskId);
+  emit(store, env, null, taskId, "blocked", { reason, via: "claim_payload_quarantine" });
 }
 
 // ---------------------------------------------------------------------------
@@ -843,17 +839,12 @@ function platformLimitRefusal(limit: string | null, reason: string | null, famil
   return `task is limited to platform '${limit}' (reason: ${reason}); the transfer-claim must declare its platform family to take it`;
 }
 
-async function scopeMatch(
-  store: QueueStore,
-  row: TaskRow,
-  scope: ClaimScope,
-  withPlatformLimit: boolean,
-): Promise<boolean> {
+function scopeMatch(store: QueueStore, row: TaskRow, scope: ClaimScope, withPlatformLimit: boolean): boolean {
   if (scope.queue !== null && row.queue !== scope.queue) return false;
   if (scope.filter && !filterMatches(scope.filter, row)) return false;
   if (taskRequirementsUnmet(row, scope.claimer) !== null) return false;
   if (withPlatformLimit) {
-    const ledger = await store.getLedger(row.id);
+    const ledger = store.getLedger(row.id);
     if (
       ledger &&
       ledger.platform_limit !== null &&
@@ -868,30 +859,7 @@ async function scopeMatch(
   return true;
 }
 
-/** #13091's parked-term exclusion, ported (#16424): a parked row
- * whose ready_condition names a broker-owned condition
- * (task_terminal / task_status / event_seen) or a person's answer
- * (person_answer) is not the default pick's to release on its
- * timer — the park-revalidation sweeper (not ported) and verbWake
- * own those releases. Serving them on the clock hands work to a
- * lane that can only re-park it (the 2026-11-23 double-serve
- * incidents). Mirrors the broker's PARKED_TERM_EXCLUSION SQL
- * (turso_queue/claim.rs): a missing ready_condition, or one
- * without a string kind, reads as 'time' and stays timer-eligible. */
-const PARKED_TERM_EXCLUDED_KINDS: ReadonlySet<string> = new Set([
-  "task_terminal",
-  "task_status",
-  "event_seen",
-  "person_answer",
-]);
-
-function parkedTermExcluded(row: TaskRow): boolean {
-  const kind = isObj(row.ready_condition) ? row.ready_condition["kind"] : undefined;
-  return PARKED_TERM_EXCLUDED_KINDS.has(typeof kind === "string" ? kind : "time");
-}
-
 function eligibleDefault(row: TaskRow, now: string, claimer: ClaimerCtx): boolean {
-  if (row.manual_only) return false;
   const required = requiredBudget(row);
   const remaining = claimer.remaining ?? -1;
   const gate = required === null || remaining >= required;
@@ -902,7 +870,6 @@ function eligibleDefault(row: TaskRow, now: string, claimer: ClaimerCtx): boolea
     live = gate;
   } else if (
     row.status === "parked" &&
-    !parkedTermExcluded(row) &&
     ((row.not_before !== null && row.not_before <= now) || (row.wait_kind === "capacity" && bypass))
   ) {
     live = gate;
@@ -916,12 +883,10 @@ function payloadNonEmpty(row: TaskRow): boolean {
 
 /** expire_leases: claimed rows whose lease lapsed return to the
  * queue (or the hand-off sink), or fail at the attempt cap. */
-async function expireLeases(store: QueueStore, env: QueueEnv): Promise<number> {
+function expireLeases(store: QueueStore, env: QueueEnv): number {
   const now = nowIso(env);
   let expired = 0;
-  // Bounded CF-2b scan (#14987): claimed-expired rows only, via the
-  // (status, lease_until) index — never a full task load.
-  const rows = await store.claimedExpired(now);
+  const rows = store.allTasks().filter((t) => t.status === "claimed" && t.lease_until !== null && t.lease_until < now);
   for (const row of rows) {
     const toSink = handoffShape(progressOf(row));
     const [progress, cleared] = clearBinding(row.progress, "expire_leases", env);
@@ -954,10 +919,10 @@ async function expireLeases(store: QueueStore, env: QueueEnv): Promise<number> {
             progress,
             updated_at: now,
           };
-    const updated = await store.conditionalUpdateTask(row.id, { status: "claimed", lease_until: row.lease_until }, set);
+    const updated = store.conditionalUpdateTask(row.id, { status: "claimed", lease_until: row.lease_until }, set);
     if (!updated) continue;
     if (atCap) {
-      await emit(store, env, row.worker_id, row.id, "lease_expired_at_cap", {
+      emit(store, env, row.worker_id, row.id, "lease_expired_at_cap", {
         via: "expire_leases",
         attempts: row.attempts,
         max_attempts: row.max_attempts,
@@ -965,27 +930,27 @@ async function expireLeases(store: QueueStore, env: QueueEnv): Promise<number> {
       });
     } else {
       expired += 1;
-      await emit(store, env, row.worker_id, row.id, "lease_expired", {
+      emit(store, env, row.worker_id, row.id, "lease_expired", {
         via: "expire_leases",
         cleared_session_id: cleared,
         return: toSink ? "handed_off" : "queued",
       });
     }
     if (cleared) {
-      const fresh = await store.getTask(row.id);
-      if (fresh) await onBindingCleared(store, env, row.worker_id, fresh, cleared, "expire_leases");
+      const fresh = store.getTask(row.id);
+      if (fresh) onBindingCleared(store, env, row.worker_id, fresh, cleared, "expire_leases");
     }
   }
-  await store.deleteExpiredLeases(now);
+  store.deleteExpiredLeases(now);
   return expired;
 }
 
-async function quarantineSweep(store: QueueStore, env: QueueEnv, queue: string | null): Promise<void> {
-  for (const row of await store.allTasks()) {
+function quarantineSweep(store: QueueStore, env: QueueEnv, queue: string | null): void {
+  for (const row of store.allTasks()) {
     if (queue !== null && row.queue !== queue) continue;
     if (!["queued", "parked", "handed_off"].includes(row.status)) continue;
     if (payloadMissing(row.payload)) {
-      await quarantineTask(store, env, row.id, "quarantined by claim path: payload missing/empty (#5444)");
+      quarantineTask(store, env, row.id, "quarantined by claim path: payload missing/empty (#5444)");
     }
   }
 }
@@ -1002,7 +967,7 @@ interface FinishClaimOpts {
 /** The shared post-claim flow: unbind the previous session, bind
  * the new one, write the lease, stamp the model, touch the worker,
  * and record the claim on the shared event timeline. */
-async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts: FinishClaimOpts): Promise<TaskRow> {
+function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts: FinishClaimOpts): TaskRow {
   const now = nowIso(env);
   let current = row;
   const [progress, cleared] = clearBinding(current.progress, "claim_repo_task", env);
@@ -1011,10 +976,10 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
     nextProgress = { ...nextProgress, session_id: opts.claimSession, launched_by: opts.worker };
   }
   if (cleared || opts.claimSession) {
-    await store.updateTask(current.id, { progress: nextProgress, updated_at: now });
-    current = (await store.getTask(current.id)) ?? current;
+    store.updateTask(current.id, { progress: nextProgress, updated_at: now });
+    current = store.getTask(current.id) ?? current;
   }
-  await store.upsertLease(
+  store.upsertLease(
     {
       task_id: current.id,
       worker_id: opts.worker,
@@ -1024,27 +989,27 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
     { keepWorker: false },
   );
   if (opts.claimSession) {
-    await recordSessionBound(store, env, opts.worker, current, opts.claimSession, opts.stampTrigger);
+    recordSessionBound(store, env, opts.worker, current, opts.claimSession, opts.stampTrigger);
   }
   if (opts.model) {
-    await stampClaimModel(store, env, opts.worker, current.id, opts.model, opts.stampTrigger);
-    current = (await store.getTask(current.id)) ?? current;
+    stampClaimModel(store, env, opts.worker, current.id, opts.model, opts.stampTrigger);
+    current = store.getTask(current.id) ?? current;
   }
-  await store.touchWorker(opts.worker, true, now);
+  store.touchWorker(opts.worker, true, now);
   if (cleared) {
-    await onBindingCleared(store, env, opts.worker, current, cleared, "claim_repo_task");
+    onBindingCleared(store, env, opts.worker, current, cleared, "claim_repo_task");
   }
-  await emitMarked(store, env, opts.worker, current, "claimed", {
+  emitMarked(store, env, opts.worker, current, "claimed", {
     ...opts.detail,
     cleared_session_id: cleared,
   });
-  return (await store.getTask(current.id)) ?? current;
+  return store.getTask(current.id) ?? current;
 }
 
 const MAX_CLAIM_RACE_LOSSES = 32;
 const MAX_CLAIM_QUARANTINES_PER_CALL = 512;
 
-async function claimPickOnce(
+function claimPickOnce(
   store: QueueStore,
   env: QueueEnv,
   scope: ClaimScope,
@@ -1052,7 +1017,7 @@ async function claimPickOnce(
   leaseSeconds: number,
   claimSession: string | null,
   model: ClaimedModel | null,
-): Promise<TaskRow | null> {
+): TaskRow | null {
   const now = nowIso(env);
   let skipped = 0;
   let quarantined = 0;
@@ -1060,28 +1025,25 @@ async function claimPickOnce(
     if (skipped > MAX_CLAIM_RACE_LOSSES || quarantined > MAX_CLAIM_QUARANTINES_PER_CALL) {
       return null;
     }
-    const candidates: TaskRow[] = [];
-    for (const t of await store.allTasks()) {
-      if (
-        !t.manual_only &&
-        payloadNonEmpty(t) &&
-        (pickMode === "handoff" ? isHandedOff(t) : eligibleDefault(t, now, scope.claimer)) &&
-        (await scopeMatch(store, t, scope, true))
-      ) {
-        candidates.push(t);
-      }
-    }
-    candidates.sort(
-      (a, b) =>
-        (a.priority === null ? 1 : 0) - (b.priority === null ? 1 : 0) ||
-        (a.priority ?? 0) - (b.priority ?? 0) ||
-        (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
-        a.id - b.id,
-    );
+    const candidates = store
+      .allTasks()
+      .filter(
+        (t) =>
+          payloadNonEmpty(t) &&
+          (pickMode === "handoff" ? isHandedOff(t) : eligibleDefault(t, now, scope.claimer)) &&
+          scopeMatch(store, t, scope, true),
+      )
+      .sort(
+        (a, b) =>
+          (a.priority === null ? 1 : 0) - (b.priority === null ? 1 : 0) ||
+          (a.priority ?? 0) - (b.priority ?? 0) ||
+          (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
+          a.id - b.id,
+      );
     const cand = candidates[0];
     if (!cand) return null;
     const leaseUntil = iso(env.nowEpoch() + leaseSeconds);
-    const updated = await store.conditionalUpdateTask(
+    const updated = store.conditionalUpdateTask(
       cand.id,
       {
         status: cand.status,
@@ -1108,15 +1070,15 @@ async function claimPickOnce(
       skipped++;
       continue;
     }
-    const row = await store.getTask(cand.id);
+    const row = store.getTask(cand.id);
     if (!row) return null;
     const guard = claimGuardReason(env, row);
     if (guard) {
-      await quarantineTask(store, env, row.id, guard);
+      quarantineTask(store, env, row.id, guard);
       quarantined++;
       continue;
     }
-    return await finishClaim(store, env, row, {
+    return finishClaim(store, env, row, {
       worker: scope.claimer.worker,
       lane: scope.claimer.lane,
       claimSession,
@@ -1142,10 +1104,6 @@ function byIdClaimable(row: TaskRow, now: string): boolean {
     return row.attempts < row.max_attempts && (row.not_before === null || row.not_before <= now);
   }
   if (row.status === "handed_off") return isHandedOff(row);
-  // Parked rows are never by-id claimable (as natively), so the
-  // #13091 parked-term exclusion (#16424) holds here a fortiori:
-  // a broker-owned-condition or person_answer park leaves only
-  // via wake, never via a by-id claim on its timer.
   return false;
 }
 
@@ -1153,7 +1111,7 @@ function liveClaimHolder(row: TaskRow, now: string): boolean {
   return row.status === "claimed" && row.lease_until !== null && row.lease_until >= now;
 }
 
-async function claimById(
+function claimById(
   store: QueueStore,
   env: QueueEnv,
   scope: ClaimScope,
@@ -1161,24 +1119,24 @@ async function claimById(
   leaseSeconds: number,
   claimSession: string | null,
   model: ClaimedModel | null,
-): Promise<TaskRow | null> {
+): TaskRow | null {
   const now = nowIso(env);
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (!row) return null;
   if (scope.queue !== null && row.queue !== scope.queue) return null;
   const guard = claimGuardReason(env, row);
   if (guard) {
-    await quarantineTask(store, env, row.id, guard);
+    quarantineTask(store, env, row.id, guard);
     return null;
   }
-  let ledger = await store.getLedger(taskId);
+  let ledger = store.getLedger(taskId);
   if (ledger && platformLimitInvalid(ledger.platform_limit, ledger.platform_limit_reason)) {
-    await store.updateLedger(taskId, {
+    store.updateLedger(taskId, {
       platform_limit: null,
       platform_limit_reason: null,
       updated_at: now,
     });
-    ledger = await store.getLedger(taskId);
+    ledger = store.getLedger(taskId);
   }
   if (
     ledger &&
@@ -1189,7 +1147,7 @@ async function claimById(
   if (!byIdClaimable(row, now)) {
     if (liveClaimHolder(row, now)) {
       try {
-        await emit(store, env, scope.claimer.worker, row.id, "claim_refused", {
+        emit(store, env, scope.claimer.worker, row.id, "claim_refused", {
           via: "claim_by_id",
           reason: "already_claimed",
           holder_worker_id: row.worker_id,
@@ -1204,7 +1162,7 @@ async function claimById(
     return null;
   }
   if (taskRequirementsUnmet(row, scope.claimer) !== null) return null;
-  const updated = await store.conditionalUpdateTask(
+  const updated = store.conditionalUpdateTask(
     row.id,
     { status: row.status, worker_id: row.worker_id, attempts: row.attempts, queue: row.queue },
     {
@@ -1222,9 +1180,9 @@ async function claimById(
     },
   );
   if (!updated) return null;
-  const claimed = await store.getTask(taskId);
+  const claimed = store.getTask(taskId);
   if (!claimed) return null;
-  return await finishClaim(store, env, claimed, {
+  return finishClaim(store, env, claimed, {
     worker: scope.claimer.worker,
     lane: scope.claimer.lane,
     claimSession,
@@ -1279,7 +1237,7 @@ function transferRefusal(
   return null;
 }
 
-async function claimTransfer(
+function claimTransfer(
   store: QueueStore,
   env: QueueEnv,
   scope: ClaimScope,
@@ -1288,32 +1246,32 @@ async function claimTransfer(
   leaseSeconds: number,
   claimSession: string | null,
   model: ClaimedModel | null,
-): Promise<TaskRow | null> {
+): TaskRow | null {
   const now = nowIso(env);
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (!row) return null;
   if (scope.queue !== null && row.queue !== scope.queue) return null;
   const guard = claimGuardReason(env, row);
   if (guard) {
-    await quarantineTask(store, env, row.id, guard);
+    quarantineTask(store, env, row.id, guard);
     return null;
   }
-  const claimedEvents = (await store.eventsForTask(taskId)).filter((e) => e.kind === "claimed");
+  const claimedEvents = store.eventsForTask(taskId).filter((e) => e.kind === "claimed");
   const lastClaimed = claimedEvents[claimedEvents.length - 1];
   const claimedEventSession =
     lastClaimed && isObj(lastClaimed.detail) && typeof lastClaimed.detail["session_id"] === "string"
       ? (lastClaimed.detail["session_id"] as string)
       : null;
-  let ledger = await store.getLedger(taskId);
+  let ledger = store.getLedger(taskId);
   let limitClearedInvalid = false;
   if (ledger && platformLimitInvalid(ledger.platform_limit, ledger.platform_limit_reason)) {
-    await store.updateLedger(taskId, {
+    store.updateLedger(taskId, {
       platform_limit: null,
       platform_limit_reason: null,
       updated_at: now,
     });
     limitClearedInvalid = true;
-    ledger = await store.getLedger(taskId);
+    ledger = store.getLedger(taskId);
   }
   if (ledger) {
     const refusal = platformLimitRefusal(ledger.platform_limit, ledger.platform_limit_reason, scope.claimer.family);
@@ -1327,7 +1285,7 @@ async function claimTransfer(
   const oldLane = row.lane_id;
   const oldProgress = progressOf(row);
   const newLane = scope.claimer.lane ?? oldLane;
-  const updated = await store.conditionalUpdateTask(
+  const updated = store.conditionalUpdateTask(
     row.id,
     { status: "claimed", worker_id: oldWorker },
     {
@@ -1345,8 +1303,8 @@ async function claimTransfer(
   if (!updated) {
     fail(4, "claim_repo_task: transfer refused: the claim changed under the transfer");
   }
-  let current = (await store.getTask(taskId)) as TaskRow;
-  await store.upsertLease(
+  let current = store.getTask(taskId) as TaskRow;
+  store.upsertLease(
     {
       task_id: taskId,
       worker_id: scope.claimer.worker,
@@ -1356,22 +1314,22 @@ async function claimTransfer(
     { keepWorker: false },
   );
   if (claimSession) {
-    await store.updateTask(taskId, {
+    store.updateTask(taskId, {
       progress: { ...progressOf(current), session_id: claimSession, launched_by: scope.claimer.worker },
       updated_at: now,
     });
     if (ledger) {
-      await store.updateLedger(taskId, { session_id: claimSession, updated_at: now });
+      store.updateLedger(taskId, { session_id: claimSession, updated_at: now });
     }
-    current = (await store.getTask(taskId)) as TaskRow;
-    await recordSessionBound(store, env, scope.claimer.worker, current, claimSession, "transfer");
+    current = store.getTask(taskId) as TaskRow;
+    recordSessionBound(store, env, scope.claimer.worker, current, claimSession, "transfer");
   }
   if (model) {
-    await stampClaimModel(store, env, scope.claimer.worker, taskId, model, "transfer");
-    current = (await store.getTask(taskId)) as TaskRow;
+    stampClaimModel(store, env, scope.claimer.worker, taskId, model, "transfer");
+    current = store.getTask(taskId) as TaskRow;
   }
-  await store.touchWorker(scope.claimer.worker, true, now);
-  await emitMarked(store, env, scope.claimer.worker, current, "claimed", {
+  store.touchWorker(scope.claimer.worker, true, now);
+  emitMarked(store, env, scope.claimer.worker, current, "claimed", {
     lease_seconds: leaseSeconds,
     via: "claim_repo_task_transfer",
     transfer: true,
@@ -1391,25 +1349,24 @@ async function claimTransfer(
     model_id: model?.model ?? null,
     model_variant: model?.variant ?? null,
   });
-  return await store.getTask(taskId);
+  return store.getTask(taskId);
 }
 
-async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
+function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: string): Resp {
   const remaining = scope.claimer.remaining ?? -1;
-  const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
-    if (!payloadNonEmpty(t)) continue;
+  const rows = store.allTasks().filter((t) => {
+    if (!payloadNonEmpty(t)) return false;
     // The native budget query applies queue/filter/requirements
     // scope but not the platform-limit clause.
-    if (!(await scopeMatch(store, t, scope, false))) continue;
+    if (!scopeMatch(store, t, scope, false)) return false;
     const due = t.not_before === null || t.not_before <= now;
     const liveMinusGate =
       (t.status === "queued" && t.attempts < t.max_attempts && due) ||
       (t.status === "parked" && ((t.not_before !== null && t.not_before <= now) || t.wait_kind === "capacity"));
-    if (!liveMinusGate) continue;
+    if (!liveMinusGate) return false;
     const required = requiredBudget(t);
-    if (required !== null && required > remaining) rows.push(t);
-  }
+    return required !== null && required > remaining;
+  });
   let max: number | null = null;
   for (const t of rows) {
     const r = requiredBudget(t);
@@ -1418,11 +1375,8 @@ async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: stri
   return { budget_skipped: rows.length, max_required_budget_minutes: max };
 }
 
-async function noClaimCounts(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
-  const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
-    if (payloadNonEmpty(t) && (await scopeMatch(store, t, scope, true))) rows.push(t);
-  }
+function noClaimCounts(store: QueueStore, scope: ClaimScope, now: string): Resp {
+  const rows = store.allTasks().filter((t) => payloadNonEmpty(t) && scopeMatch(store, t, scope, true));
   return {
     queued: rows.filter((t) => t.status === "queued").length,
     at_cap_queued: rows.filter((t) => t.status === "queued" && t.attempts >= t.max_attempts).length,
@@ -1444,7 +1398,6 @@ interface WorkIdentity {
   repo: string;
   issue: number;
   family: string;
-  promptId: string | null;
   key: string;
 }
 
@@ -1484,23 +1437,11 @@ function workIdentity(row: { queue: string; payload: Json }): WorkIdentity | nul
   if (payload["dedupe_exempt"] === true) return null;
   const kind = typeof payload["kind"] === "string" ? payload["kind"] : "";
   const family =
-    kind === "small_fix"
-      ? "fix"
-      : kind === "triage"
-        ? "triage"
-        : kind === "pr_shepherd"
-          ? "pr_shepherd"
-          : kind === "prompt"
-            ? "prompt"
-            : null;
+    kind === "small_fix" ? "fix" : kind === "triage" ? "triage" : kind === "pr_shepherd" ? "pr_shepherd" : null;
   if (family === null) return null;
-  const promptObj = payload["prompt"];
-  const promptId =
-    kind === "prompt" && isObj(promptObj) && typeof promptObj["id"] === "string" ? promptObj["id"] : null;
-  if (kind === "prompt" && promptId === null) return null;
   const issueObj = payload["issue"];
-  const issue = kind === "prompt" ? 0 : isObj(issueObj) ? intOrNull(issueObj["number"]) : null;
-  if (issue === null || (kind !== "prompt" && issue <= 0)) return null;
+  const issue = isObj(issueObj) ? intOrNull(issueObj["number"]) : null;
+  if (issue === null || issue <= 0) return null;
   const repo = taskRepoIdentity(row);
   if (repo === null) return null;
   let prs: number[] = [];
@@ -1515,11 +1456,8 @@ function workIdentity(row: { queue: string; payload: Json }): WorkIdentity | nul
     if (Array.isArray(prsRaw)) for (const el of prsRaw) collect(el);
     prs = [...prs].sort((a, b) => a - b);
   }
-  const key =
-    promptId !== null
-      ? `${repo}#${promptId}`
-      : `${repo}#${issue}:${family}` + (prs.length > 0 ? `:pr${prs.join(",")}` : "");
-  return { kind, repo, issue, family, promptId, key };
+  const key = `${repo}#${issue}:${family}` + (prs.length > 0 ? `:pr${prs.join(",")}` : "");
+  return { kind, repo, issue, family, key };
 }
 
 function dedupeOverride(packet: JsonObject): string | null {
@@ -1537,21 +1475,13 @@ function holdsIdentity(store: QueueStore, env: QueueEnv, row: TaskRow, identity:
   return claimGuardReason(env, row) === null;
 }
 
-async function liveIdentityHolder(store: QueueStore, env: QueueEnv, identity: WorkIdentity): Promise<TaskRow | null> {
-  // Bounded CF-2b scan (#14987): live-status rows of this payload
-  // kind only — never the full 378 MB / 23k-row table that trips
-  // the 50 MB D1 response cap. The store filters by status + the
-  // top-level payload kind; the key + guard checks below stay in JS
-  // (they need the parsed payload and the claim-guard rule).
-  const candidates = await store.liveIdentityCandidates(identity.kind, [...LIVE_STATUSES]);
-  for (const row of candidates) {
+function liveIdentityHolder(store: QueueStore, env: QueueEnv, identity: WorkIdentity): TaskRow | null {
+  for (const row of store.allTasks()) {
     const payload = taskPayload(row);
     if (payload["kind"] !== identity.kind) continue;
-    if (identity.promptId === null) {
-      const issueObj = payload["issue"];
-      const n = isObj(issueObj) ? intOrNull(issueObj["number"]) : null;
-      if (n !== identity.issue) continue;
-    }
+    const issueObj = payload["issue"];
+    const n = isObj(issueObj) ? intOrNull(issueObj["number"]) : null;
+    if (n !== identity.issue) continue;
     if (holdsIdentity(store, env, row, identity)) return row;
   }
   return null;
@@ -1600,19 +1530,19 @@ function payloadIssueRef(payload: JsonObject, dedupeKey: string | null): { repo:
 /** #12744: mirror the issue's GitHub labels into payload.labels
  * when the packet carries none — the mirror never gates work: a
  * lookup failure is a warning, an absent row is silence. */
-async function enrichPayloadLabels(
+function enrichPayloadLabels(
   store: QueueStore,
   payload: Json,
   dedupeKey: string | null,
   warnings: string[] | null,
-): Promise<void> {
+): void {
   if (!isObj(payload)) return;
   if (Array.isArray(payload["labels"])) return;
   const ref = payloadIssueRef(payload, dedupeKey);
   if (ref === null) return;
   let labels: string[] | null;
   try {
-    labels = await store.mirrorLabels(ref.repo, ref.number);
+    labels = store.mirrorLabels(ref.repo, ref.number);
   } catch (e) {
     warnings?.push(`payload.labels: GitHub mirror enrichment skipped (${e instanceof Error ? e.message : String(e)})`);
     return;
@@ -1638,8 +1568,6 @@ function dedupePartition(rows: TaskRow[]): { live: TaskRow | null; terminal: Tas
 
 function emptyTaskRow(fields: Partial<TaskRow> & { queue: string }): Omit<TaskRow, "id"> {
   return {
-    manual_only: false,
-    metadata: {},
     title: null,
     body: null,
     payload: {},
@@ -1688,7 +1616,7 @@ function verbValidate(env: QueueEnv, req: Req): Resp {
   return ok({ errors, warnings });
 }
 
-async function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const now = nowIso(env);
   const packetRaw = (req["packet"] ?? null) as Json;
   const [errors, warnings0] = validatePacket(packetRaw, env.nowEpoch());
@@ -1710,14 +1638,8 @@ async function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Promise<
     );
   }
   const packet = clone(packetRaw) as JsonObject;
-  const metadata: JsonObject =
-    req["metadata"] === undefined
-      ? {}
-      : isObj(req["metadata"])
-        ? req["metadata"]
-        : fail(2, "enqueue: metadata must be a JSON object");
   const warnings = [...warnings0];
-  await enrichPayloadLabels(
+  enrichPayloadLabels(
     store,
     (packet["payload"] ?? null) as Json,
     typeof packet["dedupe_key"] === "string" ? packet["dedupe_key"] : null,
@@ -1738,14 +1660,14 @@ async function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Promise<
   let predecessor: TaskRow | null = null;
   let collision: JsonObject | null = null;
   if (dedupeKey !== null) {
-    const part = dedupePartition(await store.tasksByDedupe(queue, dedupeKey));
+    const part = dedupePartition(store.tasksByDedupe(queue, dedupeKey));
     existing = part.live;
     predecessor = part.terminal;
   }
   const identity = workIdentity({ queue, payload: (task["payload"] ?? {}) as Json });
   const override = dedupeOverride(packet);
   if (existing === null && identity !== null && override === null) {
-    const holder = await liveIdentityHolder(store, env, identity);
+    const holder = liveIdentityHolder(store, env, identity);
     if (holder) {
       existing = holder;
       collision = collisionDetail(holder, identity);
@@ -1767,11 +1689,9 @@ async function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Promise<
         },
       }
     : {};
-  const row = await store.insertTask(
+  const row = store.insertTask(
     emptyTaskRow({
       queue,
-      manual_only: task["manual_only"] === true,
-      metadata,
       title: typeof task["title"] === "string" ? task["title"] : null,
       body: typeof task["body"] === "string" ? task["body"] : null,
       payload: (task["payload"] ?? {}) as Json,
@@ -1791,26 +1711,21 @@ async function verbEnqueue(store: QueueStore, env: QueueEnv, req: Req): Promise<
   );
   if (predecessor) {
     const link = (progress["revived_from"] ?? null) as Json;
-    await emit(store, env, "enqueue_repo_task", row.id, "task_revived", {
+    emit(store, env, "enqueue_repo_task", row.id, "task_revived", {
       predecessor: link,
       dedupe_key: dedupeKey,
     });
-    await emit(store, env, "enqueue_repo_task", predecessor.id, "revived_by", {
+    emit(store, env, "enqueue_repo_task", predecessor.id, "revived_by", {
       successor_task_id: row.id,
       dedupe_key: dedupeKey,
     });
   }
   if (override !== null) {
-    await emit(store, env, "enqueue_repo_task", row.id, "dedupe_override", {
+    emit(store, env, "enqueue_repo_task", row.id, "dedupe_override", {
       reason: override,
       identity: identity?.key ?? null,
     });
   }
-  await emit(store, env, "enqueue_repo_task", row.id, "enqueued", {
-    queue,
-    dedupe_key: dedupeKey,
-    manual_only: row.manual_only,
-  });
   const resp = ok({ row, rpc: "enqueue_repo_task_turso", warnings });
   if (predecessor) {
     resp["revived_from"] = { task_id: predecessor.id, status: predecessor.status };
@@ -1824,7 +1739,7 @@ function scopedQueue(req: Req): string | null {
   return q;
 }
 
-async function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const now = nowIso(env);
   const worker = str(req["worker"]) ?? "";
   const queue = scopedQueue(req);
@@ -1833,10 +1748,10 @@ async function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
   // owned by another worker, disabled, or bound to another queue
   // refuses the claim.
   if (lane !== null) {
-    let laneRow = await store.getLane(lane);
+    let laneRow = store.getLane(lane);
     if (laneRow === null) {
-      await store.insertLane({ lane_id: lane, worker_id: worker, queue: "*", enabled: 1 });
-      laneRow = await store.getLane(lane);
+      store.insertLane({ lane_id: lane, worker_id: worker, queue: "*", enabled: 1 });
+      laneRow = store.getLane(lane);
     }
     if (laneRow !== null) {
       if (laneRow.worker_id !== worker) {
@@ -1851,8 +1766,8 @@ async function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
       }
     }
   }
-  await expireLeases(store, env);
-  await quarantineSweep(store, env, queue);
+  expireLeases(store, env);
+  quarantineSweep(store, env, queue);
 
   let filter: FilterExpr | null = null;
   const filterStr = str(req["filter"]);
@@ -1907,28 +1822,28 @@ async function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
     }
     const rows: TaskRow[] = [];
     for (let i = 0; i < count; i++) {
-      const row = await claimPickOnce(store, env, scope, pickMode, leaseSeconds, claimSession, model);
+      const row = claimPickOnce(store, env, scope, pickMode, leaseSeconds, claimSession, model);
       if (row === null) break;
       rows.push(row);
     }
     const resp = ok({ rows, claimed: rows.length, requested: count });
-    if (rows.length === 0) Object.assign(resp, await noClaimCounts(store, scope, now));
+    if (rows.length === 0) Object.assign(resp, noClaimCounts(store, scope, now));
     return resp;
   }
   if (taskId !== null) {
     const fromSession = rawStr(req["from_session"]);
     const row =
       fromSession !== null
-        ? await claimTransfer(store, env, scope, taskId, fromSession, leaseSeconds, claimSession, model)
-        : await claimById(store, env, scope, taskId, leaseSeconds, claimSession, model);
+        ? claimTransfer(store, env, scope, taskId, fromSession, leaseSeconds, claimSession, model)
+        : claimById(store, env, scope, taskId, leaseSeconds, claimSession, model);
     return ok({ row });
   }
-  const row = await claimPickOnce(store, env, scope, pickMode, leaseSeconds, claimSession, model);
+  const row = claimPickOnce(store, env, scope, pickMode, leaseSeconds, claimSession, model);
   if (row !== null) return ok({ row });
   const resp: Resp = { ok: true, row: null };
   if (pickMode === "default") {
-    Object.assign(resp, await budgetSkipSummary(store, scope, now));
-    Object.assign(resp, await noClaimCounts(store, scope, now));
+    Object.assign(resp, budgetSkipSummary(store, scope, now));
+    Object.assign(resp, noClaimCounts(store, scope, now));
   }
   return resp;
 }
@@ -1937,7 +1852,7 @@ async function verbClaim(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
 // The claimed-by guard and the lifecycle verbs
 // ---------------------------------------------------------------------------
 
-async function notClaimedReason(store: QueueStore, row: TaskRow | null, worker: string): Promise<string> {
+function notClaimedReason(store: QueueStore, row: TaskRow | null, worker: string): string {
   if (row === null) return "no such task";
   let base: string;
   if (row.status === "claimed" && row.worker_id) {
@@ -1946,12 +1861,10 @@ async function notClaimedReason(store: QueueStore, row: TaskRow | null, worker: 
     base = `it is ${row.status}`;
   }
   if (row.status !== "claimed") {
-    const events = (await store.eventsForTask(row.id)).filter(
-      (e) => e.kind === "claimed" || e.kind === "lease_expired",
-    );
+    const events = store.eventsForTask(row.id).filter((e) => e.kind === "claimed" || e.kind === "lease_expired");
     const last = events[events.length - 1];
     if (last && last.kind === "lease_expired" && last.worker_id === worker) {
-      base += `; ${worker}'s lease expired at ${last.created_at} and the task went back to the queue, so claim it again before completing it (heartbeat to keep a lease; checkpoint saves progress but does not renew it)`;
+      base += `; ${worker}'s lease expired at ${last.created_at} and the task went back to the queue, so claim it again before completing it (heartbeat or checkpoint to keep a lease)`;
     }
   }
   return base;
@@ -1960,17 +1873,17 @@ async function notClaimedReason(store: QueueStore, row: TaskRow | null, worker: 
 /** claimed_by: the row, when `worker` holds its live claim —
  * including the foreign-lane rule (two named lanes, neither of
  * them direct/opencode, never share a claim). */
-async function claimedBy(store: QueueStore, env: QueueEnv, req: Req, verb: string): Promise<TaskRow> {
+function claimedBy(store: QueueStore, env: QueueEnv, req: Req, verb: string): TaskRow {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "";
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row !== null && row.status === "claimed" && row.worker_id === worker) {
     const callerLane = (rawStr(req["lane"]) ?? "").trim();
     const holderLane = (row.lane_id ?? "").trim();
     const generic = (s: string) => s === "" || s === "direct" || s === "opencode";
     if (!generic(callerLane) && !generic(holderLane) && callerLane !== holderLane) {
       try {
-        await emit(store, env, worker, row.id, "claim_refused", {
+        emit(store, env, worker, row.id, "claim_refused", {
           via: verb,
           reason: "claimed_by_another_lane",
           holder_lane_id: row.lane_id,
@@ -1983,7 +1896,7 @@ async function claimedBy(store: QueueStore, env: QueueEnv, req: Req, verb: strin
     }
     return row;
   }
-  fail(5, `${verb}: task ${taskId} is not claimed by ${worker}: ${await notClaimedReason(store, row, worker)}`);
+  fail(5, `${verb}: task ${taskId} is not claimed by ${worker}: ${notClaimedReason(store, row, worker)}`);
 }
 
 const LANE_FAMILIES = ["code", "any", "not-code", "opencode", "openchamber", "nix", "darwin-nix"];
@@ -2012,7 +1925,7 @@ function executionLaneFields(ex: JsonObject): { mode: string | null; laneId: str
 
 /** verb_with_execution: after a park/fail/complete, record the
  * execution on the lane ledger when the caller reports one. */
-async function verbWithExecution(store: QueueStore, env: QueueEnv, req: Req, row: TaskRow | null): Promise<Resp> {
+function verbWithExecution(store: QueueStore, env: QueueEnv, req: Req, row: TaskRow | null): Resp {
   if (row === null) return ok({ row: null });
   const ex = req["execution"];
   if (!isObj(ex)) return ok({ row });
@@ -2020,9 +1933,9 @@ async function verbWithExecution(store: QueueStore, env: QueueEnv, req: Req, row
   const { mode, laneId } = executionLaneFields(ex);
   const fallbackReason = typeof ex["fallback_reason"] === "string" ? ex["fallback_reason"] : null;
   const sessionId = typeof ex["session_id"] === "string" ? ex["session_id"] : null;
-  const existing = await store.getLedger(row.id);
+  const existing = store.getLedger(row.id);
   if (existing) {
-    await store.updateLedger(row.id, {
+    store.updateLedger(row.id, {
       executed_lane: mode ?? existing.executed_lane,
       executed_lane_id: laneId ?? existing.executed_lane_id,
       fallback_reason: fallbackReason ?? existing.fallback_reason,
@@ -2031,7 +1944,7 @@ async function verbWithExecution(store: QueueStore, env: QueueEnv, req: Req, row
       updated_at: now,
     });
   } else {
-    await store.insertLedger({
+    store.insertLedger({
       queue: row.queue,
       task_id: intOrNull(req["task_id"]) ?? 0,
       assigned_lane: mode,
@@ -2049,29 +1962,29 @@ async function verbWithExecution(store: QueueStore, env: QueueEnv, req: Req, row
       updated_at: now,
     });
   }
-  const ledger = await store.getLedger(row.id);
+  const ledger = store.getLedger(row.id);
   return ledger ? ok({ row, lane_ledger: ledger }) : ok({ row });
 }
 
-async function verbHeartbeat(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "heartbeat_task");
+function verbHeartbeat(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "heartbeat_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const progress = mergeObj(obj(row.progress), obj(req["progress"]));
   const proposed = iso(env.nowEpoch() + intOr(req["extend_seconds"], 900));
   const current = row.lease_until;
   const leaseUntil = current && Date.parse(current) >= Date.parse(proposed) ? current : proposed;
-  await store.updateTask(row.id, { lease_until: leaseUntil, progress, updated_at: now });
-  await store.upsertLease(
+  store.updateTask(row.id, { lease_until: leaseUntil, progress, updated_at: now });
+  store.upsertLease(
     { task_id: row.id, worker_id: worker, lease_until: leaseUntil, heartbeat_at: now },
     { keepWorker: true },
   );
-  await store.touchWorker(worker, true, now);
-  return ok({ row: await store.getTask(row.id) });
+  store.touchWorker(worker, true, now);
+  return ok({ row: store.getTask(row.id) });
 }
 
-async function verbCheckpoint(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "checkpoint_task");
+function verbCheckpoint(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "checkpoint_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const stage = str(req["stage"]) ?? "";
@@ -2080,11 +1993,11 @@ async function verbCheckpoint(store: QueueStore, env: QueueEnv, req: Req): Promi
     ...given,
     last_checkpoint: { stage, at: now },
   });
-  await store.upsertCheckpoint(worker, `task:${row.id}`, { stage, progress: given, at: now });
-  await store.updateTask(row.id, { progress, updated_at: now });
-  await store.touchWorker(worker, true, now);
-  await emit(store, env, worker, row.id, "checkpoint", { stage, via: "checkpoint_task_turso" });
-  return ok({ row: await store.getTask(row.id) });
+  store.upsertCheckpoint(worker, `task:${row.id}`, { stage, progress: given, at: now });
+  store.updateTask(row.id, { progress, updated_at: now });
+  store.touchWorker(worker, true, now);
+  emit(store, env, worker, row.id, "checkpoint", { stage, via: "checkpoint_task_turso" });
+  return ok({ row: store.getTask(row.id) });
 }
 
 function waitKindOf(condition: Json): string {
@@ -2123,8 +2036,8 @@ function parkRequiredBudget(req: Req, condition: Json, payload: Json): number | 
   return null;
 }
 
-async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "park_task");
+function verbPark(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "park_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const nowEpoch = env.nowEpoch();
@@ -2173,7 +2086,7 @@ async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     !sessionMarkPresent(progress) &&
     (conditionDefaulted || (isObj(condition) && condition["kind"] === "time"));
   if (toSink) {
-    await store.updateTask(row.id, {
+    store.updateTask(row.id, {
       status: "handed_off",
       worker_id: null,
       lease_until: null,
@@ -2189,7 +2102,7 @@ async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       updated_at: now,
     });
   } else {
-    await store.updateTask(row.id, {
+    store.updateTask(row.id, {
       status: "parked",
       worker_id: null,
       lease_until: null,
@@ -2205,11 +2118,11 @@ async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       updated_at: now,
     });
   }
-  await store.deleteLease(row.id);
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  if (cleared) await onBindingCleared(store, env, worker, fresh, cleared, "park_task");
+  store.deleteLease(row.id);
+  const fresh = store.getTask(row.id) as TaskRow;
+  if (cleared) onBindingCleared(store, env, worker, fresh, cleared, "park_task");
   if (toSink) {
-    await emitMarked(store, env, worker, fresh, "parked", {
+    emitMarked(store, env, worker, fresh, "parked", {
       reason,
       status: "handed_off",
       park_kind: null,
@@ -2219,7 +2132,7 @@ async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       cleared_session_id: cleared,
     });
   } else {
-    await emitMarked(store, env, worker, fresh, "parked", {
+    emitMarked(store, env, worker, fresh, "parked", {
       reason,
       status: "parked",
       park_kind: parkKind,
@@ -2230,10 +2143,10 @@ async function verbPark(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       cleared_session_id: cleared,
     });
   }
-  return await verbWithExecution(store, env, req, fresh);
+  return verbWithExecution(store, env, req, fresh);
 }
 
-async function verbRelease(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbRelease(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const reason = str(req["reason"]) ?? "";
   if (reason.trim() === "") {
     fail(
@@ -2241,11 +2154,11 @@ async function verbRelease(store: QueueStore, env: QueueEnv, req: Req): Promise<
       "release_repo_task: a release requires a reason (--reason): the audit event is the only record of why the item went back",
     );
   }
-  const row = await claimedBy(store, env, req, "release_repo_task");
+  const row = claimedBy(store, env, req, "release_repo_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const [progress, cleared] = clearBinding(row.progress, "release_repo_task", env);
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     status: "queued",
     worker_id: null,
     lease_until: null,
@@ -2255,11 +2168,11 @@ async function verbRelease(store: QueueStore, env: QueueEnv, req: Req): Promise<
     progress,
     updated_at: now,
   });
-  await store.deleteLease(row.id);
-  await store.touchWorker(worker, true, now);
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  if (cleared) await onBindingCleared(store, env, worker, fresh, cleared, "release_repo_task");
-  await emitMarked(store, env, worker, fresh, "released", {
+  store.deleteLease(row.id);
+  store.touchWorker(worker, true, now);
+  const fresh = store.getTask(row.id) as TaskRow;
+  if (cleared) onBindingCleared(store, env, worker, fresh, cleared, "release_repo_task");
+  emitMarked(store, env, worker, fresh, "released", {
     reason,
     via: "release_repo_task_turso",
     cleared_session_id: cleared,
@@ -2267,15 +2180,15 @@ async function verbRelease(store: QueueStore, env: QueueEnv, req: Req): Promise<
   return ok({ row: fresh });
 }
 
-async function verbWake(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbWake(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "fleet-queue-cli";
   const reason = str(req["reason"]) ?? "";
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row === null) fail(5, `wake_task: task ${taskId} does not exist`);
   if (row.status === "blocked" && depBlockActive(row)) {
-    await depRecheckOne(store, env, row, new Map());
-    return ok({ row: await store.getTask(taskId) });
+    depRecheckOne(store, env, row, new Map());
+    return ok({ row: store.getTask(taskId) });
   }
   if (row.status === "handed_off") {
     fail(
@@ -2286,7 +2199,7 @@ async function verbWake(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
   if (row.status !== "parked") {
     fail(5, `wake_task: task ${taskId}: task status ${row.status} cannot be woken (only parked waits)`);
   }
-  const updated = await store.conditionalUpdateTask(
+  const updated = store.conditionalUpdateTask(
     row.id,
     { status: "parked" },
     {
@@ -2299,9 +2212,9 @@ async function verbWake(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       updated_at: nowIso(env),
     },
   );
-  const fresh = (await store.getTask(taskId)) as TaskRow;
+  const fresh = store.getTask(taskId) as TaskRow;
   if (updated) {
-    await emitMarked(store, env, worker, fresh, "woken", {
+    emitMarked(store, env, worker, fresh, "woken", {
       reason,
       previous_status: row.status,
       previous_wait_kind: row.wait_kind,
@@ -2393,8 +2306,8 @@ function clampRange(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-async function verbBlock(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "block_task");
+function verbBlock(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "block_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const nowEpoch = env.nowEpoch();
@@ -2422,7 +2335,7 @@ async function verbBlock(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
     reason_class: reasonClass,
     blocked_via: "lane",
   });
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     status: "blocked",
     worker_id: null,
     lease_until: null,
@@ -2435,14 +2348,14 @@ async function verbBlock(store: QueueStore, env: QueueEnv, req: Req): Promise<Re
     last_error: null,
     updated_at: now,
   });
-  await store.deleteLease(row.id);
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  await emit(store, env, worker, row.id, "blocked", mergeObj({ blocker, reason_class: reasonClass }, depEvent));
+  store.deleteLease(row.id);
+  const fresh = store.getTask(row.id) as TaskRow;
+  emit(store, env, worker, row.id, "blocked", mergeObj({ blocker, reason_class: reasonClass }, depEvent));
   return ok({ row: fresh });
 }
 
-async function taskDepObs(store: QueueStore, depTaskId: number | null): Promise<DepObs> {
-  const task = depTaskId !== null ? await store.getTask(depTaskId) : null;
+function taskDepObs(store: QueueStore, depTaskId: number | null): DepObs {
+  const task = depTaskId !== null ? store.getTask(depTaskId) : null;
   if (task === null) return { tag: "broken", evidence: `task ${depTaskId ?? 0} not found` };
   switch (task.status) {
     case "done":
@@ -2493,14 +2406,9 @@ interface DepTransition {
   evidence: Json;
 }
 
-async function emitDepTransitions(
-  store: QueueStore,
-  env: QueueEnv,
-  task: TaskRow,
-  transitions: DepTransition[],
-): Promise<void> {
+function emitDepTransitions(store: QueueStore, env: QueueEnv, task: TaskRow, transitions: DepTransition[]): void {
   for (const t of transitions) {
-    await emitMarked(store, env, "dep-rechecker", task, t.transition === "cleared" ? "dep_cleared" : "dep_broken", {
+    emitMarked(store, env, "dep-rechecker", task, t.transition === "cleared" ? "dep_cleared" : "dep_broken", {
       dep: t.dep,
       evidence: t.evidence,
       via: "dep_recheck",
@@ -2508,18 +2416,13 @@ async function emitDepTransitions(
   }
 }
 
-async function depRecheckOne(
-  store: QueueStore,
-  env: QueueEnv,
-  row: TaskRow,
-  cache: Map<string, DepObs>,
-): Promise<[string, number]> {
+function depRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow, cache: Map<string, DepObs>): [string, number] {
   const deps = depsOf(row);
   if (deps.length === 0) return ["not_dep_blocked", 0];
   const now = nowIso(env);
   const nowEpoch = env.nowEpoch();
   if (row.dep_blocked_until !== null && row.dep_blocked_until <= now) {
-    const updated = await store.conditionalUpdateTask(
+    const updated = store.conditionalUpdateTask(
       row.id,
       { status: "blocked" },
       {
@@ -2532,8 +2435,8 @@ async function depRecheckOne(
       },
     );
     if (updated) {
-      const fresh = (await store.getTask(row.id)) as TaskRow;
-      await emitMarked(store, env, "dep-rechecker", fresh, "dep_ttl_expired", {
+      const fresh = store.getTask(row.id) as TaskRow;
+      emitMarked(store, env, "dep-rechecker", fresh, "dep_ttl_expired", {
         deps,
         dep_blocked_until: row.dep_blocked_until,
         via: "dep_recheck",
@@ -2550,7 +2453,7 @@ async function depRecheckOne(
     const kind = typeof dep["kind"] === "string" ? dep["kind"] : "";
     let obs: DepObs;
     if (kind === "task") {
-      obs = await taskDepObs(store, intOrNull(dep["task_id"]));
+      obs = taskDepObs(store, intOrNull(dep["task_id"]));
     } else if (kind === "issue" || kind === "pr" || kind === "ci") {
       const key = depKey(dep);
       const cached = cache.get(key);
@@ -2570,7 +2473,7 @@ async function depRecheckOne(
     }
   }
   if (depsAllResolved(deps)) {
-    const updated = await store.conditionalUpdateTask(
+    const updated = store.conditionalUpdateTask(
       row.id,
       { status: "blocked" },
       {
@@ -2583,9 +2486,9 @@ async function depRecheckOne(
       },
     );
     if (!updated) return ["still_blocked", failures];
-    const fresh = (await store.getTask(row.id)) as TaskRow;
-    await emitDepTransitions(store, env, fresh, transitions);
-    await emitMarked(store, env, "dep-rechecker", fresh, "dep_unblocked", {
+    const fresh = store.getTask(row.id) as TaskRow;
+    emitDepTransitions(store, env, fresh, transitions);
+    emitMarked(store, env, "dep-rechecker", fresh, "dep_unblocked", {
       deps,
       transitions: transitions as unknown as Json,
       via: "dep_recheck",
@@ -2597,32 +2500,33 @@ async function depRecheckOne(
   if (row.dep_blocked_until !== null && row.dep_blocked_until < next) {
     next = row.dep_blocked_until;
   }
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     blocked_deps: deps,
     dep_next_recheck_at: next,
     updated_at: now,
   });
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  await emitDepTransitions(store, env, fresh, transitions);
+  const fresh = store.getTask(row.id) as TaskRow;
+  emitDepTransitions(store, env, fresh, transitions);
   return ["still_blocked", failures];
 }
 
-async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]);
   if (taskId !== null) {
-    const row = await store.getTask(taskId);
+    const row = store.getTask(taskId);
     if (row === null) return ok({ row: { task_id: taskId, outcome: "no_such_task" } });
     if (row.status !== "blocked" || !depBlockActive(row)) {
       return ok({ row: { task_id: taskId, outcome: "not_dep_blocked" } });
     }
-    const [outcome, failures] = await depRecheckOne(store, env, row, new Map());
+    const [outcome, failures] = depRecheckOne(store, env, row, new Map());
     return ok({
-      row: { task_id: taskId, outcome, check_failures: failures, row: await store.getTask(taskId) },
+      row: { task_id: taskId, outcome, check_failures: failures, row: store.getTask(taskId) },
     });
   }
   const limit = intOr(req["limit"], 200);
   const now = nowIso(env);
-  const due = (await store.allTasks())
+  const due = store
+    .allTasks()
     .filter(
       (t) =>
         t.status === "blocked" &&
@@ -2643,7 +2547,7 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
   let checkFailures = 0;
   for (const row of due) {
     checked++;
-    const [outcome, failures] = await depRecheckOne(store, env, row, cache);
+    const [outcome, failures] = depRecheckOne(store, env, row, cache);
     checkFailures += failures;
     if (outcome === "unblocked") unblocked++;
     else if (outcome === "ttl_expired") ttlExpired++;
@@ -2660,17 +2564,17 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
   });
 }
 
-async function verbUnblock(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbUnblock(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "";
   const reason = str(req["reason"]) ?? "";
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row === null) fail(5, `unblock_task: task ${taskId} does not exist`);
   if (row.status !== "blocked") {
     fail(5, `unblock_task: task ${taskId} is ${row.status}, not blocked`);
   }
   const prevDeps = depsOf(row);
-  await store.conditionalUpdateTask(
+  store.conditionalUpdateTask(
     row.id,
     { status: "blocked" },
     {
@@ -2682,11 +2586,11 @@ async function verbUnblock(store: QueueStore, env: QueueEnv, req: Req): Promise<
       updated_at: nowIso(env),
     },
   );
-  const fresh = (await store.getTask(taskId)) as TaskRow;
+  const fresh = store.getTask(taskId) as TaskRow;
   if (prevDeps.length === 0) {
-    await emitMarked(store, env, worker, fresh, "unblocked", { reason, via: "unblock_task_turso" });
+    emitMarked(store, env, worker, fresh, "unblocked", { reason, via: "unblock_task_turso" });
   } else {
-    await emitMarked(store, env, worker, fresh, "dep_unblock_override", {
+    emitMarked(store, env, worker, fresh, "dep_unblock_override", {
       reason,
       discarded_deps: prevDeps,
       via: "unblock_task_turso",
@@ -2695,31 +2599,31 @@ async function verbUnblock(store: QueueStore, env: QueueEnv, req: Req): Promise<
   return ok({ row: fresh });
 }
 
-async function verbCancel(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbCancel(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "fleet-monitor";
   const reason = str(req["reason"]) ?? "";
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row === null) fail(5, `cancel_repo_task: task ${taskId} does not exist`);
   if (TERMINAL_STATUSES.includes(row.status)) return ok({ row });
   const result = mergeObj(obj(row.result), { cancel_reason: reason });
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     status: "cancelled",
     worker_id: null,
     lease_until: null,
     result,
     updated_at: nowIso(env),
   });
-  await store.deleteLease(row.id);
-  const fresh = (await store.getTask(taskId)) as TaskRow;
-  await emit(store, env, worker, taskId, "cancelled", { reason, via: "cancel_repo_task_turso" });
+  store.deleteLease(row.id);
+  const fresh = store.getTask(taskId) as TaskRow;
+  emit(store, env, worker, taskId, "cancelled", { reason, via: "cancel_repo_task_turso" });
   const sid = sessionIdOf(progressOf(row));
-  if (sid !== null) await recordSessionUnbound(store, env, worker, fresh, sid, "cancel");
+  if (sid !== null) recordSessionUnbound(store, env, worker, fresh, sid, "cancel");
   return ok({ row: fresh });
 }
 
-async function verbFail(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "fail_repo_task");
+function verbFail(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "fail_repo_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const error = str(req["error"]) ?? "";
@@ -2736,7 +2640,7 @@ async function verbFail(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     cleared = c;
   }
   const result = mergeObj(obj(row.result), { reason_class: reasonClass });
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     status: newStatus,
     worker_id: null,
     lease_until: null,
@@ -2746,16 +2650,16 @@ async function verbFail(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     result,
     updated_at: now,
   });
-  await store.deleteLease(row.id);
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  if (requeue && cleared) await onBindingCleared(store, env, worker, fresh, cleared, "fail_repo_task");
-  await emitMarked(store, env, worker, fresh, "failed", {
+  store.deleteLease(row.id);
+  const fresh = store.getTask(row.id) as TaskRow;
+  if (requeue && cleared) onBindingCleared(store, env, worker, fresh, cleared, "fail_repo_task");
+  emitMarked(store, env, worker, fresh, "failed", {
     error,
     reason_class: reasonClass,
     requeued: requeue,
     via: "fail_repo_task_turso",
   });
-  return await verbWithExecution(store, env, req, fresh);
+  return verbWithExecution(store, env, req, fresh);
 }
 
 // ---------------------------------------------------------------------------
@@ -3027,11 +2931,11 @@ function checkDisposition(
   }
 }
 
-async function checkSuccessorTask(store: QueueStore, rec: DispositionRecord, completingTaskId: number): Promise<void> {
+function checkSuccessorTask(store: QueueStore, rec: DispositionRecord, completingTaskId: number): void {
   const fu = rec.followUp;
   if (fu === null || fu.taskId === null) return;
   const want = fu.taskId;
-  const found = await store.getTask(want);
+  const found = store.getTask(want);
   if (found === null) throw new Error(`follow_up task ${want} does not exist in the queue`);
   if (found.id === completingTaskId) {
     throw new Error(`follow_up task ${want} is the task being completed; it cannot be its own successor`);
@@ -3132,13 +3036,13 @@ function evidenceRef(result: JsonObject): boolean {
 /** require_verified: returns the parsed record, or the refusal
  * message (the caller fails exit 2 with it — the task remains
  * claimed). */
-async function requireVerified(
+function requireVerified(
   store: QueueStore,
   resultIn: JsonObject,
   expectedIssue: number | null,
   nowEpoch: number,
   completingTaskId: number,
-): Promise<{ record: DispositionRecord } | { error: string }> {
+): { record: DispositionRecord } | { error: string } {
   const raw = resultIn["disposition"];
   if (raw === undefined || raw === null) {
     return {
@@ -3161,7 +3065,7 @@ async function requireVerified(
   }
   if (record.followUp !== null && record.followUp.taskId !== null) {
     try {
-      await checkSuccessorTask(store, record, completingTaskId);
+      checkSuccessorTask(store, record, completingTaskId);
     } catch (e) {
       return { error: `complete_task: ${e instanceof Error ? e.message : String(e)}; the task remains claimed` };
     }
@@ -3186,8 +3090,8 @@ function completionClass(payload: JsonObject): CompletionClass {
   }
 }
 
-async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
-  const row = await claimedBy(store, env, req, "complete_task");
+function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Resp {
+  const row = claimedBy(store, env, req, "complete_task");
   const worker = str(req["worker"]) ?? "";
   const now = nowIso(env);
   const nowEpoch = env.nowEpoch();
@@ -3204,7 +3108,7 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
         "complete_task: fix-class completion requires an evidence reference on the result (merged PR, commit, or verified-closure note); the task remains claimed",
       );
     }
-    const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+    const v = requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
     if ("error" in v) fail(2, v.error);
   } else if (cls === "slice") {
     if (!evidenceRef(resultIn)) {
@@ -3219,7 +3123,7 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
       if (fixKey !== null || expectedIssue === null) {
         outcome = "follow_on";
       } else {
-        const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+        const v = requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
         if ("error" in v) {
           fail(2, `${v.error} (this triage key has no fix follow-on, so the handoff must be on the record)`);
         }
@@ -3247,7 +3151,7 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
           "complete_task: triage exit 'already_solved' requires an evidence reference on the result (merged PR, commit, or verified-closure note); the task remains claimed",
         );
       }
-      const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+      const v = requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
       if ("error" in v) fail(2, v.error);
       outcome = "already_solved";
     } else {
@@ -3255,36 +3159,36 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
     }
   }
   const result = mergeObj(obj(row.result), resultIn);
-  await store.updateTask(row.id, {
+  store.updateTask(row.id, {
     status: "done",
     lease_until: null,
     result,
     completed_at: now,
     updated_at: now,
   });
-  await store.deleteLease(row.id);
-  await store.touchWorker(worker, false, now);
-  const fresh = (await store.getTask(row.id)) as TaskRow;
-  await emitMarked(store, env, worker, fresh, "completed", { via: "complete_task_turso" });
+  store.deleteLease(row.id);
+  store.touchWorker(worker, false, now);
+  const fresh = store.getTask(row.id) as TaskRow;
+  emitMarked(store, env, worker, fresh, "completed", { via: "complete_task_turso" });
   const sid = sessionIdOf(progressOf(row));
-  if (sid !== null) await recordSessionUnbound(store, env, worker, fresh, sid, "complete");
+  if (sid !== null) recordSessionUnbound(store, env, worker, fresh, sid, "complete");
 
   let followOnId: number | null = null;
   if (outcome === "follow_on" && cls === "triage") {
     if (fixKey === null) {
-      await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
+      emit(store, env, worker, row.id, "triage_follow_on_skipped", {
         reason: "dedupe key has no fix-family counterpart",
         dedupe_key: row.dedupe_key,
       });
     } else {
-      const part = dedupePartition(await store.tasksByDedupe(row.queue, fixKey));
+      const part = dedupePartition(store.tasksByDedupe(row.queue, fixKey));
       if (part.live !== null) {
         followOnId = part.live.id;
       } else {
         const fpayload = clone(payload);
         fpayload["kind"] = "small_fix";
         fpayload["triage_follow_on"] = { from_task: row.id, at: now };
-        await enrichPayloadLabels(store, fpayload, fixKey, null);
+        enrichPayloadLabels(store, fpayload, fixKey, null);
         const fprogress: JsonObject = { triage_source_task: row.id };
         if (part.terminal !== null) {
           fprogress["revived_from"] = {
@@ -3293,7 +3197,7 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
             via: "triage_completion_follow_on",
           };
         }
-        const created = await store.insertTask(
+        const created = store.insertTask(
           emptyTaskRow({
             queue: row.queue,
             title: row.title,
@@ -3311,19 +3215,19 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
           }),
         );
         followOnId = created.id;
-        await emit(store, env, worker, created.id, "enqueued", {
+        emit(store, env, worker, created.id, "enqueued", {
           via: "triage_completion_follow_on",
           source_task: row.id,
           dedupe_key: fixKey,
         });
       }
-      await emit(store, env, worker, row.id, "triage_follow_on_enqueued", {
+      emit(store, env, worker, row.id, "triage_follow_on_enqueued", {
         follow_on_task_id: followOnId,
         dedupe_key: fixKey,
       });
     }
   }
-  const resp = await verbWithExecution(store, env, req, await store.getTask(row.id));
+  const resp = verbWithExecution(store, env, req, store.getTask(row.id));
   if (followOnId !== null) resp["follow_on_task_id"] = followOnId;
   return resp;
 }
@@ -3338,7 +3242,7 @@ function boundSession(sessionId: string | null, cleared: string | null): string 
   return sessionId;
 }
 
-async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbLane(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "";
   const exclusion = rawStr(req["exclusion_reason"]);
@@ -3346,7 +3250,7 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
   const limitPlatform = rawStr(req["platform_limit"]);
   const limitReason = rawStr(req["platform_limit_reason"]);
   const clearLimit = req["clear_platform_limit"] === true;
-  const task = await store.getTask(taskId);
+  const task = store.getTask(taskId);
   if (task === null) fail(4, `assign_repo_task_lane: task ${taskId} does not exist`);
   if (!clearLimit) {
     try {
@@ -3357,11 +3261,11 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     }
   }
   const now = nowIso(env);
-  const applyLimit = async (): Promise<void> => {
+  const applyLimit = (): void => {
     if (clearLimit) {
-      await store.updateLedger(taskId, { platform_limit: null, platform_limit_reason: null, updated_at: now });
-      const t = (await store.getTask(taskId)) as TaskRow;
-      await emitMarked(store, env, worker, t, "lane_assigned", {
+      store.updateLedger(taskId, { platform_limit: null, platform_limit_reason: null, updated_at: now });
+      const t = store.getTask(taskId) as TaskRow;
+      emitMarked(store, env, worker, t, "lane_assigned", {
         platform_limit: null,
         platform_limit_reason: null,
         platform_limit_cleared: true,
@@ -3374,29 +3278,29 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       } catch {
         fam = null;
       }
-      await store.updateLedger(taskId, { platform_limit: fam, platform_limit_reason: limitReason, updated_at: now });
-      const t = (await store.getTask(taskId)) as TaskRow;
-      await emitMarked(store, env, worker, t, "lane_assigned", {
+      store.updateLedger(taskId, { platform_limit: fam, platform_limit_reason: limitReason, updated_at: now });
+      const t = store.getTask(taskId) as TaskRow;
+      emitMarked(store, env, worker, t, "lane_assigned", {
         platform_limit: fam,
         platform_limit_reason: limitReason,
         via: "assign_repo_task_lane_turso",
       });
     }
   };
-  const existing = await store.getLedger(taskId);
+  const existing = store.getLedger(taskId);
   if (existing !== null) {
     let lane = existing.assigned_lane ?? "";
     const bound = boundSession(existing.session_id, clearedSessionId(task));
     const opencodeBlank = opencodeReason === null || opencodeReason.trim() === "";
     if (lane === "opencode" && exclusion !== null && bound === null) {
-      await store.updateLedger(taskId, {
+      store.updateLedger(taskId, {
         assigned_lane: "direct",
         session_id: null,
         exclusion_reason: exclusion,
         updated_at: now,
       });
-      const t = (await store.getTask(taskId)) as TaskRow;
-      await emitMarked(store, env, worker, t, "lane_assigned", {
+      const t = store.getTask(taskId) as TaskRow;
+      emitMarked(store, env, worker, t, "lane_assigned", {
         assigned_lane: "direct",
         previous_lane: "opencode",
         exclusion_reason: exclusion,
@@ -3407,15 +3311,15 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
       });
       lane = "direct";
     } else if (lane === "direct" && !opencodeBlank && bound === null) {
-      await store.updateLedger(taskId, {
+      store.updateLedger(taskId, {
         assigned_lane: "opencode",
         session_id: null,
         opencode_reason: opencodeReason,
         exclusion_reason: null,
         updated_at: now,
       });
-      const t = (await store.getTask(taskId)) as TaskRow;
-      await emitMarked(store, env, worker, t, "lane_assigned", {
+      const t = store.getTask(taskId) as TaskRow;
+      emitMarked(store, env, worker, t, "lane_assigned", {
         assigned_lane: "opencode",
         previous_lane: "direct",
         exclusion_reason: null,
@@ -3441,17 +3345,17 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     const curProgress = progressOf(task);
     const curLane = typeof curProgress["lane"] === "string" ? curProgress["lane"] : "";
     if (curLane !== lane) {
-      await store.updateTask(taskId, {
+      store.updateTask(taskId, {
         progress: mergeObj(obj(task.progress), { lane }),
         updated_at: now,
       });
     }
-    await applyLimit();
-    return ok({ row: await store.getLedger(taskId) });
+    applyLimit();
+    return ok({ row: store.getLedger(taskId) });
   }
   const lane = exclusion !== null ? "direct" : opencodeReason !== null ? "opencode" : "direct";
   const reason = exclusion !== null ? "exclusion" : opencodeReason !== null ? "opencode_reason" : "default_direct";
-  await store.insertLedger({
+  store.insertLedger({
     queue: task.queue,
     task_id: taskId,
     assigned_lane: lane,
@@ -3468,27 +3372,27 @@ async function verbLane(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     executed_at: null,
     updated_at: now,
   });
-  await store.updateTask(taskId, {
+  store.updateTask(taskId, {
     progress: mergeObj(obj(task.progress), { lane }),
     updated_at: now,
   });
-  const t = (await store.getTask(taskId)) as TaskRow;
-  await emitMarked(store, env, worker, t, "lane_assigned", {
+  const t = store.getTask(taskId) as TaskRow;
+  emitMarked(store, env, worker, t, "lane_assigned", {
     assigned_lane: lane,
     exclusion_reason: exclusion,
     opencode_reason: opencodeReason,
     reason,
     via: "assign_repo_task_lane_turso",
   });
-  await applyLimit();
-  return ok({ row: await store.getLedger(taskId) });
+  applyLimit();
+  return ok({ row: store.getLedger(taskId) });
 }
 
 function validSessionId(s: string): boolean {
   return s.length > 4 && s.startsWith("ses_") && [...s].every((c) => /[A-Za-z0-9_]/.test(c));
 }
 
-async function verbBind(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbBind(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "";
   const sid = str(req["session_id"]) ?? "";
@@ -3505,110 +3409,44 @@ async function verbBind(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
   } catch (e) {
     fail(2, `bind_repo_task_lane_session: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const task = await store.getTask(taskId);
+  const task = store.getTask(taskId);
   if (task === null) fail(4, `bind_repo_task_lane_session: task ${taskId} does not exist`);
   const now = nowIso(env);
-  // Recovery branch (migration-0026/0027 contract): the claimant
-  // uses these reserved launched_by values only after the old
-  // session is verified deleted-while-zero-message, verified
-  // absent, or verified error-stopped, and only after the task
-  // lease has expired. Matching the prior session id in BOTH
-  // stores before changing either makes recovery an atomic
-  // compare-and-clear: it clears the binding, consumes one
-  // attempt, and records stage 'launch_failed' so the task is
-  // retryable through the handoff shape. The error-stopped mode
-  // (#16066) was previously unrecognized here and in
-  // migration-0026, so error-stopped recovery deleted the session
-  // but never cleared the binding.
-  const recoveryReasons: Record<string, string> = {
-    "opencode-claimant-recovery:zero-message-deleted": "verified zero-message session deleted before recovery",
-    "opencode-claimant-recovery:gone-session": "bound session verified absent before recovery",
-    "opencode-claimant-recovery:error-stopped": "verified error-stopped session deleted before recovery",
-  };
-  const recoveryReason = recoveryReasons[launchedBy];
-  if (recoveryReason !== undefined) {
-    if (worker !== "opencode-claimant") {
-      fail(4, `bind_repo_task_lane_session: recovery must be performed by opencode-claimant`);
-    }
-    const ledger = await store.getLedger(taskId);
-    if (ledger === null) {
-      fail(4, `bind_repo_task_lane_session: no lane ledger row for task ${taskId}`);
-    }
-    if (task.lease_until !== null && task.lease_until > now) {
-      fail(
-        4,
-        `bind_repo_task_lane_session: recovery for task ${taskId} requires an expired lease (lease_until ${task.lease_until})`,
-      );
-    }
-    const progress = progressOf(task);
-    if (
-      task.status !== "claimed" ||
-      progress["lane"] !== "opencode" ||
-      progress["session_id"] !== sid ||
-      ledger.assigned_lane !== "opencode" ||
-      ledger.session_id !== sid
-    ) {
-      fail(4, `bind_repo_task_lane_session: recovery binding mismatch for task ${taskId}`);
-    }
-    if (task.attempts >= task.max_attempts) {
-      fail(4, `bind_repo_task_lane_session: recovery attempts exhausted for task ${taskId}`);
-    }
-    await store.updateLedger(taskId, { session_id: null, updated_at: now });
-    await store.updateTask(taskId, {
-      attempts: task.attempts + 1,
-      progress: mergeObj(progress, {
-        session_id: null,
-        launched_by: null,
-        stage: "launch_failed",
-        launch_failed_session_id: sid,
-        launch_failed_at: now,
-        launch_failed_reason: recoveryReason,
-      }),
-      updated_at: now,
-    });
-    await emit(store, env, worker, taskId, "lane_session_recovered", {
-      session_id: sid,
-      reason: recoveryReason,
-      stage: "launch_failed",
-      via: "bind_repo_task_lane_session",
-    });
-    return ok({ row: await store.getLedger(taskId) });
-  }
   if (!(task.status === "claimed" && task.lease_until !== null && task.lease_until > now)) {
     fail(
       4,
       `bind_repo_task_lane_session: task ${taskId} is not claimed with a live lease (status ${task.status}, lease_until ${task.lease_until ?? ""})`,
     );
   }
-  const ledger = await store.getLedger(taskId);
+  const ledger = store.getLedger(taskId);
   if (ledger === null) {
     fail(4, `bind_repo_task_lane_session: no lane ledger row for task ${taskId}`);
   }
   if (ledger.session_id !== null && ledger.session_id !== sid) {
     fail(4, `bind_repo_task_lane_session: task ${taskId} already bound to session ${ledger.session_id}`);
   }
-  await store.updateLedger(taskId, { session_id: sid, updated_at: now });
-  await store.updateTask(taskId, {
+  store.updateLedger(taskId, { session_id: sid, updated_at: now });
+  store.updateTask(taskId, {
     progress: mergeObj(obj(task.progress), { session_id: sid, launched_by: launchedBy }),
     updated_at: now,
   });
-  const fresh = (await store.getTask(taskId)) as TaskRow;
-  await recordSessionBound(store, env, worker, fresh, sid, "bind");
-  if (model) await stampClaimModel(store, env, worker, taskId, model, "bind");
-  const fresh2 = (await store.getTask(taskId)) as TaskRow;
-  await emitMarked(store, env, worker, fresh2, "lane_session_bound", {
+  const fresh = store.getTask(taskId) as TaskRow;
+  recordSessionBound(store, env, worker, fresh, sid, "bind");
+  if (model) stampClaimModel(store, env, worker, taskId, model, "bind");
+  const fresh2 = store.getTask(taskId) as TaskRow;
+  emitMarked(store, env, worker, fresh2, "lane_session_bound", {
     session_id: sid,
     launched_by: launchedBy,
     via: "bind_repo_task_lane_session_turso",
   });
-  return ok({ row: await store.getLedger(taskId) });
+  return ok({ row: store.getLedger(taskId) });
 }
 
 // ---------------------------------------------------------------------------
 // Admin verbs: revive / list / show / health / events
 // ---------------------------------------------------------------------------
 
-async function verbRevive(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbRevive(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const taskId = intOrNull(req["task_id"]) ?? 0;
   const worker = str(req["worker"]) ?? "fleet-queue-cli";
   const reason = str(req["reason"]) ?? "";
@@ -3617,7 +3455,7 @@ async function verbRevive(store: QueueStore, env: QueueEnv, req: Req): Promise<R
     if (err) fail(2, `revive_task: ${err}`);
   }
   const notBefore = str(req["not_before"]) ?? nowIso(env);
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row === null) fail(5, `revive_task: task ${taskId} does not exist`);
   if (row.status === "failed") {
     // eligible
@@ -3634,7 +3472,7 @@ async function verbRevive(store: QueueStore, env: QueueEnv, req: Req): Promise<R
       `revive_task: task ${taskId}: task status ${row.status} cannot be revived (only failed, or queued dead-at-cap)`,
     );
   }
-  await store.updateTask(taskId, {
+  store.updateTask(taskId, {
     status: "queued",
     attempts: 0,
     last_error: null,
@@ -3643,8 +3481,8 @@ async function verbRevive(store: QueueStore, env: QueueEnv, req: Req): Promise<R
     lease_until: null,
     updated_at: nowIso(env),
   });
-  const fresh = (await store.getTask(taskId)) as TaskRow;
-  await emit(store, env, worker, taskId, "revived", {
+  const fresh = store.getTask(taskId) as TaskRow;
+  emit(store, env, worker, taskId, "revived", {
     reason,
     previous_status: row.status,
     previous_attempts: row.attempts,
@@ -3683,7 +3521,7 @@ const LIST_RICH_KEYS: (keyof TaskRow)[] = [
   "dep_blocked_until",
 ];
 
-async function verbList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbList(store: QueueStore, env: QueueEnv, req: Req): Resp {
   void env;
   const queue = str(req["queue"]) ?? "";
   let limit = 20;
@@ -3695,7 +3533,7 @@ async function verbList(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     limit = n;
   }
   const rich = req["rich"] === true;
-  let rows = await store.allTasks();
+  let rows = store.allTasks();
   if (queue !== "") rows = rows.filter((t) => t.queue === queue);
   const status = str(req["status"]);
   if (status !== undefined) rows = rows.filter((t) => t.status === status);
@@ -3727,10 +3565,10 @@ async function verbList(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
   return ok({ rows: page, total, truncated: offset + page.length < total });
 }
 
-async function verbShow(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbShow(store: QueueStore, env: QueueEnv, req: Req): Resp {
   void env;
   const taskId = intOrNull(req["task_id"]) ?? 0;
-  const row = await store.getTask(taskId);
+  const row = store.getTask(taskId);
   if (row === null) fail(5, `show_task: task ${taskId} does not exist`);
   return ok({ row });
 }
@@ -3754,7 +3592,7 @@ interface HealthEntry extends JsonObject {
   terminal_events_7d: number;
 }
 
-async function verbHealth(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbHealth(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const queueFilter = str(req["queue"]);
   const nowEpoch = env.nowEpoch();
   const entries = new Map<string, HealthEntry>();
@@ -3783,34 +3621,43 @@ async function verbHealth(store: QueueStore, env: QueueEnv, req: Req): Promise<R
     }
     return e;
   };
-  // Bounded CF-2b aggregates (#14987): GROUP BY counts and indexed
-  // joins only — never a full task/event load, never per-task
-  // getTask — so a production-shaped D1 table stays far under the
-  // 50 MB response cap.
+  const countKeys = ["queued", "claimed", "parked", "handed_off", "blocked", "done", "cancelled", "failed"] as const;
+  for (const t of store.allTasks()) {
+    if (queueFilter !== undefined && t.queue !== queueFilter) continue;
+    const e = ensure(t.queue);
+    e.total += 1;
+    if ((countKeys as readonly string[]).includes(t.status)) {
+      e[t.status as (typeof countKeys)[number]] += 1;
+    }
+    if (t.status === "queued") {
+      if (t.attempts >= t.max_attempts) e.at_cap_queued += 1;
+      if (e.oldest_queued_at === null || t.created_at < e.oldest_queued_at) {
+        e.oldest_queued_at = t.created_at;
+      }
+    }
+    if (t.status === "blocked" && t.blocked_deps !== null) e.dep_blocked += 1;
+    if (
+      t.status === "parked" &&
+      t.not_before !== null &&
+      validateNotBeforeAt(t.not_before, "not_before", nowEpoch) !== null
+    ) {
+      e.malformed_parked += 1;
+    }
+  }
   const since7 = iso(nowEpoch - 7 * 86400);
   const since24 = iso(nowEpoch - 24 * 3600);
-  const snap = await store.healthSnapshot(queueFilter ?? null, since24, since7);
-  const countKeys = ["queued", "claimed", "parked", "handed_off", "blocked", "done", "cancelled", "failed"] as const;
-  for (const r of snap.statusCounts) {
-    const e = ensure(r.queue);
-    e.total += r.count;
-    if ((countKeys as readonly string[]).includes(r.status)) {
-      e[r.status as (typeof countKeys)[number]] += r.count;
-    }
+  for (const ev of store.allEvents()) {
+    if (ev.kind !== "completed" && ev.kind !== "failed") continue;
+    if (ev.task_id === null) continue;
+    if (!(ev.created_at > since7)) continue;
+    const task = store.getTask(ev.task_id);
+    if (task === null) continue;
+    if (queueFilter !== undefined && task.queue !== queueFilter) continue;
+    const e = ensure(task.queue);
+    e.terminal_events_7d += 1;
+    if (ev.created_at > since24) e.terminal_events_24h += 1;
   }
-  for (const r of snap.atCapQueued) ensure(r.queue).at_cap_queued += r.count;
-  for (const r of snap.oldestQueuedAt) {
-    if (r.oldest !== null) ensure(r.queue).oldest_queued_at = r.oldest;
-  }
-  for (const r of snap.depBlocked) ensure(r.queue).dep_blocked += r.count;
-  for (const p of snap.parkedNotBefore) {
-    if (validateNotBeforeAt(p.not_before, "not_before", nowEpoch) !== null) {
-      ensure(p.queue).malformed_parked += 1;
-    }
-  }
-  for (const r of snap.terminal7) ensure(r.queue).terminal_events_7d += r.count;
-  for (const r of snap.terminal24) ensure(r.queue).terminal_events_24h += r.count;
-  const d = await store.describe();
+  const d = store.describe();
   return ok({
     project_netloc: d.netloc,
     project_source: d.projectSource,
@@ -3830,10 +3677,10 @@ function eventRowJson(e: EventRow): JsonObject {
   };
 }
 
-async function verbEventsAppend(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEventsAppend(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const kind = str(req["kind"]);
   if (kind === undefined || kind.trim() === "") fail(2, "kind is required");
-  const row = await store.appendEvent(
+  const row = store.appendEvent(
     rawStr(req["worker_id"]),
     intOrNull(req["task_id"]),
     kind,
@@ -3843,12 +3690,12 @@ async function verbEventsAppend(store: QueueStore, env: QueueEnv, req: Req): Pro
   return ok({ row: { id: row.id, kind: row.kind } });
 }
 
-async function verbEventsSeen(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEventsSeen(store: QueueStore, env: QueueEnv, req: Req): Resp {
   void env;
   const taskId = intOrNull(req["task_id"]);
   const kind = str(req["kind"]);
   if (taskId === null || kind === undefined) fail(2, "task_id and kind are required");
-  const matches = (await store.eventsForTask(taskId)).filter((e) => e.kind === kind);
+  const matches = store.eventsForTask(taskId).filter((e) => e.kind === kind);
   let latest: string | null = null;
   for (const e of matches) if (latest === null || e.created_at > latest) latest = e.created_at;
   return ok({
@@ -3856,24 +3703,25 @@ async function verbEventsSeen(store: QueueStore, env: QueueEnv, req: Req): Promi
   });
 }
 
-async function verbEventsCount(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEventsCount(store: QueueStore, env: QueueEnv, req: Req): Resp {
   void env;
   const kind = str(req["kind"]);
   const since = str(req["since"]);
-  const count = (await store.allEvents()).filter(
-    (e) => (kind === undefined || e.kind === kind) && (since === undefined || e.created_at > since),
-  ).length;
+  const count = store
+    .allEvents()
+    .filter((e) => (kind === undefined || e.kind === kind) && (since === undefined || e.created_at > since)).length;
   return ok({ row: { count } });
 }
 
-async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Resp {
   void env;
   const taskId = intOrNull(req["task_id"]);
   const maxLimit = taskId !== null ? 1000 : 50000;
   const limit = clampRange(intOr(req["limit"], 200), 1, maxLimit);
   const kind = str(req["kind"]);
   const since = str(req["since"]);
-  const rows = (await store.allEvents())
+  const rows = store
+    .allEvents()
     .filter(
       (e) =>
         (taskId === null || e.task_id === taskId) &&
@@ -3885,11 +3733,11 @@ async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promi
   return ok({ row: { rows, task_id: taskId } });
 }
 
-async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Resp {
   const keepDays = clampRange(intOr(req["keep_days"], 30), 1, 3650);
   const cutoff = iso(env.nowEpoch() - keepDays * 86400);
-  const deleted = await store.deleteEventsBefore(cutoff);
-  await store.appendEvent("prune_events", null, "events_pruned", { deleted, cutoff, keep_days: keepDays }, nowIso(env));
+  const deleted = store.deleteEventsBefore(cutoff);
+  store.appendEvent("prune_events", null, "events_pruned", { deleted, cutoff, keep_days: keepDays }, nowIso(env));
   return ok({ row: { deleted, cutoff } });
 }
 
@@ -3958,7 +3806,7 @@ export type QueueVerb = (typeof QUEUE_VERBS)[number];
  * error} on refusal — the native broker answers HTTP 200 with this
  * envelope for every verb outcome, and so does the hosted door.
  */
-export async function executeQueueVerb(store: QueueStore, verb: string, req: Req, env: QueueEnv): Promise<Resp> {
+export function executeQueueVerb(store: QueueStore, verb: string, req: Req, env: QueueEnv): Resp {
   try {
     validateDurationsGate(verb, req);
     validateNotBeforeGate(env, verb, req);
@@ -3966,53 +3814,53 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
       case "validate":
         return verbValidate(env, req);
       case "enqueue":
-        return await verbEnqueue(store, env, req);
+        return verbEnqueue(store, env, req);
       case "claim":
-        return await verbClaim(store, env, req);
+        return verbClaim(store, env, req);
       case "lane":
-        return await verbLane(store, env, req);
+        return verbLane(store, env, req);
       case "bind":
-        return await verbBind(store, env, req);
+        return verbBind(store, env, req);
       case "heartbeat":
-        return await verbHeartbeat(store, env, req);
+        return verbHeartbeat(store, env, req);
       case "checkpoint":
-        return await verbCheckpoint(store, env, req);
+        return verbCheckpoint(store, env, req);
       case "park":
-        return await verbPark(store, env, req);
+        return verbPark(store, env, req);
       case "release":
-        return await verbRelease(store, env, req);
+        return verbRelease(store, env, req);
       case "wake":
-        return await verbWake(store, env, req);
+        return verbWake(store, env, req);
       case "block":
-        return await verbBlock(store, env, req);
+        return verbBlock(store, env, req);
       case "unblock":
-        return await verbUnblock(store, env, req);
+        return verbUnblock(store, env, req);
       case "dep-recheck":
-        return await verbDepRecheck(store, env, req);
+        return verbDepRecheck(store, env, req);
       case "cancel":
-        return await verbCancel(store, env, req);
+        return verbCancel(store, env, req);
       case "fail":
-        return await verbFail(store, env, req);
+        return verbFail(store, env, req);
       case "complete":
-        return await verbComplete(store, env, req);
+        return verbComplete(store, env, req);
       case "list":
-        return await verbList(store, env, req);
+        return verbList(store, env, req);
       case "show":
-        return await verbShow(store, env, req);
+        return verbShow(store, env, req);
       case "timeline":
-        return await verbEventsList(store, env, req);
+        return verbEventsList(store, env, req);
       case "health":
-        return await verbHealth(store, env, req);
+        return verbHealth(store, env, req);
       case "revive":
-        return await verbRevive(store, env, req);
+        return verbRevive(store, env, req);
       case "events-append":
-        return await verbEventsAppend(store, env, req);
+        return verbEventsAppend(store, env, req);
       case "events-seen":
-        return await verbEventsSeen(store, env, req);
+        return verbEventsSeen(store, env, req);
       case "events-count":
-        return await verbEventsCount(store, env, req);
+        return verbEventsCount(store, env, req);
       case "events-prune":
-        return await verbEventsPrune(store, env, req);
+        return verbEventsPrune(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

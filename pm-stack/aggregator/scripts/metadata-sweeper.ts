@@ -30,29 +30,24 @@
 //     [--db <path>] [--limit <n>] [--triage-queue <name>]
 //     [--write-back] [--forward-triage] [--dry-run] [--help]
 // Env: METADATA_SWEEP_REPOS (comma-separated default repos),
-//   FLEET_METADATA_DB (Fleet's shared DB override), FLEET_BIN (default `fleet`).
+//   PM_METADATA_DB_PATH (default DB), FLEET_BIN (default `fleet`).
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import {
-  buildEpicSlugMap,
   buildTriagePacket,
   collectPrimaryParentViolations,
-  isConfirmedParentAbsent,
   itemRefKey,
   openMetadataStore,
-  parseNativeParentResponse,
   primaryParentLabels,
   runMetadataCheck,
   storeOutcome,
   type EpicSlugMap,
   type IngestionItem,
-  type NativeParentLookup,
   type PrimaryParentViolation,
 } from "../src/metadata-ingestion.ts";
-import { fleetMetadataDbPath } from "../src/metadata-db.ts";
 
 const USAGE =
   "metadata-sweeper: usage: bun run scripts/metadata-sweeper.ts --repo <owner/name> [--repo ...] " +
@@ -87,7 +82,7 @@ function takeValue(args: string[], index: number, flag: string): string {
 function parseArgs(argv: string[]): Options {
   const repos: string[] = [];
   const only: { kind: "issue" | "pr"; number: number }[] = [];
-  let dbPath = fleetMetadataDbPath();
+  let dbPath = process.env.PM_METADATA_DB_PATH ?? join(homedir(), ".local/state/pm-aggregator/pm-metadata.sqlite");
   let limit = 50;
   let triageQueue = "repo-health-code-pilot";
   let writeBack = false;
@@ -281,18 +276,25 @@ async function fetchEpicSlugs(repo: string): Promise<EpicSlugMap> {
   ]);
   const parsed: unknown = JSON.parse(stdout);
   if (!Array.isArray(parsed)) throw new Error(`unexpected epic list shape for ${repo}`);
-  return buildEpicSlugMap(parsed as { number?: unknown; labels?: (string | { name?: unknown })[] }[], repo);
+  const slugs: EpicSlugMap = new Map();
+  for (const row of parsed as { number?: unknown; labels?: (string | GhLabel)[] }[]) {
+    if (!Number.isSafeInteger(row.number) || (row.number as number) < 1) continue;
+    for (const label of labelNames(row.labels)) {
+      const slug = /^epic\/(.+)$/.exec(label)?.[1]?.trim().toLowerCase();
+      if (slug && !slugs.has(slug)) slugs.set(slug, { repo, number: row.number as number });
+    }
+  }
+  return slugs;
 }
 
 /** Native (sub-issue) parent lookup: the parent when found, null when the
  * item has none, undefined when the lookup itself failed. Callers must
  * not finalize a label-resolved parent on undefined — the next sweep
- * retries — because a failed lookup proves nothing about the item.
- *
- * On the shared contract (#16011) a confirmed 404 for an existing item
- * means "no native parent" (null: label resolution may proceed); every
- * other failure stays retryable (undefined). */
-async function fetchNativeParent(repo: string, number: number): Promise<NativeParentLookup> {
+ * retries — because a failed lookup proves nothing about the item. */
+async function fetchNativeParent(
+  repo: string,
+  number: number,
+): Promise<{ repo: string; number: number; kind: string } | null | undefined> {
   let stdout: string;
   try {
     stdout = await runFleet([
@@ -302,10 +304,18 @@ async function fetchNativeParent(repo: string, number: number): Promise<NativePa
       "--jq",
       "{number: .number, repo_url: .repository_url}",
     ]);
-  } catch (error) {
-    return isConfirmedParentAbsent(error) ? null : undefined;
+  } catch {
+    return undefined;
   }
-  return parseNativeParentResponse(stdout);
+  try {
+    const parsed = JSON.parse(stdout) as { number?: unknown; repo_url?: unknown };
+    if (!Number.isSafeInteger(parsed.number) || typeof parsed.repo_url !== "string") return null;
+    const match = /\/repos\/([^/]+\/[^/]+)$/.exec(parsed.repo_url);
+    if (!match?.[1]) return null;
+    return { repo: match[1], number: parsed.number as number, kind: "sub-issue" };
+  } catch {
+    return undefined;
+  }
 }
 
 interface SweepCounts {
@@ -322,7 +332,10 @@ interface SweepCounts {
 /** Ancestor chain of a native parent, as `repo#number` keys, for the
  * primary-parent ancestor rule (design §3). Returns null when the chain
  * could not be read: an unreadable chain never manufactures a finding. */
-async function fetchAncestorRefs(repo: string, parent: { repo: string; number: number }): Promise<Set<string> | null> {
+async function fetchAncestorRefs(
+  repo: string,
+  parent: { repo: string; number: number },
+): Promise<Set<string> | null> {
   const refs = new Set<string>();
   let cursor = { repo: parent.repo, number: parent.number };
   try {
@@ -402,10 +415,14 @@ async function main(): Promise<void> {
             console.error(
               `metadata-sweeper: repo ${repo}: epic catalog fetch failed (${(error as Error).message}); falling back to scanned issues`,
             );
-            epicSlugs = buildEpicSlugMap(
-              issues as { number?: unknown; labels?: (string | { name?: unknown })[] }[],
-              repo,
-            );
+            epicSlugs = new Map();
+            for (const issue of issues) {
+              if (!issue.labels.includes("kind/epic")) continue;
+              for (const label of issue.labels) {
+                const slug = /^epic\/(.+)$/.exec(label)?.[1]?.trim().toLowerCase();
+                if (slug && !epicSlugs.has(slug)) epicSlugs.set(slug, { repo, number: issue.number });
+              }
+            }
           }
           const scanned = [...issues, ...prs];
           const items: IngestionItem[] = options.only.length > 0 ? [] : scanned;
@@ -434,7 +451,10 @@ async function main(): Promise<void> {
                 const parent = await fetchNativeParent(repo, item.number);
                 if (parent) {
                   checked = { ...item, nativeParent: parent };
-                  outcome = runMetadataCheck(checked, { epicSlugs, ingestedBy: "metadata-sweeper" });
+                  outcome = runMetadataCheck(
+                    checked,
+                    { epicSlugs, ingestedBy: "metadata-sweeper" },
+                  );
                 } else if (parent === undefined) {
                   counts.errors++;
                   console.error(

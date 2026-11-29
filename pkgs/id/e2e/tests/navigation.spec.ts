@@ -43,13 +43,15 @@ test.describe("Settings Page", () => {
     await page.goto("/settings");
 
     await expect(page.locator("h3", { hasText: "Node Identity" })).toBeVisible();
-    // Node ID is displayed in its own code element (the page has other code elements)
-    const codeEl = page.locator("code#node-id");
-    await expect(codeEl).toBeVisible();
+    // Scope the node ID to the section headed by Node Identity, excluding the client ID.
+    const nodeIdentityHeading = page.getByRole("heading", { name: "Node Identity" });
+    const nodeId = nodeIdentityHeading.locator("xpath=following-sibling::code[1]");
+    await expect(nodeId).toHaveCount(1);
+    await expect(nodeId).toBeVisible();
     // Node ID is a 64-character hex string
-    const nodeId = await codeEl.textContent();
-    expect(nodeId).toBeTruthy();
-    expect(nodeId!.length).toBeGreaterThanOrEqual(52); // Ed25519 public key
+    const nodeIdText = await nodeId.textContent();
+    expect(nodeIdText).toBeTruthy();
+    expect(nodeIdText!.length).toBeGreaterThanOrEqual(52); // Ed25519 public key
   });
 
   test("settings shows theme buttons", async ({ page }) => {
