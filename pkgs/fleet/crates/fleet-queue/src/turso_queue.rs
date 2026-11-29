@@ -54,6 +54,7 @@ pub mod ctx_scope;
 #[cfg(all(test, feature = "queue-broker"))]
 mod hrana_double;
 mod label_enrich;
+mod lane_share;
 mod lifecycle;
 mod lifecycle_limits;
 mod lifecycle_park;
@@ -74,6 +75,7 @@ pub use claim_filter::*;
 pub use closed_bound::*;
 pub use core::*;
 pub use label_enrich::*;
+pub use lane_share::*;
 pub use lifecycle::*;
 pub use lifecycle_limits::*;
 pub use lifecycle_park::*;

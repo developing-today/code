@@ -5,6 +5,7 @@
 //! repair design run against real transaction state.
 
 use super::core::TursoBackend;
+use super::dispatch;
 use super::repair::verb_repair;
 use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
 use serde_json::{Value, json};
@@ -271,6 +272,55 @@ fn logged(d: &Double, needle: &str) -> usize {
 
 fn repair_req(id: i64, dry_run: bool) -> Value {
     json!({"task_id": id, "worker": "operator", "reason": "13579 test", "dry_run": dry_run})
+}
+
+#[test]
+fn lane_share_rows_include_terminal_tasks_without_ledger_records() {
+    // Oracle: the task table is authoritative for terminal membership;
+    // the ledger is optional enrichment and cannot hide unrecorded rows.
+    let d = start("lane-share-rows", Fault::None);
+    schema(&d);
+    let conn = direct(&d);
+    conn.execute_batch(
+        "INSERT INTO tasks (id, queue, status, created_at, updated_at, completed_at) VALUES
+             (1, 'code', 'done', '2026-11-27T00:00:00Z', '2026-11-28T12:00:00Z', '2026-11-28T12:00:00Z'),
+             (2, 'code', 'done', '2026-11-27T00:00:00Z', '2026-11-28T13:00:00Z', '2026-11-28T13:00:00Z'),
+             (3, 'code', 'failed', '2026-11-27T00:00:00Z', '2026-11-28T14:00:00Z', NULL),
+             (4, 'code', 'queued', '2026-11-27T00:00:00Z', '2026-11-28T14:00:00Z', NULL);
+         INSERT INTO repo_task_lane_ledger (queue, task_id, executed_lane, updated_at)
+             VALUES ('code', 1, 'opencode', '2026-11-28T12:00:00Z'),
+                    ('code', 3, 'opencode', '2026-11-28T14:00:00Z');",
+    )
+    .expect("seed terminal tasks and partial lane ledger");
+
+    let response = dispatch(
+        &backend(&d),
+        "/lane-share-rows",
+        &json!({"from": "2026-11-28", "through": "2026-11-28"}),
+    );
+    assert_eq!(response["ok"], true);
+    let rows = response["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 3, "all and only terminal tasks in range");
+    assert_eq!(rows[0]["executed_lane"], "opencode");
+    assert_eq!(rows[1]["exclusion_reason"], "unrecorded");
+    assert_eq!(rows[2]["executed_lane"], Value::Null);
+    assert_eq!(rows[2]["exclusion_reason"], "terminal-failed");
+}
+
+#[test]
+fn lane_share_rows_reject_invalid_or_reversed_date_ranges() {
+    // Oracle: malformed or reversed ranges are usage errors, not silent empty data.
+    let d = start("lane-share-dates", Fault::None);
+    schema(&d);
+    let backend = backend(&d);
+    for request in [
+        json!({"from": "2026-02-29", "through": "2026-03-01"}),
+        json!({"from": "2026-11-29", "through": "2026-11-28"}),
+    ] {
+        let response = dispatch(&backend, "/lane-share-rows", &request);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["exit"], 2);
+    }
 }
 
 #[test]
