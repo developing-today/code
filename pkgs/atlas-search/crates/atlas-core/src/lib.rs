@@ -46,6 +46,7 @@ pub mod c8_provenance;
 pub mod catalog;
 pub mod classification;
 pub mod classify;
+pub mod claude_export;
 pub mod cold;
 pub mod cold_shard;
 pub mod consumer_preset;
