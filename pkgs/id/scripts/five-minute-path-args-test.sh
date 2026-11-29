@@ -65,6 +65,10 @@ grep -q 'Argument contract (#3352)' "$tmp/help" || fail "--help printed no contr
 bash "$script" --dry-run --dir "$tmp/run" >"$tmp/dry" 2>"$tmp/dry.err" || fail "--dry-run failed"
 grep -q 'git clone' "$tmp/dry" || fail "--dry-run printed no clone step"
 grep -q 'cargo build' "$tmp/dry" || fail "--dry-run printed no build step"
+# The build step must keep the default features (the lib variant):
+# --no-default-features strips the `world` feature the serve step
+# needs, and serve exits at startup (#12231 timed run 46318435588).
+grep -q -- '--no-default-features' "$tmp/dry" && fail "--dry-run build step strips default features (serve would have no world support)"
 grep -q 'world join' "$tmp/dry" || fail "--dry-run printed no join step"
 [ ! -f "$TRACE" ] || fail "--dry-run ran a tool"
 [ ! -e "$tmp/run" ] || fail "--dry-run created the run directory"
