@@ -37,6 +37,7 @@ import {
   type ReportRecordSource,
 } from "./report-records.ts";
 import { renderReportReview, reportBlockReviews } from "./report-review.ts";
+import { buildProjectSpaces, buildTimelineView, renderProjectSpaces, renderTimeline } from "./project-spaces-serving.ts";
 import {
   capUnits,
   cfg,
@@ -87,6 +88,28 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
   } catch {
     if (path === "/api/reports.json") return json({ error: "report records unavailable" }, 503);
     return html(`<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`, 503);
+  }
+}
+
+/**
+ * C7 leaf 4 read surface (#12351): the four project-space landings and
+ * the quarter-first reports timeline, wired from the pure module in
+ * src/project-spaces-timeline.ts via src/project-spaces-serving.ts.
+ * The spaces are structural and never touch the record store; the
+ * timeline reads the same retained records as /reports.
+ */
+export async function handleSpacesTimelineRead(req: Request, path: string): Promise<Response> {
+  if (path === "/api/spaces.json") return json({ spaces: buildProjectSpaces() });
+  if (path === "/spaces") return html(renderProjectSpaces(buildProjectSpaces()));
+  try {
+    const records = await readReportRecords(reportRecordsLocation);
+    const current = selectCurrentReportRecords(records);
+    const view = buildTimelineView(current, new Date().toISOString());
+    if (path === "/api/timeline.json") return json(view);
+    return html(renderTimeline(view));
+  } catch {
+    if (path === "/api/timeline.json") return json({ error: "report records unavailable" }, 503);
+    return html(`<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`, 503);
   }
 }
 

@@ -203,6 +203,7 @@ import {
 } from "./server-contexts.ts";
 import {
   handleReportsRead,
+  handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
   handleWriteRoutes,
@@ -407,6 +408,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
 
   if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json")) {
     return handleReportsRead(req, path);
+  }
+
+  // C7 leaf 4 (#12351): the four project-space landings and the
+  // quarter-first reports timeline over the stored C7 records.
+  if (
+    req.method === "GET" &&
+    (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
+  ) {
+    return handleSpacesTimelineRead(req, path);
   }
 
   // C6 incident page (#15019, design §6): one evidence-backed page
