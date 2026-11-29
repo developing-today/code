@@ -620,14 +620,14 @@ mod tests {
         fs::create_dir_all(&ses).unwrap();
         fs::write(
             ses.join("s1.json"),
-            serde_json::json!({"id": "s1", "title": "Stored chat", "time": {"created": 1700000000000}}).to_string(),
+            serde_json::json!({"id": "s1", "title": "Stored chat", "time": {"created": 1700000000000i64}}).to_string(),
         )
         .unwrap();
         let msgs = dir.join("storage/message/s1");
         fs::create_dir_all(&msgs).unwrap();
         fs::write(
             msgs.join("m1.json"),
-            serde_json::json!({"role": "user", "time": {"created": 1700000001000}, "parts": [{"type": "text", "text": "stored hello"}, {"type": "file", "text": "ignored"}]}).to_string(),
+            serde_json::json!({"role": "user", "time": {"created": 1700000001000i64}, "parts": [{"type": "text", "text": "stored hello"}, {"type": "file", "text": "ignored"}]}).to_string(),
         )
         .unwrap();
 
