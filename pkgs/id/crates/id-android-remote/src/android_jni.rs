@@ -1,6 +1,6 @@
 //! Small JNI surface for the Kotlin Android shell.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, LazyLock, Mutex,
@@ -10,12 +10,14 @@ use std::thread;
 
 use jni::JNIEnv;
 use jni::objects::{JObject, JString};
-use jni::sys::{jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr};
+use crate::{
+    RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr,
+};
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<jlong, Arc<SessionControl>>>> =
@@ -31,6 +33,9 @@ struct SessionSnapshot {
 struct SessionControl {
     snapshot: Mutex<SessionSnapshot>,
     cancel: watch::Sender<bool>,
+    /// Taps queued by the UI thread (`nativeTap`), drained and sent
+    /// by the session worker thread that owns the live session.
+    taps: Mutex<VecDeque<(u16, u16, u64)>>,
 }
 
 fn update(control: &SessionControl, status: &str, view: Option<RemoteView>, error: Option<String>) {
@@ -60,6 +65,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             error: None,
         }),
         cancel,
+        taps: Mutex::new(VecDeque::new()),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -106,6 +112,24 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                         tokio::select! {
                             changed = cancel_rx.changed() => {
                                 if changed.is_err() || *cancel_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            // Poll the UI tap queue: a tap is relayed
+                            // as soon as it lands, between host views.
+                            () = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
+                                let queued: Vec<(u16, u16, u64)> = session_control
+                                    .taps
+                                    .lock()
+                                    .map(|mut taps| taps.drain(..).collect())
+                                    .unwrap_or_default();
+                                for (x, y, held_ms) in queued {
+                                    if let Err(error) = session.send_tap(x, y, held_ms).await {
+                                        result = Err(error);
+                                        break;
+                                    }
+                                }
+                                if result.is_err() {
                                     break;
                                 }
                             }
@@ -220,4 +244,43 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeStop(
             session.cancel.send_replace(true);
         }
     }
+}
+
+/// Queue one tap from the Android UI for the session worker to
+/// relay through the live `/id-world/1` session (#1831 slice S3c).
+/// Coordinates are surface cells (the shell maps device pixels to
+/// cells at its edge); `held_ms` is the producer-measured hold time
+/// the release frame's click classification derives from. Returns
+/// true when the tap was queued for a live session.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTap(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    id: jlong,
+    x: jint,
+    y: jint,
+    held_ms: jlong,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Ok(x), Ok(y), Ok(held_ms)) = (
+            u16::try_from(x),
+            u16::try_from(y),
+            u64::try_from(held_ms),
+        ) else {
+            return 0;
+        };
+        let queued = SESSIONS
+            .lock()
+            .ok()
+            .and_then(|sessions| sessions.get(&id).cloned())
+            .and_then(|control| {
+                control
+                    .taps
+                    .lock()
+                    .ok()
+                    .map(|mut taps| taps.push_back((x, y, held_ms)))
+            });
+        u8::from(queued.is_some())
+    }))
+    .unwrap_or(0)
 }
