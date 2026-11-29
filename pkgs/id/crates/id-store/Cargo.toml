@@ -61,7 +61,7 @@ unicode-normalization = "0.1"
 # on it; production code in this crate never names the facade.
 dcbor = "=0.25.2"
 id = { path = "../.." }
-iroh-gossip = { version = "0.103", features = ["net"] }
+iroh-gossip = { version = "0.101", features = ["net"] }
 # Property tests for the chat-anchor fold (#5872): permutation invariance and
 # duplicate-delivery idempotence over generated event logs.
 proptest = "1.12"

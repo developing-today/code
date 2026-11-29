@@ -82,7 +82,7 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
 ] }
 iroh = "1"
 iroh-docs = "0.101"
-iroh-gossip = { version = "0.103", features = ["net"] }
+iroh-gossip = { version = "0.101", features = ["net"] }
 proptest = "1.12"
 tempfile = "3"
 futures-util = { version = "0.3", features = ["sink"] }
