@@ -208,7 +208,7 @@ die() {
 # --dry-run prints the exact steps and exits before any tool runs
 # and before the run directory is created.
 if [ "$dry_run" -eq 1 ]; then
-  id_path="${id_bin:-<dir>/repo/pkgs/id/target/release/id}"
+  id_path="${id_bin:-${CARGO_TARGET_DIR:-<dir>/repo/pkgs/id/target}/release/id}"
   display_dir="${run_dir:-<fresh temporary directory>}"
   printf 'five-minute-path dry run (run dir: %s)\n' "$display_dir"
   if [ -z "$id_bin" ]; then
@@ -277,7 +277,11 @@ if [ -n "$id_bin" ]; then
   id_path="$id_bin"
   step_times=" clone=skipped build=skipped"
 else
-  id_path="$repo_dir/pkgs/id/target/release/id"
+  # Cargo writes the binary into the effective target directory,
+  # which CARGO_TARGET_DIR overrides (the fleet-command executor and
+  # shared-cache CI setups set it); looking only under the clone's
+  # own target dir fails after a successful build (#16861).
+  id_path="${CARGO_TARGET_DIR:-$repo_dir/pkgs/id/target}/release/id"
   step_begin
   printf 'step 1/6: clone %s\n' "$repo"
   clone_args=(clone --depth 1)
