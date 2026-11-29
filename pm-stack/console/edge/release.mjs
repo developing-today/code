@@ -16,8 +16,9 @@
 //      storage behind the Durable Object class is only made by a deploy.
 //   2. Upload this checkout as a version, tagged with the commit and
 //      stamped with the full commit id and the time (VERSION and
-//      DEPLOYED_AT vars, which the health check reports back). It
-//      serves nothing yet.
+//      DEPLOYED_AT vars, which the health check reports back) and with
+//      the commit's tree (the TREE var, which the edge compares a
+//      machine's reported tree with, #13833). It serves nothing yet.
 //   3. Put that version at 100%.
 //   4. Ask the Worker which version it is. If it does not answer as
 //      this one, with an age that matches its stamp, put back the
@@ -97,6 +98,23 @@ const run = process.env.GITHUB_RUN_ID ? `workflow run ${process.env.GITHUB_RUN_I
 // When this version says it was deployed. The tests pin it through the
 // environment so the health gate's age check is deterministic.
 const stampedAt = process.env.PM_RELEASE_DEPLOYED_AT ?? new Date().toISOString();
+
+// The full tree of the commit being released, stamped beside VERSION
+// as TREE. The tests pin it through the environment, as the time is;
+// otherwise it is read from this checkout. A checkout that cannot say
+// (a test's invented sha, no git) stamps nothing: the edge then makes
+// no tree comparison, exactly as before the stamp existed.
+const stampedTree = process.env.PM_RELEASE_TREE ?? treeOf(commit.full);
+function treeOf(sha) {
+  try {
+    const out = spawnSync("git", ["rev-parse", `${sha}^{tree}`], { cwd: here, encoding: "utf8" });
+    const tree = (out.stdout ?? "").trim();
+    return /^[0-9a-f]{40}$/.test(tree) ? tree : null;
+  } catch {
+    return null;
+  }
+}
+const treeVars = stampedTree ? ["--var", `TREE:${stampedTree}`] : [];
 
 const say = (line) => console.log(`release.mjs: ${line}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -235,6 +253,7 @@ async function release() {
       `VERSION:${commit.full}`,
       "--var",
       `DEPLOYED_AT:${stampedAt}`,
+      ...treeVars,
       "--message",
       commit.message,
     ]);
@@ -261,6 +280,7 @@ async function release() {
         `VERSION:${commit.full}`,
         "--var",
         `DEPLOYED_AT:${stampedAt}`,
+        ...treeVars,
       ],
       out,
     );

@@ -916,6 +916,15 @@ test("a machine, as the Machines screen says it: what only it reports and does, 
     "Cloudflare runs fedcba9: the two are on different code.",
   );
   expect(machineSaid({ ...machine, version: null }, platform, now, "fedcba987654").otherCode).toBe("");
+  // On other code than Cloudflare by the tree it runs, said with how
+  // long once the edge says it has lasted (#13833); the two sayings
+  // stand together when both hold.
+  expect(machineSaid({ ...machine, treeDivergedFor: 26 * 60_000 }, platform, now).otherCode).toBe(
+    "It has run other code than Cloudflare for 26 min.",
+  );
+  expect(machineSaid({ ...machine, treeDivergedFor: 2 * 3600_000 }, platform, now, "fedcba987654").otherCode).toBe(
+    "Cloudflare runs fedcba9: the two are on different code. It has run other code than Cloudflare for 2 h.",
+  );
   // On other settings than main's: each is said, in the order given.
   const differs = [
     { name: "queue", machine: "another-queue", platform: "repo-health-code-pilot", goesBy: "platform" },

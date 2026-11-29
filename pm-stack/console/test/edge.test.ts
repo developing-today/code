@@ -109,7 +109,7 @@ const SECTION_NAMES = [
   "more",
 ];
 
-async function setup(options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean } = {}) {
+async function setup(options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean; ownTree?: string } = {}) {
   const now = { t: START };
   const clock = () => now.t;
   const access = await signer("k1");
@@ -972,6 +972,7 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
     new Edge({
       kv,
       now: clock,
+      ...(options.ownTree ? { ownTree: options.ownTree } : {}),
       // As the Worker runtime's fetch is: not to be called as a method.
       fetchImpl: asThePlatformFetch(outward) as never,
       direct: direct
@@ -1624,6 +1625,77 @@ describe("before the host's first report", () => {
     expect(res.status).toBe(200);
     expect((await health()).hostVersion).toBeNull();
     expect((await health()).hostTree).toBeNull();
+  });
+
+  // Oracle: #13833 — the edge can tell by itself when a machine runs
+  // other console code than Cloudflare, and the Machines answer says
+  // so once that has lasted a few minutes, not before.
+  test("machines: a machine on other code than the Worker's is said so once it has lasted, and not before", async () => {
+    const w = await setup({ ownTree: "b".repeat(40) });
+    const machines = async () => (await (await w.browse("/console/api/machines")).json()) as MachinesAnswer;
+    await w.hostReads();
+    await w.link.now.once();
+    // The host runs tree "a"… and this Worker was deployed from "b"…:
+    // the two differ, but only just — nothing is said yet.
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+    w.now.t += 4 * 60_000;
+    await w.link.now.once();
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+    w.now.t += 2 * 60_000;
+    await w.link.now.once();
+    expect((await machines()).machines[0].treeDivergedFor).toBe(6 * 60_000);
+    // Kept across the edge's own restarts: when it began is in storage,
+    // not in this object's memory.
+    w.edge.now = w.makeEdge();
+    expect((await machines()).machines[0].treeDivergedFor).toBe(6 * 60_000);
+    // The machine comes onto the Worker's tree: the saying ends with
+    // its next report.
+    const kept = JSON.parse(w.keys.text() as string) as { privateJwk: JsonWebKey };
+    w.now.t += 1_000;
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        v: 1,
+        at: w.now.t,
+        version: "0123abcd4567",
+        tree: "b".repeat(40),
+        config: w.edgeConfig,
+        sections: [],
+        have: {},
+        acks: [],
+      }),
+    );
+    const res = await route(
+      new Request(`https://${HOST}/console/edge/sync`, {
+        method: "POST",
+        body,
+        headers: {
+          "x-pm-key": await keyId(await w.link.now.publicKey()),
+          "x-pm-signature": await sign(kept.privateJwk, body),
+          "cf-ray": "1",
+        },
+      }),
+      w.io,
+    );
+    expect(res.status).toBe(200);
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+  });
+
+  test("machines: a machine on the Worker's own tree, or a Worker that does not know its tree, is never said to diverge", async () => {
+    const same = await setup({ ownTree: "a".repeat(40) });
+    await same.hostReads();
+    await same.link.now.once();
+    same.now.t += 30 * 60_000;
+    await same.link.now.once();
+    const sameMachines = (await (await same.browse("/console/api/machines")).json()) as MachinesAnswer;
+    expect(sameMachines.machines[0].treeDivergedFor).toBeUndefined();
+
+    const unstamped = await setup();
+    await unstamped.hostReads();
+    await unstamped.link.now.once();
+    unstamped.now.t += 30 * 60_000;
+    await unstamped.link.now.once();
+    const unstampedMachines = (await (await unstamped.browse("/console/api/machines")).json()) as MachinesAnswer;
+    expect(unstampedMachines.machines[0].treeDivergedFor).toBeUndefined();
   });
 
   // The platform's own settings are the repository's (src/settings.ts),

@@ -37,7 +37,7 @@ function makeKv() {
   return { kv, stored };
 }
 
-async function setup() {
+async function setup(ownTree?: string) {
   clearJwksCache();
   const now = { t: START };
   const clock = () => now.t;
@@ -48,7 +48,8 @@ async function setup() {
     throw new Error(`unexpected fetch ${u}`);
   };
   const { kv } = makeKv();
-  const freshEdge = () => new Edge({ kv, now: clock, fetchImpl: asThePlatformFetch(outward) as never });
+  const freshEdge = () =>
+    new Edge({ kv, now: clock, fetchImpl: asThePlatformFetch(outward) as never, ...(ownTree ? { ownTree } : {}) });
   let edge = freshEdge();
   const cfg = readConfig({ HOME: "/h", PM_CONSOLE_OWNER_EMAILS: OWNER });
   cfg.issuers = [ISSUER];
@@ -113,13 +114,14 @@ async function syncAs(
   pair: { publicJwk: { kty: "EC"; crv: "P-256"; x: string; y: string }; privateJwk: JsonWebKey },
   name: string,
   at: number,
-  options: { actions?: string[]; legacy?: boolean; acks?: { id: string; ok: boolean }[] } = {},
+  options: { actions?: string[]; legacy?: boolean; acks?: { id: string; ok: boolean }[]; tree?: string } = {},
 ) {
   const kid = await keyId(pair.publicJwk);
   const body = new TextEncoder().encode(
     JSON.stringify({
       v: 1,
       at,
+      ...(options.tree ? { tree: options.tree } : {}),
       ...(options.legacy ? {} : { machine: { name, actions: options.actions ?? ["task.move"], sections: ["board"] } }),
       config: s.edgeConfig,
       sections: [],
@@ -330,5 +332,56 @@ describe("second machine enrollment (#13492 slice 1)", () => {
     };
     expect(after.machines.map((m) => m.name)).toEqual(["laptop"]);
     expect(firstKid).not.toBe(secondKid);
+  });
+});
+
+describe("enrolled machine on other code than the Worker's (#13833)", () => {
+  test("the Machines answer says how long an enrolled machine has diverged, once it has lasted", async () => {
+    // Oracle: #13833 — the divergence saying is per machine: an
+    // enrolled machine that runs other console code than the Worker's
+    // is named with its duration; the first machine, which reported
+    // no tree, is never named.
+    const s = await setup("b".repeat(40));
+    const first = await newKeyPair();
+    const second = await newKeyPair();
+    const secondKid = await keyId(second.publicJwk);
+    await s.edge.fetch(
+      new Request("https://pm.internal/internal/key", {
+        method: "POST",
+        body: JSON.stringify({ key: first.publicJwk }),
+      }),
+    );
+    s.now.t += 1000;
+    expect((await syncAs(s, first, "laptop", s.now.t)).res.status).toBe(200);
+    const { code } = (await (await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} })).json()) as {
+      code: string;
+    };
+    expect(
+      (
+        await s.edge.fetch(
+          new Request(`https://${HOST}/console/edge/enroll`, {
+            method: "POST",
+            body: JSON.stringify({ key: second.publicJwk, code }),
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    // The enrolled machine reports a tree that is not the Worker's.
+    s.now.t += 1000;
+    const began = s.now.t;
+    expect((await syncAs(s, second, "desktop", s.now.t, { tree: "c".repeat(40) })).res.status).toBe(200);
+    const machines = async () =>
+      (await (await s.ownerBrowse("/console/api/machines")).json()) as {
+        machines: { kid?: string; treeDivergedFor?: number }[];
+      };
+    // Only just begun: nothing is said yet.
+    expect((await machines()).machines.find((m) => m.kid === secondKid)?.treeDivergedFor).toBeUndefined();
+    s.now.t += 6 * 60_000;
+    const said = (await machines()).machines;
+    expect(said.find((m) => m.kid === secondKid)?.treeDivergedFor).toBe(s.now.t - began);
+    expect(said.find((m) => m.kid !== secondKid)?.treeDivergedFor).toBeUndefined();
+    // Kept across the edge's own restarts.
+    s.restart();
+    expect((await machines()).machines.find((m) => m.kid === secondKid)?.treeDivergedFor).toBe(s.now.t - began);
   });
 });

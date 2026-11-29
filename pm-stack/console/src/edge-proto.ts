@@ -252,9 +252,14 @@ export interface MachinesAnswer {
     version: string | null;
     /** Full Git tree OID from the active release's .release metadata,
      * as last reported; null from checkouts, dev runs, older hosts, or
-     * anything that is not 40 hex. The follow-on compares this with the
-     * Worker's tree to warn in Machines; this slice only reports it. */
+     * anything that is not 40 hex. */
     tree: string | null;
+    /** How long this machine has run other console code than the
+     * Worker's, in milliseconds, once that has lasted long enough to
+     * say (five minutes at the edge); absent while its tree matches
+     * the Worker's, while either tree is unknown, and while the
+     * difference has only just begun (#13833). */
+    treeDivergedFor?: number;
     actions: string[];
     sections: string[];
     /** The platform's settings it runs with others of, each with both

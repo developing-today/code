@@ -3031,6 +3031,15 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
   const when = machine.seen === null ? "" : ago(new Date(machine.seen).toISOString(), now);
   const version = machine.version ? String(machine.version).slice(0, 7) : "";
   const cloud = serving ? String(serving).slice(0, 7) : "";
+  const otherCommit = version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "";
+  // The edge says how long the machine's code has differed from
+  // Cloudflare's by the tree it runs, once that has lasted long
+  // enough to say (#13833): a machine mid-update is never named.
+  const divergedMs = Number.isFinite(machine.treeDivergedFor) ? machine.treeDivergedFor : null;
+  const otherTree =
+    divergedMs === null
+      ? ""
+      : `It has run other code than Cloudflare for ${divergedMs < 5400_000 ? `${Math.round(divergedMs / 60_000)} min` : `${Math.round(divergedMs / 3600_000)} h`}.`;
   return {
     name: machine.name,
     reporting: machine.seen !== null && !machine.quiet,
@@ -3040,7 +3049,7 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
     does: words((machine.actions || []).filter((kind) => !done.has(kind)), CAN_SAID),
     // A console older than this screen does not say what it can do.
     said: (machine.actions || []).length + (machine.sections || []).length > 0,
-    otherCode: version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "",
+    otherCode: [otherCommit, otherTree].filter(Boolean).join(" "),
     // The platform's settings it runs with others of, each in a sentence.
     differs: (Array.isArray(machine.differs) ? machine.differs : []).map(differsSaid),
     settings: settingsTakenSaid(machine.settingsRev, platform?.settingsRev),
@@ -3075,6 +3084,9 @@ export function machinesMark(m, now = Date.now()) {
       (x.actions || []).length,
       (x.sections || []).length,
       x.quiet && x.seen ? Math.floor((now - x.seen) / 60_000) : 0,
+      // How long it has run other code than Cloudflare, by the minute:
+      // the saying appears, and grows, while nothing else changes.
+      x.treeDivergedFor ? Math.floor(x.treeDivergedFor / 60_000) : 0,
       Array.isArray(x.differs) ? x.differs : [],
       x.settingsRev ?? null,
     ]),
