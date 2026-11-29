@@ -1085,9 +1085,9 @@ fn split_at(tokens: &[Token], pos: u64) -> (Vec<Token>, Vec<Token>) {
                     marks: marks.clone(),
                 });
             }
-            if len > cut {
+            if *len > cut {
                 right.push(Token::Text {
-                    len: len - cut,
+                    len: *len - cut,
                     marks: marks.clone(),
                 });
             }
