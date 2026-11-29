@@ -1049,7 +1049,10 @@ fn content_between(tokens: &[Token], from: u64, to: u64) -> bool {
         let start = at;
         at += size;
         let intersects = match token {
-            Token::Text { .. } => start < to && at > from,
+            // A text run counts only when the range covers a
+            // non-empty span of it: an empty range inside a run
+            // (a cursor position) holds no content.
+            Token::Text { .. } => start.max(from) < at.min(to),
             Token::Open { .. } | Token::Close | Token::Leaf { .. } => start >= from && start < to,
         };
         if !intersects {
@@ -1976,8 +1979,34 @@ pub fn check_steps_in_doc(
             .map_err(|reason| StepRefusal { index, reason })?;
         model = apply_step_in_doc(schema, &model, step)
             .map_err(|reason| StepRefusal { index, reason })?;
+        coalesce_text_runs(&mut model.tokens);
     }
     Ok(model)
+}
+
+/// Merge adjacent text runs carrying identical marks into one
+/// run. Step application cuts text runs at the step's boundaries
+/// (and mark steps re-mark the pieces), which would otherwise
+/// leave the model holding one logical text run as several
+/// tokens — a different model from the same document built from
+/// JSON, where a text node is a single run.
+fn coalesce_text_runs(tokens: &mut Vec<Token>) {
+    let mut merged: Vec<Token> = Vec::with_capacity(tokens.len());
+    for token in tokens.drain(..) {
+        match (merged.last_mut(), token) {
+            (
+                Some(Token::Text { len, marks }),
+                Token::Text {
+                    len: next_len,
+                    marks: next_marks,
+                },
+            ) if *marks == next_marks => {
+                *len += next_len;
+            }
+            (_, token) => merged.push(token),
+        }
+    }
+    *tokens = merged;
 }
 
 #[cfg(test)]

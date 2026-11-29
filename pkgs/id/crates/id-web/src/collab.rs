@@ -2556,11 +2556,14 @@ mod tests {
         );
         assert!(updates.try_recv().is_err());
 
-        // Control at exactly the openable bound: an empty paragraph
-        // opens one level on each side (the paragraph-split shape).
+        // Control at exactly the openable bound: the paragraph
+        // split — inside the empty paragraph (depth 1), a slice of
+        // two paragraphs open one level on each side. (At position
+        // 0 the depth is 0, where an openStart of 1 is the refusal
+        // above, as the model's depth test pins.)
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 0, "to": 0,
-            "slice": {"content": [{"type": "paragraph"}], "openStart": 1, "openEnd": 1}
+            "stepType": "replace", "from": 1, "to": 1,
+            "slice": {"content": [{"type": "paragraph"}, {"type": "paragraph"}], "openStart": 1, "openEnd": 1}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
     }
@@ -2698,8 +2701,11 @@ mod tests {
         assert!(updates.try_recv().is_err());
 
         // Control: the same step with a numeric level is accepted.
+        // It lands at the document level (position 7, past the
+        // paragraph's close): a block slice at a text position is
+        // refused on content, as the model's replace checks pin.
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 6, "to": 6,
+            "stepType": "replace", "from": 7, "to": 7,
             "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
@@ -3586,9 +3592,12 @@ mod tests {
             ),
             "a stranger's publication is refused at the boundary: {err}"
         );
+        // Three events: the create, the policy event `set_access`
+        // recorded (#16717: a policy change is an event in the
+        // log), and the granted chain. The refusal added none.
         assert_eq!(
             state.note_events().await.len(),
-            2,
+            3,
             "the refusal recorded nothing"
         );
 
@@ -3730,9 +3739,12 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Four events: the seeded create and policy event
+        // (#16717), plus the two chains after the restart. The
+        // refusal added none.
         assert_eq!(
             restarted.note_events().await.len(),
-            3,
+            4,
             "the refusal recorded nothing"
         );
     }
@@ -3799,9 +3811,12 @@ mod tests {
         // The mutations reached the file: it parses as a snapshot
         // holding both notes' events and the one recorded policy —
         // the public note has none, so it contributes no record.
+        // Three events: the scoped note's create, its policy event
+        // (#16717: a policy change is an event in the log), and
+        // the public note's create.
         let persisted: NoteCheckpointSnapshot =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted.events.len(), 2);
+        assert_eq!(persisted.events.len(), 3);
         assert_eq!(persisted.policies.len(), 1);
         let heads_before = live.note_heads(note).await.unwrap();
 
@@ -3842,9 +3857,11 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Five events at the refusal: the three persisted above
+        // plus the two chains after the restart. It added none.
         assert_eq!(
             restarted.note_events().await.len(),
-            4,
+            5,
             "the refusal recorded nothing"
         );
 
@@ -3858,7 +3875,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(appended.revisions.len(), 2);
-        assert_eq!(restarted.note_events().await.len(), 5);
+        assert_eq!(restarted.note_events().await.len(), 6);
     }
 
     #[tokio::test]
