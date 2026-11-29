@@ -42,6 +42,7 @@ pub mod attestation;
 pub mod backend;
 pub mod boundary;
 pub mod c8_fingerprint;
+pub mod c8_first_observed;
 pub mod c8_profile;
 pub mod c8_provenance;
 pub mod catalog;
@@ -108,6 +109,10 @@ pub use c8_fingerprint::{
     FirstObservationKind, InvestigationEdge, InvestigationFindings, RejectedCandidate,
     UnpushedCommitCheck, UnpushedCommitStatus, build_bundle, build_bundle_with_findings,
     first_observation, group_occurrences, normalize_error_string,
+};
+pub use c8_first_observed::{
+    C8_FIRST_OBSERVED_SCHEMA_VERSION, FirstObservedQuery, FirstObservedResult, TelemetryOccurrence,
+    search_first_observed,
 };
 pub use c8_profile::{
     C8Link, C8Page, C8Source, LinkEvidence, LinkKind, PageKind, UrlParts, extract_links,
