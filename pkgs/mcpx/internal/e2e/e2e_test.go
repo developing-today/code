@@ -116,6 +116,11 @@ func newEnv(t *testing.T, cfgBody string) *env {
 	}
 	recordSettingProbes(t)
 	t.Cleanup(func() {
+		// Snapshot this env's daemons before stopping anything: the wait
+		// below can only vouch for daemons it can name. The records live
+		// in the env's own state directory, so this is scoped to the test
+		// exactly the way `stop --all` is.
+		started := liveDaemons(e.dir)
 		// `stop --all` rather than `stop`: plain `stop` dials the socket
 		// path recomputed from the environment, and a long state path moves
 		// the real socket to a private runtime directory keyed to the
@@ -123,14 +128,27 @@ func newEnv(t *testing.T, cfgBody string) *env {
 		// survives. `--all` reads the daemon-<key>.json info files instead,
 		// which record the path the daemon actually bound. Each env has its
 		// own MCPX_STATE_DIR, so `--all` is scoped to this test.
-		if out, err := e.tryUnrecorded("stop", "--all"); err != nil {
+		stopOut, stopErr := e.tryUnrecorded("stop", "--all")
+		if stopErr != nil {
 			// Logged, not fatal: a test that has already passed should not
 			// be failed by its own teardown, but a teardown that silently
 			// fails is how the leak went unnoticed for so long.
-			t.Logf("cleanup: mcpx stop --all failed: %v\n%s", err, out)
+			t.Logf("cleanup: mcpx stop --all failed: %v\n%s", stopErr, stopOut)
 		}
 		if err := testsupport.StopSupervisors(filepath.Join(e.dir, "state")); err != nil {
 			t.Errorf("cleanup: stop supervised servers: %v", err)
+		}
+		// `stop` returns once a daemon stops answering, but the process
+		// exits later — it saves its cache and drains its pools first —
+		// and under full-suite load that tail runs past any fixed grace a
+		// caller might allow, so daemons outlived their tests and were
+		// found still running hours later (#13481). Cleanup is not done
+		// until the daemons this env started are actually gone; a daemon
+		// still alive at the bound is a leak, reported with its pid while
+		// the owning test can still be named.
+		if survivors := waitForDaemonsToExit(started, cleanupWaitBound); len(survivors) > 0 {
+			t.Errorf("cleanup: %d daemon(s) still alive %s after stop: %s\nstop --all output:\n%s",
+				len(survivors), cleanupWaitBound, describeDaemons(survivors), stopOut)
 		}
 	})
 	return e
@@ -140,6 +158,53 @@ func newEnv(t *testing.T, cfgBody string) *env {
 // do. Short enough that a leak clears itself before the next run, long enough
 // that it cannot expire in the middle of a slow test.
 const testIdleExit = "60s"
+
+// cleanupWaitBound bounds how long env cleanup waits for the daemons it
+// stopped to finish exiting. A graceful stop is a few seconds even loaded
+// (settle, cache save, pool drain); the bound is several times that, and a
+// daemon past it is reported as leaked rather than waited on forever.
+const cleanupWaitBound = 30 * time.Second
+
+// liveDaemons returns the daemons recorded in dir's state directory whose
+// processes are still alive — the set cleanup is responsible for ending.
+func liveDaemons(dir string) []daemon.Info {
+	paths := daemon.PathsAt(filepath.Join(dir, "state"), filepath.Join(dir, "cache"))
+	var out []daemon.Info
+	for _, info := range paths.ListDaemons() {
+		if info.PID > 0 && daemon.ProcessAlive(info.PID) {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// waitForDaemonsToExit polls until every daemon in started has exited —
+// process gone and socket refusing — and returns the ones still alive when
+// the bound runs out. Exits are polled, not slept: the common case, a daemon
+// already gone or going within a second or two, costs one pass.
+func waitForDaemonsToExit(started []daemon.Info, bound time.Duration) []daemon.Info {
+	deadline := time.Now().Add(bound)
+	for {
+		var alive []daemon.Info
+		for _, info := range started {
+			if daemonAlive(info.Socket, info.PID) {
+				alive = append(alive, info)
+			}
+		}
+		if len(alive) == 0 || time.Now().After(deadline) {
+			return alive
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func describeDaemons(infos []daemon.Info) string {
+	parts := make([]string, len(infos))
+	for i, info := range infos {
+		parts[i] = fmt.Sprintf("pid %d on %s", info.PID, info.Socket)
+	}
+	return strings.Join(parts, ", ")
+}
 
 // toolCache is where deno or bun caches, named absolutely so moving HOME
 // does not move it. A per-test cache is correct but cold, and these runtimes
