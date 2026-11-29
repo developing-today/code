@@ -189,6 +189,17 @@ if [ "$CHANGED" -eq 1 ]; then
     # rebuildable cache. PM_AGG_STORE_BACKEND=file is the rollback.
     echo "PM_AGG_STORE_BACKEND=turso"
     echo "PM_AGG_STORE_WRITER=pm-aggregator.service"
+    # CF-5e (#15561): the five push registry tables (push_endpoints,
+    # push_preferences, push_item_stages, push_item_stage_events,
+    # push_registry_meta) are canonical in D1 fleet-platform; with
+    # this rendered the registry and the sender's endpoint lookup run
+    # through the D1 client (src/d1-stores.ts), fail-closed. The
+    # Turso copy is untouched by the D1 path. Rollback: remove this
+    # line (or set it to anything but d1) and re-run install.sh.
+    # Refresh-at-flip: run scripts/copy-push-registry-to-d1.ts --copy
+    # BEFORE the install that first renders this line, so any Turso
+    # writes since the previous copy are in D1 before the restart.
+    echo "PM_PUSH_REGISTRY_BACKEND=d1"
     echo "BWS_BIN=/run/current-system/sw/bin/bws"
     echo "BWS_ACCESS_TOKEN_FILE=${HOME}/.config/bws/access-token"
     echo "PM_PROJECTOR_URL=http://127.0.0.1:7801"
