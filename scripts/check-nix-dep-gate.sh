@@ -23,8 +23,9 @@
 #     version bump from its hash refresh. Needs content-hash verification.
 #   * Cross-repo locks (the openchamber standalone flake.lock): another
 #     repository; this repo's CI cannot gate it.
-#   * Automatic hash rewriting (bot): explicitly out of scope for slice 1;
-#     this gate blocks stale merges, it does not rewrite them.
+#   * Automatic hash rewriting (bot): out of scope for this gate; the
+#     repair companion lives in scripts/refresh-nix-dep-pins.sh
+#     (#14195 bullet 2), and this gate's failure output points at it.
 #   * #14315 id-store adaptation: tracked separately, not this slice.
 #
 # Venue: nightly schedule + workflow_dispatch
@@ -218,6 +219,7 @@ while IFS='|' read -r dir inputs companions hint; do
   if [[ -z $companion_hit ]]; then
     echo "::error::Stale Nix hash (#14195): $input_hit changed without its pinned-hash refresh." >&2
     echo "  Derivation: $dir — hint: $(echo "$hint" | sed 's/^ *//')" >&2
+    echo "  Repair: run scripts/refresh-nix-dep-pins.sh on this branch to regenerate the pin in place (#14195 bullet 2)." >&2
     violations=$((violations + 1))
   else
     echo "Dep gate OK: $input_hit ships with $companion_hit."
