@@ -156,7 +156,8 @@ describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
       ["10", 10],
-      ["45", 40],
+      ["15", 15],
+      ["25", 25],
       ["50", 50],
       ["90", 90],
       ["high", 20],
@@ -167,6 +168,18 @@ describe("request validation", () => {
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
+    // The dispatch surface carries the same fleet.queue v1 profile
+    // contract as every other producer boundary (#16948): stored
+    // values are exact, never snapped. An off-profile action string
+    // like "45" is rejected by both request parsers, not resolved
+    // to the 40 step.
+    const offProfile = JSON.parse(
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "45" }),
+    );
+    expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({
