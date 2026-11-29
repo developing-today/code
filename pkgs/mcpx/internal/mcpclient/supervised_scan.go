@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -154,7 +155,8 @@ func terminateScanSocket(sock, reapFormat, context string, logf func(string, ...
 }
 
 // isStaleSocketErr reports whether err means nobody is listening on
-// the socket: the file is stale and safe to remove.
+// the socket — or nobody will be by the time a retry could land:
+// the file is stale and safe to remove.
 func isStaleSocketErr(err error) bool {
 	if err == nil {
 		return false
@@ -167,6 +169,22 @@ func isStaleSocketErr(err error) bool {
 	// connection refused; macOS as "socket operation on non-socket".
 	// Either way nobody can be listening on it.
 	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOTSOCK) {
+		return true
+	}
+	// A supervisor that is already exiting drops a terminate
+	// handshake without replying: it accepted an earlier terminate
+	// (or its owner died) and its process goes away while this
+	// handshake is in flight, so the dial succeeds against the
+	// still-open listener and then the reply read sees EOF, the
+	// connection is reset, or the handshake write hits a broken
+	// pipe. For a reap that is the goal already met, not a failure
+	// (#16639: on darwin the child teardown is slow enough that the
+	// scan's terminate reliably lands inside this exit window, and
+	// reporting it as terminate-failed failed e2e tests whose
+	// assertions had passed). A live supervisor always answers a
+	// terminate — success or refusal — so a dropped handshake
+	// never classifies a live supervisor as stale.
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
 		return true
 	}
 	return strings.Contains(err.Error(), "connection refused") ||
