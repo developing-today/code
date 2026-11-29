@@ -32,7 +32,7 @@ and costs an agent the ability to restart a server that has wedged. What they
 carry instead is a description that says so and MCP annotations
 (`readOnlyHint`, `destructiveHint`) for a client that wants to scope on them.
 
-## /v1 operations (97)
+## /v1 operations (98)
 
 | Operation | Route | CLI | MCP tool | Plugin | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -72,6 +72,7 @@ carry instead is a description that says so and MCP annotations
 | `events` | `GET /v1/events` | `mcpx events` *generated* | none: a stream; MCP carries it as `subscriptions/listen` | `ops.events()` | Never ends; read it until you are done. |
 | `exec` | `POST /v1/exec` | `mcpx exec` | `mcpx_exec` | `ops.exec()`, `exec()` | Privileged. |
 | `feedback` | `POST /v1/feedback` | `mcpx feedback` | `mcpx_feedback` | `ops.feedback()` |  |
+| `generate` | `POST /v1/generate` | `mcpx generate` *generated* | `mcpx_generate` | `ops.generate()` |  |
 | `globals` | `GET /v1/globals.d.ts` | `mcpx globals` *generated* | `mcpx_globals` | `ops.globals()` |  |
 | `health` | `GET /v1/health` | `mcpx health` *generated* | `mcpx_health` | `ops.health()`, `health()` |  |
 | `intent` | `POST /v1/intent` | `mcpx prompt` | `mcpx_intent` | `ops.intent()` |  |
@@ -134,7 +135,7 @@ carry instead is a description that says so and MCP annotations
 | `types` | `GET /v1/types` | `mcpx types` | `mcpx_types` | `ops.types()`, `types()` |  |
 | `writes_clear` | `POST /v1/writes/{server}/clear` | `mcpx writes clear` *generated* | `mcpx_writes_clear` | `ops.writesClear()` | Privileged. |
 
-## CLI commands (76)
+## CLI commands (77)
 
 Every command the binary dispatches, with the operations it reaches. A command
 that reaches none says why: those are decisions, not gaps.
@@ -167,6 +168,7 @@ that reaches none says why: those are decisions, not gaps.
 | `exec` | `exec` |  |
 | `explore` | – | An interactive interface over the reads above; it consumes the API rather than extending it. |
 | `feedback` | `feedback` |  |
+| `generate` | `generate` | Generated from the operation table. |
 | `globals` | `globals` | Generated from the operation table. |
 | `health` | `health` | Generated from the operation table. |
 | `help` | – | Text about the binary, produced by the binary. |

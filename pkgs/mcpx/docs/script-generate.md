@@ -1,16 +1,20 @@
 # Script-side generate: the API contract
 
-> The one remainder of #1925 that is not implemented: a script-callable
-> generation surface. This page is the contract the implementation packet
-> builds against. It answers the six questions #14183 names, and records
-> the readiness verdict at the end.
+> The script-callable generation surface of #1925. This page is the
+> contract the implementation builds against. It answers the six
+> questions #14183 names, and records the readiness verdict at the end.
 
 ## Status
 
-Contract only, settled by lane oc-code-07 for #14183. There is no public
-script `generate` global or route today. The existing `model.*` settings
-are reused; no new setting is proposed. This replaces the competing
-drafts in #14459 and #14472, not the existing model layer.
+Contract settled by lane oc-code-07 for #14183. Implemented for
+TypeScript/JavaScript script calls (lane 1222-F, #1925): the `generate`
+global in the generated client, the daemon's `POST /v1/generate` route
+(`internal/daemon/routes_generate.go`), resolved through the existing
+model layer with no sampling or plugin answerer installed, per
+section 3. Python and Roc clients do not advertise `generate` yet
+(section 2). The existing `model.*` settings are reused; no new setting
+is proposed. This replaces the competing drafts in #14459 and #14472,
+not the existing model layer.
 
 ## What it is not
 
