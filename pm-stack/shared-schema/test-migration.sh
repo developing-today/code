@@ -9,6 +9,8 @@ up2="$migrations/20261116_0001_aggregator_remote_stores.up.sql"
 down2="$migrations/20261116_0001_aggregator_remote_stores.down.sql"
 up3="$migrations/20261122_0001_shared_comments.up.sql"
 down3="$migrations/20261122_0001_shared_comments.down.sql"
+up4="$migrations/20261129_0001_roadmap_annotations.up.sql"
+down4="$migrations/20261129_0001_roadmap_annotations.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -59,6 +61,9 @@ psql_test <"$up2"
 # #1744: shared_comments depends on no earlier table; it applies after
 # the #6815 stores and rolls back before them (reverse order).
 psql_test <"$up3"
+# #1744: the roadmap-annotation tables depend on no earlier table; they
+# apply after shared_comments and roll back before it (reverse order).
+psql_test <"$up4"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -375,6 +380,61 @@ if [[ $cm_remaining != true ]]; then
   exit 1
 fi
 echo "ok - shared_comments created and removed by the paired migrations"
+
+# --- #1744 roadmap annotations: shape, grants, and constraints --------------
+psql_test -c "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-1', 'roadmap:row-1', 'decision', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'ship it',
+    '2026-11-01T00:00:00Z');"
+psql_test -c "INSERT INTO public.agg_roadmap_annotation_aliases
+  (alias_ref, stable_ref)
+  VALUES ('roadmap:row-1-old', 'roadmap:row-1');"
+
+ra_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_roadmap_annotations'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'INSERT')::text, ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'DELETE')::text)")"
+if [[ $ra_privs != "true:true:false:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_roadmap_annotations: $ra_privs" >&2
+  exit 1
+fi
+echo "ok - agg_roadmap_annotations has RLS enabled and append-only service_role grants"
+
+expect_rejected "#1744 unknown annotation kind" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-kind', 'roadmap:row-1', 'memo', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'x', now())"
+expect_rejected "#1744 impossible annotation date" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-date', 'roadmap:row-1', 'context', '2026-02-30',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'x', now())"
+expect_rejected "#1744 incomplete annotation author" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-author', 'roadmap:row-1', 'context', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\"}', 'x', now())"
+expect_rejected "#1744 empty annotation body" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-body', 'roadmap:row-1', 'context', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', '  ', now())"
+expect_rejected "#1744 self alias" "INSERT INTO public.agg_roadmap_annotation_aliases
+  (alias_ref, stable_ref) VALUES ('roadmap:row-1', 'roadmap:row-1')"
+
+if psql_test <"$down4" >/dev/null 2>&1; then
+  echo "#1744 roadmap down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 roadmap down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_roadmap_annotation_aliases; DELETE FROM public.agg_roadmap_annotations;'
+psql_test <"$down4"
+ra_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_roadmap_annotations') IS NULL
+  AND to_regclass('public.agg_roadmap_annotation_aliases') IS NULL)::text")"
+if [[ $ra_remaining != true ]]; then
+  echo "#1744 roadmap down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - roadmap annotation tables created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
