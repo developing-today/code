@@ -200,8 +200,8 @@ impl Walker<'_> {
 /// # Errors
 /// Returns [`Error::Mst`] on missing blocks, malformed nodes, layer
 /// violations, or out-of-order keys.
-pub fn collect_records(
-    get_block: &dyn Fn(Cid) -> Option<&[u8]>,
+pub fn collect_records<'a>(
+    get_block: &'a dyn Fn(Cid) -> Option<&'a [u8]>,
     root: Cid,
 ) -> Result<BTreeMap<String, Cid>> {
     let mut walker = Walker {

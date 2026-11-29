@@ -406,7 +406,9 @@ impl Decoder<'_> {
                 }
                 let len =
                     usize::try_from(inner_len).map_err(|_| self.err("CID link too long"))?;
-                let raw = self.take(len)?;
+                // Copy out of the decoder's borrow before error handling
+                // can borrow the decoder again.
+                let raw = self.take(len)?.to_vec();
                 let cid_bytes = raw
                     .strip_prefix(&[0x00])
                     .ok_or_else(|| self.err("CID link is missing its 0x00 prefix"))?;

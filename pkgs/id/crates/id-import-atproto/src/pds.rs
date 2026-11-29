@@ -14,10 +14,17 @@ use crate::error::{Error, Result};
 use crate::resolve::Fetcher;
 
 /// A client for one PDS endpoint, borrowing the caller's transport.
-#[derive(Debug)]
 pub struct PdsClient<'a> {
     fetcher: &'a mut dyn Fetcher,
     endpoint: String,
+}
+
+impl std::fmt::Debug for PdsClient<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PdsClient")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> PdsClient<'a> {
@@ -159,12 +166,14 @@ mod tests {
             "https://pds.example.com/xrpc/com.atproto.repo.getRecord?repo=did%3Aplc%3Aabc&collection=app.bsky.feed.post&rkey=3jzfcijpj2z2a".to_string(),
             br#"{"uri":"at://did:plc:abc/app.bsky.feed.post/3jzfcijpj2z2a","value":{"text":"hi"}}"#.to_vec(),
         );
-        let mut client = PdsClient::new(&mut fetcher, "https://pds.example.com/");
-        let record = client
-            .get_record("did:plc:abc", "app.bsky.feed.post", "3jzfcijpj2z2a")
-            .unwrap();
+        let record = {
+            let mut client = PdsClient::new(&mut fetcher, "https://pds.example.com/");
+            client
+                .get_record("did:plc:abc", "app.bsky.feed.post", "3jzfcijpj2z2a")
+                .unwrap()
+        };
         assert_eq!(record["value"]["text"], "hi");
-        assert_eq!(client.fetcher.requested.len(), 1);
+        assert_eq!(fetcher.requested.len(), 1);
     }
 
     /// Oracle: url_encode leaves unreserved characters alone and encodes
