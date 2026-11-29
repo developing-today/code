@@ -21,6 +21,10 @@
 //! - [`creator_announcements`]: scheduled creator announcements — the
 //!   durable local schedule and its evaluator, which fires late after
 //!   downtime and records the lateness (#13743).
+//! - [`creator_dashboard`]: the author's dashboard projection —
+//!   per-world publication state, join/run aggregate counts and
+//!   moderation queue counts, rebuilt from journals, records and the
+//!   review queue, counts only (#16615).
 //! - [`creator_index`]: the author-scoped local index over the author's
 //!   own worlds and programs, rebuilt from journals and records, with
 //!   build time and staleness (#13741).
@@ -70,6 +74,7 @@ pub mod attachment_dispatch;
 pub mod blob_gate;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
+pub mod creator_dashboard;
 pub mod creator_index;
 pub mod creator_org_views;
 pub mod groups;
