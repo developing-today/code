@@ -150,6 +150,23 @@ adds, after those:
 | `public.agg_alerts_incident_events`    | the incident lifecycle ledger (opened / duplicate_suppressed / delivered / escalated / acked / closed / reopened) |
 | `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition) |
 
+`migrations/20261129_0004_shared_items_links.up.sql` (#1744, Move 2 P1)
+adds, after those:
+
+| Table                 | Holds                                                                                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| `public.shared_items` | GitHub items (issues and PRs) in the projector's common fields, keyed by the repo-qualified ref          |
+| `public.shared_links` | the link registry (the `pmp_links` record): (subject, ref, relation) rows, ref foreign-keyed to `shared_items` |
+
+That migration also records the projector's P1 location decision:
+the shared entity tables live in this shared database alongside
+`shared_comments` and `shared_events`; the projector's operational
+`pmp_*` tables (deliveries, sync state, push/hot events) stay in the
+projector's own libSQL database and get no shared contract. The
+tables hold no rows until the Move 2 execution slice wires the
+projector's dual-write; `projector.db` remains the live backend and
+the rollback target.
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -164,10 +181,11 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments`, roadmap-annotation, `agg_views` and alerts contracts. It
-does **not** finish the remaining `agg_*` / `shared_*` contracts
-(the projector's `pmp_*` groups), decide the projector's P1 location,
-or complete P1 / Move 1; #1744 acceptance criterion 3 remains unchecked.
+`shared_comments`, roadmap-annotation, `agg_views`, alerts and
+shared items/links contracts, and records the projector's P1
+location decision. It does **not** finish the remaining `agg_*`
+contracts, complete P1 / Move 1, or land the Move 2 execution slice;
+#1744 acceptance criterion 3 remains unchecked.
 
 ## Disposable test
 
@@ -180,7 +198,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments, roadmap-annotation, agg_views and alerts constraints),
+and the #1744 shared_comments, roadmap-annotation, agg_views, alerts and shared items/links constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose

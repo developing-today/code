@@ -460,6 +460,115 @@ class ConstraintTests(unittest.TestCase):
             " object_ref, outcome) VALUES (4, '', 'x', 'sent')"
         )
 
+    def item(self, **overrides):
+        row = {
+            "ref": "developing-today/code#1744",
+            "repo": "developing-today/code",
+            "number": 1744,
+            "kind": "issue",
+            "url": "https://github.com/developing-today/code/issues/1744",
+            "api_url": "https://api.github.com/repos/developing-today/code/issues/1744",
+            "title": "pm stack: centralize all service data",
+            "state": "open",
+            "created_at": "2026-10-28T00:00:00Z",
+            "updated_at": "2026-11-29T00:00:00Z",
+            "source_updated_at": "2026-11-29T00:00:00Z",
+            "fetched_at": "2026-11-29T00:00:00Z",
+        }
+        row.update(overrides)
+        return row
+
+    def insert_item(self, **overrides):
+        row = self.item(**overrides)
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self.db.execute(
+            f"INSERT INTO shared_items ({cols}) VALUES ({marks})",
+            tuple(row.values()),
+        )
+        self.db.commit()
+        return row
+
+    def test_shared_item_round_trip_and_defaults(self):
+        self.insert_item()
+        row = self.db.execute(
+            "SELECT draft, merged, labels, assignees, state_reason"
+            " FROM shared_items WHERE ref = 'developing-today/code#1744'"
+        ).fetchone()
+        self.assertEqual(tuple(row), (0, 0, "[]", "[]", None))
+
+    def test_shared_item_kind_and_state_contract(self):
+        insert = (
+            "INSERT INTO shared_items (ref, repo, number, kind, url,"
+            " api_url, title, state, created_at, updated_at,"
+            " source_updated_at, fetched_at) VALUES"
+            " ('o/r#1', 'o/r', 1, ?, 'u', 'a', 't', ?,"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+        self.ok(insert, ("issue", "open"))
+        self.ok(insert.replace("'o/r#1'", "'o/r#2'"), ("pr", "closed"))
+        self.refused(insert.replace("'o/r#1'", "'o/r#3'"), ("task", "open"))
+        self.refused(insert.replace("'o/r#1'", "'o/r#4'"), ("issue", "merged"))
+
+    def test_shared_item_number_must_be_positive(self):
+        self.refused(
+            "INSERT INTO shared_items (ref, repo, number, kind, url,"
+            " api_url, title, state, created_at, updated_at,"
+            " source_updated_at, fetched_at) VALUES"
+            " ('o/r#0', 'o/r', 0, 'issue', 'u', 'a', 't', 'open',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+
+    def test_shared_link_triple_is_the_key(self):
+        self.insert_item()
+        insert = (
+            "INSERT INTO shared_links (subject, ref, relation, created_at)"
+            " VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', ?,"
+            " '2026-11-29T00:00:00Z')"
+        )
+        self.ok(insert, ("tracks",))
+        self.ok(insert, ("relates",))
+        self.refused(insert, ("tracks",))
+        row = self.db.execute(
+            "SELECT relation FROM shared_links"
+            " WHERE subject = 'kaneo:proj/task-1' ORDER BY relation"
+        ).fetchall()
+        self.assertEqual([r[0] for r in row], ["relates", "tracks"])
+
+    def test_shared_link_relation_defaults_to_relates(self):
+        self.insert_item()
+        self.ok(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('gh:developing-today/code#1',"
+            " 'developing-today/code#1744', '2026-11-29T00:00:00Z')"
+        )
+        row = self.db.execute(
+            "SELECT relation FROM shared_links"
+            " WHERE subject = 'gh:developing-today/code#1'"
+        ).fetchone()
+        self.assertEqual(row[0], "relates")
+
+    def test_shared_link_needs_a_known_item(self):
+        self.refused(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('kaneo:proj/task-1', 'o/r#404',"
+            " '2026-11-29T00:00:00Z')"
+        )
+
+    def test_shared_item_with_links_cannot_be_deleted(self):
+        self.insert_item()
+        self.ok(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('kaneo:proj/task-1',"
+            " 'developing-today/code#1744', '2026-11-29T00:00:00Z')"
+        )
+        self.refused(
+            "DELETE FROM shared_items"
+            " WHERE ref = 'developing-today/code#1744'"
+        )
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"
