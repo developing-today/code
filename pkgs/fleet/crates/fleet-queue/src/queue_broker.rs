@@ -203,11 +203,11 @@ fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
     // baseline was rows agreeing, not just ids present — an id-set
     // match with a drifted status would otherwise certify parity
     // the planes do not have.
-    let by_id = |rows: &[Value]| -> BTreeMap<i64, &Value> {
+    fn by_id<'a>(rows: &'a [Value]) -> BTreeMap<i64, &'a Value> {
         rows.iter()
             .filter_map(|row| row.get("id")?.as_i64().map(|id| (id, row)))
             .collect()
-    };
+    }
     let local_by_id = by_id(&local_rows);
     let door_by_id = by_id(&door_rows);
     let mut drifted: Vec<i64> = Vec::new();
