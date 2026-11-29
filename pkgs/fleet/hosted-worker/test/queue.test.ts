@@ -925,6 +925,72 @@ test("list, show and health report the queue in the native shapes", async () => 
   assert.equal(health["backend"], "hosted-fixture");
 });
 
+test("rich list projects the stored manual_only and park wait fields (#16667)", async () => {
+  const { store } = setup();
+  // A manual-only task (withheld from default claim picks) and a
+  // normal one; the claim takes the normal one, which is then
+  // parked on a structured ready-condition.
+  await enqueue(store, nativeEnv(), fixPacket(701, {}, { manual_only: true }));
+  await enqueue(store, nativeEnv(), fixPacket(702));
+  const claimed = await claim(store, nativeEnv(), {});
+  const claimedId = (claimed["row"] as JsonObject)["id"] as number;
+  assert.equal(claimedId, 2, "the manual-only task is withheld from the default pick");
+
+  const condition = { kind: "pr_merged", pr: 16650 };
+  const parked = await verb(store, nativeEnv(), "park", {
+    task_id: claimedId,
+    worker: "worker-a",
+    not_before: iso(clock + 3600),
+    ready_condition: condition,
+    reason: "waiting on the PR",
+  });
+  assert.equal(parked["ok"], true);
+
+  const storedManual = await store.getTask(1);
+  const storedParked = await store.getTask(2);
+  assert.equal(storedManual?.manual_only, true);
+  assert.equal(storedParked?.status, "parked");
+  assert.deepEqual(storedParked?.ready_condition, condition);
+
+  // The rich list is the read model behind `queue show --json` and
+  // the scoped exact-status list: the projected row must carry the
+  // stored manual_only flag and the park wait fields, so a parked
+  // task's wait reads as structured data, not a null.
+  const rich = await verb(store, nativeEnv(), "list", { queue: "repo-health", rich: true });
+  const rows = rich["rows"] as JsonObject[];
+  const byId = new Map(rows.map((r) => [r["id"] as number, r]));
+  const projectedManual = byId.get(1) as JsonObject;
+  const projectedParked = byId.get(2) as JsonObject;
+  assert.equal(projectedManual["manual_only"], true, "rich list drops manual_only");
+  assert.equal(projectedParked["manual_only"], false, "rich list drops manual_only");
+  assert.equal(projectedParked["park_kind"], storedParked?.park_kind, "rich list drops park_kind");
+  assert.equal(projectedParked["wait_kind"], storedParked?.wait_kind, "rich list drops wait_kind");
+  assert.deepEqual(
+    projectedParked["ready_condition"],
+    storedParked?.ready_condition,
+    "rich list drops ready_condition",
+  );
+
+  // The scoped read (queue + task, rich) is the same projection.
+  const scoped = await verb(store, nativeEnv(), "list", { queue: "repo-health", task: 2, rich: true, limit: 1 });
+  const scopedRow = (scoped["rows"] as JsonObject[])[0];
+  assert.deepEqual(scopedRow["ready_condition"], condition, "scoped list drops ready_condition");
+  assert.equal(scopedRow["park_kind"], storedParked?.park_kind, "scoped list drops park_kind");
+  assert.equal(scopedRow["wait_kind"], storedParked?.wait_kind, "scoped list drops wait_kind");
+
+  // The timeline's parked event detail carries the ready-condition
+  // the task is waiting on.
+  const timeline = await verb(store, nativeEnv(), "timeline", { task_id: 2 });
+  const events = (timeline["row"] as JsonObject)["rows"] as JsonObject[];
+  const parkedEvent = events.find((e) => e["kind"] === "parked");
+  assert.ok(parkedEvent, "the park wrote a timeline event");
+  assert.deepEqual(
+    (parkedEvent["detail"] as JsonObject)["ready_condition"],
+    condition,
+    "the parked timeline event detail drops the ready-condition",
+  );
+});
+
 // ---------------------------------------------------------------------------
 // The completion gate (disposition.rs port)
 // ---------------------------------------------------------------------------
