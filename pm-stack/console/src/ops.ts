@@ -65,8 +65,12 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Queue priorities, most urgent first (the queue's design scale). */
-export const PRIORITY_SCALE = [10, 20, 30, 40, 50, 70, 90] as const;
+/** Queue priorities, most urgent first: the steps of the `fleet.queue`
+ * v1 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`),
+ * including the ratified #7030 bands 15 (expedite) and 25 (next-up).
+ * The bands are profile steps like any other: they are never snapped
+ * to a neighbouring scale value (#16858). */
+export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
 export { OpError };
 
@@ -129,15 +133,22 @@ export function parseUnits(text: string): Unit[] {
   return units;
 }
 
-/** Queue priority for owner-filed work, on the queue's design scale
- * (10, 20, 30, ...): lower is sooner and 30 is the bulk band. */
+/** Queue priority for owner-filed work: the `fleet.queue` v1 profile
+ * value of the rank's band, by name, never by arithmetic
+ * (`doc/agents/priority-model.md`; #16858). The ranks are intake
+ * labels, and the vocabulary resolves onto the bands one way:
+ * `expedite` is the ratified expedite band (15); `next` files at the
+ * ratified next-up band (25) — the label stays `next`, the band it
+ * files under is next-up; `now` is an Org Project gate, not a band,
+ * and files at high (20), its ladder place under critical; an
+ * unranked item (`none`) files at the profile default, normal (40). */
 export const RANK_PRIORITY: Record<Rank, number> = {
-  expedite: 10,
+  expedite: 15,
   "priority/critical": 10,
   now: 20,
   "priority/high": 20,
-  next: 30,
-  none: 30,
+  next: 25,
+  none: 40,
 };
 
 /** The triage task for an issue the owner filed from the console. Same

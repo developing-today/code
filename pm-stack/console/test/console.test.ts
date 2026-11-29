@@ -1444,14 +1444,17 @@ describe("operations", () => {
         max_attempts: 1000,
       },
     });
-    // The queue only takes priorities on its scale, and a more urgent
-    // rank never gets a later place than a less urgent one.
-    const scale = [10, 20, 30, 40, 50, 70, 90];
+    // The queue takes only priorities on the `fleet.queue` v1 profile
+    // steps, and each rank files at its band's exact profile value
+    // (#16858, #7030): expedite is the ratified 15 band — under
+    // critical (10), not tied with it — and `next` files at the
+    // ratified next-up band, 25.
+    const scale = [10, 15, 20, 25, 30, 40, 50, 70, 90];
     const order = (["expedite", "priority/critical", "now", "priority/high", "next", "none"] as const).map(
       (rank) => triagePacket("o/r", "q", 1, "t", rank, "2026-11-22T00:00:00Z").priority,
     );
     expect(order.every((p) => scale.includes(p))).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).toEqual([15, 10, 20, 20, 25, 40]);
     expect(triagePacket("o/r", "q", 1, "x".repeat(400), "none", "t").title.length).toBe(180);
 
     // The issue exists either way: a failed enqueue is reported, not hidden and not thrown.
