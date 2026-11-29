@@ -173,7 +173,15 @@ fn read_chatgpt_shards(root: &Path) -> Result<Vec<(String, Vec<u8>)>> {
                     root.display()
                 ))
             })?;
-            let name = entry.name().to_string();
+            let name = entry
+                .name()
+                .map_err(|error| {
+                    Error::backend(format!(
+                        "chatgpt adapter: reading entry {index} name in {}: {error}",
+                        root.display()
+                    ))
+                })?
+                .into_owned();
             let base = name.rsplit('/').next().unwrap_or(&name);
             if !(base.starts_with("conversations") && base.ends_with(".json")) {
                 continue;
