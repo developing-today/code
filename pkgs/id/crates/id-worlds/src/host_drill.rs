@@ -198,9 +198,28 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
 ///
 /// Fails on any filesystem error; the record is lost then.
 fn append_drill_record(root: &Path, record: &DrillRecord) -> Result<PathBuf> {
+    append_drill_record_with_parent_sync(root, record, |dir| std::fs::File::open(dir)?.sync_all())
+}
+
+/// [`append_drill_record`] with the parent-directory sync step supplied
+/// by the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a freshly
+/// created drill record file is a new directory entry in the data root:
+/// without a parent sync after creation, a crash can lose the whole file
+/// even though the append reported success — and [`read_drill_records`]
+/// treats the missing file as an empty record set, so the drill would
+/// disappear (and a missing recent success is the alarm's input). The
+/// creation path therefore syncs the parent and propagates a failure.
+fn append_drill_record_with_parent_sync(
+    root: &Path,
+    record: &DrillRecord,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<PathBuf> {
     let path = drill_record_path(root);
     let mut line = serde_json::to_string(record).context("serializing drill record")?;
     line.push('\n');
+    let created = !path.exists();
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -212,6 +231,15 @@ fn append_drill_record(root: &Path, record: &DrillRecord) -> Result<PathBuf> {
         .with_context(|| format!("appending to {}", path.display()))?;
     file.sync_all()
         .with_context(|| format!("fsync {}", path.display()))?;
+    if created {
+        sync_parent(root).with_context(|| {
+            format!(
+                "fsync {} (after create; the new file at {} is not durable)",
+                root.display(),
+                path.display()
+            )
+        })?;
+    }
     Ok(path)
 }
 
@@ -450,5 +478,69 @@ mod tests {
         assert_eq!(records[0].at_secs, 1);
         assert_eq!(records[0].outcome, DrillOutcome::Pass);
         assert_eq!(records[1].outcome, DrillOutcome::Fail);
+    }
+
+    fn drill_record(at_secs: u64) -> DrillRecord {
+        DrillRecord {
+            at_secs,
+            world: "w".to_owned(),
+            outcome: DrillOutcome::Pass,
+            stage: "compare".to_owned(),
+            source: None,
+            restored: None,
+            journal_identical: true,
+            mismatches: Vec::new(),
+            export_entries: Some(3),
+            error: None,
+        }
+    }
+
+    // Oracle (#16708): creating .drills.jsonl is a new directory entry
+    // in the data root and needs a parent-directory sync after the file
+    // sync; appending to an existing file does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn drill_record_append_syncs_the_parent_only_when_it_creates_the_file() {
+        let root = tempfile::TempDir::new().unwrap();
+        let path = drill_record_path(root.path());
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_drill_record_with_parent_sync(root.path(), &drill_record(1), |synced_dir| {
+            assert_eq!(synced_dir, root.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_drill_record_with_parent_sync(root.path(), &drill_record(2), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing file must not re-sync"
+        );
+
+        assert_eq!(read_drill_records(root.path()).unwrap().len(), 2);
+    }
+
+    // Oracle (#16708): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_drill_record_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let root = tempfile::TempDir::new().unwrap();
+        let error = append_drill_record_with_parent_sync(root.path(), &drill_record(1), |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }
