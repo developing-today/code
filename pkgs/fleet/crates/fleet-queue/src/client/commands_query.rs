@@ -835,6 +835,7 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         "claim_model",
         "claim_variant",
         "claim_session_id",
+        "resume_session_id",
         "issue",
         "pr",
         "labels",

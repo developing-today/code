@@ -4094,6 +4094,41 @@ mod resume_session_storage_tests {
     }
 
     #[test]
+    fn resume_hint_survives_rich_list_readback_16939() {
+        // Oracle (#16939 gap 1): the hint verb_enqueue persists on
+        // the row is visible through the rich /list read-back — the
+        // claimant's own read path (poll's rich /list). Before the
+        // fix the rich projection in verb_list omitted
+        // resume_session_id (the #14317 defect shape), so a hinted
+        // task read back null even though the stored row carried
+        // the hint. An unhinted task reads back null, never a
+        // fabricated value.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet_with_hint(91805, json!("ses_resume_target"))}),
+        );
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": id, "limit": 1}));
+        assert_eq!(list["ok"], true, "{list}");
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert_eq!(
+            rows[0]["resume_session_id"],
+            json!("ses_resume_target"),
+            "{list}"
+        );
+        let plain = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91806)}));
+        assert_eq!(plain["ok"], true, "{plain}");
+        let plain_id = plain["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": plain_id, "limit": 1}));
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert!(rows[0]["resume_session_id"].is_null(), "{list}");
+    }
+
+    #[test]
     fn hint_whitespace_is_trimmed_at_normalization_9178() {
         // Oracle: task_from_packet stores the trimmed hint.
         let task = task_from_packet(&packet_with_hint(91803, json!("  ses_trimmed  ")), QUEUE);

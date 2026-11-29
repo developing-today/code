@@ -1908,10 +1908,14 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
     // read `ready_condition: null` even though verb_park had
     // persisted the supplied condition — so the projection must
     // carry every column the show field list reads from the row.
+    // #16939: the same omission dropped resume_session_id —
+    // verb_enqueue persists the packet's hint on the row, but a
+    // claimant reading the rich /list saw null and could never
+    // see the session it was asked to resume.
     let select = if rich {
         "id, queue, title, priority, status, dedupe_key, created_at, not_before, \
          worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, \
-         claim_provider, claim_model, claim_variant, claim_session_id, progress, payload, \
+         claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, progress, payload, \
          park_kind, wait_kind, ready_condition, last_error, \
          blocked_deps, dep_next_recheck_at, dep_blocked_until, labels, labels_synced_at"
     } else {
