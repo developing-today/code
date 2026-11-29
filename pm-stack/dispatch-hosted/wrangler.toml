@@ -1,0 +1,52 @@
+# pm-dispatch-hosted (#16886, slice 1 of #16850): the hosted
+# pm-dispatch control plane — health + a read-only jobs API over the
+# D1 fleet-dispatch-jobs store, plus a heartbeat-only Cron Trigger.
+# No scheduling, no launches: pm-stack/dispatch on the laptop remains
+# the only scheduler in this slice.
+#
+# Deployed only through the CF-1 versions standard
+# (.github/workflows/cf-worker-versions-release.yml, worker row
+# "pm-dispatch-hosted"): versions upload, versions deploy, health
+# gate on /health. The workflow stamps the VERSION var per deploy
+# (#15793); /health and /version report it.
+#
+# Secrets and caller provisioning are managed separately; values
+# never belong in this file:
+#   CALLER_TOKEN_SHA256  a [vars] JSON table installed at deploy time
+#                        by the #16850 coordinator: { "<sha256hex>":
+#                        { "label": "...", "routes": ["jobs:read"],
+#                        "active": true } } — service-token records
+#                        keyed by SHA-256 (fleet-hosted tenancy
+#                        style). ABSENT in this file on purpose: an
+#                        unconfigured deployment fails closed (503 on
+#                        every authenticated route) until the
+#                        coordinator provisions callers.
+name = "pm-dispatch-hosted"
+main = "src/index.ts"
+compatibility_date = "2025-09-15"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# The deployed version's metadata, reported by /health when no
+# VERSION var was stamped (the d1-gateway pattern).
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+# The jobs store, reached the way #14840 wired it: through the
+# d1-gateway Worker's Gateway entrypoint (service binding; no token
+# needed between Workers in the account). The gateway holds the D1
+# binding for fleet-dispatch-jobs
+# (0beba01a-cb88-45eb-b0f6-7d69e961d04f).
+[[services]]
+binding = "D1GW"
+service = "d1-gateway"
+entrypoint = "Gateway"
+
+# The dispatch wake cadence. In this slice the trigger writes only a
+# heartbeat row into the Worker's own dispatch_hosted_meta table —
+# it makes no scheduling or launch decisions. Registered in
+# doc/fleet-schedule-registry.md (Surface 7).
+[triggers]
+crons = ["*/15 * * * *"]
