@@ -5,6 +5,12 @@ export interface OpenCodeServerAuth {
   password: string;
 }
 
+/** The managed-store keeper is compatibility maintenance only: once the
+ * server answers, its provider-owned credential is authoritative. */
+export function shouldRunOpenDesignRenewal(serverQuota: QuotaProviderResult | null): boolean {
+  return serverQuota === null;
+}
+
 export interface OpenCodeProviderQuotaOptions {
   baseUrl: string;
   auth: OpenCodeServerAuth;

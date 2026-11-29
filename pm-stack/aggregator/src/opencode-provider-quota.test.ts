@@ -1,5 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { fetchOpenCodeProviderQuota } from "./opencode-provider-quota.ts";
+import { fetchOpenCodeProviderQuota, shouldRunOpenDesignRenewal } from "./opencode-provider-quota.ts";
+
+describe("OpenDesign renewal fallback policy", () => {
+  test("renews the managed credential only when the server quota answer is unavailable", () => {
+    // Oracle: a server answer makes the server credential authoritative; only
+    // a missing server route/auth/credential permits the compatibility keeper.
+    expect(shouldRunOpenDesignRenewal(null)).toBe(true);
+    expect(
+      shouldRunOpenDesignRenewal({
+        providerId: "opendesign",
+        providerName: "Open Design",
+        ok: true,
+        configured: true,
+        usage: { windows: {} },
+        fetchedAt: 1,
+      }),
+    ).toBe(false);
+  });
+});
 
 describe("fetchOpenCodeProviderQuota", () => {
   test("uses server auth and returns only the provider quota answer", async () => {
