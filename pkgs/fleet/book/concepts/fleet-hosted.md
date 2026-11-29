@@ -216,6 +216,23 @@ refused: the mint is for the metadata store, not the broker's store.
 The wiring today is **library only** — no HTTP route and no CLI verb
 expose the mint (grep-verified in the survey).
 
+The consumer half of the path is `src/direct-read-consumer.ts`: a
+`MetadataStore` whose reads travel the direct path (Hrana pipeline
+calls to the metadata DB's sqld endpoint under one minted token), so
+the collector's query engine runs its query load direct instead of
+REST-per-query. The store runs the scope inspector before its first
+query and connects only on "ok" for its own account; its list/get
+SQL binds the token's `binding_id` and every decoded row is
+re-checked against it; the cross-tenancy seams (`list` for another
+account, `listRepo`) and `insert` refuse with named codes — the
+direct path has no write seam at all. The live demonstration
+(`test/direct-read-consumer-live.test.ts`) runs the query load
+against a seeded sqld and shows each §3.3 refusal in the same run:
+write attempt, queue-DB access, cross-tenant access, post-expiry
+use, and the token refused as service authentication on the stamp
+path. Flipping a production consumer to this store is a separate
+supervised step, recorded on #12592.
+
 ## Seams: what production has replaced, and what it has not
 
 `src/worker.ts` wires fixture, in-memory, module-scope
@@ -239,7 +256,7 @@ currently has nothing to scan. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 25 test files with no network and
+`npm test` runs node --test over 37 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 
