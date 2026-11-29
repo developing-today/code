@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 53 public modules, grouped by job
+## The 54 public modules, grouped by job
 
-`lib.rs` declares 53 public modules. Grouped by the job they do:
+`lib.rs` declares 54 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -85,6 +85,7 @@ fixtures recorded from the production Python module.
 | `muse`               | Muse JSONL conversation-export adapter: reads sorted session exports, accepts flat and text-part messages, and stages them through the shared conversation core                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `claude_export`      | Claude (Anthropic) data-export adapter (#14162): reads a `conversations.json` export — the export folder or the JSON file itself — keeps only messages with text, in order, and stages each conversation through the shared conversation core |
 | `chatgpt`            | ChatGPT conversation-export adapter (#14162): reads `conversations*.json` shards from an export folder or a `.zip` archive, walks each conversation's mapping tree from the root to `current_node` only (side branches excluded), and stages it through the shared conversation core |
+| `antigravity`        | Google Antigravity (agy CLI) conversation-export adapter (#14162): reads each brain directory's transcript JSONL in `step_index` order, stages USER_INPUT and PLANNER_RESPONSE steps, takes titles from a schema-less protobuf walk of `agyhub_summaries_proto.pb`, and stages through the shared conversation core |
 | `trace_ingest`       | Query traces as a searchable corpus source, plus trace retention and compaction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ### Classification
