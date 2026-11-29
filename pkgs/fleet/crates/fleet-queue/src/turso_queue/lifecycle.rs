@@ -286,6 +286,180 @@ pub(crate) fn verb_resume_update(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
+/// #9178 §4 criterion 1, update half (#16666): set or clear a live
+/// task's `manual_only` flag after enqueue. Enqueue can set it
+/// (PR #14860) and both automatic pick paths honor it, but until
+/// this verb no production path could change it on an existing
+/// task — the §4 migration's parked-for-manual conversions were
+/// blocked on exactly this. Authorization mirrors the
+/// resume-update path (§1): only the task creator (the actor
+/// recorded on the task's `enqueued` event, when that actor is a
+/// real caller rather than the broker's `enqueue_repo_task`
+/// system stamp), the currently bound worker (the claim holder
+/// on the row) or the live-bound session (the lane ledger's
+/// session, presented as `session_id` in the request), or an
+/// explicit operator action (`operator: true`) carrying a
+/// reason. Every change is audit-logged as a
+/// `manual_only_updated` event carrying actor, prior value, new
+/// value, and reason; a refusal is logged as
+/// `manual_only_update_refused`. Terminal tasks are refused.
+/// The requested value: `manual_only` must be a JSON boolean;
+/// `clear: true` is accepted as sugar for `manual_only: false`.
+/// Oracle: the task row's `manual_only` plus the
+/// `manual_only_updated` event detail.
+pub(crate) fn verb_manual_only_update(t: &TursoBackend, req: &Value) -> Value {
+    let id = req_i64(req, "task_id")
+        .or_else(|| req_i64(req, "id"))
+        .unwrap_or(0);
+    // Authenticated caller identity (#14100), exactly like the
+    // other lifecycle verbs: the worker id presented over the
+    // broker's authenticated channel; a legacy `actor` string is
+    // honored only when no worker is present.
+    let actor = req_str(req, "worker")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| req_str(req, "actor"))
+        .unwrap_or("fleet-queue-cli")
+        .to_string();
+    let reason = req_str(req, "reason")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let operator = req_bool(req, "operator").unwrap_or(false);
+    // The requested value: a present `manual_only` key must be a
+    // boolean; `clear: true` clears; neither is a usage error —
+    // there is nothing to update.
+    let requested: Result<bool, String> = match req.get("manual_only") {
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err("manual_only_update: manual_only must be a boolean".to_string()),
+        None if req_bool(req, "clear").unwrap_or(false) => Ok(false),
+        None => Err(
+            "manual_only_update: nothing to do — pass manual_only (true to set, false to clear) or clear"
+                .to_string(),
+        ),
+    };
+    let new = match requested {
+        Ok(v) => v,
+        Err(e) => return fail(2, e),
+    };
+    let work = (|| -> Result<Value, String> {
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("manual_only_update: task {id} does not exist"))?;
+        let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+        if !["queued", "claimed", "parked", "blocked"].contains(&status) {
+            return Err(format!("manual_only_update: task {id} is terminal ({status})"));
+        }
+        let prior = row
+            .get("manual_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // Authorization (§1, mirrored): creator, bound
+        // worker/session, or an operator action with a reason —
+        // checked in that order so the audit record names the
+        // path that authorized.
+        let creator = t
+            .query_objs(
+                "SELECT worker_id FROM events WHERE task_id = ? AND kind = 'enqueued' ORDER BY id LIMIT 1",
+                &[Arg::Int(id)],
+                &[],
+            )
+            .map_err(|e| e.to_string())?
+            .first()
+            .and_then(|e| e.get("worker_id"))
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty() && *w != "enqueue_repo_task")
+            .map(str::to_string);
+        let bound_worker = status == "claimed"
+            && row.get("worker_id").and_then(Value::as_str) == Some(actor.as_str());
+        let bound_session_hit = (|| -> Option<()> {
+            let ledger = get_ledger(t, id).ok()??;
+            let bound = bound_session(
+                ledger.get("session_id").and_then(Value::as_str),
+                cleared_session_id(&row),
+            )?;
+            let presented = req_str(req, "session_id")?;
+            (presented == bound).then_some(())
+        })();
+        let authorized_via = if creator.as_deref() == Some(actor.as_str()) {
+            Some("creator")
+        } else if bound_worker {
+            Some("bound_worker")
+        } else if bound_session_hit.is_some() {
+            Some("bound_session")
+        } else if operator && reason.is_some() {
+            Some("operator")
+        } else {
+            None
+        };
+        let Some(authorized_via) = authorized_via else {
+            let _ = event(
+                t,
+                Some(&actor),
+                Some(id),
+                "manual_only_update_refused",
+                &with_marks(
+                    &json!({"actor": actor, "prior": prior, "requested": new, "reason": reason, "operator": operator, "via": "manual_only_update"}),
+                    &row,
+                ),
+            );
+            return Err(format!(
+                "manual_only_update: task {id} manual_only may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor {actor})"
+            ));
+        };
+        if prior == new {
+            return Ok(json!({"row": row, "changed": false}));
+        }
+        let detail = with_marks(
+            &json!({"actor": actor, "prior": prior, "new": new, "reason": reason, "operator": operator, "authorized_via": authorized_via, "via": "manual_only_update"}),
+            &row,
+        );
+        let now = now_iso();
+        let updated_at = row
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("manual_only_update: task {id} has no updated_at timestamp"))?;
+        let results = t
+            .exec_batch(&[
+                ("BEGIN IMMEDIATE", vec![]),
+                (
+                    "UPDATE tasks SET manual_only = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND manual_only = ?",
+                    vec![
+                        Arg::Int(i64::from(new)),
+                        Arg::Text(now.clone()),
+                        Arg::Int(id),
+                        Arg::Text(updated_at.to_string()),
+                        Arg::Int(i64::from(prior)),
+                    ],
+                ),
+                (
+                    "INSERT INTO events (worker_id, task_id, kind, detail, created_at) SELECT ?, ?, 'manual_only_updated', ?, ? WHERE changes() = 1",
+                    vec![
+                        Arg::Text(actor.clone()),
+                        Arg::Int(id),
+                        Arg::Text(detail.to_string()),
+                        Arg::Text(now),
+                    ],
+                ),
+                (HISTORY_INSERT_SQL, vec![Arg::Null, Arg::Null]),
+                ("COMMIT", vec![]),
+            ])
+            .map_err(|e| e.to_string())?;
+        if results.get(1).is_none_or(|result| result.affected == 0) {
+            return Err(format!(
+                "manual_only_update: task {id} changed concurrently; retry the update"
+            ));
+        }
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("manual_only_update: task {id} disappeared"))?;
+        Ok(json!({"row": row, "changed": true}))
+    })();
+    match work {
+        Ok(v) => ok(v),
+        Err(e) => fail(2, e),
+    }
+}
+
 /// The session a lane row is *live*-bound to (#8368): the ledger
 /// session_id, unless the broker itself cleared that exact binding
 /// (progress.session_cleared.session_id, stamped by clear_binding
@@ -4423,6 +4597,206 @@ mod resume_update_tests {
         assert_eq!(out["ok"], true, "{out}");
         assert_eq!(out["changed"], false, "{out}");
         assert!(events_for(&t, id, "resume_updated").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod manual_only_update_tests {
+    // #9178 §4 criterion 1, update half (#16666): the authorized
+    // later-update path for `manual_only`. Oracle: the task row's
+    // `manual_only` plus the `manual_only_updated` audit event
+    // (actor, prior, new, reason, authorized_via).
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn seed(t: &TursoBackend, status: &str, worker: Option<&str>, manual_only: bool) -> i64 {
+        let r = t
+            .exec(
+                "INSERT INTO tasks (queue, title, payload, priority, status, worker_id, manual_only, attempts, progress, created_at, updated_at) \
+                 VALUES ('repo-health-code-pilot', 't', '{}', 50, ?, ?, ?, 0, '{}', '2026-11-24T01:00:00Z', '2026-11-24T01:00:00Z')",
+                &[
+                    Arg::Text(status.to_string()),
+                    worker.map(|w| Arg::Text(w.to_string())).unwrap_or(Arg::Null),
+                    Arg::Int(i64::from(manual_only)),
+                ],
+            )
+            .unwrap();
+        r.last_insert_rowid.unwrap()
+    }
+
+    fn seed_creator(t: &TursoBackend, id: i64, creator: &str) {
+        t.exec(
+            "INSERT INTO events (worker_id, task_id, kind, detail, created_at) VALUES (?, ?, 'enqueued', '{}', '2026-11-24T01:00:00Z')",
+            &[Arg::Text(creator.to_string()), Arg::Int(id)],
+        )
+        .unwrap();
+    }
+
+    fn flag(t: &TursoBackend, id: i64) -> bool {
+        get_task(t, id).unwrap().expect("task row")["manual_only"]
+            .as_bool()
+            .expect("manual_only is a bool on the row")
+    }
+
+    fn updated_detail(t: &TursoBackend, id: i64) -> Value {
+        let events = events_for(t, id, "manual_only_updated");
+        assert_eq!(events.len(), 1, "{events:?}");
+        serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn creator_sets_and_clears_with_audit_16666() {
+        // Oracle: the creator named on the enqueued event can set
+        // and clear the flag; each change lands on the row and in
+        // exactly one audit event naming actor/prior/new.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "parked", None, false);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["actor"], "creator-w", "{detail}");
+        assert_eq!(detail["authorized_via"], "creator", "{detail}");
+        assert_eq!(detail["prior"], false, "{detail}");
+        assert_eq!(detail["new"], true, "{detail}");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": false}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(!flag(&t, id));
+        let events = events_for(&t, id, "manual_only_updated");
+        assert_eq!(events.len(), 2, "{events:?}");
+        let detail: Value =
+            serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["prior"], true, "{detail}");
+        assert_eq!(detail["new"], false, "{detail}");
+    }
+
+    #[test]
+    fn bound_worker_sets_the_flag_16666() {
+        // Oracle: the worker holding the claim can set the flag;
+        // the audit names the bound_worker path.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "claimed", Some("holder-w"), false);
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "holder-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "bound_worker", "{detail}");
+        assert_eq!(detail["prior"], false, "{detail}");
+    }
+
+    #[test]
+    fn stranger_is_refused_and_the_refusal_is_logged_16666() {
+        // Oracle: a worker who is neither creator, bound worker,
+        // nor a reasoned operator changes nothing on the row, and
+        // the refusal itself is on the event record.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "stranger-w", "manual_only": false}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(flag(&t, id));
+        assert!(events_for(&t, id, "manual_only_updated").is_empty());
+        let refusals = events_for(&t, id, "manual_only_update_refused");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+    }
+
+    #[test]
+    fn operator_path_requires_a_reason_16666() {
+        // Oracle: `operator: true` without a reason is refused;
+        // with a reason it authorizes and the audit says so. This
+        // is the §4 migration path: an operator converting a
+        // parked-for-manual task it did not create.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "parked", None, false);
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "manual_only": true}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(!flag(&t, id));
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "waits on a named session (#9178 §4 audit)", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "operator", "{detail}");
+        assert_eq!(detail["reason"], "waits on a named session (#9178 §4 audit)", "{detail}");
+    }
+
+    #[test]
+    fn terminal_tasks_are_refused_16666() {
+        // Oracle: no authorization path — not even a reasoned
+        // operator action — can change a terminal task's flag.
+        let (t, _) = fake_backend();
+        for status in ["done", "failed", "cancelled"] {
+            let id = seed(&t, status, Some("holder-w"), false);
+            let out = verb_manual_only_update(
+                &t,
+                &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "r", "manual_only": true}),
+            );
+            assert_eq!(out["ok"], false, "{status}: {out}");
+            assert!(!flag(&t, id), "{status}");
+        }
+    }
+
+    #[test]
+    fn validation_requires_a_boolean_16666() {
+        // Oracle: non-boolean values are refused; a request
+        // naming no change is refused; `clear: true` is sugar
+        // for setting false.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        for bad in [json!("yes"), json!(1), json!(Value::Null)] {
+            let out = verb_manual_only_update(
+                &t,
+                &json!({"task_id": id, "worker": "creator-w", "manual_only": bad}),
+            );
+            assert_eq!(out["ok"], false, "{bad}: {out}");
+        }
+        let out = verb_manual_only_update(&t, &json!({"task_id": id, "worker": "creator-w"}));
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(flag(&t, id));
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "clear": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(!flag(&t, id));
+    }
+
+    #[test]
+    fn noop_update_records_no_event_16666() {
+        // Oracle: setting the value the row already carries is a
+        // no-op — changed:false and no audit event (mirrors the
+        // resume-update no-op path).
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], false, "{out}");
+        assert!(events_for(&t, id, "manual_only_updated").is_empty());
     }
 }
 

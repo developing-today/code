@@ -1258,6 +1258,47 @@ pub(super) fn cmd_resume_update(rest: &[String]) -> i32 {
     0
 }
 
+/// #9178 §4 criterion 1, update half (#16666): set or clear a
+/// live task's `manual_only` flag after enqueue. The broker
+/// enforces who may change it — the task creator, its bound
+/// worker/session, or an explicit operator action carrying a
+/// reason — and audit-logs every change as a `manual_only_updated`
+/// event. The actor is the authenticated caller identity
+/// (opt_worker), exactly like the other lifecycle verbs.
+pub(super) fn cmd_manual_only_update(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "manual-only-update",
+        rest,
+        &["worker", "reason", "bound-session"],
+        &["set", "clear", "operator"],
+    );
+    reject_extra_pos("manual-only-update", &args, 1);
+    let id = args.pos_i64(0, "task_id");
+    let mut body = json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    match (args.has("set"), args.has("clear")) {
+        (true, false) => body["manual_only"] = json!(true),
+        (false, true) => body["manual_only"] = json!(false),
+        (true, true) => {
+            die(2, "manual-only-update: pass either --set or --clear, not both")
+        }
+        (false, false) => {
+            die(2, "manual-only-update: pass --set to mark the task manual-only or --clear to release it")
+        }
+    }
+    if args.has("operator") {
+        body["operator"] = json!(true);
+    }
+    if let Some(s) = args.get("bound-session") {
+        body["session_id"] = json!(s);
+    }
+    let resp = unwrap_ok(call("/manual-only-update", &body));
+    print_json(&served_row(
+        require_row(&resp, "manual_only_update"),
+        "manual-only-update",
+    ));
+    0
+}
+
 /// wake (#8184): release a broker-held parked wait now that
 /// its condition is satisfied (e.g. the triage step finished
 /// triaging the item). The broker flips it back to queued.
