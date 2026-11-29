@@ -8,6 +8,7 @@ import { initHome } from "./home";
 import "./world";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
+import { DraftStore, draftSyncDecision } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -34,6 +35,24 @@ import {
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, type Theme } from "./theme";
+
+/**
+ * The offline-draft store (#16808), opened lazily on first use.
+ * IndexedDB can be unavailable (private mode, blocked open); the
+ * promise then resolves null and drafts degrade to no-ops — a draft
+ * failure must never break editing or saving.
+ */
+let draftStorePromise: Promise<DraftStore | null> | null = null;
+
+function getDraftStore(): Promise<DraftStore | null> {
+  if (draftStorePromise === null) {
+    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+      console.warn("[id] Draft store unavailable:", err);
+      return null;
+    });
+  }
+  return draftStorePromise;
+}
 
 declare global {
   interface Window {
@@ -70,6 +89,9 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
+  dropDraft: (filename: string) => void;
+  syncDraft: (filename: string) => Promise<void>;
   _editorChangeHandler: (() => void) | null;
   triggerSave: () => void;
 }
@@ -1159,6 +1181,11 @@ async function init(): Promise<void> {
             if (filename) {
               this.loadFileTags(filename);
             }
+            // Sync any offline draft for this file through the store
+            // layer (#14774 slice 4); conflicts stay local by design.
+            if (filename) {
+              void this.syncDraft(filename);
+            }
           },
           (hash: string, _name: string) => {
             // NewVersion callback — update the stored hash so the next save
@@ -1265,6 +1292,9 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Save failed:", errorText);
+          // Offline drafts (#14774 slice 4): keep the edited doc in the
+          // local store so a failed save no longer loses it.
+          this.persistDraft(filename, hash, state.doc);
           return { ok: false };
         }
 
@@ -1278,13 +1308,91 @@ async function init(): Promise<void> {
         // Update the hash in the container (doc_id stays as filename)
         editorContainer.dataset.hash = result.hash;
 
+        // The server now holds this content; any offline draft is stale.
+        this.dropDraft(filename);
+
         return { ok: true };
       } catch (err) {
         console.error("[id] Save error:", err);
+        // Network-level failure (offline): persist a local draft.
+        this.persistDraft(filename, hash, state.doc);
         return { ok: false };
       } finally {
         // Always re-enable save button — fixes the disabled-forever bug
         if (saveBtn) saveBtn.disabled = false;
+      }
+    },
+
+    /**
+     * Persist an offline draft for `filename` through the store layer
+     * (#14774 slice 4). Best-effort: never throws into the save flow.
+     */
+    persistDraft(filename: string, baseHash: string, doc: unknown): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.saveDraft(filename, baseHash, doc);
+        } catch (err) {
+          console.warn(`[id] Could not persist offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /** Drop the offline draft for `filename`. Best-effort, like persistDraft. */
+    dropDraft(filename: string): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.clearDraft(filename);
+        } catch (err) {
+          console.warn(`[id] Could not clear offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /**
+     * Sync a stored offline draft for `filename` through the normal
+     * save path. Runs at editor open: the draft is pushed only when
+     * the server version it was written against is still current —
+     * otherwise it conflicts and is kept, per the design record
+     * (conflicts surface in the store layer, never as silent
+     * overwrites). A failed push keeps the draft for the next open.
+     */
+    async syncDraft(filename: string): Promise<void> {
+      const store = await getDraftStore();
+      if (!store) return;
+      try {
+        const draft = await store.loadDraft(filename);
+        const editorContainer = document.getElementById("editor-container");
+        const decision = draftSyncDecision(draft, editorContainer?.dataset.hash);
+        if (decision === "none" || draft === null) return;
+        if (decision === "conflict") {
+          console.warn(
+            `[id] Offline draft for ${filename} conflicts with the current server version; keeping it unsynced`,
+          );
+          return;
+        }
+        const response = await fetch("/api/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+        });
+        if (!response.ok) {
+          console.warn(`[id] Draft sync for ${filename} failed: HTTP ${response.status}; keeping the draft`);
+          return;
+        }
+        const result: unknown = await response.json();
+        if (!isSaveFileResponse(result)) {
+          console.warn(`[id] Draft sync for ${filename} failed: unexpected response shape; keeping the draft`);
+          return;
+        }
+        if (editorContainer) editorContainer.dataset.hash = result.hash;
+        await store.clearDraft(filename);
+        console.log(`[id] Offline draft for ${filename} synced`);
+      } catch (err) {
+        console.warn(`[id] Draft sync for ${filename} failed:`, err);
       }
     },
 

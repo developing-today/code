@@ -1,0 +1,140 @@
+/**
+ * Offline drafts for the id web editor — the store-layer half of
+ * #14774 slice 4, wired by #16808.
+ *
+ * Per the #13918 design record (§7, roadmap item 21): drafts are
+ * written locally and synced by the store layer; the service worker
+ * stays a cache and never sees a draft. Until this module landed, the
+ * IndexedDB request-batch adapter (`pkgs/id/browser`, port contract
+ * v2, #10213/#9082) was prototype-only — nothing under `pkgs/id/web`
+ * imported it, so a failed save (offline, server error) lost the
+ * edited document state outright.
+ *
+ * What lives here:
+ *
+ * - `DraftStore`: one draft per document name, stored as a JSON
+ *   record in the adapter's `drafts` namespace. Every write is a
+ *   single `commitBatch` under a fresh operation ID, so a retried
+ *   write dedupes through the port contract instead of duplicating.
+ * - `draftSyncDecision`: the store layer's sync rule. A draft may be
+ *   pushed through the normal `/api/save` path only when the server
+ *   version it was written against is still the current version;
+ *   otherwise the draft conflicts, and conflicts surface here (kept,
+ *   logged) rather than silently overwriting a newer server doc.
+ *
+ * The store is best-effort by design: IndexedDB can be unavailable
+ * (private mode, blocked open), and a draft failure must never fail
+ * or block a real save. Callers treat every method as fire-and-forget
+ * with its own error already logged.
+ */
+
+import { IndexedDbStore, type StoreWrite } from "../../browser/src/indexeddb_store";
+
+/** The record-store slice the draft store needs (the adapter's shape). */
+export interface RecordStorePort {
+  commitBatch(opId: string, writes: StoreWrite[]): Promise<"committed">;
+  get(namespace: string, id: string): Promise<string | undefined>;
+  scan(namespace: string): Promise<Array<[string, string]>>;
+}
+
+export const DRAFT_DB_NAME = "id-web";
+export const DRAFT_NAMESPACE = "drafts";
+
+export interface DraftRecord {
+  /** Document name the draft belongs to (the store key). */
+  name: string;
+  /** Hash of the server version the draft was written against. */
+  baseHash: string;
+  /** ProseMirror doc JSON, as produced by `getEditorState().doc`. */
+  doc: unknown;
+  /** Epoch milliseconds of the last local draft write. */
+  updatedAt: number;
+}
+
+/** Validate and decode one stored draft value; null when malformed. */
+export function parseDraft(raw: string | undefined): DraftRecord | null {
+  if (raw === undefined) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.name !== "string" || typeof record.baseHash !== "string") return null;
+  if (typeof record.updatedAt !== "number" || !("doc" in record)) return null;
+  return {
+    name: record.name,
+    baseHash: record.baseHash,
+    doc: record.doc,
+    updatedAt: record.updatedAt,
+  };
+}
+
+export type DraftSyncDecision = "none" | "sync" | "conflict";
+
+/**
+ * Decide what the store layer may do with a draft at editor open.
+ * `sync` only when the draft's base version is still current; a
+ * missing current hash can never prove that, so it conflicts.
+ */
+export function draftSyncDecision(
+  draft: DraftRecord | null,
+  currentHash: string | undefined,
+): DraftSyncDecision {
+  if (draft === null) return "none";
+  return draft.baseHash === currentHash ? "sync" : "conflict";
+}
+
+export class DraftStore {
+  private readonly port: RecordStorePort;
+  private opCounter = 0;
+
+  constructor(port: RecordStorePort) {
+    this.port = port;
+  }
+
+  /** Open the production store: the IndexedDB adapter, `drafts` namespace. */
+  static async open(): Promise<DraftStore> {
+    const store = await IndexedDbStore.open(DRAFT_DB_NAME, [DRAFT_NAMESPACE]);
+    return new DraftStore(store);
+  }
+
+  private opId(kind: string, name: string, at: number): string {
+    this.opCounter += 1;
+    return `draft:${kind}:${name}:${at}:${this.opCounter}`;
+  }
+
+  /** Persist (or replace) the draft for `name` in one atomic batch. */
+  async saveDraft(name: string, baseHash: string, doc: unknown, now = Date.now()): Promise<DraftRecord> {
+    const record: DraftRecord = { name, baseHash, doc, updatedAt: now };
+    await this.port.commitBatch(this.opId("save", name, now), [
+      { namespace: DRAFT_NAMESPACE, id: name, value: JSON.stringify(record) },
+    ]);
+    return record;
+  }
+
+  /** Read the draft for `name`; null when absent or malformed. */
+  async loadDraft(name: string): Promise<DraftRecord | null> {
+    return parseDraft(await this.port.get(DRAFT_NAMESPACE, name));
+  }
+
+  /** All stored drafts, in key order; malformed values are skipped. */
+  async listDrafts(): Promise<DraftRecord[]> {
+    const entries = await this.port.scan(DRAFT_NAMESPACE);
+    const drafts: DraftRecord[] = [];
+    for (const [, raw] of entries) {
+      const draft = parseDraft(raw);
+      if (draft !== null) drafts.push(draft);
+    }
+    return drafts;
+  }
+
+  /** Drop the draft for `name` (a successful save or sync consumed it). */
+  async clearDraft(name: string, now = Date.now()): Promise<void> {
+    await this.port.commitBatch(this.opId("clear", name, now), [
+      { namespace: DRAFT_NAMESPACE, id: name, value: null },
+    ]);
+  }
+}
