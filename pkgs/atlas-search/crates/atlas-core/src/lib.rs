@@ -44,6 +44,7 @@ pub mod c8_fingerprint;
 pub mod c8_profile;
 pub mod c8_provenance;
 pub mod catalog;
+pub mod chatgpt;
 pub mod classification;
 pub mod classify;
 pub mod claude_export;
