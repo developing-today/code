@@ -101,7 +101,6 @@ use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
 mod gossip;
 mod startup;
-mod worlds;
 
 use gossip::{
     GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,
@@ -151,6 +150,8 @@ macro_rules! status_err {
         let _ = writeln!(std::io::stderr(), $($arg)*);
     }};
 }
+
+mod worlds;
 
 /// Information about a running serve instance.
 ///
