@@ -440,6 +440,33 @@
   // (~/.local/state/opencode/opencode-runtime.jsonc), layered over this file via
   // OPENCODE_CONFIG — see code#4544. Everything else here is deliberate config.
   "provider": {
+    "antigravity-acp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Antigravity ACP (native agy acp bridge)",
+      "options": {
+        "baseURL": "http://127.0.0.1:18752/v1"
+      },
+      "models": {
+        "gemini-4-hydrogen": {
+          "name": "Gemini 4 Hydrogen (Antigravity ACP)",
+          "limit": { "context": 1000000, "output": 64000 },
+          "variants": {
+            "low": { "options": { "reasoning_effort": "low" } },
+            "medium": { "options": { "reasoning_effort": "medium" } },
+            "high": { "options": { "reasoning_effort": "high" } },
+            "xhigh": { "options": { "reasoning_effort": "xhigh" } }
+          }
+        },
+        "gemini-4-hydrogen-low": {
+          "name": "Gemini 4 Hydrogen Low (Antigravity ACP)",
+          "limit": { "context": 1000000, "output": 64000 }
+        },
+        "gemini-4-hydrogen-medium": {
+          "name": "Gemini 4 Hydrogen Medium (Antigravity ACP)",
+          "limit": { "context": 1000000, "output": 64000 }
+        }
+      }
+    },
     "_claude": {
       // 2026-11-05 (code#6117, opencode#1749): repointed from the CLI proxy
       // (:18749, @ai-sdk/openai-compatible) to the in-fork native claude-code
@@ -2979,7 +3006,8 @@
   "instructions": [
     ".opencode/instructions/mcpx.md",
     ".opencode/instructions/subagents.md",
-    ".opencode/instructions/routing-policy.md"
+    ".opencode/instructions/routing-policy.md",
+    ".opencode/instructions/lane-procedure.md"
   ],
   "compaction": {
     "reserved": 8192
@@ -3649,6 +3677,8 @@
         // xhigh -- the highest effort the free doors serve.
         // The _antigravity leg stays as the inert second door.
         "targets": [
+          "antigravity-acp/gemini-4-hydrogen#medium",
+          "antigravity-acp/gemini-4-hydrogen#low",
           {
             "model": "google-free/gemini-4-hydrogen",
             "variants": { "max": "xhigh" }
