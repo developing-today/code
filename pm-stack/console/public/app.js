@@ -88,6 +88,24 @@ const empty = (text) => h("div", { class: "empty" }, text);
 const chip = (text, tone) => h("span", { class: `chip${tone ? ` ${tone}` : ""}` }, text);
 const ext = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 
+/** The one copy button, shared by every screen (#14433): copies its
+ * text and says so the same way wherever it stands. Agents (twice) and
+ * Sign-in each built their own before, with two different wordings for
+ * the same failure. */
+const copyButton = (text, label, cls = "small") =>
+  h(
+    "button",
+    {
+      class: cls,
+      onclick: () =>
+        navigator.clipboard
+          .writeText(text)
+          .then(() => toast("Copied"))
+          .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
+    },
+    label,
+  );
+
 let toastTimer;
 function toast(message, bad, undo) {
   toastEl.replaceChildren(message);
@@ -3773,20 +3791,7 @@ async function viewSignin() {
   } catch (error) {
     return [empty(`The sign-in settings could not be read just now: ${error.message}`)];
   }
-  const copy = (text) =>
-    h(
-      "button",
-      {
-        class: "small ghost",
-        onclick: () =>
-          navigator.clipboard.writeText(text).then(
-            () => toast("Copied"),
-            () => toast("Could not copy. Select the text and copy it.", true),
-          ),
-      },
-      "Copy",
-    );
-  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copy(text));
+  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copyButton(text, "Copy", "small ghost"));
   const id = h("input", { type: "text", placeholder: "Client ID", autocomplete: "off", autocapitalize: "none", spellcheck: false });
   const secret = h("input", { type: "password", placeholder: "Client secret", autocomplete: "off" });
   const send = async (e) => {
@@ -4543,19 +4548,6 @@ async function viewAgents(sub) {
   // nor this console can show it again. That is the property, not a
   // courtesy: the bridge keeps only the value's hash.
   const showOnce = (title, note, value, command) => {
-    const copy = (what, label) =>
-      h(
-        "button",
-        {
-          class: "small",
-          onclick: () =>
-            navigator.clipboard
-              .writeText(what)
-              .then(() => toast("Copied"))
-              .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-        },
-        label,
-      );
     const node = card(
       h("h3", {}, title),
       h("p", { class: "why" }, note),
@@ -4564,8 +4556,8 @@ async function viewAgents(sub) {
       h(
         "div",
         { class: "row end" },
-        copy(value, "Copy the value"),
-        command ? copy(command, "Copy the command") : null,
+        copyButton(value, "Copy the value"),
+        command ? copyButton(command, "Copy the command") : null,
         h("button", { class: "small ghost", onclick: () => node.remove() }, "Hide it"),
       ),
     );
@@ -4754,19 +4746,6 @@ async function viewAgents(sub) {
         if (parsed.groups.length) pGroups.value = parsed.groups.join(", ");
         if (parsed.notesIdentity) pNotes.value = parsed.notesIdentity;
       }
-      const copyShared = (what, label) =>
-        h(
-          "button",
-          {
-            class: "small",
-            onclick: () =>
-              navigator.clipboard
-                .writeText(what)
-                .then(() => toast("Copied"))
-                .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-          },
-          label,
-        );
       handed = card(
         h("h3", {}, "An enroll command was shared to this phone"),
         h(
@@ -4780,8 +4759,8 @@ async function viewAgents(sub) {
         h(
           "div",
           { class: "row end" },
-          parsed ? copyShared(parsed.token, "Copy the token") : null,
-          copyShared(shared, "Copy the command"),
+          parsed ? copyButton(parsed.token, "Copy the token") : null,
+          copyButton(shared, "Copy the command"),
           h("button", { class: "small ghost", onclick: () => handed.remove() }, "Hide it"),
         ),
       );
