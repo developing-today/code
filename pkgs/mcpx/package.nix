@@ -198,6 +198,17 @@ buildMcpxGoModule {
         # OS deploy is not the gate for that desync; it runs in CI on
         # main, which is where the fix lands.
         "internal/conformance"
+        # internal/e2e spawns real daemons and supervisors and waits on
+        # their wall-clock attach and shutdown (20s attach, 30s cleanup)
+        # inside the build sandbox, where those waits fail under the
+        # daemon-lifecycle cluster #16797 — the same failures are red in
+        # the suite's own CI on main, which is where the cluster is
+        # being fixed. The sandbox lacks a process environment in which
+        # those supervised spawns come up reliably, and the suite's
+        # ~15 minutes also crowd this job's 30m budget (#16914). It
+        # runs in CI on main instead; remove this entry when #16797
+        # closes and the suite is green there.
+        "internal/e2e"
       ];
       # The Linux-only legacy-handoff tests (#418, shrunk by #15397
       # per #9963 criterion 4): every entry left here drives the
