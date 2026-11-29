@@ -1067,6 +1067,7 @@ pub fn dispatch(t: &TursoBackend, path: &str, req: &Value) -> Value {
         "/needs-user" => verb_needs_user(t, req),
         "/meta" => verb_meta(t, req),
         "/labels-sync" => verb_labels_sync(t, req),
+        "/lane-share-rows" => verb_lane_share_rows(t, req),
         "/note-add" => verb_note_add(t, req),
         "/note-list" => verb_note_list(t, req),
         "/note-edit" => verb_note_edit(t, req),
