@@ -2,6 +2,8 @@
 
 Spec: [#9359](https://github.com/developing-today/code/issues/9359). Status: **design intake for review; no implementation approval**.
 
+> **Superseded (2026-11-13; reconciled 2026-11-29, [#16849](https://github.com/developing-today/code/issues/16849)):** the status above is the intake-time framing and no longer holds. The owner authorised full implementation on 2026-11-13 (recorded in `pkgs/bedside-and-away/WORK-GRAPH.md` and the workstream issue bodies, e.g. #9371), this intake merged as PR #9361 (`fd1d1e617c42c0eb98c3f324e9a30e39b50efad7`), and implementation has landed against that authorisation (initial implementation PR #9379; BA-W07's tested implementation PR #14289, merged 2026-11-24). Read the live programme status from the package record and the workstream issues, not from this intake. The text below is retained unchanged as the historical design record.
+
 The owner asked for a source-complete design mill before the app lands in this repository. A functioning private prototype predates this intake. Keep it available, keep its data in place, and do not mistake its behavior for a ratified decision or a finished implementation. This directory intentionally contains no application code or runtime credentials.
 
 - [Requirement ledger](requirement-ledger.md): stable source references, distinct requirements, prototype coverage and gaps.
