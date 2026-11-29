@@ -16,13 +16,24 @@
 //! therefore never carries a 1Password-only name.
 //!
 //! Endpoints (header `X-Agent-Token` required except /health):
-//!   GET /health        -> {ok, serving, secrets, last_refresh_unix, refreshing,
+//!   GET /health        -> {ok, serving, secrets, last_refresh_unix,
+//!                          last_refresh_leg, refreshing,
 //!                          refresh_progress, oldest_secret_age_seconds}
 //!                          | 503 while `serving` is false (no successful
-//!                          refresh yet, #10868). While a refresh is in
+//!                          refresh yet, #10868). `last_refresh_leg` is
+//!                          the leg that served the last successful
+//!                          refresh (`peer` | `upstream-delta` |
+//!                          `upstream-full`, #13948 S5), null before
+//!                          the first success. While a refresh is in
 //!                          flight, refresh_progress is {started_unix,
 //!                          fetched, total}; it is null when idle (#13081).
 //!   GET /secrets       -> {names: [...]}
+//!   GET /secrets?prefix=P -> {names: [...]} holding only names that
+//!                          start with `P.` (#10358 D6); an empty
+//!                          `prefix=` is refused (400). `&project=<id>`
+//!                          (or alone) narrows further to names whose
+//!                          recorded Bitwarden project is that id
+//!                          (#10358 S3); an empty `project=` is a 400
 //!   GET /secret/<name> -> {key, value, fetched_at_unix, age_seconds,
 //!                          source} | 404 | 503 (not loaded yet)
 //!
@@ -58,8 +69,21 @@
 //!      SECRETS_BROKER_SOCKET (Unix socket dual-bind, #6216; default
 //!      ~/.config/secrets-broker/broker.sock via fleet-config),
 //!      SECRETS_BROKER_TOKEN_FILE (default ~/.config/secrets-broker/token),
+//!      SECRETS_BROKER_WATERMARK_FILE (default
+//!      ~/.config/secrets-broker/watermark, #13948 S2),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
 //!      at startup, #5860).
+//!
+//! S2 delta refresh (#13948 §5.1): each refresh is still the single
+//! `bws secret list` call S1 landed, but entries are applied by
+//! `revisionDate` against a durable watermark — the previous
+//! successful refresh's start time minus WATERMARK_SKEW_S overlap,
+//! persisted atomically to the watermark file and reloaded at
+//! startup. Entries newer than the watermark are installed, the rest
+//! are untouched, ids absent from the list are deleted. The
+//! persisted watermark is the SINGLE quantity the peer chain
+//! consumes (S3 exposes it, S4 compares and adopts it); no second
+//! un-skewed timestamp exists.
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -67,14 +91,19 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use tiny_http::{Header, Response, Server, StatusCode};
 
 /// One cached secret: its value plus when the broker last fetched
 /// it from Bitwarden (#6767). The age is what lets a consumer (or a
 /// rotation runbook) distinguish "the broker is serving a value N
-/// seconds old" from "Bitwarden itself holds this value".
+/// seconds old" from "Bitwarden itself holds this value". The `id`
+/// is the Bitwarden secret id from the last list that carried this
+/// name; it is what deletion-by-id-diff compares (#13948 S2). A
+/// read-through install (#6275) does not know the id, so it stores
+/// an empty id, which the delta apply retains conservatively — an
+/// unknown id can never prove absence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CachedSecret {
+    id: String,
     value: String,
     fetched_at_unix: u64,
 }
@@ -92,13 +121,29 @@ struct RefreshProgress {
 
 struct State {
     secrets: RwLock<HashMap<String, CachedSecret>>,
+    /// The durable watermark of the last successful refresh (#13948
+    /// S2). Also the `last_upstream_refresh_at` peers see (S3).
     last_refresh: RwLock<Option<u64>>,
+    /// Whether the peer verbs are served (#13948 S3, §8). Off by
+    /// default: with it off, /peer/status is an unknown route and the
+    /// broker behaves as it did before S3.
+    peer_status_enabled: bool,
+    /// Trusted peer's HTTP base URL; sync remains dark unless the S3
+    /// peer-status flag is enabled and this URL is configured.
+    peer_url: Option<String>,
+    peer_token: String,
     /// The most recent vault-refresh failure, cleared by the next
     /// successful refresh. Served on the not-loaded 503 so a client
     /// can see WHY the broker has no secrets (#10743) instead of
     /// retry-looping a bare "not loaded yet". Status-only text by
     /// construction (BwsRunner discipline): never vault material.
     last_refresh_error: RwLock<Option<String>>,
+    /// Which leg served the last successful refresh (#13948 S5
+    /// §5.4): `peer`, `upstream-delta`, or `upstream-full`. `None`
+    /// before the first success. Survives failures (a failed refresh
+    /// keeps the previous leg) and is published on /health and
+    /// /peer/status so `fleet secrets refresh` can report it.
+    last_refresh_leg: RwLock<Option<String>>,
     refreshing: RwLock<bool>,
     /// The in-flight refresh's progress (#13081): when it started,
     /// how many of the vault's fetches it has completed, and how
@@ -112,6 +157,15 @@ struct State {
     /// for the same name wait on the gate instead of stampeding the
     /// vault with duplicate list+get pairs.
     inflight: Mutex<HashMap<String, Arc<FetchGate>>>,
+    /// The Bitwarden project each cached name belongs to, from the
+    /// `projectId` of the list entry that carried it (#10358 S3).
+    /// A name absent here has an unknown project (a read-through
+    /// install, or a listing without project ids): a `project=`
+    /// listing never returns it, so a project-scoped caller sees
+    /// only names proven to be in its project. Kept beside the
+    /// cache, not inside it, so refresh/watermark semantics are
+    /// untouched (#13948).
+    projects: RwLock<HashMap<String, String>>,
 }
 
 /// The outcome slot of one in-flight read-through fetch: the leader
@@ -219,6 +273,170 @@ fn bws_run(args: &[&str], token: &str) -> Result<String, String> {
         .map_err(|e| format!("bws {} failed: {e}", args.join(" ")))
 }
 
+/// Parse and verify a peer's full-set payload. Project metadata is kept
+/// beside the cache (S3), so a full S4 adoption must move it with the
+/// corresponding names and values when project-scoped listings are enabled.
+fn parse_peer_secrets(
+    token: &str,
+    rows: &[Value],
+    expected_count: u64,
+    expected_hash: &str,
+) -> Result<(HashMap<String, CachedSecret>, HashMap<String, String>), String> {
+    if rows.len() as u64 != expected_count {
+        return Err("peer payload count does not match status".into());
+    }
+    let mut adopted = HashMap::with_capacity(rows.len());
+    let mut projects = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let name = row["name"].as_str().ok_or("peer secret missing name")?;
+        let value = row["value"].as_str().ok_or("peer secret missing value")?;
+        let id = row["id"].as_str().unwrap_or("");
+        adopted.insert(
+            name.to_string(),
+            CachedSecret {
+                id: id.to_string(),
+                value: value.to_string(),
+                fetched_at_unix: now_unix(),
+            },
+        );
+        if let Some(project) = row["projectId"].as_str().filter(|p| !p.is_empty()) {
+            projects.insert(name.to_string(), project.to_string());
+        }
+    }
+    let (verified_hash, count) = keyed_set_hash(token, &adopted);
+    if count as u64 != expected_count {
+        return Err("peer payload contains duplicate secret names".into());
+    }
+    if verified_hash != expected_hash {
+        return Err("peer payload hash did not match advertised status".into());
+    }
+    Ok((adopted, projects))
+}
+
+/// Ask the trusted peer for its keyed status, then pull its complete set
+/// only when it is newer and differs. `Ok(None)` means use the upstream
+/// delta/full fallback; `Ok(Some(n))` means the peer served this cycle.
+fn peer_sync(state: &Arc<State>) -> Result<Option<usize>, String> {
+    let started = std::time::Instant::now();
+    if !state.peer_status_enabled {
+        return Ok(None);
+    }
+    let Some(base) = state.peer_url.as_deref() else {
+        return Ok(None);
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .build()
+        .into();
+    let request = |path: &str| {
+        agent
+            .get(&format!("{base}{path}"))
+            .header("X-Agent-Token", &state.peer_token)
+            .call()
+            .map_err(|e| format!("peer {path} request failed: {e}"))
+    };
+    let mut status = match request("/peer/status") {
+        Ok(r) => r,
+        Err(e) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("peer unavailable; upstream fallback: {e}"),
+            );
+            return Ok(None);
+        }
+    };
+    let body: Value = status
+        .body_mut()
+        .read_json()
+        .map_err(|_| "peer status response invalid".to_string())?;
+    let peer_hash = body["set_hash"]
+        .as_str()
+        .ok_or("peer status missing set hash")?;
+    let peer_watermark = body["last_upstream_refresh_at"].as_u64();
+    let local_watermark = *state.last_refresh.read().unwrap();
+    let (local_hash, local_count) =
+        keyed_set_hash(&state.peer_token, &state.secrets.read().unwrap());
+    let peer_count = body["count"].as_u64().unwrap_or(0);
+    if peer_hash == local_hash {
+        // The set is already equal, so no payload is needed; advancing
+        // the watermark still prevents a later stale peer from appearing
+        // newer after this broker observes the peer's fresher state.
+        if let Some(peer) = peer_watermark
+            && local_watermark.is_none_or(|local| peer > local)
+        {
+            *state.last_refresh.write().unwrap() = Some(peer);
+            if let Err(e) = persist_watermark(peer) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("synced peer watermark persist failed: {e}"),
+                );
+            }
+        }
+        crate::log::info(
+            "secrets-broker",
+            &format!(
+                "peer sync: synced count {local_count}, hash {}, elapsed_ms {}",
+                &local_hash[..12],
+                started.elapsed().as_millis()
+            ),
+        );
+        return Ok(Some(local_count));
+    }
+    if peer_watermark.is_none_or(|peer| local_watermark.is_some_and(|local| peer <= local)) {
+        crate::log::info(
+            "secrets-broker",
+            &format!("peer stale or watermark unavailable (count {peer_count}); upstream fallback"),
+        );
+        return Ok(None);
+    }
+    let mut response = match request("/peer/secrets") {
+        Ok(r) => r,
+        Err(e) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("peer pull failed; upstream fallback: {e}"),
+            );
+            return Ok(None);
+        }
+    };
+    let payload: Value = response
+        .body_mut()
+        .read_json()
+        .map_err(|_| "peer secrets response invalid".to_string())?;
+    let rows = payload["secrets"]
+        .as_array()
+        .ok_or("peer secrets payload missing list")?;
+    let (adopted, adopted_projects) =
+        parse_peer_secrets(&state.peer_token, rows, peer_count, peer_hash)?;
+    let count = adopted.len();
+    let verified_hash = peer_hash;
+    // Match the lock order used by upstream refresh and project-scoped
+    // listing: project metadata first, then the cache itself.
+    let mut projects = state.projects.write().unwrap();
+    let mut secrets = state.secrets.write().unwrap();
+    *projects = adopted_projects;
+    *secrets = adopted;
+    drop(secrets);
+    drop(projects);
+    let watermark = peer_watermark.unwrap();
+    *state.last_refresh.write().unwrap() = Some(watermark);
+    if let Err(e) = persist_watermark(watermark) {
+        crate::log::info(
+            "secrets-broker",
+            &format!("peer adopted; watermark persist failed: {e}"),
+        );
+    }
+    crate::log::info(
+        "secrets-broker",
+        &format!(
+            "peer sync: adopted {count} secrets, hash {}, elapsed_ms {}",
+            &verified_hash[..12],
+            started.elapsed().as_millis()
+        ),
+    );
+    Ok(Some(count))
+}
+
 /// One full vault refresh: one `bws secret list` call carrying values,
 /// validated strictly, then installed atomically (#13948 S1).
 fn refresh(state: &Arc<State>) -> Result<usize, String> {
@@ -229,15 +447,33 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
         }
         *r = true;
     }
-    let result = do_refresh(state);
+    let (leg, result) = match peer_sync(state) {
+        Ok(Some(count)) => (Some("peer"), Ok(count)),
+        Ok(None) => {
+            // The upstream leg the delta loop is about to take
+            // (#13948 §5.1): a broker with no watermark yet does a
+            // full apply, otherwise a delta apply. Read before the
+            // refresh advances the watermark.
+            let full = state.last_refresh.read().unwrap().is_none();
+            let leg = if full { "upstream-full" } else { "upstream-delta" };
+            (Some(leg), do_refresh(state))
+        }
+        Err(e) => (None, Err(e)),
+    };
     // The refresh-error bookkeeping lives here, in the one shared
     // operation, so every caller records it — the background loop
     // AND the manual POST /refresh path, whose caller discards the
     // result (CodeRabbit review, #10757). The guard rejection
     // above returns before this point and never overwrites the
-    // recorded error: a rejected overlap is not an attempt.
+    // recorded error: a rejected overlap is not an attempt. The
+    // serving leg advances only on success: a failed refresh keeps
+    // the previous leg, so `refresh` never reports a leg that did
+    // not serve.
     match &result {
-        Ok(_) => *state.last_refresh_error.write().unwrap() = None,
+        Ok(_) => {
+            *state.last_refresh_error.write().unwrap() = None;
+            *state.last_refresh_leg.write().unwrap() = leg.map(str::to_string);
+        }
         Err(e) => *state.last_refresh_error.write().unwrap() = Some(e.clone()),
     }
     end_refresh_progress(state);
@@ -299,6 +535,238 @@ fn parse_list_entries(list: &Value) -> Result<Vec<(String, String, String)>, Str
     Ok(items)
 }
 
+/// Skew overlap subtracted from the refresh start to form the
+/// durable watermark (#13948 §5.1, Drew's "from maybe just before
+/// the last refresh started"). A change timestamped during the
+/// refresh window is never skipped: the next refresh's filter is
+/// `revisionDate > watermark`, and the watermark sits a full skew
+/// behind the start of the refresh that produced it, so an entry
+/// revised mid-refresh still reads as newer. 60 s covers a whole
+/// one-call list refresh (seconds, S1) with wide margin without
+/// re-applying meaningful history on every tick.
+pub const WATERMARK_SKEW_S: u64 = 60;
+
+/// Default watermark file: alongside the broker token, under the
+/// same `~/.config/secrets-broker` directory. Overridable with
+/// `SECRETS_BROKER_WATERMARK_FILE` (tests point it at a temp dir).
+fn watermark_file_path() -> Option<String> {
+    if let Ok(p) = std::env::var("SECRETS_BROKER_WATERMARK_FILE") {
+        if !p.trim().is_empty() {
+            return Some(p);
+        }
+    }
+    let home = crate::home::from_env().ok()?;
+    Some(format!("{home}/.config/secrets-broker/watermark"))
+}
+
+/// Load the durable watermark written by the previous process, if
+/// any. A missing or unreadable file is a cold start (full apply),
+/// never a failure: re-applying the whole list is always safe, it
+/// just costs one full install.
+fn load_watermark() -> Option<u64> {
+    let path = watermark_file_path()?;
+    let raw = std::fs::read_to_string(&path).ok()?;
+    raw.trim().parse::<u64>().ok()
+}
+
+/// Persist the watermark atomically (write-temp-then-rename), so a
+/// broker killed mid-refresh restarts into the pre-refresh watermark
+/// and pre-refresh set, never a torn file (#13948 S2, #5504). The
+/// file carries a bare decimal unix time plus newline; it names no
+/// secret and holds no vault material. Best-effort at the call site:
+/// a persist failure is logged and the in-memory watermark still
+/// advances — the next process start simply falls back to a full
+/// apply, which is safe.
+fn persist_watermark(watermark: u64) -> Result<(), String> {
+    let path = watermark_file_path().ok_or("no watermark file path (HOME unset)")?;
+    let tmp = format!("{path}.tmp-{}", std::process::id());
+    std::fs::write(&tmp, format!("{watermark}\n"))
+        .map_err(|e| format!("watermark write failed: {}", e.kind()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("watermark rename failed: {}", e.kind()))?;
+    Ok(())
+}
+
+/// Parse an RFC 3339 timestamp (`bws secret list` `revisionDate`,
+/// e.g. `2026-10-07T07:23:52.457179600Z`) to unix seconds, without a
+/// date-time crate (none in the workspace). Accepts `Z` and numeric
+/// `±HH:MM` offsets, with or without a fractional second part.
+/// Returns `None` on any shape it does not recognise; callers treat
+/// an unparseable stamp as "changed" (apply the entry), never as a
+/// reason to skip it.
+fn parse_rfc3339_unix(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let (dt, offset_s): (&str, i64) =
+        if let Some(z) = s.strip_suffix('Z').or_else(|| s.strip_suffix('z')) {
+            (z, 0)
+        } else if s.len() >= 6 {
+            let (head, tail) = s.split_at(s.len() - 6);
+            let (sign_b, hh, mm) = (tail.as_bytes()[0], &tail[1..3], &tail[4..6]);
+            if (sign_b != b'+' && sign_b != b'-') || &tail[3..4] != ":" {
+                return None;
+            }
+            let hh: i64 = hh.parse().ok()?;
+            let mm: i64 = mm.parse().ok()?;
+            let off = hh * 3600 + mm * 60;
+            (head, if sign_b == b'+' { off } else { -off })
+        } else {
+            return None;
+        };
+    let (date, time) = dt.split_once('T').or_else(|| dt.split_once('t'))?;
+    let d: Vec<&str> = date.split('-').collect();
+    let (y, mo, d): (i64, i64, i64) = match d.as_slice() {
+        [y, mo, d] => (y.parse().ok()?, mo.parse().ok()?, d.parse().ok()?),
+        _ => return None,
+    };
+    let time = time.split('.').next()?;
+    let t: Vec<&str> = time.split(':').collect();
+    let (h, mi, se): (i64, i64, i64) = match t.as_slice() {
+        [h, mi, se] => (h.parse().ok()?, mi.parse().ok()?, se.parse().ok()?),
+        _ => return None,
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    // days_from_civil (Howard Hinnant): days since 1970-01-01.
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let secs = days * 86400 + h * 3600 + mi * 60 + se - offset_s;
+    u64::try_from(secs).ok()
+}
+
+/// One `bws secret list` entry's revision stamp, if present and
+/// parseable. A missing or unparseable `revisionDate` is NOT a
+/// validation failure — the entry is applied conservatively (it may
+/// have changed; skipping it would risk serving stale). Only
+/// id/key/value strictness can fail a refresh (#5504).
+fn entry_revision_unix(entry: &Value) -> Option<u64> {
+    entry
+        .get("revisionDate")
+        .and_then(|v| v.as_str())
+        .and_then(parse_rfc3339_unix)
+}
+
+/// A fully validated list entry plus its revision stamp (None =
+/// missing/unparseable, apply conservatively).
+type DeltaEntry = (String, String, String, Option<u64>);
+
+/// Validate the whole list strictly (id/key/value, #5504) and attach
+/// each entry's revision stamp. Any malformed entry fails the whole
+/// parse before the cache is touched.
+fn parse_delta_entries(list: &Value) -> Result<Vec<DeltaEntry>, String> {
+    let items = parse_list_entries(list)?;
+    let arr = list.as_array().ok_or("bws list is not an array")?;
+    Ok(items
+        .into_iter()
+        .zip(arr.iter())
+        .map(|((id, key, value), raw)| (id, key, value, entry_revision_unix(raw)))
+        .collect())
+}
+
+/// The outcome of one delta apply: how many listed entries were
+/// installed, how many cached names were evicted by the id-set diff,
+/// and the total the cache holds now. Logged by the refresh loop as
+/// names/counts only — never values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeltaOutcome {
+    applied: usize,
+    deleted: usize,
+    total: usize,
+}
+
+/// Apply one validated list as a delta against `watermark`
+/// (#13948 §5.1): entries with `revisionDate` after the watermark —
+/// or with no parseable stamp — are installed; every other entry is
+/// untouched (its cached value AND its fetch time survive); ids
+/// absent from the list are deleted locally. `watermark == None` is
+/// the cold-start full load: every entry is installed.
+///
+/// Atomicity: the new map is built entirely from the read lock's
+/// snapshot plus the validated entries, then swapped in under one
+/// write lock together with the watermark advance. A failed or
+/// partial list never reaches this function, so it can never evict
+/// (#5504); a broker killed before the swap restarts into the
+/// pre-refresh set and watermark.
+fn apply_delta_refresh(
+    state: &Arc<State>,
+    entries: &[DeltaEntry],
+    watermark: Option<u64>,
+    fetched_at_unix: u64,
+    watermark_new: u64,
+) -> DeltaOutcome {
+    let listed_keys: std::collections::HashSet<&str> =
+        entries.iter().map(|(_, key, _, _)| key.as_str()).collect();
+    let old = state.secrets.read().unwrap();
+    let mut next: HashMap<String, CachedSecret> = HashMap::with_capacity(entries.len());
+    let mut applied = 0usize;
+    for (id, key, value, rev) in entries {
+        let changed = match (watermark, rev) {
+            (None, _) => true,
+            (_, None) => true,
+            (Some(wm), Some(r)) => *r > wm,
+        };
+        if changed {
+            applied += 1;
+            next.insert(
+                key.clone(),
+                CachedSecret {
+                    id: id.clone(),
+                    value: value.clone(),
+                    fetched_at_unix,
+                },
+            );
+        } else if let Some(kept) = old.get(key) {
+            next.insert(key.clone(), kept.clone());
+        } else {
+            // Below-or-at the watermark but not previously cached
+            // (e.g. evicted read-through, or a first refresh racing
+            // a concurrent read-through): install it — the listing
+            // is authoritative for the value it carries.
+            applied += 1;
+            next.insert(
+                key.clone(),
+                CachedSecret {
+                    id: id.clone(),
+                    value: value.clone(),
+                    fetched_at_unix,
+                },
+            );
+        }
+    }
+    // Deletion by id-set diff: a cached NAME the authoritative list
+    // no longer carries is dropped when its Bitwarden id is known
+    // (hence provably absent — the id set is the existence proof) and
+    // retained when its id is unknown (read-through installs with no
+    // recorded id: absence cannot be proven for them, and the next
+    // refresh carrying their name normalises them).
+    for (key, kept) in old.iter() {
+        if listed_keys.contains(key.as_str()) {
+            continue;
+        }
+        if kept.id.is_empty() {
+            next.insert(key.clone(), kept.clone());
+        }
+    }
+    // Evicted names: cached before, gone now.
+    let deleted = old.keys().filter(|k| !next.contains_key(*k)).count();
+    let total = next.len();
+    drop(old);
+    *state.secrets.write().unwrap() = next;
+    // The persisted watermark is the SINGLE quantity the peer chain
+    // consumes (S3 exposes it as `last_upstream_refresh_at`, S4
+    // compares and adopts it): refresh-start minus the skew overlap.
+    // No second un-skewed timestamp is kept for peer comparison.
+    *state.last_refresh.write().unwrap() = Some(watermark_new);
+    DeltaOutcome {
+        applied,
+        deleted,
+        total,
+    }
+}
 /// Resolve one key to its id in a `bws secret list` payload.
 /// Ok(None) is a definite "not in the vault"; a key-matching entry
 /// whose id is missing or non-string is a source failure (Err), not
@@ -320,12 +788,19 @@ fn resolve_list_id(list: &Value, name: &str) -> Result<Option<String>, String> {
 }
 
 fn do_refresh(state: &Arc<State>) -> Result<usize, String> {
+    let started = std::time::Instant::now();
+    // The watermark is the START of the last successful refresh minus
+    // the skew overlap (#13948 §5.1): record the start before the one
+    // `bws secret list` call lands, so a change timestamped during
+    // the refresh window still reads as newer on the next tick.
+    let started_unix = now_unix();
+    let watermark = *state.last_refresh.read().unwrap();
     let token = bws_token().ok_or("no Bitwarden access token available")?;
     let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
-    let items = parse_list_entries(&list)?;
-    let total = items.len();
+    let entries = parse_delta_entries(&list)?;
+    let total = entries.len();
     // The complete list (including values) has landed and validated.
     // No cache mutation happens until validation is complete, so a
     // partial/failed list leaves the previous cache and watermark
@@ -334,21 +809,76 @@ fn do_refresh(state: &Arc<State>) -> Result<usize, String> {
     for _ in 0..total {
         note_refresh_fetch(state);
     }
-    Ok(install_list_refresh(state, &items, now_unix()))
+    let fetched_at_unix = now_unix();
+    let watermark_new = started_unix.saturating_sub(WATERMARK_SKEW_S);
+    let outcome = apply_delta_refresh(state, &entries, watermark, fetched_at_unix, watermark_new);
+    // #10358 S3: record each listed name's project from the same
+    // validated list, then drop project records for names the cache
+    // no longer holds. A listed entry without a string `projectId`
+    // clears any stale record — its project is unknown, and a
+    // `project=` listing must not claim it.
+    if let Some(arr) = list.as_array() {
+        let mut projects = state.projects.write().unwrap();
+        for entry in arr {
+            let (Some(key), project) = (
+                entry.get("key").and_then(|v| v.as_str()),
+                entry.get("projectId").and_then(|v| v.as_str()),
+            ) else {
+                continue;
+            };
+            match project {
+                Some(p) if !p.is_empty() => {
+                    projects.insert(key.to_string(), p.to_string());
+                }
+                _ => {
+                    projects.remove(key);
+                }
+            }
+        }
+        let cached = state.secrets.read().unwrap();
+        projects.retain(|name, _| cached.contains_key(name));
+    }
+    // Durability is best-effort after a successful apply: the
+    // in-memory watermark has already advanced, and a persist failure
+    // merely degrades the next process start to a full apply (safe).
+    if let Err(e) = persist_watermark(watermark_new) {
+        crate::log::info("secrets-broker", &format!("watermark persist failed: {e}"));
+    } else {
+        let leg = if watermark.is_none() {
+            "upstream-full"
+        } else {
+            "upstream-delta"
+        };
+        crate::log::info(
+            "secrets-broker",
+            &format!(
+                "{leg}: applied {} of {}, deleted {}, total {}, elapsed_ms {}",
+                outcome.applied,
+                total,
+                outcome.deleted,
+                outcome.total,
+                started.elapsed().as_millis()
+            ),
+        );
+    }
+    Ok(outcome.total)
 }
 
 /// Atomically replace the cache with one fully validated list result.
-/// This is the only refresh install path: failed or partial list
-/// results never reach this function, preserving the prior cache and
-/// `last_refresh` (#5504).
+/// Cold-start/full-load install path and the S1 back-compat seam:
+/// failed or partial list results never reach this function,
+/// preserving the prior cache and `last_refresh` (#5504). The
+/// recorded `now` is the watermark the caller computed
+/// (refresh-start minus skew); tests pass fixed times through.
 fn install_list_refresh(state: &Arc<State>, items: &[(String, String, String)], now: u64) -> usize {
     let fetched_at_unix = now;
     let secrets = items
         .iter()
-        .map(|(_, key, value)| {
+        .map(|(id, key, value)| {
             (
                 key.clone(),
                 CachedSecret {
+                    id: id.clone(),
                     value: value.clone(),
                     fetched_at_unix,
                 },
@@ -441,6 +971,11 @@ fn fetch_through_with(
             state.secrets.write().unwrap().insert(
                 name.to_string(),
                 CachedSecret {
+                    // Read-through knows the value but not the id
+                    // (fetch_one resolves it internally and drops
+                    // it): empty id, retained conservatively by the
+                    // delta's id-set diff until a list carries it.
+                    id: String::new(),
                     value: v.clone(),
                     fetched_at_unix: now_unix(),
                 },
@@ -465,13 +1000,51 @@ fn fetch_through_with(
     result
 }
 
-fn json_response(status: u16, body: Value) -> Response<std::io::Cursor<Vec<u8>>> {
-    let data = serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec());
-    Response::from_data(data)
-        .with_status_code(StatusCode(status))
-        .with_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap())
+/// HMAC-SHA256 (RFC 2104) over sha2, which fleet-queue already
+/// depends on; no extra crate for one keyed hash.
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        let mut h = Sha256::new();
+        h.update(key);
+        block[..32].copy_from_slice(&h.finalize());
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let ipad: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
+    let opad: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
+    let mut inner = Sha256::new();
+    inner.update(&ipad);
+    inner.update(msg);
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(&opad);
+    outer.update(&inner);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    out
 }
 
+/// Keyed whole-set hash (#13948 §5.3): names sorted, each (name,
+/// value) pair HMAC'd under the peer token, the pair hashes
+/// concatenated in name order and HMAC'd again. Keyed, so a leaked
+/// set hash does not let an attacker test low-entropy values offline.
+/// Returns the hex digest and the number of secrets it covers.
+fn keyed_set_hash(token: &str, secrets: &HashMap<String, CachedSecret>) -> (String, usize) {
+    let mut names: Vec<&String> = secrets.keys().collect();
+    names.sort();
+    let mut pairs = Vec::with_capacity(names.len() * 32);
+    for name in &names {
+        let mut msg = name.as_bytes().to_vec();
+        msg.push(0);
+        msg.extend_from_slice(secrets[*name].value.as_bytes());
+        pairs.extend_from_slice(&hmac_sha256(token.as_bytes(), &msg));
+    }
+    let set = hmac_sha256(token.as_bytes(), &pairs);
+    let hex: String = set.iter().map(|b| format!("{b:02x}")).collect();
+    (hex, names.len())
+}
 fn token_matches(provided: Option<&str>, expected: &str) -> bool {
     // #6320 defence in depth: an empty expected token never authenticates,
     // not even against an empty X-Agent-Token header.
@@ -552,6 +1125,7 @@ fn handle_request(
                 "serving": serving,
                 "secrets": state.secrets.read().unwrap().len(),
                 "last_refresh_unix": last_refresh_unix,
+                "last_refresh_leg": *state.last_refresh_leg.read().unwrap(),
                 "refreshing": *state.refreshing.read().unwrap(),
                 "refresh_progress": refresh_progress,
                 "oldest_secret_age_seconds": oldest_secret_age_seconds,
@@ -560,9 +1134,65 @@ fn handle_request(
     } else if !token_matches(provided_token, token) {
         (401, json!({"error": "unauthorized"}))
     } else if method == "GET" && path == "/secrets" {
-        let mut names: Vec<String> = state.secrets.read().unwrap().keys().cloned().collect();
+        // #10358 D6: a scoped caller sends `?prefix=P` and is answered
+        // only the cached names under `P.`, so unscoped names never
+        // cross the socket to it. The cache itself is unchanged.
+        // #10358 S3 (D8): `?project=<id>` beside it answers only names
+        // whose recorded Bitwarden project is that id; a name with no
+        // recorded project is never claimed by a project filter.
+        let lead = match secrets_list_prefix(url) {
+            Ok(None) => None,
+            Ok(Some(prefix)) => Some(format!("{prefix}.")),
+            Err(message) => return (400, json!({"error": message})),
+        };
+        let project = match secrets_list_project(url) {
+            Ok(project) => project,
+            Err(message) => return (400, json!({"error": message})),
+        };
+        let projects = state.projects.read().unwrap();
+        let mut names: Vec<String> = state
+            .secrets
+            .read()
+            .unwrap()
+            .keys()
+            .filter(|name| lead.as_deref().is_none_or(|l| name.starts_with(l)))
+            .filter(|name| {
+                project
+                    .as_deref()
+                    .is_none_or(|p| projects.get(name.as_str()).map(String::as_str) == Some(p))
+            })
+            .cloned()
+            .collect();
         names.sort();
         (200, json!({"names": names}))
+    } else if method == "GET" && path == "/peer/secrets" && state.peer_status_enabled {
+        let projects = state.projects.read().unwrap();
+        let secrets = state.secrets.read().unwrap();
+        let mut entries: Vec<_> = secrets
+            .iter()
+            .map(|(name, cached)| {
+                json!({
+                    "name": name,
+                    "id": cached.id,
+                    "value": cached.value,
+                    "fetched_at_unix": cached.fetched_at_unix,
+                    "projectId": projects.get(name),
+                })
+            })
+            .collect();
+        entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        (200, json!({"secrets": entries}))
+    } else if method == "GET" && path == "/peer/status" && state.peer_status_enabled {
+        let (set_hash, count) = keyed_set_hash(token, &state.secrets.read().unwrap());
+        (
+            200,
+            json!({
+                "set_hash": set_hash,
+                "last_upstream_refresh_at": *state.last_refresh.read().unwrap(),
+                "last_refresh_leg": *state.last_refresh_leg.read().unwrap(),
+                "count": count,
+            }),
+        )
     } else if method == "POST" && path == "/refresh" {
         let st = Arc::clone(state);
         std::thread::spawn(move || {
@@ -673,7 +1303,6 @@ pub fn parse_ttl_s(raw: Option<&str>) -> Result<TtlParse, String> {
 }
 
 pub fn run() -> i32 {
-    use std::io::Read as _;
     // Stage-2 broker resilience: on the sandbox the broker is a
     // local capability, never a LAN surface — force loopback
     // regardless of the environment, so a stale or widened
@@ -718,13 +1347,35 @@ pub fn run() -> i32 {
         }
     };
 
+    // The durable watermark (#13948 §5.1): the previous process's
+    // refresh-start-minus-skew, reloaded here so a restart resumes
+    // delta filtering where the last successful refresh left off. A
+    // missing file is a cold start — the next refresh applies the
+    // whole list. This single quantity is also what the peer chain
+    // consumes (S3 `last_upstream_refresh_at`, S4 compare-and-adopt).
+    let loaded_watermark = load_watermark();
+    if loaded_watermark.is_some() {
+        crate::log::info("secrets-broker", "loaded durable watermark from disk");
+    }
+    let peer_status_enabled = std::env::var("SECRETS_BROKER_PEER_STATUS")
+        .map(|v| matches!(v.as_str(), "1" | "true"))
+        .unwrap_or(false);
+    let peer_url = std::env::var("SECRETS_BROKER_PEER_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim_end_matches('/').to_string());
     let state = Arc::new(State {
         secrets: RwLock::new(HashMap::new()),
-        last_refresh: RwLock::new(None),
+        last_refresh: RwLock::new(loaded_watermark),
+        peer_status_enabled,
+        peer_url,
+        peer_token: token.clone(),
         last_refresh_error: RwLock::new(None),
+        last_refresh_leg: RwLock::new(None),
         refreshing: RwLock::new(false),
         refresh_progress: RwLock::new(None),
         inflight: Mutex::new(HashMap::new()),
+        projects: RwLock::new(HashMap::new()),
     });
 
     // Background refresh loop: initial load + TTL refresh,
@@ -743,7 +1394,8 @@ pub fn run() -> i32 {
         });
     }
 
-    let server = match Server::http(&bind) {
+    // #15533: same tailnet-race guard as queue-broker above.
+    let server = match crate::bind_guard::tcp_bind_with_retry("secrets-broker", &bind) {
         Ok(server) => server,
         Err(e) => {
             crate::log::info("secrets-broker", &format!("cannot bind {bind}: {e:?}"));
@@ -797,6 +1449,7 @@ pub fn run() -> i32 {
                             &req.target,
                             req.header("X-Agent-Token"),
                         );
+                        crate::uds_http::log_ctx_trip("secrets-broker", req, status);
                         (
                             status,
                             serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -818,60 +1471,77 @@ pub fn run() -> i32 {
         ),
     }
 
-    for mut req in server.incoming_requests() {
-        let state = Arc::clone(&state);
-        let token = token.clone();
-        std::thread::spawn(move || {
-            let url = req.url().to_string();
-            let provided = req
-                .headers()
-                .iter()
-                .find(|h| h.field.as_str().to_ascii_lowercase() == "x-agent-token")
-                .map(|h| h.value.as_str().to_string());
-            // #6515: authenticate and size-check from the headers
-            // before draining any body byte (tiny_http 0.12 exposes
-            // no per-connection read timeout; see queue_broker).
-            let content_length = req
-                .headers()
-                .iter()
-                .find(|h| h.field.as_str().to_ascii_lowercase() == "content-length")
-                .and_then(|h| h.value.as_str().parse::<u64>().ok());
-            if let Some((status, value)) = pre_body_refusal(
-                req.method().as_str(),
-                &url,
-                provided.as_deref(),
-                &token,
-                content_length,
-            ) {
-                let _ = req.respond(json_response(status, value));
-                return;
-            }
-            if req.method().as_str() == "POST" {
-                // POST /refresh's body is ignored by the handler;
-                // drain it (capped, #6515) as the pre-#6216 loop did.
-                let cap = (crate::uds_http::MAX_BODY_BYTES + 1) as u64;
-                let mut buf = Vec::new();
-                let _ = req.as_reader().take(cap).read_to_end(&mut buf);
-                if buf.len() > crate::uds_http::MAX_BODY_BYTES {
-                    let _ = req.respond(json_response(
-                        413,
-                        json!({"error": "request body too large"}),
-                    ));
-                    return;
-                }
-            }
+    let pre_token = token.clone();
+    crate::tcp_http::serve(
+        server,
+        move |head| {
+            pre_body_refusal(
+                &head.method,
+                &head.target,
+                head.header("X-Agent-Token"),
+                &pre_token,
+                head.header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok()),
+            )
+            .map(|(status, value)| {
+                (
+                    status,
+                    serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+                )
+            })
+        },
+        move |req| {
             let (status, value) = handle_request(
                 &state,
                 &token,
-                req.method().as_str(),
-                &url,
-                provided.as_deref(),
+                &req.method,
+                &req.target,
+                req.header("X-Agent-Token"),
             );
-            let _ = req.respond(json_response(status, value));
-        });
-    }
-    // incoming_requests() ends only when the server stops.
+            crate::uds_http::log_ctx_trip("secrets-broker", req, status);
+            (
+                status,
+                serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+            )
+        },
+    );
     0
+}
+
+/// The `prefix` query parameter of a `GET /secrets` target (#10358
+/// D6): `Ok(None)` when absent, `Err` when present but empty. Only
+/// `%XX` decodes, as in a path segment.
+fn secrets_list_prefix(url: &str) -> Result<Option<String>, &'static str> {
+    secrets_list_param(url, "prefix", "empty prefix")
+}
+
+/// The `project` query parameter of a `GET /secrets` target (#10358
+/// S3): `Ok(None)` when absent, `Err` when present but empty.
+fn secrets_list_project(url: &str) -> Result<Option<String>, &'static str> {
+    secrets_list_param(url, "project", "empty project")
+}
+
+/// One named query parameter of a request target: the first
+/// occurrence wins; `%XX` decodes, as in a path segment.
+fn secrets_list_param(
+    url: &str,
+    param: &str,
+    empty_error: &'static str,
+) -> Result<Option<String>, &'static str> {
+    let Some((_, query)) = url.split_once('?') else {
+        return Ok(None);
+    };
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == param {
+            let decoded = url_decode(value);
+            if decoded.is_empty() {
+                return Err(empty_error);
+            }
+            return Ok(Some(decoded));
+        }
+    }
+    Ok(None)
 }
 
 fn url_decode(s: &str) -> String {
@@ -899,11 +1569,14 @@ fn url_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CachedSecret, DEFAULT_TTL_S, MIN_TTL_S, State, apply_list_refresh, begin_refresh_progress,
-        end_refresh_progress, fetch_through_with, handle_request, install_list_refresh,
-        note_refresh_fetch, now_unix, parse_list_entries, parse_ttl_s, pre_body_refusal,
-        resolve_list_id, url_decode,
+        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, State, WATERMARK_SKEW_S,
+        apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
+        entry_revision_unix, fetch_through_with, handle_request, hmac_sha256, install_list_refresh,
+        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
+        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
+        pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
     };
+    use serde_json::json;
     use std::time::Duration;
 
     #[test]
@@ -934,13 +1607,22 @@ mod tests {
     use std::sync::{Arc, Mutex, RwLock};
 
     fn empty_state() -> Arc<State> {
+        empty_state_with_peer_status_enabled(true)
+    }
+
+    fn empty_state_with_peer_status_enabled(enabled: bool) -> Arc<State> {
         Arc::new(State {
             secrets: RwLock::new(HashMap::new()),
             last_refresh: RwLock::new(Some(1)),
+            peer_status_enabled: enabled,
+            peer_url: None,
+            peer_token: "tok".into(),
             last_refresh_error: RwLock::new(None),
+            last_refresh_leg: RwLock::new(None),
             refreshing: RwLock::new(false),
             refresh_progress: RwLock::new(None),
             inflight: Mutex::new(HashMap::new()),
+            projects: RwLock::new(HashMap::new()),
         })
     }
 
@@ -963,6 +1645,26 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body["serving"], true);
         assert_eq!(body["ok"], true);
+    }
+
+    #[test]
+    fn refresh_leg_is_published_on_health_and_peer_status() {
+        // oracle (#13948 S5 §5.4): before the first successful
+        // refresh both surfaces carry a null leg; a recorded leg is
+        // published verbatim. `fleet secrets refresh` reports this
+        // field, so a leg that never served must never appear.
+        let state = empty_state();
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", None);
+        assert!(health.get("last_refresh_leg").is_some());
+        assert!(health["last_refresh_leg"].is_null());
+        let (_, status) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+        assert!(status["last_refresh_leg"].is_null());
+
+        *state.last_refresh_leg.write().unwrap() = Some("peer".to_string());
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", None);
+        assert_eq!(health["last_refresh_leg"], "peer");
+        let (_, status) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+        assert_eq!(status["last_refresh_leg"], "peer");
     }
 
     #[test]
@@ -1020,6 +1722,129 @@ mod tests {
         assert_eq!(body["fetched_at_unix"], 7);
         let (status, _) = handle_request(&state, "tok", "GET", "/secret/beta", Some("tok"));
         assert_eq!(status, 200);
+    }
+
+    #[test]
+    fn secrets_list_answers_a_prefix_with_only_its_names() {
+        // #10358 S2 (D6): scoped list, refused empty prefix, unscoped
+        // list unchanged.
+        let state = empty_state();
+        install_list_refresh(
+            &state,
+            &[
+                ("1".to_string(), "alpha".to_string(), "v".to_string()),
+                ("2".to_string(), "42.alpha".to_string(), "v".to_string()),
+                ("3".to_string(), "42.42.x".to_string(), "v".to_string()),
+                ("4".to_string(), "420.y".to_string(), "v".to_string()),
+                ("5".to_string(), "43.z".to_string(), "v".to_string()),
+            ],
+            7,
+        );
+        let (status, body) =
+            handle_request(&state, "tok", "GET", "/secrets?prefix=42", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!(["42.42.x", "42.alpha"]));
+        let (status, body) = handle_request(&state, "tok", "GET", "/secrets?prefix=", Some("tok"));
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], "empty prefix");
+        let (status, body) = handle_request(&state, "tok", "GET", "/secrets", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["names"],
+            json!(["42.42.x", "42.alpha", "420.y", "43.z", "alpha"])
+        );
+        // A dotted prefix matches as a whole, and the token still gates
+        // the scoped form.
+        let (status, body) =
+            handle_request(&state, "tok", "GET", "/secrets?prefix=42.42", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!(["42.42.x"]));
+        let (status, _) = handle_request(&state, "tok", "GET", "/secrets?prefix=42", None);
+        assert_eq!(status, 401);
+    }
+
+    #[test]
+    fn secrets_list_answers_a_project_with_only_its_names() {
+        // #10358 S3 (D8): a project filter answers only names whose
+        // recorded project is that id; a name with no recorded
+        // project is never claimed, and the filters compose.
+        let state = empty_state();
+        install_list_refresh(
+            &state,
+            &[
+                ("1".to_string(), "alpha".to_string(), "v".to_string()),
+                ("2".to_string(), "42.alpha".to_string(), "v".to_string()),
+                ("3".to_string(), "beta".to_string(), "v".to_string()),
+            ],
+            7,
+        );
+        {
+            let mut projects = state.projects.write().unwrap();
+            projects.insert("alpha".to_string(), "proj-1".to_string());
+            projects.insert("42.alpha".to_string(), "proj-1".to_string());
+            projects.insert("beta".to_string(), "proj-2".to_string());
+        }
+        let (status, body) =
+            handle_request(&state, "tok", "GET", "/secrets?project=proj-1", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!(["42.alpha", "alpha"]));
+        let (status, body) = handle_request(
+            &state,
+            "tok",
+            "GET",
+            "/secrets?prefix=42&project=proj-1",
+            Some("tok"),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!(["42.alpha"]));
+        let (status, body) = handle_request(
+            &state,
+            "tok",
+            "GET",
+            "/secrets?prefix=42&project=proj-2",
+            Some("tok"),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!([]));
+        let (status, body) = handle_request(&state, "tok", "GET", "/secrets?project=", Some("tok"));
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], "empty project");
+        // A name whose project record is removed drops out of every
+        // project listing but stays in the unfiltered one.
+        state.projects.write().unwrap().remove("beta");
+        let (status, body) =
+            handle_request(&state, "tok", "GET", "/secrets?project=proj-2", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!([]));
+        let (status, body) = handle_request(&state, "tok", "GET", "/secrets", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(body["names"], json!(["42.alpha", "alpha", "beta"]));
+    }
+
+    #[test]
+    fn secrets_list_prefix_parses_the_query() {
+        assert_eq!(secrets_list_prefix("/secrets"), Ok(None));
+        assert_eq!(secrets_list_prefix("/secrets?x=1"), Ok(None));
+        assert_eq!(
+            secrets_list_prefix("/secrets?prefix=42"),
+            Ok(Some("42".to_string()))
+        );
+        assert_eq!(
+            secrets_list_prefix("/secrets?x=1&prefix=a%26b"),
+            Ok(Some("a&b".to_string()))
+        );
+        assert_eq!(secrets_list_prefix("/secrets?prefix="), Err("empty prefix"));
+        assert_eq!(secrets_list_prefix("/secrets?prefix"), Err("empty prefix"));
+        // #10358 S3: project parses the same way, beside prefix.
+        assert_eq!(secrets_list_project("/secrets"), Ok(None));
+        assert_eq!(
+            secrets_list_project("/secrets?prefix=42&project=p%2D1"),
+            Ok(Some("p-1".to_string()))
+        );
+        assert_eq!(
+            secrets_list_project("/secrets?project="),
+            Err("empty project")
+        );
     }
 
     #[test]
@@ -1220,6 +2045,29 @@ mod tests {
                 secrets.insert(
                     k.to_string(),
                     CachedSecret {
+                        // Fixture predates id tracking: unknown id,
+                        // retained conservatively by the delta diff.
+                        id: String::new(),
+                        value: v.to_string(),
+                        fetched_at_unix: *at,
+                    },
+                );
+            }
+        }
+        state
+    }
+
+    /// S2 fixture: cache entries with known Bitwarden ids, as a
+    /// successful refresh would leave them.
+    fn seeded_state_ids(entries: &[(&str, &str, &str, u64)]) -> Arc<State> {
+        let state = empty_state();
+        {
+            let mut secrets = state.secrets.write().unwrap();
+            for (id, k, v, at) in entries {
+                secrets.insert(
+                    k.to_string(),
+                    CachedSecret {
+                        id: id.to_string(),
                         value: v.to_string(),
                         fetched_at_unix: *at,
                     },
@@ -1235,15 +2083,20 @@ mod tests {
         // whole cache; a cached name absent from the list is evicted
         // (the list is authoritative for existence, #6568) and the
         // successful-refresh watermark advances.
-        let state = seeded_state(&[
-            ("alpha", "old-alpha", 100),
-            ("gamma", "old-gamma", 100),
-        ]);
+        let state = seeded_state(&[("alpha", "old-alpha", 100), ("gamma", "old-gamma", 100)]);
         let n = install_list_refresh(
             &state,
             &[
-                ("id-a".to_string(), "alpha".to_string(), "new-alpha".to_string()),
-                ("id-d".to_string(), "delta".to_string(), "fresh-delta".to_string()),
+                (
+                    "id-a".to_string(),
+                    "alpha".to_string(),
+                    "new-alpha".to_string(),
+                ),
+                (
+                    "id-d".to_string(),
+                    "delta".to_string(),
+                    "fresh-delta".to_string(),
+                ),
             ],
             200,
         );
@@ -1252,6 +2105,7 @@ mod tests {
         assert_eq!(
             secrets.get("alpha"),
             Some(&CachedSecret {
+                id: "id-a".to_string(),
                 value: "new-alpha".to_string(),
                 fetched_at_unix: 200
             })
@@ -1304,6 +2158,267 @@ mod tests {
         assert_eq!(body["fetched_at_unix"], at);
         let age = body["age_seconds"].as_u64().expect("age present");
         assert!((120..130).contains(&age), "age {age}");
+    }
+
+    #[test]
+    fn rfc3339_parses_the_live_bws_revision_shape() {
+        // Oracle: `bws secret list` revisionDate looks like
+        // 2026-10-07T07:23:52.457179600Z (9-digit fraction, Z).
+        let live = parse_rfc3339_unix("2026-10-07T07:23:52.457179600Z").expect("live shape");
+        assert_eq!(
+            live,
+            parse_rfc3339_unix("2026-10-07T07:23:52Z").expect("plain")
+        );
+        assert_eq!(
+            live,
+            parse_rfc3339_unix("2026-10-07T09:23:52+02:00").expect("offset")
+        );
+        assert_eq!(
+            parse_rfc3339_unix("2026-10-07T09:23:52+02:00").expect("offset"),
+            parse_rfc3339_unix("2026-10-07T07:23:52Z").expect("z")
+        );
+        // Absolute anchor (verified against `date -u -d`): 2026-01-01T00:00:00Z.
+        assert_eq!(parse_rfc3339_unix("2026-01-01T00:00:00Z"), Some(1767225600));
+        for bad in [
+            "",
+            "not-a-date",
+            "2026-13-01T00:00:00Z",
+            "2026-01-01 00:00:00",
+            "2026-01-01T25:00:00Z",
+        ] {
+            assert_eq!(parse_rfc3339_unix(bad), None, "reject {bad}");
+        }
+    }
+
+    #[test]
+    fn delta_refresh_applies_exactly_the_changed_entry() {
+        // Proof (1): one secret changed upstream → exactly one entry
+        // applied; the untouched entry keeps its old value AND its
+        // old fetch time; the delisted id is evicted.
+        let state = seeded_state_ids(&[
+            ("id-a", "alpha", "old-alpha", 100),
+            ("id-b", "beta", "old-beta", 100),
+            ("id-g", "gamma", "old-gamma", 100),
+        ]);
+        let entries = vec![
+            (
+                "id-a".to_string(),
+                "alpha".to_string(),
+                "new-alpha-upstream".to_string(),
+                Some(900),
+            ),
+            (
+                "id-b".to_string(),
+                "beta".to_string(),
+                "new-beta".to_string(),
+                Some(1100),
+            ),
+        ];
+        let out = apply_delta_refresh(&state, &entries, Some(1000), 2000, 1940);
+        assert_eq!(
+            out,
+            DeltaOutcome {
+                applied: 1,
+                deleted: 1,
+                total: 2
+            }
+        );
+        let secrets = state.secrets.read().unwrap();
+        // Below-watermark entry: value and fetch time untouched.
+        assert_eq!(
+            secrets
+                .get("alpha")
+                .map(|c| (c.value.as_str(), c.fetched_at_unix)),
+            Some(("old-alpha", 100))
+        );
+        assert_eq!(
+            secrets
+                .get("beta")
+                .map(|c| (c.value.as_str(), c.fetched_at_unix)),
+            Some(("new-beta", 2000))
+        );
+        assert!(!secrets.contains_key("gamma"));
+        // Single quantity: the watermark advances to start-minus-skew.
+        assert_eq!(*state.last_refresh.read().unwrap(), Some(1940));
+    }
+
+    #[test]
+    fn delta_refresh_with_no_changes_is_a_noop_beyond_the_list_call() {
+        // Proof (2): nothing newer than the watermark → zero applies,
+        // zero evictions, cached fetch times bit-identical; the
+        // watermark still advances to the new refresh start-minus-skew.
+        let state = seeded_state_ids(&[
+            ("id-a", "alpha", "old-alpha", 100),
+            ("id-b", "beta", "old-beta", 100),
+        ]);
+        let entries = vec![
+            (
+                "id-a".to_string(),
+                "alpha".to_string(),
+                "old-alpha".to_string(),
+                Some(500),
+            ),
+            (
+                "id-b".to_string(),
+                "beta".to_string(),
+                "old-beta".to_string(),
+                Some(900),
+            ),
+        ];
+        let out = apply_delta_refresh(&state, &entries, Some(1000), 2000, 1940);
+        assert_eq!(
+            out,
+            DeltaOutcome {
+                applied: 0,
+                deleted: 0,
+                total: 2
+            }
+        );
+        let secrets = state.secrets.read().unwrap();
+        assert_eq!(
+            secrets
+                .get("alpha")
+                .map(|c| (c.value.as_str(), c.fetched_at_unix)),
+            Some(("old-alpha", 100))
+        );
+        assert_eq!(
+            secrets
+                .get("beta")
+                .map(|c| (c.value.as_str(), c.fetched_at_unix)),
+            Some(("old-beta", 100))
+        );
+        assert_eq!(*state.last_refresh.read().unwrap(), Some(1940));
+    }
+
+    #[test]
+    fn delta_refresh_entry_without_a_stamp_is_applied_conservatively() {
+        // A missing/unparseable revisionDate is not a validation
+        // failure and never skips the entry — it may have changed.
+        let list = serde_json::json!([
+            {"id": "id-a", "key": "alpha", "value": "v-a"},
+            {"id": "id-b", "key": "beta", "value": "v-b", "revisionDate": "not-a-date"}
+        ]);
+        let entries = parse_delta_entries(&list).expect("stamps never fail validation");
+        assert_eq!(entries[0].3, None);
+        assert_eq!(entries[1].3, None);
+        let state = seeded_state_ids(&[("id-a", "alpha", "old-a", 100)]);
+        let out = apply_delta_refresh(&state, &entries, Some(1000), 2000, 1940);
+        assert_eq!(out.applied, 2);
+        assert_eq!(
+            state
+                .secrets
+                .read()
+                .unwrap()
+                .get("alpha")
+                .map(|c| c.value.as_str()),
+            Some("v-a")
+        );
+    }
+
+    #[test]
+    fn delta_refresh_retains_unknown_id_entries_it_cannot_prove_absent() {
+        // Read-through installs (#6275) carry no Bitwarden id; the
+        // id-set diff cannot prove them absent, so they survive a
+        // refresh that does not list their name.
+        let state = seeded_state(&[("rt-name", "rt-value", 100)]);
+        let entries = vec![(
+            "id-a".to_string(),
+            "alpha".to_string(),
+            "v-a".to_string(),
+            Some(500),
+        )];
+        let out = apply_delta_refresh(&state, &entries, Some(1000), 2000, 1940);
+        assert_eq!(out.deleted, 0);
+        assert!(state.secrets.read().unwrap().contains_key("rt-name"));
+    }
+
+    #[test]
+    fn malformed_delta_list_applies_nothing_including_the_watermark() {
+        // Proof (#5504) at the delta gate: a partial list fails
+        // before the cache is touched — values, fetch times, and the
+        // watermark are all bit-identical afterwards.
+        let state = seeded_state_ids(&[("id-a", "alpha", "old-alpha", 100)]);
+        *state.last_refresh.write().unwrap() = Some(1000);
+        let partial = serde_json::json!([
+            {"id": "id-a", "key": "alpha", "value": "new-alpha", "revisionDate": "2026-01-01T00:00:00Z"},
+            {"id": "id-b", "key": "beta"}
+        ]);
+        assert!(parse_delta_entries(&partial).is_err());
+        let secrets = state.secrets.read().unwrap();
+        assert_eq!(secrets.len(), 1);
+        assert_eq!(
+            secrets
+                .get("alpha")
+                .map(|c| (c.value.as_str(), c.fetched_at_unix)),
+            Some(("old-alpha", 100))
+        );
+        assert_eq!(*state.last_refresh.read().unwrap(), Some(1000));
+    }
+
+    #[test]
+    fn skew_window_change_is_still_applied_on_the_next_refresh() {
+        // Proof (4, skew): the watermark is refresh-start minus
+        // WATERMARK_SKEW_S, so an entry revised DURING the refresh
+        // window (after start, before the list lands) still reads as
+        // newer on the following tick.
+        assert_eq!(WATERMARK_SKEW_S, 60);
+        let start = 2000u64;
+        let watermark_new = start - WATERMARK_SKEW_S;
+        let state = seeded_state_ids(&[("id-a", "alpha", "old-a", 100)]);
+        // Entry revised at 1990: inside the skew window behind start.
+        let entries = vec![(
+            "id-a".to_string(),
+            "alpha".to_string(),
+            "mid-refresh-value".to_string(),
+            entry_revision_unix(&serde_json::json!({"revisionDate": "1970-01-01T00:33:10Z"})),
+        )];
+        assert_eq!(entries[0].3, Some(1990));
+        let out = apply_delta_refresh(&state, &entries, Some(1000), 2100, watermark_new);
+        assert_eq!(out.applied, 1);
+        assert_eq!(*state.last_refresh.read().unwrap(), Some(watermark_new));
+        // And the NEXT refresh, filtering against the persisted
+        // watermark, still sees it as newer (1990 > 1940): re-apply
+        // is idempotent, never a skip.
+        let out2 = apply_delta_refresh(&state, &entries, Some(watermark_new), 2200, 2140);
+        assert_eq!(out2.applied, 1);
+        assert_eq!(
+            state
+                .secrets
+                .read()
+                .unwrap()
+                .get("alpha")
+                .map(|c| c.value.as_str()),
+            Some("mid-refresh-value")
+        );
+    }
+
+    #[test]
+    fn watermark_round_trips_through_the_file_atomically() {
+        // Proof (3/4, durability): persist + reload returns the exact
+        // watermark; a torn write can never leave a half file behind
+        // (write-temp-then-rename) — simulated here by asserting the
+        // file bytes are exactly the decimal form.
+        let dir = std::env::temp_dir().join(format!("wm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("watermark");
+        // SAFETY: the watermark path override is test-only and no
+        // other test in this module reads it concurrently.
+        unsafe {
+            std::env::set_var(
+                "SECRETS_BROKER_WATERMARK_FILE",
+                path.to_string_lossy().to_string(),
+            );
+        }
+        persist_watermark(1940).expect("persist");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1940\n");
+        assert_eq!(load_watermark(), Some(1940));
+        // A garbage file is a cold start, never a crash.
+        std::fs::write(&path, "torn-half").unwrap();
+        assert_eq!(load_watermark(), None);
+        std::fs::remove_dir_all(&dir).ok();
+        unsafe {
+            std::env::remove_var("SECRETS_BROKER_WATERMARK_FILE");
+        }
     }
 
     proptest! {
@@ -1458,5 +2573,127 @@ mod tests {
             );
             assert!(warning.contains(raw), "warning: {warning}");
         }
+    }
+
+    fn set_of(pairs: &[(&str, &str)]) -> HashMap<String, CachedSecret> {
+        pairs
+            .iter()
+            .map(|(n, v)| {
+                (
+                    n.to_string(),
+                    CachedSecret {
+                        id: format!("id-{n}"),
+                        value: v.to_string(),
+                        fetched_at_unix: 0,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn peer_set_hash_is_equal_for_equal_sets_regardless_of_insertion_order() {
+        let a = set_of(&[("alpha", "1"), ("beta", "2")]);
+        let b = set_of(&[("beta", "2"), ("alpha", "1")]);
+        assert_eq!(keyed_set_hash("tok", &a), keyed_set_hash("tok", &b));
+        assert_eq!(keyed_set_hash("tok", &a).1, 2);
+    }
+
+    #[test]
+    fn peer_set_hash_changes_when_one_value_flips() {
+        let a = set_of(&[("alpha", "1"), ("beta", "2")]);
+        let b = set_of(&[("alpha", "1"), ("beta", "3")]);
+        assert_ne!(keyed_set_hash("tok", &a).0, keyed_set_hash("tok", &b).0);
+    }
+
+    #[test]
+    fn peer_set_hash_is_keyed_by_the_peer_token() {
+        let a = set_of(&[("alpha", "1")]);
+        assert_ne!(keyed_set_hash("tok", &a).0, keyed_set_hash("other", &a).0);
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_case_1() {
+        let key = [0x0bu8; 20];
+        let out: String = hmac_sha256(&key, b"Hi There")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            out,
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+    }
+
+    #[test]
+    fn peer_status_returns_keyed_set_metadata_to_an_authenticated_peer() {
+        let state = empty_state();
+        let secrets = set_of(&[("alpha", "1"), ("beta", "2")]);
+        *state.secrets.write().unwrap() = secrets.clone();
+        *state.last_refresh.write().unwrap() = Some(42);
+
+        let (status, body) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+
+        assert_eq!(status, 200);
+        assert_eq!(body["set_hash"], keyed_set_hash("tok", &secrets).0);
+        assert_eq!(body["count"], 2);
+        assert_eq!(body["last_upstream_refresh_at"], 42);
+    }
+
+    #[test]
+    fn peer_full_set_is_authenticated_and_contains_the_complete_cache() {
+        let state = empty_state();
+        *state.secrets.write().unwrap() = set_of(&[("alpha", "one"), ("beta", "two")]);
+        state.projects.write().unwrap().extend([
+            ("alpha".into(), "project-a".into()),
+            ("beta".into(), "project-b".into()),
+        ]);
+        let (status, body) = handle_request(&state, "tok", "GET", "/peer/secrets", Some("tok"));
+        assert_eq!(status, 200);
+        let rows = body["secrets"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["name"], "alpha");
+        assert_eq!(rows[1]["name"], "beta");
+        assert_eq!(rows[0]["id"], "id-alpha");
+        assert_eq!(rows[1]["id"], "id-beta");
+        assert_eq!(rows[0]["projectId"], "project-a");
+        assert_eq!(rows[1]["projectId"], "project-b");
+    }
+
+    #[test]
+    fn peer_full_set_adoption_preserves_project_metadata() {
+        let secrets = set_of(&[("alpha", "one"), ("beta", "two")]);
+        let (set_hash, count) = keyed_set_hash("tok", &secrets);
+        let rows = vec![
+            json!({"name":"alpha","id":"id-alpha","value":"one","projectId":"project-a"}),
+            json!({"name":"beta","id":"id-beta","value":"two","projectId":"project-b"}),
+        ];
+
+        let (adopted, projects) = parse_peer_secrets("tok", &rows, count as u64, &set_hash)
+            .expect("the advertised hash and count match the complete peer set");
+        assert_eq!(keyed_set_hash("tok", &adopted).0, set_hash);
+        assert_eq!(projects.get("alpha").map(String::as_str), Some("project-a"));
+        assert_eq!(projects.get("beta").map(String::as_str), Some("project-b"));
+    }
+
+    #[test]
+    fn peer_status_refuses_missing_or_wrong_peer_tokens() {
+        let state = empty_state();
+
+        for provided in [None, Some("wrong")] {
+            let (status, body) = handle_request(&state, "tok", "GET", "/peer/status", provided);
+            assert_eq!(status, 401);
+            assert_eq!(body["error"], "unauthorized");
+        }
+    }
+
+    #[test]
+    fn peer_status_is_not_routed_when_the_feature_is_disabled() {
+        let state = empty_state_with_peer_status_enabled(false);
+
+        let (status, body) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], "not found");
     }
 }

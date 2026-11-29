@@ -50,6 +50,18 @@ if (process.argv.length > 2) {
 }
 const EDGE = process.env.EDGE ?? "http://localhost:8799";
 const cfg = readConfig({ HOME: "/tmp/pm-edge-smoke", PM_CONSOLE_OWNER_EMAILS: "owner@example.com" });
+/** What the stand-in host tells the Worker in place of main's settings,
+ * as a console on some other checkout would. Every one is marked, so
+ * that anything asked of GitHub or the queue store by one of them is
+ * found out. */
+const TOLD = {
+  repo: "told-by/the-machine",
+  queue: "told-by-the-machine",
+  queueDbUrl: "https://told-by-the-machine.invalid",
+  queueTokenName: "told.by.the.machine",
+  androidPackage: "told.by.the.machine",
+  promptLabel: "told/by-the-machine",
+};
 cfg.issuers = [
   {
     name: "smoke-sign-in",
@@ -88,8 +100,15 @@ const data: Record<string, unknown> = {
   asks: [],
   questionCount: { total: 5000, sets: 1 },
   questions: big,
+  questionSets: null,
   prs: [],
   priorities: { issues: [], truncated: false },
+  // The stand-in machine's own copy says nothing was finished.
+  done: {
+    tasks: { day: 0, kinds: [], latest: [] },
+    merged: { day: 0, more: false, latest: [] },
+    closed: { day: 0, more: false, latest: [] },
+  },
   agents: [],
   services: [],
   more: [],
@@ -112,18 +131,22 @@ const link = new EdgeLink({
   done: memoryStore(),
   docs,
   phones: deps.phones!.devices,
+  // Who may sign in is the host's to tell. The repository's settings it
+  // tells too, and here it tells others than main's for every one the
+  // Worker goes by its own for (a console on some other checkout): the
+  // Worker has to do everything below by its own all the same.
   config: async () => ({
     owners: cfg.owners,
     certNames: [],
     issuers: cfg.issuers,
-    repo: cfg.repo,
-    queue: cfg.queue,
-    androidPackage: cfg.androidPackage,
+    repo: TOLD.repo,
+    queue: TOLD.queue,
+    androidPackage: TOLD.androidPackage,
     androidFingerprints: [],
     androidApp: false,
-    queueDbUrl: cfg.queueDbUrl,
-    queueTokenName: cfg.queueTokenName,
-    promptLabel: cfg.promptLabel,
+    queueDbUrl: TOLD.queueDbUrl,
+    queueTokenName: TOLD.queueTokenName,
+    promptLabel: TOLD.promptLabel,
     needsRepos: cfg.needsRepos,
   }),
   run: heldRunner(deps),
@@ -133,20 +156,49 @@ deps.link = link;
 const seen: string[] = [];
 /** What reached the stand-ins for GitHub and the queue store, and with
  * what: the Worker's own reads, made in its runtime. */
+/** How often the history behind the Trends screen was asked of GitHub. */
+const historyAsked = { n: 0 };
 const outside: {
   to: "github" | "queue";
   path: string;
   auth: string | null;
   agent: string | null;
+<<<<<<< Updated upstream
+  /** Whether what was asked named anything the host told in place of
+   * main's settings (see TOLD). */
+  told?: boolean;
   /** The tag a read of GitHub was asked by, what it was answered, and
    * the tag of what GitHub would say. */
+||||||| Stash base
+  /** The tag a read of GitHub was asked by, and what it was answered. */
+=======
+  /** The tag a read of GitHub was asked by, what it was answered, and
+   * the tag of what GitHub would say. */
+>>>>>>> Stashed changes
   tag?: string | null;
   status?: number;
+<<<<<<< Updated upstream
   etag?: string;
+  /** How GitHub was asked: a read, or something written. */
+  method?: string;
+||||||| Stash base
+=======
+  etag?: string;
+>>>>>>> Stashed changes
 }[] = [];
+/** The one thing in the stand-in that needs the owner's hands, and
+ * whether it still carries the label that says so. */
+const hands = { labelled: true };
 /** GitHub turning every call away as one too many, until this second
  * (as it says it: nothing left of the allowance, and when it is back). */
 const spent = { until: 0 };
+<<<<<<< Updated upstream
+/** The host out of reach while GitHub and the queue store still
+ * answer, and what answers in its place. 530 is what Cloudflare says of
+ * a tunnel with no connection (its error 1033): the host was never
+ * reached. 502 is a gateway that could not get an answer out of it:
+ * that does not say the host never had the request. */
+const hostAway: { on: boolean; status: 530 | 502 } = { on: false, status: 530 };
 /** The list of Workers answered at length, as GitHub answers a list of
  * open pull requests: well over a million characters, each of two
  * units (the Worker's store holds about two million bytes a value, so
@@ -158,6 +210,20 @@ const long = {
   on: false,
   padding: `${"\u{1F600}".repeat(310_000)}x${"\u{1F600}".repeat(310_000)}`,
 };
+||||||| Stash base
+=======
+/** The list of Workers answered at length, as GitHub answers a list of
+ * open pull requests: well over a million characters, each of two
+ * units (the Worker's store holds about two million bytes a value, so
+ * such an answer is kept in pieces), in two runs so that the end of a
+ * piece falls inside a character in one of them whichever way the
+ * count before it comes out. What the Worker reads the list from comes
+ * after all of it. */
+const long = {
+  on: false,
+  padding: `${"\u{1F600}".repeat(310_000)}x${"\u{1F600}".repeat(310_000)}`,
+};
+>>>>>>> Stashed changes
 /** GitHub's answer to a read: tagged, and "not modified" (with no body)
  * to a read that carries the tag of what it would say. */
 const tagged = (
@@ -186,9 +252,11 @@ const server = Bun.serve({
       const path = url.pathname.slice("/github/".length);
       const entry: (typeof outside)[number] = {
         to: "github",
+        told: /told[-./]by/.test(decodeURIComponent(url.pathname + url.search)),
         path,
         auth: req.headers.get("authorization"),
         agent: req.headers.get("user-agent"),
+        method: req.method,
       };
       outside.push(entry);
       if (spent.until > 0) {
@@ -219,13 +287,121 @@ const server = Bun.serve({
           },
         ]);
       }
+      if (req.method === "POST" && /\/issues\/\d+\/comments$/.test(path)) {
+        // A comment is made, as GitHub answers one.
+        entry.status = 201;
+        return Response.json({ html_url: `https://github.com/${path.replace("repos/", "")}#made` }, { status: 201 });
+      }
       if (path === "search/issues") return tagged(req, entry, { total_count: 0, items: [] });
+      if (path === "repos/developing-today/code/issues" && url.searchParams.get("labels") === "user/review") {
+        // What waits on the owner, as a repository's own list has it:
+        // one pull request he was asked to review.
+        return tagged(req, entry, [
+          {
+            number: 31,
+            title: "Smoke review",
+            body: null,
+            state: "open",
+            html_url: "https://github.com/developing-today/code/pull/31",
+            updated_at: "2026-11-23T09:00:00Z",
+            labels: [{ name: "user/review" }],
+            pull_request: { url: "https://api.github.com/repos/developing-today/code/pulls/31" },
+          },
+        ]);
+      }
+      if (
+        path === "repos/developing-today/code/issues" &&
+        url.searchParams.get("state") === "all" &&
+        url.searchParams.has("since")
+      ) {
+        // Everything changed at or after a time, oldest change first:
+        // what the history behind the Trends screen asks. One feature
+        // merged an hour ago.
+        historyAsked.n++;
+        const at = new Date(Date.now() - 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
+        const all = [
+          {
+            number: 43,
+            title: "feat(pm-stack): a smoke feature",
+            created_at: at,
+            updated_at: at,
+            closed_at: at,
+            state: "closed",
+            labels: [],
+            pull_request: { merged_at: at },
+          },
+        ];
+        return Response.json(all.filter((item) => item.updated_at >= (url.searchParams.get("since") ?? "")));
+      }
+      if (path === "repos/developing-today/code/issues" && url.searchParams.get("state") === "closed") {
+        // What GitHub lists as closed: a pull request merged an hour ago
+        // and an issue closed two hours ago, as it sends them.
+        const hoursAgo = (hours: number) =>
+          new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
+        return tagged(req, entry, [
+          {
+            number: 41,
+            title: "fix: smoke merged",
+            html_url: "https://github.com/developing-today/code/pull/41",
+            closed_at: hoursAgo(1),
+            updated_at: hoursAgo(1),
+            user: { login: "smoke-lane" },
+            pull_request: { merged_at: hoursAgo(1) },
+          },
+          {
+            number: 42,
+            title: "Smoke closed",
+            html_url: "https://github.com/developing-today/code/issues/42",
+            closed_at: hoursAgo(2),
+            updated_at: hoursAgo(2),
+            state_reason: "completed",
+            user: { login: "owner" },
+          },
+        ]);
+      }
+      if (path === "repos/developing-today/code/issues" && url.searchParams.get("labels") === "user/escalated") {
+        // Something only the owner's hands can do, for as long as it carries the label.
+        return tagged(
+          req,
+          entry,
+          hands.labelled
+            ? [
+                {
+                  number: 32,
+                  title: "Smoke hands",
+                  body: 'A person is needed.\n<!-- hands:v1 kind=physical action="Plug it in." -->',
+                  state: "open",
+                  html_url: "https://github.com/developing-today/code/issues/32",
+                  updated_at: "2026-11-23T09:30:00Z",
+                  labels: [{ name: "user/escalated" }],
+                },
+              ]
+            : [],
+        );
+      }
+      if (req.method === "DELETE" && path === "repos/developing-today/code/issues/32/labels/user%2Fescalated") {
+        // The label taken off, as GitHub answers it: what is left on the
+        // issue, or that the label was not there.
+        if (!hands.labelled) {
+          entry.status = 404;
+          return Response.json({ message: "Label does not exist", status: "404" }, { status: 404 });
+        }
+        hands.labelled = false;
+        entry.status = 200;
+        return Response.json([]);
+      }
       if (path.endsWith("/issues")) return tagged(req, entry, []);
       return tagged(req, entry, { message: "Not Found" }, 404);
     }
     if (url.pathname === "/queue/v2/pipeline") {
-      outside.push({ to: "queue", path: url.pathname, auth: req.headers.get("authorization"), agent: null });
       const asked = (await req.json()) as { requests: { type: string }[] };
+      outside.push({
+        to: "queue",
+        path: url.pathname,
+        auth: req.headers.get("authorization"),
+        agent: null,
+        told: /told[-./]by/.test(JSON.stringify(asked)),
+      });
       // No rows for anything asked: an empty queue.
       return Response.json({
         results: asked.requests.map((r) =>
@@ -234,6 +410,9 @@ const server = Bun.serve({
             : { type: "ok", response: { type: "close" } },
         ),
       });
+    }
+    if (hostAway.on) {
+      return new Response(hostAway.status === 530 ? "error code: 1033" : "Bad Gateway", { status: hostAway.status });
     }
     seen.push(`${req.method} ${url.pathname}`);
     // Everything that arrives here came through the Worker, as it does
@@ -316,6 +495,17 @@ try {
     after.configured === true && typeof after.hostSeen === "number",
     JSON.stringify(after),
   );
+  // The Worker carries the repository's settings in its own bundle. The
+  // host here told others for the six the Worker goes by its own for,
+  // and main's list of repositories: exactly those six are said, so the
+  // list in the bundle as deployed is the one this console has.
+  check(
+    "the Worker says in which settings the host told it others than main's, by name",
+    before.machineSettingsDiffer === null &&
+      JSON.stringify(after.machineSettingsDiffer) ===
+        JSON.stringify(["repo", "queue", "queueDbUrl", "queueTokenName", "androidPackage", "promptLabel"]),
+    JSON.stringify({ before: before.machineSettingsDiffer, after: after.machineSettingsDiffer }),
+  );
   const second = await link.once();
   check(
     "a second report is accepted and nothing is asked for again",
@@ -327,14 +517,14 @@ try {
   const wanted = process.env.SMOKE_PRIMARY === "1";
   if (wanted || after.directEnabled === true) {
     check(
-      "the Worker says it does the core itself, now that it knows where things are",
+      "the Worker says it does the core itself, now that a machine has said who may sign in",
       after.directEnabled === true && after.primary === true && before.primary === false,
       JSON.stringify({ before: before.primary, after: after.primary, enabled: after.directEnabled }),
     );
     const kinds = (after.selfCheck as { kinds?: Record<string, { ok: boolean; error?: string }> } | null)?.kinds ?? {};
     check(
-      "its own read of the board, the prompts, pull requests and ranked issues each came back good",
-      ["board", "asks", "prs", "priorities"].every((kind) => kinds[kind]?.ok === true),
+      "its own read of the board, the prompts, pull requests, ranked issues and what needs the owner each came back good",
+      ["board", "asks", "prs", "priorities", "census"].every((kind) => kinds[kind]?.ok === true),
       JSON.stringify(kinds),
     );
     const github = outside.filter((o) => o.to === "github");
@@ -348,8 +538,15 @@ try {
       `${github.length} to GitHub (${[...new Set(github.map((o) => o.path))].join(", ")}), ${queue.length} to the queue store`,
     );
     check(
+      "and they were of main's repository, queue and label: nothing the host named in their place was asked for",
+      outside.length > 0 &&
+        outside.every((o) => o.told === false) &&
+        github.some((o) => o.path.startsWith(`repos/${cfg.repo}/`)),
+      `${outside.filter((o) => o.told).length} of ${outside.length} named what the host told`,
+    );
+    check(
       "and it told the host what it reads itself, so the host stops sending it",
-      JSON.stringify(second?.owns) === JSON.stringify(["board", "prs", "priorities", "asks"]),
+      JSON.stringify(second?.owns) === JSON.stringify(["board", "prs", "priorities", "asks", "census", "done"]),
       JSON.stringify(second?.owns),
     );
 
@@ -360,6 +557,80 @@ try {
       "signed in with the run's own token, the edge says who is calling",
       me.email === "owner@example.com" && me.edge === true,
       JSON.stringify(me),
+    );
+
+    // The app is one list of files (public/files.json): the Worker's build
+    // ships them and the Worker serves them. Each is asked for here, as
+    // the signed-in owner, and has to come back whole and as what it is.
+    const appFiles = JSON.parse(readFileSync(join(import.meta.dir, "..", "public", "files.json"), "utf8")) as {
+      files: { path: string; type: string }[];
+    };
+    const wrong: string[] = [];
+    for (const file of appFiles.files) {
+      const res = await asOwner(`/console/${file.path}`);
+      const got = new Uint8Array(await res.arrayBuffer());
+      const want = readFileSync(join(import.meta.dir, "..", "public", file.path));
+      if (res.status !== 200 || res.headers.get("content-type") !== file.type || got.length !== want.length) {
+        wrong.push(`${file.path}: ${res.status} ${res.headers.get("content-type")} ${got.length}/${want.length}`);
+      }
+    }
+    check(
+      `every file the app is made of is served whole and as what it is (${appFiles.files.length} files, typefaces among them)`,
+      appFiles.files.length > 20 && wrong.length === 0,
+      wrong.join("; "),
+    );
+
+    const unlisted = await asOwner("/console/fonts/licences/inter.txt");
+    check("a file the list does not name is not served", unlisted.status !== 200, String(unlisted.status));
+
+    // Trends: the Worker reads GitHub's history and the queue's store
+    // itself, keeps what it read in its own storage, and answers from
+    // that. Only this runtime has that storage and that fetch.
+    const trendsRes = await asOwner("/console/api/trends?days=7");
+    const trends = (await trendsRes.json()) as {
+      window?: number;
+      days?: string[];
+      history?: { whole: boolean; covered: string | null };
+      merged?: { all: number[]; kinds: { feat: number[] } };
+      features?: { latest: Record<string, { number: number; title: string }[]> };
+      tasks?: { all?: number[] };
+    };
+    const sumOf = (list: number[] | undefined) => (list ?? []).reduce((total, n) => total + n, 0);
+    check(
+      "Trends is read by the Worker itself: GitHub's history newest first, the queue's finished tasks, by day",
+      trendsRes.status === 200 &&
+        trends.window === 7 &&
+        trends.days?.length === 14 &&
+        // The last day is read to its end by the first ask (and older stretches follow).
+        typeof trends.history?.covered === "string" &&
+        sumOf(trends.merged?.all) === 1 &&
+        sumOf(trends.merged?.kinds.feat) === 1 &&
+        trends.features?.latest["pm-stack"]?.[0]?.number === 43 &&
+        trends.features?.latest["pm-stack"]?.[0]?.title === "a smoke feature" &&
+        Array.isArray(trends.tasks?.all),
+      JSON.stringify(trends).slice(0, 300),
+    );
+    // The older stretches come in behind the first answer; after that
+    // it answers from what it kept.
+    // (The screen was asked for, so the Worker's own clock reads the
+    // older stretches on behind it: asked again, it has them.)
+    let whole = false;
+    for (let i = 0; i < 20 && !whole; i++) {
+      await Bun.sleep(1500);
+      const more = (await (await asOwner("/console/api/trends?days=7")).json()) as typeof trends;
+      whole = more.history?.whole === true;
+    }
+    const askedWhole = historyAsked.n;
+    const trendsAgain = await asOwner("/console/api/trends?days=30");
+    const again30 = (await trendsAgain.json()) as { window?: number; merged?: { all: number[] } };
+    check(
+      "read to its end, it answers from what it kept in its own storage: GitHub is not asked again",
+      whole &&
+        trendsAgain.status === 200 &&
+        again30.window === 30 &&
+        sumOf(again30.merged?.all) === 1 &&
+        historyAsked.n === askedWhole,
+      `whole ${whole}; asked GitHub ${askedWhole} time(s), then ${historyAsked.n}`,
     );
     const onceId = "11111111-1111-4111-8111-111111111111";
     const didFirst = (await (await actAsOwner("push.class", { class: "trouble", on: false }, onceId)).json()) as {
@@ -495,6 +766,22 @@ try {
     const backAsk = list().at(-1);
     const backSaid = await githubSaid();
     check(
+<<<<<<< Updated upstream
+      "told to try again now, it does: the wait is lifted, and the list is read",
+      retried.status === 200 &&
+        freed?.quiet.core === null &&
+        (back.workers ?? []).some((w) => w.name === "pm-console-edge") &&
+        hourly() > askedBy,
+      `try again answered ${retried.status}; quiet until ${freed?.quiet.core}; ${(back.workers ?? []).length} workers; ${
+        hourly() - askedBy
+      } more calls`,
+||||||| Stash base
+      "and when the time has come it asks again, and reads the list",
+      (back.workers ?? []).some((w) => w.name === "pm-console-edge") &&
+        hourly() > askedBy &&
+        (await githubSaid())?.quiet.core === null,
+      `${(back.workers ?? []).length} workers; ${hourly() - askedBy} more calls`,
+=======
       "told to try again now, it does: the wait is lifted, and the list is read",
       retried.status === 200 &&
         freed?.quiet.core === null &&
@@ -539,7 +826,133 @@ try {
         JSON.stringify(ranOut.workers) === JSON.stringify(platform.workers) &&
         (await githubSaid())?.quiet.core === null,
       `quiet until ${shortSaid}, GitHub said ${shortTo}; ${heldThen - askedThen} calls while quiet, ${hourly() - askedThen} after`,
+>>>>>>> Stashed changes
     );
+    check(
+      'by the tag of the long answer it kept before being put away, which GitHub\'s "not modified" still stands for; and its count goes on from the one before',
+      backAsk?.status === 304 &&
+        backAsk.tag === longAsk?.etag &&
+        JSON.stringify(back.workers) === JSON.stringify(platform.workers) &&
+        (backSaid?.unchanged ?? 0) > (quietSaid.github?.unchanged ?? -1) &&
+        (backSaid?.answers ?? 0) > (quietSaid.github?.answers ?? -1) &&
+        backSaid?.since === said?.since &&
+        (backSaid?.kept ?? 0) >= (quietSaid.github?.kept ?? 1),
+      `asked by ${backAsk?.tag} (the long answer's is ${longAsk?.etag}), answered ${backAsk?.status}; health ${JSON.stringify(
+        backSaid,
+      )}, before ${JSON.stringify(quietSaid.github)}`,
+    );
+    long.on = false;
+    // And a wait that runs out by itself: turned away again, back in a
+    // few seconds. Until the time comes nothing counted by the hour is
+    // asked, and then it is.
+    spent.until = Math.ceil(Date.now() / 1000) + 4;
+    const shortTo = spent.until * 1000;
+    await (await asOwner("/console/api/platform")).text();
+    spent.until = 0;
+    const shortSaid = (await githubSaid())?.quiet.core ?? null;
+    const askedThen = hourly();
+    await (await asOwner("/console/api/platform")).text();
+    const heldThen = hourly();
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, shortTo - Date.now()) + 400));
+    const ranOut = (await (await asOwner("/console/api/platform")).json()) as typeof platform;
+    check(
+      "and a wait left to run out is kept to until the time GitHub gave, and no longer",
+      shortSaid === shortTo &&
+        heldThen === askedThen &&
+        hourly() > askedThen &&
+        JSON.stringify(ranOut.workers) === JSON.stringify(platform.workers) &&
+        (await githubSaid())?.quiet.core === null,
+      `quiet until ${shortSaid}, GitHub said ${shortTo}; ${heldThen - askedThen} calls while quiet, ${hourly() - askedThen} after`,
+    );
+    // What is held that Cloudflare can do itself, it does, with no
+    // machine. The host is out of reach and GitHub turns the account
+    // away, so a comment the owner makes is held. Then GitHub answers
+    // again and the owner says to try again now: the Worker asks to be
+    // woken, the runtime wakes it, and it makes the comment itself, once.
+    {
+      const commentId = "55555555-5555-4555-8555-555555555555";
+      const commentsOn = (issue: number, status: number) =>
+        outside.filter(
+          (o) =>
+            o.to === "github" &&
+            o.method === "POST" &&
+            o.path.endsWith(`/issues/${issue}/comments`) &&
+            o.status === status,
+        ).length;
+      const comments = (status: number) => commentsOn(7, status);
+      type Waiting = { held?: { id: string; waits?: string }[] };
+      hostAway.on = true;
+      hostAway.status = 530;
+      spent.until = Math.ceil(Date.now() / 1000) + 600;
+      const heldComment = (await (
+        await actAsOwner(
+          "issue.comment",
+          { issue: 7, text: "held by the smoke run, then done by the Worker" },
+          commentId,
+        )
+      ).json()) as { ok?: boolean; held?: boolean; waits?: string };
+      spent.until = 0;
+      check(
+        "turned away by GitHub with the tunnel down, a comment is held as either side's, and nothing was written",
+        heldComment.held === true && heldComment.waits === "either" && comments(403) === 1 && comments(201) === 0,
+        `${JSON.stringify(heldComment)}; ${comments(403)} turned away, ${comments(201)} made`,
+      );
+      const tryAgain = await actAsOwner("edge.retry", {});
+      await tryAgain.text();
+      for (let waited = 0; waited < 20_000 && comments(201) === 0; waited += 500) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      // (Time for it to be done a second time, if it were going to be.)
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      const waiting = (await (await asOwner("/console/api/machines")).json()) as Waiting;
+      check(
+        "and when GitHub answers and the owner says to try again, the Worker wakes itself and makes the comment: once, with no machine",
+        tryAgain.status === 200 && comments(201) === 1 && !(waiting.held ?? []).some((h) => h.id === commentId),
+        `try again ${tryAgain.status}; ${comments(201)} made; still waiting ${JSON.stringify(waiting.held)}`,
+      );
+      // The other way of being out of reach. What answers in the host's
+      // place does not say the host never had the request (a gateway
+      // that got no answer out of it): the host may have made the
+      // comment, so the Worker holds it for the host and never makes it
+      // itself, however able it is. This is the Worker's own reading of
+      // what came back, which only this run exercises.
+      const maybeId = "66666666-6666-4666-8666-666666666666";
+      hostAway.status = 502;
+      spent.until = Math.ceil(Date.now() / 1000) + 600;
+      const heldMaybe = (await (
+        await actAsOwner("issue.comment", { issue: 9, text: "held by the smoke run for the host alone" }, maybeId)
+      ).json()) as { held?: boolean; waits?: string };
+      spent.until = 0;
+      const againMaybe = await actAsOwner("edge.retry", {});
+      await againMaybe.text();
+      // (As long as the other took to be made, and more.)
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+      const waitingMaybe = (await (await asOwner("/console/api/machines")).json()) as Waiting;
+      const countsMaybe = ((await (await get("/console/health")).json()) as { held?: Record<string, number> }).held;
+      check(
+        "out of reach with nothing to say the host never had it, a comment is held for the host alone: the Worker does not make it",
+        heldMaybe.held === true &&
+          heldMaybe.waits === "asked" &&
+          againMaybe.status === 200 &&
+          commentsOn(9, 403) === 1 &&
+          commentsOn(9, 201) === 0 &&
+          (waitingMaybe.held ?? []).some((h) => h.id === maybeId && h.waits === "asked") &&
+          countsMaybe?.asked === 1 &&
+          countsMaybe?.either === 0,
+        `${JSON.stringify(heldMaybe)}; ${commentsOn(9, 403)} turned away, ${commentsOn(9, 201)} made; waiting ${JSON.stringify(waitingMaybe.held)}; health ${JSON.stringify(countsMaybe)}`,
+      );
+      // Taken back, so that nothing of this is left waiting for the rest of the run.
+      const takenBack = await actAsOwner("held.drop", { id: maybeId });
+      await takenBack.text();
+      const left = (await (await asOwner("/console/api/machines")).json()) as Waiting;
+      check(
+        "and the owner can take it back",
+        takenBack.status === 200 && (left.held ?? []).length === 0,
+        `${takenBack.status}; waiting ${JSON.stringify(left.held)}`,
+      );
+      hostAway.on = false;
+      hostAway.status = 530;
+    }
     // Someone to tell: a device takes notifications (its service is a
     // known one and its key a real point; nothing is sent to it in
     // this run unless the clock's news is worth sending).
@@ -584,6 +997,121 @@ try {
     // board from GitHub again, here, with nobody asking.
     const board = await asOwner("/console/api/doc/core");
     check("the state is read signed in", board.status === 200, String(board.status));
+    // What needs the owner is read by the Worker from each repository's
+    // own list of each label (never the search, and with no machine):
+    // the stand-in's one review is there, and the lists were asked for.
+    const needs = (
+      (await board.json()) as { census?: { complete?: boolean; reviews?: { ref: string; pr: boolean }[] } }
+    ).census;
+    const needsAsked = outside.filter(
+      (o) => o.to === "github" && o.method === "GET" && /^repos\/[^/]+\/[^/]+\/issues$/.test(o.path),
+    );
+    check(
+      "what needs the owner is read by the Worker itself from the repositories' lists",
+      needs?.complete === true &&
+        JSON.stringify(needs.reviews?.map((i) => [i.ref, i.pr])) ===
+          JSON.stringify([["developing-today/code#31", true]]) &&
+        needsAsked.length >= 8,
+      `${JSON.stringify(needs)}; ${needsAsked.length} list reads`,
+    );
+    // What was finished lately is read by the Worker itself too: GitHub's
+    // list of what is closed and the queue's own events (none, here),
+    // in this runtime, with no machine asked.
+    const finished = (await (await asOwner("/console/api/doc/done")).json()) as {
+      done?: {
+        tasks?: { day: number; latest: unknown[] };
+        merged?: { day: number; latest: { number: number; by: string }[] };
+        closed?: { day: number; latest: { number: number; reason: string | null }[] };
+      };
+      health?: { done?: { ok: boolean; error: string | null } };
+    };
+    check(
+      "what was finished lately is read by the Worker itself: the pull request merged and the issue closed",
+      finished.health?.done?.ok === true &&
+        JSON.stringify(finished.done?.merged?.latest.map((m) => [m.number, m.by])) ===
+          JSON.stringify([[41, "smoke-lane"]]) &&
+        JSON.stringify(finished.done?.closed?.latest.map((c) => [c.number, c.reason])) ===
+          JSON.stringify([[42, "completed"]]) &&
+        finished.done?.merged?.day === 1 &&
+        finished.done?.tasks?.day === 0,
+      JSON.stringify(finished).slice(0, 400),
+    );
+    // The app connected to be told of changes: a real WebSocket, held by
+    // this runtime's own object. Only the platform can make one, so
+    // only here is it known to work. A stranger is not connected.
+    const liveAt = `${EDGE.replace(/^http/, "ws")}/console/api/events`;
+    const liveSaid: string[] = [];
+    const stranger = await fetch(`${EDGE}/console/api/events`, {
+      headers: { upgrade: "websocket" },
+      redirect: "manual",
+    });
+    await stranger.body?.cancel();
+    const liveWs = new WebSocket(liveAt, { headers: { "cf-access-jwt-assertion": await ownerToken() } } as never);
+    const liveOpened = await new Promise<boolean>((resolve) => {
+      liveWs.onopen = () => resolve(true);
+      liveWs.onerror = () => resolve(false);
+      setTimeout(() => resolve(false), 8000);
+    });
+    liveWs.onmessage = (event) => liveSaid.push(String(event.data));
+    if (liveOpened) liveWs.send("ping");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const listening = ((await (await get("/console/health")).json()) as { listening?: number }).listening;
+    check(
+      "the owner's app is connected to be told of changes, a stranger is not, and the platform answers its ping",
+      liveOpened && stranger.status !== 101 && listening === 1 && liveSaid.includes("pong"),
+      `opened ${liveOpened}, a stranger got ${stranger.status}, listening ${listening}, said ${JSON.stringify(liveSaid)}`,
+    );
+    liveSaid.length = 0;
+    // "Done" on what needed his hands, by the Worker itself: the label
+    // taken off, then the fleet told, and the list read again so the
+    // item is gone from the next look.
+    const handsBefore = (
+      (await (await asOwner("/console/api/doc/core")).json()) as { census?: { hands?: { ref: string }[] } }
+    ).census?.hands?.map((i) => i.ref);
+    const wroteFrom = outside.length;
+    const askedHostFrom = seen.length;
+    const handsDone = (await (
+      await actAsOwner("hands.done", { ref: "developing-today/code#32", note: "smoke" })
+    ).json()) as {
+      ok?: boolean;
+      result?: { done?: boolean };
+    };
+    const handsWrote = outside
+      .slice(wroteFrom)
+      .filter((o) => o.to === "github" && o.method !== "GET")
+      .map((o) => `${o.method} ${o.path} ${o.status} ${o.auth === "Bearer smoke-github"}`);
+    const handsAfter = (
+      (await (await asOwner("/console/api/doc/core")).json()) as { census?: { hands?: { ref: string }[] } }
+    ).census?.hands?.map((i) => i.ref);
+    check(
+      "done on what needed the owner's hands is done by the Worker: the label off, then the fleet told, and it leaves the list",
+      JSON.stringify(handsBefore) === JSON.stringify(["developing-today/code#32"]) &&
+        handsDone.ok === true &&
+        handsDone.result?.done === true &&
+        JSON.stringify(handsWrote) ===
+          JSON.stringify([
+            "DELETE repos/developing-today/code/issues/32/labels/user%2Fescalated 200 true",
+            "POST repos/developing-today/code/issues/32/comments 201 true",
+          ]) &&
+        JSON.stringify(handsAfter) === JSON.stringify([]) &&
+        !seen.slice(askedHostFrom).some((s) => s.includes("/console/api/act")),
+      `before ${JSON.stringify(handsBefore)}, did ${JSON.stringify(handsDone)}, wrote ${JSON.stringify(handsWrote)}, after ${JSON.stringify(handsAfter)}`,
+    );
+    // What he did changed what the app shows: the connected app was
+    // told so, by name of the document, without asking.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const toldOf = liveSaid
+      .filter((text) => text.startsWith("{"))
+      .map((text) => JSON.parse(text) as { t: string; docs: string[] });
+    check(
+      "and the connected app was told that the core document changed",
+      toldOf.length >= 1 && toldOf.every((m) => m.t === "changed") && toldOf.some((m) => m.docs.includes("core")),
+      JSON.stringify(liveSaid),
+    );
+    liveWs.close();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const stillListening = ((await (await get("/console/health")).json()) as { listening?: number }).listening;
+    check("and once the app goes away nobody is connected", stillListening === 0, String(stillListening));
     await new Promise((resolve) => setTimeout(resolve, 3000));
     const readsBefore = outside.filter((o) => o.to === "github").length;
     let readsAfter = readsBefore;

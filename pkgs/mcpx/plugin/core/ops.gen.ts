@@ -20,7 +20,13 @@ type OpSpec = {
   response: "json" | "response"
 }
 
+<<<<<<< Updated upstream
+export const OPERATION_FINGERPRINT = "98a4586dfa28f6463283ba6c529de421cb084840e9825379e8de220b3d771380"
+||||||| Stash base
+export const OPERATION_FINGERPRINT = "da584569030ee496cfdaba3e7bb83a68741d79c2278e7e137e0db3e622e7d008"
+=======
 export const OPERATION_FINGERPRINT = "a250450dab7cf505555e10a0f2e546f29c477a1f3bcb68074aac7d8be6bd3d77"
+>>>>>>> Stashed changes
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {

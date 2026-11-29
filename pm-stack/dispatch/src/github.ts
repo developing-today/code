@@ -16,9 +16,23 @@
 // as GitHubError with both routes' errors summarized — issue creation
 // is never silently skipped.
 import { createSign } from "node:crypto";
+<<<<<<< Updated upstream
+import { join } from "node:path";
+||||||| Stash base
+=======
 import { homedir } from "node:os";
 import { join } from "node:path";
+>>>>>>> Stashed changes
 import { OUTBOUND_FETCH_TIMEOUT_MS, isTimeoutAbort, outboundTimeout } from "./fetchTimeout.ts";
+import { requireHome } from "./home.ts";
+
+/** The packaged fleet binary the fallback's sync verbs run through:
+ * PM_DISPATCH_FLEET_BIN overrides; the default is the packaged
+ * location the opencode claimant also uses (~/.local/bin/fleet). Resolved
+ * at spawn time, so a missing HOME fails only the fallback that needs it
+ * (#8220). */
+const fleetBin = (): string =>
+  process.env.PM_DISPATCH_FLEET_BIN ?? join(requireHome("PM_DISPATCH_FLEET_BIN"), ".local", "bin", "fleet");
 
 /** The packaged fleet binary the fallback's sync verbs run through:
  * PM_DISPATCH_FLEET_BIN overrides; the default is the packaged
@@ -213,6 +227,51 @@ export class GitHubClient {
     return token;
   }
 
+<<<<<<< Updated upstream
+  // --- fleet gh sync-verb fallback -------------------------------------------
+  //
+  // Every fallback call runs one typed sync verb (code#10973) instead
+  // of composing raw gh arguments here: the verb validates its whole
+  // command line and rewrites to the canonical gh call over the fleet
+  // token rotation, and its stdout is the underlying call's stdout,
+  // byte-exact, so the parsers below keep their shapes.
+
+  private async fleetGh(args: string[], timeoutMs = GH_SUBPROCESS_TIMEOUT_MS): Promise<string> {
+    let proc;
+    try {
+      proc = Bun.spawn([fleetBin(), "gh", ...args], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (e) {
+      throw new GitHubError(`fleet gh ${args[0]} failed to start: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    // The fetch routes are bounded (#10825) and so is the direct-gh
+    // fallback below: a subprocess parked on API rate-limit retries
+    // must never hold the launch handler open indefinitely (#6992).
+    // The fleet path carries the same bound.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        proc.kill();
+        reject(new GitHubError(`fleet gh ${args[0]} timed out after ${timeoutMs} ms — killed`));
+      }, timeoutMs);
+    });
+    try {
+      const [out, err, code] = await Promise.race([
+        Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]),
+        deadline,
+      ]);
+      if (code !== 0) throw new GitHubError(`fleet gh ${args[0]} failed: ${err.trim().slice(0, 200)}`);
+      return out;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+||||||| Stash base
+  // --- gh CLI fallback -------------------------------------------------------
+=======
   // --- fleet gh sync-verb fallback -------------------------------------------
   //
   // Every fallback call runs one typed sync verb (code#10973) instead
@@ -256,6 +315,7 @@ export class GitHubClient {
       if (timer !== undefined) clearTimeout(timer);
     }
   }
+>>>>>>> Stashed changes
 
   private async gh(args: string[], input?: string, timeoutMs = GH_SUBPROCESS_TIMEOUT_MS): Promise<string> {
     const proc = Bun.spawn([this.ghBinary, ...args], {

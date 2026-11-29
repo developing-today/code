@@ -28,6 +28,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/execsvc"
 	"github.com/developing-today/code/pkgs/mcpx/internal/logging"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/preflight"
 	"github.com/developing-today/code/pkgs/mcpx/internal/runner"
 	"github.com/developing-today/code/pkgs/mcpx/internal/source"
@@ -800,7 +801,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if err := a.ensureSchemas(ctx, c, ns); err != nil {
 			return err
 		}
-	} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+	} else if err := a.ensureRunSchemas(ctx, c); err != nil {
 		return err
 	}
 
@@ -1117,6 +1118,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	opts.TypeCheckDefaulted = shape.checkDefaulted
 	opts.TypeCheckOnError = shape.checkOnError
 	opts.TypeCheckOnUnsupported = shape.checkOnUnsupported
+	opts.CheckJs = shape.checkJs
 	opts.Imports = shape.imports
 	opts.ImportsOnDynamic = shape.importsOnDynamic
 	opts.ImportsOnMissing = shape.importsOnMissing
@@ -1425,6 +1427,58 @@ func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 	if !missing {
 		return nil
 	}
+<<<<<<< Updated upstream
+	a.notice("reading tool schemas in the background; cached namespaces are ready now...")
+	a.startBackgroundRefresh(c)
+	return nil
+}
+
+// startBackgroundRefresh re-reads schemas without making the caller wait.
+// The context is detached: cancelling the invoking command must not cancel
+// the read another command is about to use. Errors stay on the daemon and
+// surface through the next `mcpx ls` instead of failing this command.
+func (a *App) startBackgroundRefresh(c *Client) {
+	timeout := a.Settings().Duration("daemon.refreshTimeout")
+	if timeout <= 0 {
+		timeout = defaults.RefreshTimeout
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_, _ = c.Refresh(ctx)
+	}()
+}
+
+// ensureRunSchemas blocks until every mounted namespace has schemas.
+// A script reads the generated client (tool listings, describe) locally,
+// so serving it a cold empty client is wrong even though tool *calls*
+// would await their schema read daemon-side via CallGenerated. This is
+// the pre-#1868 blocking behavior, kept for run only: every other
+// implicit path backgrounds the refresh (ensureAnySchemas), and an
+// explicit --ns selection blocks in ensureSchemas.
+func (a *App) ensureRunSchemas(ctx context.Context, c *Client) error {
+	known, err := c.Namespaces(ctx, a.Profile)
+	if err != nil {
+		return err
+	}
+	missing := false
+	for _, n := range known {
+		if !n.Cached && n.Error == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return nil
+	}
+	a.notice("reading tool schemas for the first time...")
+	_, err = c.Refresh(ctx)
+	return err
+||||||| Stash base
+	a.notice("reading tool schemas for the first time...")
+	_, err = c.Refresh(ctx)
+	return err
+=======
 	a.notice("reading tool schemas in the background; cached namespaces are ready now...")
 	a.startBackgroundRefresh(c)
 	return nil
@@ -1444,6 +1498,7 @@ func (a *App) startBackgroundRefresh(c *Client) {
 		defer cancel()
 		_, _ = c.Refresh(ctx)
 	}()
+>>>>>>> Stashed changes
 }
 
 // buildPrelude imports the client and binds each namespace as a bare
@@ -1741,7 +1796,64 @@ func (a *App) CmdStop(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Println("daemon stopped")
+	a.reapStoppedSupervisors(a.Paths.State, a.ConfigPath)
 	return nil
+}
+
+// reapStoppedSupervisors terminates the supervisors of configPath's
+// servers in stateDir (#9963). Supervisors are built to outlive
+// daemon restarts — a restarted frontend re-adopts the same child —
+// so daemon shutdown alone never reaps them; an explicit `mcpx stop`
+// is the operator's "nothing of this config runs any more", and it
+// reaps every instance of the config's servers, primary and scoped.
+// A supervisor that still refuses after a short retry (the stopped
+// daemon's detach lands asynchronously; another live frontend may
+// also own it) is reported and left in place. A config that no longer
+// loads reaps nothing: stop must not fail over cleanup.
+func (a *App) reapStoppedSupervisors(stateDir, configPath string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "  %s: reap supervisors: %v\n", configPath, err)
+		return
+	}
+	names := make([]string, 0, len(cfg.MCPServers))
+	for name := range cfg.MCPServers {
+		names = append(names, name)
+	}
+	var outcomes []mcpclient.SupervisorScanOutcome
+	// A stopped daemon's detach lands only once its pools finish
+	// draining, which takes up to limits.execDrainTimeout after the
+	// shutdown began — while waitUntilStopped above already returned,
+	// because the HTTP listener closes first. So a refusal can persist
+	// for the whole drain window; retry until it is over rather than
+	// for a fixed few attempts, or the reap gives up mid-drain and the
+	// child outlives the stop it was cut by.
+	deadline := time.Now().Add(defaults.ExecDrainTimeout + defaults.ExecDrainGrace)
+	for {
+		outcomes = mcpclient.ReapSupervisors(stateDir, names, nil)
+		refused := false
+		for _, o := range outcomes {
+			if o.Action == "refused" {
+				refused = true
+			}
+		}
+		if !refused || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(defaults.SupervisorReapRetry)
+	}
+	reaped := 0
+	for _, o := range outcomes {
+		switch o.Action {
+		case "reaped", "stale-removed":
+			reaped++
+		case "refused":
+			fmt.Fprintf(os.Stderr, "  %s: supervisor %s left in place: %s\n", configPath, filepath.Base(o.Socket), o.Detail)
+		}
+	}
+	if reaped > 0 {
+		fmt.Printf("reaped %d supervisor(s) for %s\n", reaped, configPath)
+	}
 }
 
 // daemonListing pairs a daemon record with the state directory it was
@@ -1806,6 +1918,7 @@ func (a *App) stopAll(ctx context.Context) error {
 		}
 		stopped++
 		fmt.Printf("stopped daemon for %s (pid %d)\n", info.ConfigPath, info.PID)
+		a.reapStoppedSupervisors(p.State, info.ConfigPath)
 	}
 	if stopped == 0 {
 		fmt.Println("no running daemons found")
@@ -2454,6 +2567,7 @@ type scriptShape struct {
 	// checkDefaulted says the check is on only because run's
 	// per-command default switched it on (#1868 point 4).
 	checkDefaulted             bool
+	checkJs                    bool
 	imports, importsOnDynamic  string
 	importsOnMissing           string
 	importsCrossProject        string
@@ -2581,6 +2695,7 @@ func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape
 	sh.typecheck = scriptCheckFor(f.command, a.Settings().String("script.check"), checkExplicit)
 	sh.checkOnError = a.Settings().String("script.checkOnError")
 	sh.checkOnUnsupported = a.Settings().String("script.checkOnUnsupported")
+	sh.checkJs = a.Settings().Bool("script.checkJs")
 
 	// No short flag spelling: the registry value is the whole story, from
 	// the generated --script-imports flag, a variable, or the config file.

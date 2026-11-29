@@ -238,6 +238,44 @@ describe("deriveResetDurationRecords — rendered calendar form", () => {
   });
 });
 
+<<<<<<< Updated upstream
+describe("resetObservationsFor — snapshot history joined per forecast window", () => {
+  const reading = (metricId: string, ts: string, resetsAt: string | null) => ({
+    ts,
+    serviceId: "_claude",
+    metricId,
+    value: 50,
+    unit: "pct" as const,
+    resetsAt,
+    source: "api" as const,
+    observedBy: "test",
+  });
+
+  test("keys each forecast window and drops non-percent and other-window readings", () => {
+    const history = [
+      reading("5h", at(-1), at(6)),
+      reading("5-hour", at(-0.5), at(6)),
+      reading("weekly", at(-0.5), at(100)),
+      { ...reading("5h", at(-0.25), at(6)), unit: "usd" as const },
+    ];
+    const obs = resetObservationsFor(fforecast({ claude: [fpool([fwindow()])] }), history);
+    expect(obs.get(KEY)).toEqual([
+      { ts: at(-1), resetsAt: at(6) },
+      { ts: at(-0.5), resetsAt: at(6) },
+    ]);
+    expect([...obs.keys()]).toEqual([KEY]);
+  });
+
+  test("no snapshot history yields an empty observation list, so the honesty state is no_basis", () => {
+    const forecast = fforecast({ claude: [fpool([fwindow()])] });
+    const obs = resetObservationsFor(forecast, []);
+    expect(obs.get(KEY)).toEqual([]);
+    expect(deriveResetDurationRecords(forecast, obs)[0].state).toBe("no_basis");
+  });
+});
+
+||||||| Stash base
+=======
 describe("resetObservationsFor — snapshot history joined per forecast window", () => {
   const reading = (metricId: string, ts: string, resetsAt: string | null) => ({
     ts,
@@ -274,6 +312,7 @@ describe("resetObservationsFor — snapshot history joined per forecast window",
   });
 });
 
+>>>>>>> Stashed changes
 describe("buildResetDurationLedgerRows", () => {
   test("rows mirror under the C4 source with the record verbatim; honesty rows carry no reset", () => {
     const predicted = deriveResetDurationRecords(
