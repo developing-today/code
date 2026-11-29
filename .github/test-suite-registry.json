@@ -1858,6 +1858,7 @@
         "pkgs/id/crates/id-sync/tests/federation_b24.rs",
         "pkgs/id/crates/id-sync/tests/federation_b27.rs",
         "pkgs/id/crates/id-sync/tests/federation_b28.rs",
+        "pkgs/id/crates/id-sync/tests/federation_b29.rs",
         "pkgs/id/crates/id-sync/tests/federation_b31.rs",
         "pkgs/id/crates/id-sync/tests/federation_b32.rs",
         "pkgs/id/crates/id-sync/tests/legacy_artifact_vectors.rs",
