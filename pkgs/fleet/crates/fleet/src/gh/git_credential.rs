@@ -322,7 +322,11 @@ fn run_git_credential_get(config: &Config, flags: &CacheFlags) -> i32 {
         None => Vec::new(),
     };
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
-    let mut provider = FleetTokenProvider::new(config, cache_addrs(config, flags));
+    let tiers = match cache_addrs(config, flags) {
+        Ok(tiers) => tiers,
+        Err(e) => return usage_error(&e),
+    };
+    let mut provider = FleetTokenProvider::new(config, tiers);
     let sources = rotation_sources(config, &mut provider, &hint_args);
     let mut visibility = HttpRepoVisibility::new();
     let token = match select_credential(

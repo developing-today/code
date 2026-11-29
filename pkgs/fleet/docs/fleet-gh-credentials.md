@@ -291,3 +291,15 @@ rate_limit`, prints `<label>\tcore <rem>/<lim>\tgraphql
   failed over** (`gh.rs:929-964`). Only a _leading_ `--raw` is
   fleet's; `--raw` anywhere else belongs to `gh` (its
   `--raw-field` family lives further along the command line).
+
+## The fallback chain (code#16826)
+
+Token resolution walks four tiers under bounded timeouts —
+local cache daemon → laptop cache daemon → Cloudflare token
+endpoint (`[gh] cache_cf_url`, bearer resolved by the broker
+name in `[gh] cache_cf_token_name`) → in-process direct — with
+daemon-side bounded mints, a bounded single-flight wait, and
+client negative caching of dead tiers. Design:
+[`fleet-gh-fallback-chain-design.md`](fleet-gh-fallback-chain-design.md).
+When every tier has failed, the agent last-resort procedure is
+[`runbook-agent-last-resort.md`](runbook-agent-last-resort.md).
