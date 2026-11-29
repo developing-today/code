@@ -1485,6 +1485,61 @@ pub(crate) fn suspect_completion_stamp(result: &Value, activity_events: i64) -> 
     }
 }
 
+/// #16904 item 2: the completion telemetry the broker records
+/// for a completion — pool / model / effort / cost_usd, the
+/// #1582 record shape the client fills at `complete` time
+/// (client/support.rs `derive_completion_telemetry`). The
+/// caller's own fields win; a field the caller left absent or
+/// null is filled from the task's claim stamp, the claim-side
+/// sources the client's derive also uses, so a completion that
+/// reaches the broker with an empty result (a direct broker
+/// caller, an older client) still attributes instead of
+/// recording another null row in #4919's unmeasurable window.
+/// A claim stamped through the route provider names the pool
+/// (route id) in claim_model, never a serving leaf: it fills
+/// pool, not model. `cost_usd` is never invented — no broker
+/// source prices a completion, so it stays null unless the
+/// caller supplied it. Caller values of the wrong shape (a
+/// non-string pool, a negative cost) count as absent: telemetry
+/// is attribution metadata, and a bad field must never strand
+/// a completion.
+pub(crate) fn completion_telemetry(result: &Value, row: &Value) -> Value {
+    let clean_str = |v: Option<&Value>| -> Option<String> {
+        v.and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let claim_str = |name: &str| clean_str(row.get(name));
+    let route_alias = claim_str("claim_provider").as_deref() == Some("opencode-route");
+    let claim_model = claim_str("claim_model");
+    let model = clean_str(result.get("model")).or_else(|| {
+        if route_alias {
+            None
+        } else {
+            claim_model.clone()
+        }
+    });
+    let effort = clean_str(result.get("effort"))
+        .or_else(|| claim_str("claim_variant").filter(|v| v != "default"));
+    let pool = clean_str(result.get("pool")).or_else(|| {
+        if route_alias {
+            claim_model.clone()
+        } else {
+            None
+        }
+    });
+    let cost = match result.get("cost_usd") {
+        Some(Value::Number(n)) if n.as_f64().is_some_and(|f| f >= 0.0) => Value::Number(n.clone()),
+        _ => Value::Null,
+    };
+    json!({
+        "pool": pool,
+        "model": model,
+        "effort": effort,
+        "cost_usd": cost,
+    })
+}
+
 /// A task's recorded activity beyond the claim ceremony itself:
 /// the claim's own writes (`claimed`, the session binding, the
 /// model stamp) are not work, so they never clear the suspect
@@ -1667,6 +1722,35 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         }
         None => result,
     };
+    // #16904 item 2: record the completion telemetry on the
+    // stored result (fill-only — well-formed caller values win,
+    // the claim stamp supplies the rest) and on the completed
+    // event below, so the #4919 measurement reads done rows and
+    // the events window without depending on which surface the
+    // completion arrived through. The suspect check above ran
+    // on the caller's result as supplied: the fill never clears
+    // the #14268 shape retroactively.
+    let telemetry = completion_telemetry(&result, &row);
+    let result = if result.is_object() {
+        let mut filled = result.clone();
+        if let Some(obj) = filled.as_object_mut() {
+            for field in ["pool", "model", "effort", "cost_usd"] {
+                let well_formed = match obj.get(field) {
+                    Some(Value::String(s)) if field != "cost_usd" => !s.is_empty(),
+                    Some(Value::Number(n)) if field == "cost_usd" => {
+                        n.as_f64().is_some_and(|f| f >= 0.0)
+                    }
+                    _ => false,
+                };
+                if !well_formed {
+                    obj.insert(field.to_string(), telemetry[field].clone());
+                }
+            }
+        }
+        filled
+    } else {
+        result
+    };
     let work = (|| -> Result<Value, TErr> {
         // #9487: the completion carries the holder guard; a claim
         // that changed after claimed_by read it completes nothing.
@@ -1712,6 +1796,7 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                     "resolution_reason": fields.reason,
                     "resolution_ref": fields.reference,
                     "suspect_completion": suspect.is_some(),
+                    "telemetry": telemetry,
                 }),
                 &row,
             ),
