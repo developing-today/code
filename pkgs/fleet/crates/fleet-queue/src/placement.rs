@@ -368,7 +368,9 @@ pub fn owner_load_coverage_json(ctx: &Ctx) -> Value {
 // `Gh` is re-exported here so `&dyn Gh` paths are unchanged.
 mod gh;
 pub use gh::Gh;
-pub(crate) use gh::{RealGh, first_token, home_dir, hosts_yml_token, is_app_installation_token, pick_user_token};
+pub(crate) use gh::{
+    RealGh, first_token, home_dir, hosts_yml_token, is_app_installation_token, pick_user_token,
+};
 
 // ---------------------------------------------------------------- registry
 
