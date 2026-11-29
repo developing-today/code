@@ -2785,8 +2785,14 @@ mod tests {
                 .to_ascii_lowercase()
                 .contains("authorization: bearer service-token\r\n")
         );
-        assert!(forwarded.contains("worker-1"), "caller payload forwarded: {forwarded:?}");
-        assert!(forwarded.contains("oc-code-02"), "lane forwarded: {forwarded:?}");
+        assert!(
+            forwarded.contains("worker-1"),
+            "caller payload forwarded: {forwarded:?}"
+        );
+        assert!(
+            forwarded.contains("oc-code-02"),
+            "lane forwarded: {forwarded:?}"
+        );
         assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
     }
 
