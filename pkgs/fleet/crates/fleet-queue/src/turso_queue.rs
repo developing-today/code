@@ -1725,7 +1725,20 @@ mod tests {
             .find("pub(crate) fn verb_checkpoint")
             .expect("verb_checkpoint exists");
         let body = &lifecycle_src[start..];
-        let end = body.find("\npub(crate) fn ").unwrap_or(body.len());
+        // The slice ends at the next verb OR at the first trailing
+        // #[cfg(test)] module, whichever comes first (#16777):
+        // verb_checkpoint is currently the last pub(crate) fn in
+        // lifecycle.rs, so slicing to the next verb alone runs to
+        // EOF and sweeps the test modules' lease_until fixtures
+        // into this absence oracle, failing it on unmodified main.
+        let end = [
+            body.find("\npub(crate) fn "),
+            body.find("\n#[cfg(test)]"),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(body.len());
         assert!(
             !body[..end].contains("lease_until"),
             "verb_checkpoint must not write lease_until"
