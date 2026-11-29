@@ -1026,6 +1026,7 @@ pub fn dispatch(t: &TursoBackend, path: &str, req: &Value) -> Value {
         "/wake" => verb_wake(t, req),
         "/reprioritize" => verb_reprioritize(t, req),
         "/resume-update" => verb_resume_update(t, req),
+        "/manual-only-update" => verb_manual_only_update(t, req),
         "/block" => verb_block(t, req),
         "/unblock" => verb_unblock(t, req),
         "/link-add" => verb_link_add(t, req),
