@@ -34,9 +34,11 @@ function isRatifiedBandValue(input: number): boolean {
 /**
  * Resolve a request priority (integer 10-90, its decimal string, a scale name, or absent) to a
  * queue priority value. Scale values and the ratified band values (expedite=15, next-up=25)
- * pass through exactly (lossless, never aliased). Other off-scale integers in range snap to
- * the nearest standard scale value, excluding ratified band values from the snap target so
- * nothing is aliased onto them (ties snap down); anything else is a 400.
+ * pass through exactly (lossless, never aliased). Other off-profile integers are REJECTED
+ * with a 400, never snapped: the shared fleet.queue v1 profile contract (#16859, #9199) is
+ * identical at every producer boundary — the Rust profile rejects with
+ * PriorityError::OffProfile and the packet validator rejects off-scale values, so this
+ * dispatch adapter rejects too. Anything else is a 400.
  */
 export function resolvePriority(input: unknown): number {
   if (input === undefined || input === null) return DEFAULT_PRIORITY;
@@ -49,8 +51,8 @@ export function resolvePriority(input: unknown): number {
     // restricts the lookup to the four real names; every other string
     // takes the same documented 400 as any unknown name.
     const key = input.trim().toLowerCase();
-    // Composite action inputs arrive as strings; use the same validation and
-    // snapping as JSON numbers without accepting JavaScript coercion syntax.
+    // Composite action inputs arrive as strings; use the same validation
+    // as JSON numbers without accepting JavaScript coercion syntax.
     if (/^[+-]?\d+$/.test(key)) return resolvePriority(Number(key));
     if (!Object.hasOwn(PRIORITY_NAMES, key)) {
       throw new ValidationError(
@@ -63,12 +65,9 @@ export function resolvePriority(input: unknown): number {
     if (isRatifiedBandValue(input)) return input;
     if ((PRIORITY_SCALE as readonly number[]).includes(input)) return input;
     if (input >= 10 && input <= 90) {
-      let best: number | undefined;
-      for (const v of PRIORITY_SCALE) {
-        if (isRatifiedBandValue(v)) continue;
-        if (best === undefined || Math.abs(v - input) < Math.abs(best - input)) best = v;
-      }
-      return best ?? DEFAULT_PRIORITY;
+      throw new ValidationError(
+        `priority: ${input} is not on the fleet.queue v1 profile scale (${PRIORITY_SCALE.join(", ")}); off-profile values are rejected, never snapped`,
+      );
     }
   }
   throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 10-90`);
