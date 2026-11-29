@@ -684,8 +684,11 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
  * single-pass — each value token is consumed once — so a flag token can
  * never double as both a value and a flag. Unknown flags and bare
  * positionals are usage errors too: silently ignoring them is what used
- * to redirect output into a directory named after a flag. Throws
- * ExportError("usage", 2); main() turns it into stderr + exit 2. */
+ * to redirect output into a directory named after a flag. A value flag
+ * repeated in one invocation is a usage error naming the flag: the last
+ * value silently won, which let a repeated --out-dir retarget an export
+ * (#16724). Throws ExportError("usage", 2); main() turns it into stderr +
+ * exit 2. */
 const VALUE_FLAGS = new Set(["--out-dir", "--cdp-port", "--team-id"]);
 
 function usageError(message) {
@@ -719,12 +722,15 @@ function requireHome() {
 
 export function parseArgs(argv) {
   const values = {};
+  const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (!VALUE_FLAGS.has(token)) {
       if (token.startsWith("--")) usageError(`unknown flag ${JSON.stringify(token)}`);
       else usageError(`unexpected argument ${JSON.stringify(token)} (this exporter takes only --flag value pairs)`);
     }
+    if (seen.has(token)) usageError(`duplicate value flag ${JSON.stringify(token)} (the value may be given only once)`);
+    seen.add(token);
     const value = argv[i + 1];
     if (typeof value !== "string" || value === "" || value.startsWith("--")) {
       usageError(

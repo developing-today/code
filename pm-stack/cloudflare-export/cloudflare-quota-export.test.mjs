@@ -105,6 +105,26 @@ test("CLI: runs main via file and directory symlinks (#4325)", () => {
   }
 });
 
+test("CLI: a repeated value flag is a usage error writing to neither destination (#16724)", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cloudflare-export-dup-"));
+  const first = path.join(home, "first");
+  const second = path.join(home, "second");
+  try {
+    const result = spawnSync(process.execPath, [EXPORTER_PATH, "--out-dir", first, "--out-dir", second], {
+      env: { ...process.env, HOME: home, CLOUDFLARE_API_TOKEN: "" },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /duplicate value flag "--out-dir"/);
+    assert.equal(fs.existsSync(first), false);
+    assert.equal(fs.existsSync(second), false);
+    assert.equal(fs.existsSync(path.join(home, "atlas", "cloudflare-export")), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("importing cloudflare-quota-export.mjs as a library does not run main (#4325)", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "cloudflare-export-import-"));
   try {
@@ -819,10 +839,20 @@ test("parseArgs: unknown flags and bare positionals are usage errors (#3469)", (
   expectUsage(["out"], "out");
 });
 
-// Property-based coverage for parseArgs (#3469, Codex P1 on PR #9009).
+test("parseArgs: a repeated value flag is a usage error naming the flag (#16724)", () => {
+  // The last value used to silently win, letting a repeated --out-dir
+  // retarget the export. Both are rejected before any write.
+  expectUsage(["--out-dir", "first", "--out-dir", "second"], "--out-dir");
+  expectUsage(["--account-id", "acct-a", "--account-id", "acct-b"], "--account-id");
+  expectUsage(["--out-dir", "first", "--account-id", "acct-a", "--out-dir", "second"], "--out-dir");
+});
+
+// Property-based coverage for parseArgs (#3469, Codex P1 on PR #9009;
+// repeats rejected per #16724).
 // Oracle: the declared argv grammar — a stream is zero or more
 // (value-flag, value) pairs; a value is a non-empty token not starting
-// with "--"; a repeated flag's last occurrence wins. Streams are
+// with "--"; each value flag appears at most once, because a repeated
+// flag is a usage error naming it, not last-wins. Streams are
 // generated from that grammar (valid) or by injecting exactly one
 // grammar violation (malformed), so the expected outcome is known by
 // construction, independent of the parser under test. Deterministic
@@ -837,22 +867,28 @@ function mulberry32(seed) {
   };
 }
 
-test("parseArgs property: generated valid streams parse, last value wins, no token consumed twice (#3469)", () => {
+test("parseArgs property: generated valid streams parse, no token consumed twice (#3469)", () => {
   const rand = mulberry32(0x3469c);
   const flags = ["--out-dir", "--account-id"];
   const plainValues = ["out", "a/b", "x", "-single", "probeacct", "19222"];
   const defaults = parseArgs([]);
   for (let iter = 0; iter < 250; iter++) {
+    // Each value flag at most once: a repeat is a usage error (#16724).
+    const pool = [...flags];
+    for (let k = pool.length - 1; k > 0; k--) {
+      const j = Math.floor(rand() * (k + 1));
+      [pool[k], pool[j]] = [pool[j], pool[k]];
+    }
     const pairs = [];
-    const n = Math.floor(rand() * 5);
+    const n = Math.floor(rand() * (pool.length + 1));
     for (let k = 0; k < n; k++) {
-      pairs.push([flags[Math.floor(rand() * flags.length)], plainValues[Math.floor(rand() * plainValues.length)]]);
+      pairs.push([pool[k], plainValues[Math.floor(rand() * plainValues.length)]]);
     }
     const argv = pairs.flat();
     const parsed = parseArgs(argv);
-    const last = (flag) => pairs.filter(([f]) => f === flag).at(-1)?.[1];
-    assert.equal(parsed.outDir, last("--out-dir") ?? defaults.outDir, JSON.stringify(argv));
-    assert.equal(parsed.accountId, last("--account-id"), JSON.stringify(argv));
+    const value = (flag) => pairs.filter(([f]) => f === flag).at(-1)?.[1];
+    assert.equal(parsed.outDir, value("--out-dir") ?? defaults.outDir, JSON.stringify(argv));
+    assert.equal(parsed.accountId, value("--account-id"), JSON.stringify(argv));
     // No-token-twice invariant: no parsed value is itself a flag token.
     for (const v of [parsed.outDir, parsed.accountId]) if (v !== undefined) assert.ok(!String(v).startsWith("--"), JSON.stringify(argv));
   }
@@ -862,11 +898,14 @@ test("parseArgs property: generated malformed streams are usage errors naming th
   const rand = mulberry32(0x3469d);
   const flags = ["--out-dir", "--account-id"];
   for (let iter = 0; iter < 250; iter++) {
-    const kind = Math.floor(rand() * 3);
+    const kind = Math.floor(rand() * 4);
     const flag = flags[Math.floor(rand() * flags.length)];
     if (kind === 0) {
       const other = flags[Math.floor(rand() * flags.length)];
       expectUsage([flag, other, "x"], flag);
+    } else if (kind === 3) {
+      // Repeated value flag: usage error naming the repeated flag (#16724).
+      expectUsage([flag, "x", flag, "y"], flag);
     } else if (kind === 1) {
       expectUsage(["--out-dir", "out", flag], flag);
     } else {

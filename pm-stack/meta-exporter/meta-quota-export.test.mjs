@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, symlink } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
@@ -359,6 +359,30 @@ test("entry-point guard: symlinked invocation runs main, matching direct (#6343)
   await symlink(EXPORTER_PATH, linkPath);
   await assertCdpUnavailableRun(linkPath, "symlink");
 });
+
+// A repeated value flag is rejected before any CDP call or write (#16724).
+test("CLI: a repeated value flag is a usage error writing to neither destination (#16724)", async () => {
+  const base = await mkdtemp(join(tmpdir(), "meta-exporter-dup-"));
+  const first = join(base, "first");
+  const second = join(base, "second");
+  try {
+    let r;
+    try {
+      const { stdout, stderr } = await execFileAsync(process.execPath, [EXPORTER_PATH, "--out-dir", first, "--out-dir", second], {
+        timeout: 30000,
+      });
+      r = { code: 0, stdout, stderr };
+    } catch (err) {
+      r = { code: err.code, stdout: err.stdout ?? "", stderr: err.stderr ?? "" };
+    }
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /duplicate value flag "--out-dir"/);
+    await assert.rejects(stat(first));
+    await assert.rejects(stat(second));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
 test("a /json/list answer that is not an array is cdp-unavailable, not a crash (#7983 item 9)", async () => {
   for (const answer of ["{}", "null", '"x"']) {
     const server = createServer((req, res) => {
@@ -557,11 +581,21 @@ test("parseArgs: unknown flags and bare positionals are usage errors (#3469)", (
   expectUsage(["out"], "out");
 });
 
-// Property-based coverage for parseArgs (#3469, Codex P1 on PR #9009).
+test("parseArgs: a repeated value flag is a usage error naming the flag (#16724)", () => {
+  // The last value used to silently win, letting a repeated --out-dir
+  // retarget the export. Both are rejected before any write.
+  expectUsage(["--out-dir", "first", "--out-dir", "second"], "--out-dir");
+  expectUsage(["--cdp-port", "19222", "--cdp-port", "19223"], "--cdp-port");
+  expectUsage(["--team-id", "team-1", "--team-id", "team-2"], "--team-id");
+});
+
+// Property-based coverage for parseArgs (#3469, Codex P1 on PR #9009;
+// repeats rejected per #16724).
 // Oracle: the declared argv grammar — a stream is zero or more
 // (value-flag, value) pairs; a value is a non-empty token not starting
 // with "--"; --cdp-port values must be decimal integers in 1-65535;
-// a repeated flag's last occurrence wins. Streams are generated from
+// each value flag appears at most once, because a repeated flag is a
+// usage error naming it, not last-wins. Streams are generated from
 // that grammar (valid) or by injecting exactly one grammar violation
 // (malformed), so the expected outcome is known by construction,
 // independent of the parser under test. Deterministic seeded RNG:
@@ -576,25 +610,31 @@ function mulberry32(seed) {
   };
 }
 
-test("parseArgs property: generated valid streams parse, last value wins, no token consumed twice (#3469)", () => {
+test("parseArgs property: generated valid streams parse, no token consumed twice (#3469)", () => {
   const rand = mulberry32(0x3469a);
   const flags = ["--out-dir", "--cdp-port", "--team-id"];
   const plainValues = ["out", "a/b", "x", "-single", "team-1", "19222", "o u t"];
   const defaults = parseArgs([]);
   for (let iter = 0; iter < 250; iter++) {
+    // Each value flag at most once: a repeat is a usage error (#16724).
+    const pool = [...flags];
+    for (let k = pool.length - 1; k > 0; k--) {
+      const j = Math.floor(rand() * (k + 1));
+      [pool[k], pool[j]] = [pool[j], pool[k]];
+    }
     const pairs = [];
-    const n = Math.floor(rand() * 6);
+    const n = Math.floor(rand() * (pool.length + 1));
     for (let k = 0; k < n; k++) {
-      const flag = flags[Math.floor(rand() * flags.length)];
+      const flag = pool[k];
       const value = flag === "--cdp-port" ? String(1 + Math.floor(rand() * 65535)) : plainValues[Math.floor(rand() * plainValues.length)];
       pairs.push([flag, value]);
     }
     const argv = pairs.flat();
     const parsed = parseArgs(argv);
-    const last = (flag) => pairs.filter(([f]) => f === flag).at(-1)?.[1];
-    assert.equal(parsed.outDir, last("--out-dir") ?? defaults.outDir, JSON.stringify(argv));
-    assert.equal(parsed.cdpPort, last("--cdp-port") === undefined ? defaults.cdpPort : Number(last("--cdp-port")), JSON.stringify(argv));
-    assert.equal(parsed.teamId, last("--team-id") ?? defaults.teamId, JSON.stringify(argv));
+    const value = (flag) => pairs.filter(([f]) => f === flag).at(-1)?.[1];
+    assert.equal(parsed.outDir, value("--out-dir") ?? defaults.outDir, JSON.stringify(argv));
+    assert.equal(parsed.cdpPort, value("--cdp-port") === undefined ? defaults.cdpPort : Number(value("--cdp-port")), JSON.stringify(argv));
+    assert.equal(parsed.teamId, value("--team-id") ?? defaults.teamId, JSON.stringify(argv));
     // No-token-twice invariant: no parsed value is itself a flag token.
     for (const v of [parsed.outDir, parsed.teamId]) assert.ok(!String(v).startsWith("--"), JSON.stringify(argv));
     assert.ok(Number.isInteger(parsed.cdpPort) && parsed.cdpPort >= 1 && parsed.cdpPort <= 65535, JSON.stringify(argv));
@@ -606,7 +646,7 @@ test("parseArgs property: generated malformed streams are usage errors naming th
   const flags = ["--out-dir", "--cdp-port", "--team-id"];
   const badPorts = ["banana", "0", "65536", "99999", "12.5", "1e2", "-1", "0x10", " 80", "80 "];
   for (let iter = 0; iter < 250; iter++) {
-    const kind = Math.floor(rand() * 4);
+    const kind = Math.floor(rand() * 5);
     const flag = flags[Math.floor(rand() * flags.length)];
     if (kind === 0) {
       // Flag token in a value slot: that flag must be named.
@@ -619,6 +659,9 @@ test("parseArgs property: generated malformed streams are usage errors naming th
       // Unknown flag at a pair boundary.
       const bogus = "--bogus-" + Math.floor(rand() * 1000);
       expectUsage(["--out-dir", "out", bogus, "x"], bogus);
+    } else if (kind === 3) {
+      // Repeated value flag: usage error naming the repeated flag (#16724).
+      expectUsage([flag, "x", flag, "y"], flag);
     } else {
       // Out-of-grammar --cdp-port value.
       expectUsage(["--cdp-port", badPorts[Math.floor(rand() * badPorts.length)]], "--cdp-port");
