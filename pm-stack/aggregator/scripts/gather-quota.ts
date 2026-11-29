@@ -13,21 +13,14 @@
 // itself. What the tick does around those OpenCode reads:
 //
 //   1. The OpenDesign session keeper (src/opendesign-renewal.ts,
-//      Drew's 2026-11-05 provider browser-auth auto-renewal rule):
-//      OpenDesign's quota function rides on a Better Auth session in
-//      a managed credential store (the one credential in the system
-//      that is a browser session rather than a token). Before the
-//      subcommand runs each tick, the keeper reads the stored
-//      session (authenticated reads slide its expiry), records the
-//      horizon in opendesign-renewal.json beside quota-current.json,
-//      re-captures the cookie from the standing laptop Helium over
-//      CDP when the stored session fails or its horizon runs low
-//      (validating the candidate before it is stored), and raises an
-//      alert in that state file while days remain when renewal
-//      cannot complete. The keeper maintains a CREDENTIAL; it is not
-//      a quota source. Fail-soft: a keeper error never fails the tick.
-//      (Its credential-store accessors live in the OpenChamber lib
-//      the store was born in — store plumbing, not a reading path.)
+//      Drew's 2026-11-05 provider browser-auth auto-renewal rule) runs
+//      only when the provider-only OpenCode server answer is unavailable,
+//      to maintain the legacy credential needed by the CLI rollout
+//      fallback. It renews the managed Better Auth session, records its
+//      horizon in opendesign-renewal.json, and alerts while days remain
+//      if renewal cannot complete. It is never a quota source; a keeper
+//      error never fails the tick. Once the server answers, the
+//      OpenChamber managed-store keeper is skipped entirely.
 //   1b. The Meta session keeper (src/meta-renewal.ts, same rule,
 //      Drew's Meta answer meta-auth-keeper-6120): the provider owns
 //      the credential — the keeper captures the dev.meta.ai session
@@ -190,7 +183,7 @@ import { SnapshotStore, isSnapshotRecord, snapshotKey } from "../src/snapshots.t
 import { safeProviderReason } from "../src/credential-lifecycle.ts";
 import { fleetPlatformUrl } from "../src/decision-events-sync.ts";
 import { renewOpenDesignSession, type OpenDesignCredentialLike } from "../src/opendesign-renewal.ts";
-import { fetchOpenCodeProviderQuota } from "../src/opencode-provider-quota.ts";
+import { fetchOpenCodeProviderQuota, shouldRunOpenDesignRenewal } from "../src/opencode-provider-quota.ts";
 import { ensureLibDependencies } from "../src/lib-deps.ts";
 import { loadOpenChamberLib, resolveLibDir as resolveOpenChamberLib } from "../src/openchamber-lib.ts";
 import { readProviderAuthAlerts } from "../src/provider-auth-alerts.ts";
@@ -775,7 +768,10 @@ async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null>
  * run per provider id, mapped through the unchanged quota-gather-map
  * contract.
  */
-async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
+async function collectRuns(
+  tickAt: string,
+  serverOpenDesign: { result: QuotaProviderResult | null; ms: number },
+): Promise<ProviderRun[]> {
   const listingT0 = Date.now();
   const listingStdout = await execSubcommand(subcommandArgv([]));
   const listing = parseSubcommandResults(listingStdout, "listing");
@@ -786,9 +782,6 @@ async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
   const asked = parseSubcommandResults(askStdout, "explicit ask");
   const askMs = Date.now() - askT0;
 
-  const serverT0 = Date.now();
-  const serverOpenDesign = await fetchServerOpenDesignQuota().catch(() => null);
-  const serverMs = Date.now() - serverT0;
 
   // Per-provider group choice, the pre-rewire discipline generalized:
   // a listing group with an ok row wins (the ask is not consulted for
@@ -831,8 +824,8 @@ async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
   // reads: the server uses its bound session-cookie credential itself.
   // A missing route/auth/credential returns null above and leaves the
   // established subcommand result as the compatibility fallback.
-  if (serverOpenDesign) {
-    byProvider.set("opendesign", { results: [serverOpenDesign], ms: serverMs });
+  if (serverOpenDesign.result) {
+    byProvider.set("opendesign", { results: [serverOpenDesign.result], ms: serverOpenDesign.ms });
     console.log("quota-gatherer: opendesign quota answered by OpenCode provider API");
   }
 
@@ -1216,18 +1209,23 @@ export async function main(): Promise<number> {
   const started = Date.now();
   const tickAt = new Date(started).toISOString();
 
-  // The OpenDesign keeper runs first: a session renewed this tick is
-  // the one the subcommand's OpenDesign read uses.
-  await runOpenDesignRenewal(tickAt);
+  // The provider-only server answer is authoritative when available.
+  // Only when it is unavailable do we maintain the legacy managed
+  // credential that the CLI compatibility fallback still needs.
+  const serverT0 = Date.now();
+  const serverOpenDesign = await fetchServerOpenDesignQuota().catch(() => null);
+  const serverOpenDesignRead = { result: serverOpenDesign, ms: Date.now() - serverT0 };
+  if (shouldRunOpenDesignRenewal(serverOpenDesign)) await runOpenDesignRenewal(tickAt);
+  else console.log("quota-gatherer: opendesign managed-store keeper skipped — OpenCode server answered");
   await runMetaRenewal(tickAt);
 
   // The single source: every reading this tick comes from the
-  // opencode quota subcommand. A failure to run it, or output that
-  // cannot be parsed, fails the tick loudly and the previous
-  // quota-current.json stands.
+  // opencode quota subcommand or the provider-only OpenCode answer. A
+  // failure to run the subcommand, or output that cannot be parsed,
+  // fails the tick loudly and the previous quota-current.json stands.
   let runs: ProviderRun[];
   try {
-    runs = await collectRuns(tickAt);
+    runs = await collectRuns(tickAt, serverOpenDesignRead);
   } catch (err) {
     return failTick(
       tickAt,
