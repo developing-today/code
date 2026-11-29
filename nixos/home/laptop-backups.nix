@@ -56,7 +56,11 @@
 #   7/7/4 retention (laptop/R2 dates, Drive archives). Migrated from
 #   the sandbox cron 2026-10-30 per Drew's laptop-only execution rule
 #   (code#1515). Script: ./atlas-backup.sh (vendored here; credentials
-#   from Bitwarden by name at runtime, never in the store).
+#   from Bitwarden by name at runtime, never in the store). Since
+#   code#14129 the unit runs the shell script's port in the fleet
+#   binary (`fleet search backup`) instead of the vendored script;
+#   the script stays as the rollback path until one nightly cycle
+#   has run on the verb.
 # - cold-store-nightly (daily 03:12): the cold-store reaper's nightly
 #   backup set (D1 exports, Turso exports) to Google
 #   Drive. Migrated from the sandbox 2026-10-28 (code#1723). Script:
@@ -107,6 +111,11 @@ let
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
   atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
+  # The fleet multicall binary, for the atlas-backup unit's switch to
+  # `fleet search backup` (code#14129). doCheck = false, as in
+  # home/common: the fleet workspace has its own CI test workflow, and
+  # compiling its test binaries is not part of a system activation.
+  fleetPkgs = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
   statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
     builtins.readFile ./laptop-state-backup.sh
   );
@@ -332,7 +341,18 @@ in
           Unit.Description = "Daily atlas.db backup - local + R2 + Drive (code#1515)";
           Service = {
             Type = "oneshot";
-            ExecStart = "${atlasPkg}/bin/atlas-backup";
+            # code#14129: run the fleet binary's port of the shell
+            # original (`fleet search backup`, pkgs/fleet/crates/
+            # fleet-search/src/backup.rs) — same destinations, sha256
+            # verification, dedupe, rotation, verdict lines and exit
+            # codes, so the watchdog and the backup log see the same
+            # contract. The vendored shell package (atlasPkg, above)
+            # stays in the tree as the rollback path until one nightly
+            # cycle has run on the verb; the verb reads its Bitwarden
+            # token from ~/.config/bws/access-token itself and finds
+            # bws via ~/tools/bin in the PATH below, exactly as the
+            # shell original did.
+            ExecStart = "${fleetPkgs.fleet}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
           };
