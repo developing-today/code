@@ -72,6 +72,7 @@ pub mod memory;
 pub mod muse;
 pub mod notes;
 pub mod occurrences;
+pub mod opencode;
 pub mod owner_inventory;
 pub mod remediation;
 pub mod repo_docs;
