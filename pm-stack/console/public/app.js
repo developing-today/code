@@ -1274,27 +1274,59 @@ function questionCard(q) {
   );
 }
 
+/** One discovered question, as the Worker stores it (#13491): its
+ * text, and its ruling when it has one — an open one says what
+ * answering it offers. */
+function discoveredQuestionLine(q) {
+  if (q.resolution) {
+    if (q.resolution.kind === "answered") {
+      const labels = q.resolution.optionLabels?.length
+        ? q.resolution.optionLabels.join(", ")
+        : (q.resolution.optionLabel ?? q.resolution.optionId ?? "");
+      return `${q.question} — answered${labels ? `: ${labels}` : ""}`;
+    }
+    if (q.resolution.kind === "deferred") return `${q.question} — deferred`;
+    return `${q.question} — more information requested`;
+  }
+  const recommended = (q.recommendedOptionIds || [])
+    .map((id) => q.options.find((o) => o.id === id)?.label)
+    .filter(Boolean);
+  return (
+    `${q.question} — open · ${q.options.length} option${q.options.length === 1 ? "" : "s"}` +
+    (recommended.length ? ` · recommended: ${recommended.join(", ")}` : "")
+  );
+}
+
 /** The decision sets the edge discovered at the decision-events
- * Worker itself (#13491): there even while the laptop is away, and
- * said to be discovery only — a set's questions, and answering them,
- * still come with the laptop's report. */
+ * Worker itself (#13491): there even while the laptop is away.
+ * A set whose definitions the Worker holds shows its questions
+ * under its activity line; answering them still comes with the
+ * laptop, and the section's note says so. */
 function questionSetsNodes(doc) {
   const found = doc.questionSets;
   if (!found || !Array.isArray(found.sets) || !found.sets.length) return [];
-  return [
-    card(
-      h("h3", {}, "Decision sets, read at the edge"),
-      h("p", { class: "meta" }, found.note || ""),
-      ...found.sets.map((s) =>
-        h(
-          "p",
-          { class: "meta" },
-          `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
-            (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
-        ),
+  const nodes = [h("h3", {}, "Decision sets, read at the edge"), h("p", { class: "meta" }, found.note || "")];
+  for (const s of found.sets) {
+    nodes.push(
+      h(
+        "p",
+        { class: "meta" },
+        `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
+          (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
       ),
-    ),
-  ];
+    );
+    if (s.definitions) {
+      nodes.push(h("p", {}, s.definitions.title));
+      for (const item of s.definitions.items) {
+        for (const q of item.questions) {
+          nodes.push(h("p", { class: "meta" }, discoveredQuestionLine(q)));
+        }
+      }
+    } else if (s.definitionsError) {
+      nodes.push(h("p", { class: "meta" }, "Its questions could not be read."));
+    }
+  }
+  return [card(...nodes)];
 }
 
 function viewQuestions() {

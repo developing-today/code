@@ -26,6 +26,18 @@
 //     <ts> is still accepted with its legacy meaning (ts > after).
 //     The response's `nextAfter` is the cursor for the following
 //     page, or null when the page is empty.
+//   PUT /sets/<setId>/definitions
+//     Authenticated: publish the set's question definitions (items,
+//     questions, options, resolution summaries — never the set's
+//     page token; src/definitions.ts is the contract and its
+//     sanitizer drops anything unlisted). Stored in D1 as one
+//     document per set; re-publishing identical content is a no-op.
+//   GET /sets/<setId>/definitions
+//     Authenticated read-back of the stored definitions document
+//     (plus the Worker's `storedAt`), or 404 when the aggregator
+//     has not published this set's definitions. The edge reads
+//     this so a set's questions are readable with no machine
+//     (#13491).
 //   GET /sets/<setId>/state
 //     Authenticated: the set's Durable Object state (events fanned
 //     out, last event, live subscriber count) merged with D1's count.
@@ -49,6 +61,7 @@ import {
   parseEventsCursor,
   type DecisionSetEvent,
 } from "./events.ts";
+import { countDefinitionQuestions, validateSetDefinitions } from "./definitions.ts";
 
 export interface Env {
   DB: D1Database;
@@ -343,6 +356,48 @@ async function handleGetEvents(url: URL, env: Env, setId: string): Promise<Respo
   return Response.json({ setId, count: events.length, events, nextAfter });
 }
 
+async function handlePutDefinitions(request: Request, env: Env, setId: string): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null);
+  if (body === null) return jsonError(400, "body must be JSON");
+  const parsed = validateSetDefinitions(body);
+  if (!parsed.ok) return jsonError(400, parsed.error);
+  if (parsed.value.setId !== setId) return jsonError(400, "definitions.setId must match the path setId");
+  const doc = JSON.stringify(parsed.value);
+  const summary = {
+    setId,
+    publishedAt: parsed.value.publishedAt,
+    items: parsed.value.items.length,
+    questions: countDefinitionQuestions(parsed.value),
+  };
+  const existing = await env.DB.prepare("SELECT definitions FROM decision_set_definitions WHERE set_id = ?")
+    .bind(setId)
+    .first<{ definitions: string }>()
+    .catch(() => null);
+  if (existing && existing.definitions === doc) {
+    // The sync re-publishes every set on every run; identical
+    // content is answered, not rewritten, so storedAt stays the
+    // moment the content actually changed.
+    return Response.json({ ...summary, unchanged: true });
+  }
+  await env.DB.prepare(
+    `INSERT INTO decision_set_definitions (set_id, definitions, stored_at) VALUES (?, ?, ?)
+     ON CONFLICT(set_id) DO UPDATE SET definitions = excluded.definitions, stored_at = excluded.stored_at`,
+  )
+    .bind(setId, doc, new Date().toISOString())
+    .run();
+  return Response.json({ ...summary, unchanged: false });
+}
+
+async function handleGetDefinitions(env: Env, setId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT definitions, stored_at FROM decision_set_definitions WHERE set_id = ?")
+    .bind(setId)
+    .first<{ definitions: string; stored_at: string }>()
+    .catch(() => null);
+  if (!row) return jsonError(404, "no definitions stored for this set");
+  const doc = JSON.parse(row.definitions) as Record<string, unknown>;
+  return Response.json({ ...doc, storedAt: row.stored_at });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -361,6 +416,14 @@ export default {
       if (!env.WEBHOOK_SECRET) return jsonError(503, "webhook secret not configured");
       if (!isAuthorized(request.headers, env.WEBHOOK_SECRET)) return jsonError(401, "unauthorized");
       return handleListSets(url, env);
+    }
+    const definitionsMatch = /^\/sets\/([^/]+)\/definitions$/.exec(url.pathname);
+    if (definitionsMatch && (request.method === "GET" || request.method === "PUT")) {
+      if (!env.WEBHOOK_SECRET) return jsonError(503, "webhook secret not configured");
+      if (!isAuthorized(request.headers, env.WEBHOOK_SECRET)) return jsonError(401, "unauthorized");
+      const setId = decodeURIComponent(definitionsMatch[1] as string);
+      if (request.method === "PUT") return handlePutDefinitions(request, env, setId);
+      return handleGetDefinitions(env, setId);
     }
     const setMatch = /^\/sets\/([^/]+)\/(events|state|stream)$/.exec(url.pathname);
     if (setMatch && request.method === "GET") {

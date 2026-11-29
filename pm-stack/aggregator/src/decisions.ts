@@ -751,6 +751,13 @@ export async function getDecisionSet(file: string, setId: string): Promise<Decis
   return sets.find((s) => s.setId === setId) ?? null;
 }
 
+/** Every stored set, in store order. The definitions publisher
+ * (#13491) reads the whole store to push each set's definitions to
+ * the decision-events Worker. */
+export async function listDecisionSets(file: string): Promise<DecisionSet[]> {
+  return readDecisionSets(file);
+}
+
 /**
  * Append a new wording version to a question (#9335 v2 versioning):
  * the new text becomes current, every prior version stays on the

@@ -15,7 +15,18 @@
 //                                       DECISION_EVENTS_WEBHOOK_URL is
 //                                       set, else turso
 //     [--state <path>]                  per-leg sync-state file
+//     [--decisions-file <path>]         decisions store to publish
+//                                       question definitions from
+//                                       (default: the aggregator's
+//                                       own store) — webhook leg only
 //     [--dry-run]                       report pending counts only
+//
+// Definitions (#13491): on a webhook run, after the event legs, the
+// sync also publishes every stored set's question definitions to
+// the Worker (PUT /sets/<id>/definitions, src/decision-definitions.ts)
+// so the edge can read a set's questions while this machine is away.
+// Idempotent like the event legs: the projected document is
+// content-derived, and the Worker no-ops an unchanged document.
 //
 // Credentials are resolved BY NAME from Bitwarden Secrets Manager
 // (src/secrets.ts) — `turso.fleet-platform-rw-token` and
@@ -50,9 +61,16 @@ import {
   type SyncLeg,
 } from "../src/decision-events-sync.ts";
 import { resolveBwsSecret } from "../src/secrets.ts";
+import {
+  definitionsPublishedAt,
+  pushSetDefinitions,
+  toSetDefinitions,
+  validateSetDefinitions,
+} from "../src/decision-definitions.ts";
+import { defaultDecisionsFile, listDecisionSets, type DecisionSet } from "../src/decisions.ts";
 
 const USAGE =
-  "usage: sync-decision-events.ts [--file <path>]... [--outbox-dir <dir>] [--target turso|webhook|both] [--state <path>] [--dry-run]";
+  "usage: sync-decision-events.ts [--file <path>]... [--outbox-dir <dir>] [--target turso|webhook|both] [--state <path>] [--decisions-file <path>] [--dry-run]";
 
 function usageError(message: string): never {
   console.error(`sync-decision-events: ${message}`);
@@ -60,14 +78,22 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
-const VALUE_FLAGS = new Set(["--file", "--outbox-dir", "--target", "--state"]);
+const VALUE_FLAGS = new Set(["--file", "--outbox-dir", "--target", "--state", "--decisions-file"]);
 
-function parseArgs(): { files: string[]; outboxDir?: string; target?: string; state?: string; dryRun: boolean } {
+function parseArgs(): {
+  files: string[];
+  outboxDir?: string;
+  target?: string;
+  state?: string;
+  decisionsFile?: string;
+  dryRun: boolean;
+} {
   const args = process.argv.slice(2);
   const files: string[] = [];
   let outboxDir: string | undefined;
   let target: string | undefined;
   let state: string | undefined;
+  let decisionsFile: string | undefined;
   let dryRun = false;
   const seenSingleton = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -88,13 +114,25 @@ function parseArgs(): { files: string[]; outboxDir?: string; target?: string; st
       seenSingleton.add(token);
       if (token === "--outbox-dir") outboxDir = value;
       else if (token === "--target") target = value;
+      else if (token === "--decisions-file") decisionsFile = value;
       else state = value;
     }
   }
   if (target !== undefined && target !== "turso" && target !== "webhook" && target !== "both") {
     usageError(`--target must be turso, webhook, or both (got ${JSON.stringify(target)})`);
   }
-  return { files, outboxDir, target, state, dryRun };
+  return { files, outboxDir, target, state, decisionsFile, dryRun };
+}
+
+/** The stored decision sets for the definitions publish. A store
+ * that cannot be resolved or read publishes nothing (the event legs
+ * are unaffected); the publish step reports the sets it found. */
+async function loadStoredSets(decisionsFileOpt?: string): Promise<DecisionSet[]> {
+  try {
+    return await listDecisionSets(decisionsFileOpt ?? defaultDecisionsFile());
+  } catch {
+    return [];
+  }
 }
 
 async function main(): Promise<number> {
@@ -152,6 +190,10 @@ async function main(): Promise<number> {
     for (const leg of legs) {
       console.log(`sync-decision-events: dry-run leg=${leg} pending=${pendingForLeg(events, state, leg).length}`);
     }
+    if (legs.includes("webhook")) {
+      const sets = await loadStoredSets(opts.decisionsFile);
+      console.log(`sync-decision-events: dry-run definitions sets=${sets.length} would publish to the Worker`);
+    }
     console.log(`sync-decision-events: dry-run events=${events.length} badLines=${badLines}`);
     return 0;
   }
@@ -187,6 +229,38 @@ async function main(): Promise<number> {
       );
     }
   }
+  // Definitions publish (#13491): every stored set's questions to
+  // the Worker, on the webhook leg. Runs after the event legs and
+  // independently of their outcome — a Turso failure must not leave
+  // the edge without definitions, and a definitions failure is a
+  // failed run (exit 1) with the set named, never a silent skip.
+  if (legs.includes("webhook") && webhookUrl && webhookSecret) {
+    const sets = await loadStoredSets(opts.decisionsFile);
+    let pushed = 0;
+    let unchanged = 0;
+    for (const set of sets) {
+      const valid = validateSetDefinitions(toSetDefinitions(set, definitionsPublishedAt(set)));
+      if (!valid.ok) {
+        failed = true;
+        console.log(`sync-decision-events: definitions set=${set.setId} FAILED validation: ${valid.error}`);
+        continue;
+      }
+      try {
+        const r = await pushSetDefinitions(webhookUrl, webhookSecret, valid.value);
+        if (r.unchanged) unchanged += 1;
+        else pushed += 1;
+      } catch (err) {
+        failed = true;
+        console.log(
+          `sync-decision-events: definitions set=${set.setId} FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (sets.length > 0) {
+      console.log(`sync-decision-events: definitions pushed=${pushed} unchanged=${unchanged} sets=${sets.length}`);
+    }
+  }
+
   if (badLines > 0) console.log(`sync-decision-events: ${badLines} outbox line(s) skipped as invalid (see above)`);
   return failed ? 1 : 0;
 }
