@@ -87,6 +87,16 @@
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
 #   no run record is required of it.
+#   The fleet-queue backup export (infra/fleet-queue-backup,
+#   code#8584; its units are installed by that tree's install-units.sh,
+#   not by this module) is covered when fleetQueue.enable is set, via
+#   its timer's last trigger, its service's last Result, and its run
+#   record (~/backups/fleet-queue/.last-run.json, written by the
+#   export wrapper on every exit path) — code#16990: until this job
+#   existed, a stopped or silently stale queue export was named by
+#   nothing. The units covered are the live D1 -> D1 leg
+#   (fleet-queue-backup-export-d1; the Turso leg retired with CF-3,
+#   code#14943).
 #   With watchdog.meshEnable (code#13463), it also reads the backup
 #   mesh's restore-verification records: one per leg x store pair
 #   under ~/backups/mesh/restore-verification, each successful and no
@@ -134,6 +144,7 @@ let
     ++ (lib.optional cfg.state.enable "state")
     ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
     ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
+    ++ (lib.optional cfg.fleetQueue.enable "fleet-queue")
     ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
@@ -269,6 +280,14 @@ in
         type = lib.types.str;
         default = "${home}/tools/cold-store-drill.sh";
         description = "Path of the cold-store drill wrapper script to run.";
+      };
+    };
+
+    fleetQueue = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Include the fleet-queue backup export (code#8584; the live D1 -> D1 leg, fleet-queue-backup-export-d1, since CF-3 code#14943; units installed from infra/fleet-queue-backup, not by this module) in the watchdog's job set (code#16990): its timer's last trigger, its service's last Result, and its run record (~/backups/fleet-queue/.last-run.json) must all be fresh/successful. Disable on a host where the export is not installed, or the watchdog fails forever in a supported configuration.";
       };
     };
 
