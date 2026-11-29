@@ -47,7 +47,24 @@ let
   unstablePkgs = import inputs.nixpkgs-unstable {
     inherit system;
     config.allowUnfree = true;
-    overlays = [ ];
+    overlays = [
+      # antigravity-ide: the fleet nixpkgs pin carries 2.5.5 while
+      # upstream's auto-updater feed serves 2.9.0 (build
+      # 4671306730438656; vscodeVersion unchanged at 1.107.0, so only
+      # version + src move). Drew's order (2026-11-29): Antigravity
+      # tracks the newest upstream release, not the pin. TEMPORARY
+      # override -- removal issue #16921 names the condition (the pin
+      # carries >= 2.9.0) and the test that proves removal is safe.
+      (final: prev: {
+        antigravity-ide = prev.antigravity-ide.overrideAttrs (old: {
+          version = "2.9.0";
+          src = prev.fetchurl {
+            url = "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-x64/Antigravity%20IDE.tar.gz";
+            sha256 = "f0193df2558e35ff98fafe829a5c318a1ae0957942343597eb9f97098e276b23";
+          };
+        });
+      })
+    ];
   };
   # TEMPORARY (developing-today/code#5447, found via #2715): the
   # nixpkgs-25 segment below takes activitywatch and
@@ -487,8 +504,8 @@ in
 {
   nixpkgs.overlays = [
     # antigravity-cli (agy) from the auto-tracking flake (flake.nix
-    # input antigravity-cli-nix): newest upstream (1.5.9 as of
-    # 2026-11-16) in place of the fleet nixpkgs pin's 1.4.8. Drew's
+    # input antigravity-cli-nix): newest upstream (1.5.20 as of
+    # 2026-11-29) in place of the fleet nixpkgs pin's 1.4.8. Drew's
     # order: agy tracks the newest Google release, not the pin.
     inputs.antigravity-cli-nix.overlays.default
     # zulip-term: 4 tests fail on nixpkgs master 2026-08-21 (upstream test breakage)
@@ -925,7 +942,7 @@ in
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
       # antigravity-cli moved out of this list: the nixpkgs-unstable package
       # here is unoverlaid 1.4.8. Taken from pkgs instead, where
-      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.9 -- see the
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
       # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is
@@ -935,7 +952,7 @@ in
       gemini-cli
     ])
     # antigravity-cli (agy): pkgs, not the unstable channel, so the system
-    # profile gets the overlay's auto-tracked release (1.5.9 today) instead of
+    # profile gets the overlay's auto-tracked release (1.5.20 today) instead of
     # nixpkgs-unstable's unoverlaid 1.4.8.
     ++ (with pkgs; [ antigravity-cli ])
     ++ (with unstablePkgs; [
