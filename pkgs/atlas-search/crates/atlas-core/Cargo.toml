@@ -24,7 +24,7 @@ thiserror = "2"
 ureq = { version = "3", features = ["rustls"] }
 # Read-only ZIP access for the ChatGPT export adapter (chatgpt.rs, #14162):
 # ChatGPT exports download as .zip archives of conversations*.json shards.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [features]
 # The native memory-lancedb reader (`memory::read_lancedb_store` and
