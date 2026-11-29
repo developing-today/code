@@ -433,7 +433,13 @@ fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the
-    // repair fixtures exercise).
+    // repair fixtures exercise). The dedupe KEY must likewise be a
+    // design-pattern key (repo-health:v1:...): the claim guard
+    // revalidates the stored row through validate_packet, and a
+    // free-form key is quarantined before any claim lands — the
+    // original asg:16909:* seed keys failed exactly that check and
+    // left the #16909 oracle tests red without exercising the
+    // assignment code at all (lane 0640-DG, run 46311934644).
     let mut payload = defect_payload();
     payload["dedupe"] = json!({"checked_at": "2026-11-29T00:00:00Z", "basis": "16909 broker test"});
     let c = direct(d);
@@ -495,7 +501,17 @@ fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
     // session-keyed readers already look — progress (with its
     // provenance mark) and repo_task_lane_ledger.session_id.
     let d = start("asg-pick", Fault::None);
-    let ids: Vec<i64> = (0..3).map(|i| seed_claimable(&d, &format!("asg:16909:{i}"))).collect();
+    let ids: Vec<i64> = (0..3)
+        .map(|i| {
+            seed_claimable(
+                &d,
+                &format!(
+                    "repo-health:v1:slice:developing-today/code:issue:16909:slice-{}",
+                    i + 1
+                ),
+            )
+        })
+        .collect();
     let b = backend(&d);
     for _ in 0..2 {
         let out = verb_claim(
@@ -545,7 +561,10 @@ fn native_session_claim_mints_no_assignment_16909() {
     // A claim naming its native session binds exactly that, with
     // no assigned provenance and no assignment row.
     let d = start("asg-native", Fault::None);
-    let id = seed_claimable(&d, "asg:16909:native");
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:slice:developing-today/code:issue:16909:slice-4",
+    );
     let b = backend(&d);
     let out = verb_claim(
         &b,
@@ -570,7 +589,10 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
     // the provenance mark goes with it — while a second,
     // different native session still refuses, as before.
     let d = start("asg-bind", Fault::None);
-    let id = seed_claimable(&d, "asg:16909:bind");
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:slice:developing-today/code:issue:16909:slice-5",
+    );
     let b = backend(&d);
     let claimed = claim_by_id(
         &b,
@@ -614,74 +636,6 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
         &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_other16909"}),
     );
     assert_eq!(refused["ok"], false, "a native-vs-native conflict still refuses: {refused}");
-}
-
-#[test]
-fn diag_16909_claim_path() {
-    // TEMPORARY diagnostic (lane 0640-DG): dump why the claim path
-    // refuses the seeded claimable row. Removed with the fix.
-    use super::claim::{by_id_claimable, claim_guard_reason};
-    use super::core::{Arg, TASK_COLS, TASK_JSON_COLS};
-    let d = start("diag16909", Fault::None);
-    let id = seed_claimable(&d, "asg:16909:diag");
-    let b = backend(&d);
-    let rows = b
-        .query_objs(
-            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?"),
-            &[Arg::Int(id)],
-            &TASK_JSON_COLS,
-        )
-        .expect("read row via backend");
-    let row = rows.into_iter().next().expect("row exists");
-    let mut dump = String::new();
-    dump.push_str(&format!("ROW: {row}\n"));
-    dump.push_str(&format!("GUARD: {:?}\n", claim_guard_reason(&row)));
-    dump.push_str(&format!(
-        "BY_ID_CLAIMABLE: {}\n",
-        by_id_claimable(&row, "2026-11-29T00:00:00Z")
-    ));
-    let out = verb_claim(
-        &b,
-        &json!({"worker": "diag-worker", "queue": "repo", "lease_seconds": 3600}),
-    );
-    dump.push_str(&format!("VERB_CLAIM OUT: {out}\n"));
-    let byid = claim_by_id(
-        &b,
-        id,
-        Some("repo"),
-        "diag-worker",
-        &None,
-        3600,
-        None,
-        &None,
-        None,
-        None,
-        &None,
-        None,
-    );
-    dump.push_str(&format!("CLAIM_BY_ID: {byid:?}\n"));
-    let c = direct(&d);
-    let (status, last_error): (String, Option<String>) = c
-        .query_row(
-            "SELECT status, last_error FROM tasks WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("task state");
-    dump.push_str(&format!("AFTER: status={status} last_error={last_error:?}\n"));
-    let log = d.log.lock().unwrap();
-    let mut shown = 0;
-    for (i, s) in log.iter().enumerate() {
-        if s.contains("tasks") || s.contains("worker_session") || s.contains("leases") {
-            let flat: String = s.replace('\n', " ").chars().take(280).collect();
-            dump.push_str(&format!("SQL[{i}]: {flat}\n"));
-            shown += 1;
-            if shown >= 90 {
-                break;
-            }
-        }
-    }
-    panic!("DIAG16909\n{dump}");
 }
 
 #[test]
