@@ -27,6 +27,9 @@
 //! - [`creator_org_views`]: read-only organization views (text and JSON)
 //!   over the creator index, publish states and announcement schedule
 //!   (#13745).
+//! - [`creator_placement`]: featured-placement signals as deterministic
+//!   functions over public registry facts, plus the recompute tool
+//!   anyone can run to verify a served listing's signals (#16617).
 //! - [`program_bundle`]: the signed single-file program bundle (#8280,
 //!   design D1-D3): export, verify and fork, fully offline.
 //! - [`program_update`]: update discovery and the update envelope
@@ -72,6 +75,7 @@ pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_index;
 pub mod creator_org_views;
+pub mod creator_placement;
 pub mod groups;
 pub mod guest_burn;
 pub mod host;
