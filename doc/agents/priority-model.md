@@ -10,7 +10,9 @@ nothing against them):
 
 - The `priority/*` label definitions on GitHub (2026-10-25 label
   taxonomy: `priority/` is exactly critical / high / normal / low;
-  `effort/` is the sizing system).
+  `effort/` is the sizing system). The taxonomy itself is canonically
+  homed at [label-taxonomy.md](label-taxonomy.md) (#16865), which also
+  records the live drift from that four-band statement.
 - #7030 — Drew's ratification of the stored queue bands
   `expedite = 15` and `next-up = 25` (comments 6715673367 and
   6786217364), and the protected owner priority policy.
