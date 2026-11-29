@@ -122,7 +122,10 @@ fn scan_labels(conn: &Connection, table: &str) -> Result<Vec<(Option<String>, u6
         .map_err(|e| Error::backend(format!("label migration: label scan: {e}")))?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)? as u64))
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, i64>(1)? as u64,
+            ))
         })
         .map_err(|e| Error::backend(format!("label migration: label scan: {e}")))?;
     let mut out = Vec::new();
@@ -229,7 +232,10 @@ pub fn migrate_published_labels(
             })?;
             let changed = tx
                 .execute(
-                    &format!("UPDATE {} SET {LABEL_COLUMN} = ?1 WHERE {LABEL_COLUMN} = ?2", table_report.table),
+                    &format!(
+                        "UPDATE {} SET {LABEL_COLUMN} = ?1 WHERE {LABEL_COLUMN} = ?2",
+                        table_report.table
+                    ),
                     params![direction.target(rung), from],
                 )
                 .map_err(|e| Error::backend(format!("label migration: rewrite: {e}")))?;
@@ -278,12 +284,8 @@ pub fn migrate_published_labels_at_path(
     } else {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     };
-    let mut conn = Connection::open_with_flags(path, flags).map_err(|e| {
-        Error::backend(format!(
-            "label migration: opening {}: {e}",
-            path.display()
-        ))
-    })?;
+    let mut conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| Error::backend(format!("label migration: opening {}: {e}", path.display())))?;
     migrate_published_labels(&mut conn, direction, dry_run)
 }
 
@@ -355,8 +357,8 @@ mod tests {
     fn forward_is_idempotent() {
         let mut conn = published_copy();
         migrate_published_labels(&mut conn, MigrationDirection::Forward, false).expect("first");
-        let second =
-            migrate_published_labels(&mut conn, MigrationDirection::Forward, false).expect("second");
+        let second = migrate_published_labels(&mut conn, MigrationDirection::Forward, false)
+            .expect("second");
         assert_eq!(second.total_rewritten, 0);
     }
 

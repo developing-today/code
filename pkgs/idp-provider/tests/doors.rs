@@ -721,13 +721,17 @@ async fn approved_email_match_claim_logs_in_without_allowlist() {
     // Second login: store-first resolution honors the approval and
     // the identity lands in the matched account.
     let resp = drive_door(&h, "google").await;
-    assert_eq!(resp.status(), 302, "approved claim login redirects to the RP");
-    let claims = exchange_and_verify(&h, &location(&resp)).await;
-    assert_eq!(claims["sub"], "drew", "approved claim lands in the matched account");
     assert_eq!(
-        claims["preferred_username"],
-        format!("google:{CLAIM_SUB}")
+        resp.status(),
+        302,
+        "approved claim login redirects to the RP"
     );
+    let claims = exchange_and_verify(&h, &location(&resp)).await;
+    assert_eq!(
+        claims["sub"], "drew",
+        "approved claim lands in the matched account"
+    );
+    assert_eq!(claims["preferred_username"], format!("google:{CLAIM_SUB}"));
 }
 
 #[tokio::test]
@@ -746,7 +750,10 @@ async fn unallowlisted_pending_identity_is_still_denied_pending() {
 
     let resp = drive_door(&h, "google").await;
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    assert!(location(&resp).is_empty(), "pending login must not redirect with a code");
+    assert!(
+        location(&resp).is_empty(),
+        "pending login must not redirect with a code"
+    );
     assert!(audit_has(
         &h,
         "door/google",

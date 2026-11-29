@@ -109,7 +109,9 @@ const SECTION_NAMES = [
   "more",
 ];
 
-async function setup(options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean; ownTree?: string } = {}) {
+async function setup(
+  options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean; ownTree?: string } = {},
+) {
   const now = { t: START };
   const clock = () => now.t;
   const access = await signer("k1");

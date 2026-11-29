@@ -380,7 +380,10 @@ mod tests {
     fn wire_round_trip_preserves_unknown_load_and_health() {
         let mut overlay = LiveOverlay::new();
         overlay.record("amd-6", report("ssh", 1_000, None, None));
-        overlay.record("amd-6", report("commander-door", 1_000, Some(0.5), Some(true)));
+        overlay.record(
+            "amd-6",
+            report("commander-door", 1_000, Some(0.5), Some(true)),
+        );
 
         let view = overlay.selection_view("amd-6", 1_000);
         let wire: Vec<Value> = view.iter().map(OfferLiveness::to_wire).collect();
@@ -399,9 +402,11 @@ mod tests {
         assert_eq!(rebuilt.host_count(), 1);
         // The rebuilt store still ages entries out on the
         // consumer's clock.
-        assert!(rebuilt
-            .selection_view("amd-6", 1_000 + LIVE_OVERLAY_TTL_SECONDS + 1)
-            .is_empty());
+        assert!(
+            rebuilt
+                .selection_view("amd-6", 1_000 + LIVE_OVERLAY_TTL_SECONDS + 1)
+                .is_empty()
+        );
     }
 
     // Oracle (#14716 wire contract): a report that omits seen_at
@@ -417,11 +422,9 @@ mod tests {
         .expect("report parses");
         assert_eq!(parsed, report("ssh", 4_242, None, Some(true)));
 
-        let parsed = OfferReport::from_wire(
-            &json!({"offer": "ssh", "seen_at": 7, "load": 0.25}),
-            4_242,
-        )
-        .expect("explicit seen_at wins over the default");
+        let parsed =
+            OfferReport::from_wire(&json!({"offer": "ssh", "seen_at": 7, "load": 0.25}), 4_242)
+                .expect("explicit seen_at wins over the default");
         assert_eq!(parsed, report("ssh", 7, Some(0.25), None));
 
         assert!(OfferReport::from_wire(&json!({"load": 0.1}), 0).is_err());

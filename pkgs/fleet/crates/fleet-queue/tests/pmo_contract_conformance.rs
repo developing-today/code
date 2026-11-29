@@ -33,7 +33,7 @@ use fleet_queue::work::contracts::{
     canonical_json,
 };
 use fleet_queue::work::operations::idempotency::{
-    Acceptance, AcceptError, DryRunVerdict, KeySource, LegacyRecord, OperationLedger, Presentation,
+    AcceptError, Acceptance, DryRunVerdict, KeySource, LegacyRecord, OperationLedger, Presentation,
     ReceiptStatus, StoredReceipt, WARNING_OPERATION_ID_SUPERSEDED,
 };
 use fleet_queue::work::operations::{
@@ -973,18 +973,32 @@ fn test_adapter_conformance_receipt_first_acceptance_stores_the_golden_identity(
     )
     .unwrap();
     assert!(!accepted.duplicate(), "a first acceptance is not a replay");
-    let receipt = accepted.receipt().expect("first acceptance returns the receipt");
+    let receipt = accepted
+        .receipt()
+        .expect("first acceptance returns the receipt");
     let expected = &cases["expected_identity"];
-    assert_eq!(receipt.identity.operation_id, str_of(expected, "operation_id"));
+    assert_eq!(
+        receipt.identity.operation_id,
+        str_of(expected, "operation_id")
+    );
     // The scope is the tuple: the principal the auth layer supplied
     // (never the envelope's actor), the work's authority, the key.
-    assert_eq!(receipt.identity.scope.principal_ref, str_of(expected, "principal_ref"));
-    assert_eq!(receipt.identity.scope.authority_id, str_of(expected, "authority_id"));
+    assert_eq!(
+        receipt.identity.scope.principal_ref,
+        str_of(expected, "principal_ref")
+    );
+    assert_eq!(
+        receipt.identity.scope.authority_id,
+        str_of(expected, "authority_id")
+    );
     assert_eq!(
         receipt.identity.scope.idempotency_key,
         str_of(expected, "idempotency_key")
     );
-    assert_eq!(receipt.identity.request_digest, str_of(&cases, "request_digest"));
+    assert_eq!(
+        receipt.identity.request_digest,
+        str_of(&cases, "request_digest")
+    );
     assert_eq!(receipt.identity.kind, str_of(expected, "kind"));
     assert_eq!(receipt.identity.work_id, str_of(expected, "work_id"));
     assert_eq!(
@@ -1018,7 +1032,9 @@ fn test_adapter_conformance_receipt_replay_writes_nothing() {
     // digest does not cover either) replays the stored receipt: no
     // second store, no second hand-off, and the new id is named as
     // superseded rather than adopted.
-    let replay = Command::from_json(&patched(&cases["envelope"], &cases["replay_patch"]).to_string()).unwrap();
+    let replay =
+        Command::from_json(&patched(&cases["envelope"], &cases["replay_patch"]).to_string())
+            .unwrap();
     let replayed = present(
         &mut ledger,
         &replay,
@@ -1070,9 +1086,18 @@ fn test_adapter_conformance_receipt_conflict_and_dry_runs_write_nothing() {
     // A different intent under the stored scope (its own golden
     // digest, so it passes the digest check and reaches the lookup)
     // is a conflict that names only the stored operation.
-    let conflict = Command::from_json(&patched(&cases["envelope"], &cases["conflict_patch"]).to_string()).unwrap();
-    let err = present(&mut ledger, &conflict, &principal, cap, KeySource::WebhookForwarder, now)
-        .expect_err("a changed intent under a stored key must be refused");
+    let conflict =
+        Command::from_json(&patched(&cases["envelope"], &cases["conflict_patch"]).to_string())
+            .unwrap();
+    let err = present(
+        &mut ledger,
+        &conflict,
+        &principal,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .expect_err("a changed intent under a stored key must be refused");
     match &err {
         AcceptError::IdempotencyConflict { operation_id } => assert_eq!(operation_id, stored_id),
         other => panic!("expected an idempotency conflict, got {other:?}"),
@@ -1088,16 +1113,33 @@ fn test_adapter_conformance_receipt_conflict_and_dry_runs_write_nothing() {
     would_replay["patch"]["dry_run"] = Value::Bool(true);
     let dry = Command::from_json(&patched(&cases["envelope"], &would_replay).to_string()).unwrap();
     assert_eq!(
-        present(&mut ledger, &dry, &principal, cap, KeySource::WebhookForwarder, now).unwrap(),
+        present(
+            &mut ledger,
+            &dry,
+            &principal,
+            cap,
+            KeySource::WebhookForwarder,
+            now
+        )
+        .unwrap(),
         Acceptance::DryRun(DryRunVerdict::WouldReplay {
             operation_id: stored_id.to_string(),
         })
     );
     let mut would_conflict = cases["conflict_patch"].clone();
     would_conflict["patch"]["dry_run"] = Value::Bool(true);
-    let dry = Command::from_json(&patched(&cases["envelope"], &would_conflict).to_string()).unwrap();
+    let dry =
+        Command::from_json(&patched(&cases["envelope"], &would_conflict).to_string()).unwrap();
     assert_eq!(
-        present(&mut ledger, &dry, &principal, cap, KeySource::WebhookForwarder, now).unwrap(),
+        present(
+            &mut ledger,
+            &dry,
+            &principal,
+            cap,
+            KeySource::WebhookForwarder,
+            now
+        )
+        .unwrap(),
         Acceptance::DryRun(DryRunVerdict::WouldConflict {
             operation_id: stored_id.to_string(),
         })
@@ -1106,7 +1148,15 @@ fn test_adapter_conformance_receipt_conflict_and_dry_runs_write_nothing() {
     fresh["patch"]["dry_run"] = Value::Bool(true);
     let dry = Command::from_json(&patched(&cases["envelope"], &fresh).to_string()).unwrap();
     assert_eq!(
-        present(&mut ledger, &dry, &principal, cap, KeySource::WebhookForwarder, now).unwrap(),
+        present(
+            &mut ledger,
+            &dry,
+            &principal,
+            cap,
+            KeySource::WebhookForwarder,
+            now
+        )
+        .unwrap(),
         Acceptance::DryRun(DryRunVerdict::WouldAccept)
     );
     assert_eq!(ledger.len(), 1);
@@ -1123,7 +1173,15 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     // The same key under another principal is a second operation:
     // keying by the bare key was the defect this ledger replaced.
     let other = principal_from(&cases["other_principal"]);
-    let second = present(&mut ledger, &command, &other, cap, KeySource::WebhookForwarder, now).unwrap();
+    let second = present(
+        &mut ledger,
+        &command,
+        &other,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .unwrap();
     assert_eq!(
         second.receipt().unwrap().identity.accepted_sequence,
         "2",
@@ -1133,8 +1191,18 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
 
     // The same principal under another key is a third.
     let principal = principal_from(&cases["principal"]);
-    let other_key = Command::from_json(&patched(&cases["envelope"], &cases["other_key_patch"]).to_string()).unwrap();
-    let third = present(&mut ledger, &other_key, &principal, cap, KeySource::WebhookForwarder, now).unwrap();
+    let other_key =
+        Command::from_json(&patched(&cases["envelope"], &cases["other_key_patch"]).to_string())
+            .unwrap();
+    let third = present(
+        &mut ledger,
+        &other_key,
+        &principal,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .unwrap();
     assert_eq!(third.receipt().unwrap().identity.accepted_sequence, "3");
     assert_eq!(ledger.len(), 3);
 
@@ -1142,11 +1210,25 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     // nothing; a caller presenting a forwarder key is refused the
     // same way.
     let stranger = principal_from(&cases["unauthorized_principal"]);
-    let err = present(&mut ledger, &command, &stranger, cap, KeySource::WebhookForwarder, now)
-        .expect_err("a principal without the capability must be refused");
+    let err = present(
+        &mut ledger,
+        &command,
+        &stranger,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .expect_err("a principal without the capability must be refused");
     assert_eq!(err.code(), "AUTH_DENIED");
-    let err = present(&mut ledger, &command, &principal, cap, KeySource::Caller, now)
-        .expect_err("the ghcmd: prefix is the forwarder's alone");
+    let err = present(
+        &mut ledger,
+        &command,
+        &principal,
+        cap,
+        KeySource::Caller,
+        now,
+    )
+    .expect_err("the ghcmd: prefix is the forwarder's alone");
     assert!(matches!(err, AcceptError::InvalidKey { .. }), "got {err:?}");
     assert_eq!(ledger.len(), 3);
 
@@ -1158,15 +1240,22 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
         .as_object()
         .unwrap()
         .iter()
-        .map(|(k, v)| (k.clone(), v.as_str().expect("legacy field is a string").to_string()))
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.as_str().expect("legacy field is a string").to_string(),
+            )
+        })
         .collect();
     legacy_ledger.import_legacy(LegacyRecord {
         idempotency_key: str_of(legacy, "idempotency_key").to_string(),
         fields,
     });
     let mut legacy_patch = cases["other_key_patch"].clone();
-    legacy_patch["patch"]["idempotency_key"] = Value::String(str_of(legacy, "idempotency_key").to_string());
-    let legacy_command = Command::from_json(&patched(&cases["envelope"], &legacy_patch).to_string()).unwrap();
+    legacy_patch["patch"]["idempotency_key"] =
+        Value::String(str_of(legacy, "idempotency_key").to_string());
+    let legacy_command =
+        Command::from_json(&patched(&cases["envelope"], &legacy_patch).to_string()).unwrap();
     let err = present(
         &mut legacy_ledger,
         &legacy_command,
@@ -1205,7 +1294,11 @@ fn test_adapter_conformance_receipt_identity_block_is_byte_stable() {
     // Status moves along the table and effect evidence accumulates;
     // the identity block's bytes never move.
     ledger
-        .set_status(stored_id, ReceiptStatus::Delivering, str_of(&cases, "later"))
+        .set_status(
+            stored_id,
+            ReceiptStatus::Delivering,
+            str_of(&cases, "later"),
+        )
         .unwrap();
     let effect = &cases["effect"];
     ledger
@@ -1238,11 +1331,19 @@ fn test_adapter_conformance_receipt_identity_block_is_byte_stable() {
         .expect_err("a terminal status must not move");
     assert_eq!(err.code(), "receipt_transition_refused");
     let err = ledger
-        .set_status("op_no_such", ReceiptStatus::Delivering, str_of(&cases, "later"))
+        .set_status(
+            "op_no_such",
+            ReceiptStatus::Delivering,
+            str_of(&cases, "later"),
+        )
         .expect_err("an unknown operation must be refused");
     assert_eq!(err.code(), "receipt_operation_unknown");
     assert_eq!(
-        ledger.receipt_by_operation(stored_id).unwrap().identity.to_bytes(),
+        ledger
+            .receipt_by_operation(stored_id)
+            .unwrap()
+            .identity
+            .to_bytes(),
         bytes_before
     );
 }

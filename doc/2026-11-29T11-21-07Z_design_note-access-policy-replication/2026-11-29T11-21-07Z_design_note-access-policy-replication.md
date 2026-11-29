@@ -106,12 +106,12 @@ heads. The fold never picks a winner silently:
   is the policy.
 - More than one head: the effective policy is the **restrictive
   merge** of the heads — `Public` only if every head is `Public`;
-  otherwise `Scoped` with, per principal, the *minimum* role granted
+  otherwise `Scoped` with, per principal, the _minimum_ role granted
   by any head (a principal granted by only some heads is granted at
   the minimum of the heads that grant it, and a principal no head
   grants is ungranted). Restrictive merge means a concurrent
-  *loosening* never takes effect until it is the sole head, while a
-  concurrent *tightening* is never lost. This mirrors the note
+  _loosening_ never takes effect until it is the sole head, while a
+  concurrent _tightening_ is never lost. This mirrors the note
   layer's existing stance that joining revision heads is explicit:
   a later `note.set_access` naming **all** current heads as parents
   supersedes them and restores a single head with exactly its stated
@@ -126,7 +126,7 @@ heads. The fold never picks a winner silently:
 **Fail closed wherever closed is knowable; the public default remains
 only where "no policy" is a fact, not an absence of evidence.**
 
-- After this design, "the note has a policy" is a fact *of the log*:
+- After this design, "the note has a policy" is a fact _of the log_:
   a note whose log contains any `note.set_access` event is governed
   by §3, on every peer, from the fold alone. The rebuild default of
   `from_events` (every note public) survives only for notes whose
@@ -145,7 +145,7 @@ only where "no policy" is a fact, not an absence of evidence.**
   that from the create alone, so the rule is unconditional: policy
   events lead. Under full-log sync (today's `from_events` path) no
   window exists at all.
-- Rejected: making an *unreplicated* policy fail closed by treating
+- Rejected: making an _unreplicated_ policy fail closed by treating
   every note as scoped until proven public. That inverts the Q3
   default Drew's design settled (notes are public by default), breaks
   every genuinely public note on every fresh peer, and still cannot
@@ -174,7 +174,7 @@ only where "no policy" is a fact, not an absence of evidence.**
   owner always holds Admin, so no grant archaeology is needed).
   Until a note is migrated, its snapshot path works unchanged;
   `.note-checkpoints.json` files in the wild keep working throughout.
-- `policies()` keeps returning only *recorded* policies, so the
+- `policies()` keeps returning only _recorded_ policies, so the
   #5678 fall-through (user default, then server default, before
   public) stays observable for notes with genuinely no policy.
 

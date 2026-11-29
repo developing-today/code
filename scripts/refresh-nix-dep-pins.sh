@@ -130,53 +130,127 @@ only_dirs=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --base)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--base requires a non-empty ref." >&2; exit 2; }
-    base="$2"; shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--base requires a non-empty ref." >&2
+      exit 2
+    }
+    base="$2"
+    shift 2
+    ;;
   --base=*)
-    [[ -n ${1#--base=} ]] || { echo "::error::--base requires a non-empty ref." >&2; exit 2; }
-    base="${1#--base=}"; shift ;;
+    [[ -n ${1#--base=} ]] || {
+      echo "::error::--base requires a non-empty ref." >&2
+      exit 2
+    }
+    base="${1#--base=}"
+    shift
+    ;;
   --head)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--head requires a non-empty ref." >&2; exit 2; }
-    head="$2"; shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--head requires a non-empty ref." >&2
+      exit 2
+    }
+    head="$2"
+    shift 2
+    ;;
   --head=*)
-    [[ -n ${1#--head=} ]] || { echo "::error::--head requires a non-empty ref." >&2; exit 2; }
-    head="${1#--head=}"; shift ;;
+    [[ -n ${1#--head=} ]] || {
+      echo "::error::--head requires a non-empty ref." >&2
+      exit 2
+    }
+    head="${1#--head=}"
+    shift
+    ;;
   --repo)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--repo requires a non-empty directory." >&2; exit 2; }
-    repo="$2"; shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--repo requires a non-empty directory." >&2
+      exit 2
+    }
+    repo="$2"
+    shift 2
+    ;;
   --repo=*)
-    [[ -n ${1#--repo=} ]] || { echo "::error::--repo requires a non-empty directory." >&2; exit 2; }
-    repo="${1#--repo=}"; shift ;;
+    [[ -n ${1#--repo=} ]] || {
+      echo "::error::--repo requires a non-empty directory." >&2
+      exit 2
+    }
+    repo="${1#--repo=}"
+    shift
+    ;;
   --only)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--only requires a non-empty directory." >&2; exit 2; }
-    only_dirs+=("$2"); shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--only requires a non-empty directory." >&2
+      exit 2
+    }
+    only_dirs+=("$2")
+    shift 2
+    ;;
   --only=*)
-    [[ -n ${1#--only=} ]] || { echo "::error::--only requires a non-empty directory." >&2; exit 2; }
-    only_dirs+=("${1#--only=}"); shift ;;
-  --all) all_rows=1; shift ;;
-  --dry-run) dry_run=1; shift ;;
+    [[ -n ${1#--only=} ]] || {
+      echo "::error::--only requires a non-empty directory." >&2
+      exit 2
+    }
+    only_dirs+=("${1#--only=}")
+    shift
+    ;;
+  --all)
+    all_rows=1
+    shift
+    ;;
+  --dry-run)
+    dry_run=1
+    shift
+    ;;
   --prefetch-cmd)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--prefetch-cmd requires a non-empty command." >&2; exit 2; }
-    prefetch_cmd="$2"; shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--prefetch-cmd requires a non-empty command." >&2
+      exit 2
+    }
+    prefetch_cmd="$2"
+    shift 2
+    ;;
   --prefetch-cmd=*)
-    [[ -n ${1#--prefetch-cmd=} ]] || { echo "::error::--prefetch-cmd requires a non-empty command." >&2; exit 2; }
-    prefetch_cmd="${1#--prefetch-cmd=}"; shift ;;
+    [[ -n ${1#--prefetch-cmd=} ]] || {
+      echo "::error::--prefetch-cmd requires a non-empty command." >&2
+      exit 2
+    }
+    prefetch_cmd="${1#--prefetch-cmd=}"
+    shift
+    ;;
   --nix-cmd)
-    [[ $# -ge 2 && -n ${2:-} ]] || { echo "::error::--nix-cmd requires a non-empty command." >&2; exit 2; }
-    nix_cmd="$2"; shift 2 ;;
+    [[ $# -ge 2 && -n ${2:-} ]] || {
+      echo "::error::--nix-cmd requires a non-empty command." >&2
+      exit 2
+    }
+    nix_cmd="$2"
+    shift 2
+    ;;
   --nix-cmd=*)
-    [[ -n ${1#--nix-cmd=} ]] || { echo "::error::--nix-cmd requires a non-empty command." >&2; exit 2; }
-    nix_cmd="${1#--nix-cmd=}"; shift ;;
-  --list) list_only=1; shift ;;
-  -h | --help) usage; exit 0 ;;
+    [[ -n ${1#--nix-cmd=} ]] || {
+      echo "::error::--nix-cmd requires a non-empty command." >&2
+      exit 2
+    }
+    nix_cmd="${1#--nix-cmd=}"
+    shift
+    ;;
+  --list)
+    list_only=1
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
   -*)
     echo "::error::Unknown option: $1" >&2
     usage >&2
-    exit 2 ;;
+    exit 2
+    ;;
   *)
     echo "::error::Unexpected positional argument: $1 (this script takes options only)" >&2
     usage >&2
-    exit 2 ;;
+    exit 2
+    ;;
   esac
 done
 
@@ -306,13 +380,13 @@ refresh_npm() {
   # Rewrite the single assignment line in place.
   local tmp
   tmp="$(mktemp)"
-  sed -E "s|(${attr}[[:space:]]*=[[:space:]]*\")sha256-[A-Za-z0-9+/]+={0,2}(\")|\1${computed}\2|" "$cfile" > "$tmp"
+  sed -E "s|(${attr}[[:space:]]*=[[:space:]]*\")sha256-[A-Za-z0-9+/]+={0,2}(\")|\1${computed}\2|" "$cfile" >"$tmp"
   if ! grep -qF "${attr}" "$tmp" || ! grep -qF "$computed" "$tmp"; then
     rm -f "$tmp"
     echo "::error::Refresh FAILED for $dir: rewrite of $companion did not land (pin left untouched)." >&2
     return 1
   fi
-  cat "$tmp" > "$cfile"
+  cat "$tmp" >"$cfile"
   rm -f "$tmp"
   echo "Refreshed: $dir $attr $current -> $computed in $companion."
   outcome="refreshed"
@@ -369,7 +443,10 @@ while IFS='|' read -r dir inputs companion; do
   else
     input_hit=0
     for input in $inputs; do
-      if in_changed "$dir/$input"; then input_hit=1; break; fi
+      if in_changed "$dir/$input"; then
+        input_hit=1
+        break
+      fi
     done
     if [[ $input_hit -eq 1 ]] && ! in_changed "$dir/$companion"; then
       stale=1

@@ -1496,23 +1496,21 @@ fn reconcile_sessions(store: &mut Value, registry: &Value, gh: &dyn Gh, now: i64
         .unwrap_or_default();
     let mut changed = 0;
     for handle in handles {
-        let (state, has_run, has_claim, created) = match store
-            .get("sessions")
-            .and_then(|s| s.get(&handle))
-        {
-            Some(rec) => (
-                rec.get("state")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                rec.get("run_id").and_then(Value::as_i64).is_some(),
-                rec.get("claim_handle").and_then(Value::as_str).is_some(),
-                rec.get("created_at")
-                    .and_then(Value::as_str)
-                    .and_then(parse_iso),
-            ),
-            None => continue,
-        };
+        let (state, has_run, has_claim, created) =
+            match store.get("sessions").and_then(|s| s.get(&handle)) {
+                Some(rec) => (
+                    rec.get("state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    rec.get("run_id").and_then(Value::as_i64).is_some(),
+                    rec.get("claim_handle").and_then(Value::as_str).is_some(),
+                    rec.get("created_at")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso),
+                ),
+                None => continue,
+            };
         if TERMINAL_SESSION_STATES.contains(&state.as_str()) {
             continue;
         }

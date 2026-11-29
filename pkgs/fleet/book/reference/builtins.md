@@ -199,11 +199,11 @@ Status: included in this build
 Usage: fleet git-credential [--cache-addr <addr>...] [--no-cache] <get|store|erase>
 ```
 
-| Flag / argument   | Argument  | Default              | Meaning                                                                                                                                                                                                 |
-| ----------------- | --------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--cache-addr`    | address   | config (see below)   | Token-cache daemon address for this call; repeatable, `--cache-addr=<addr>` also accepted. Wins over `FLEET_GH_CACHE` and the config file — the same cache-flag grammar the `gh` domain's verbs accept. |
-| `--no-cache`      | —         | off                  | Skip the token cache entirely: resolve every credential in-process.                                                                                                                                     |
-| `<get\|store\|erase>` | operation | —                    | Exactly one operation, after the cache flags. Anything else — a missing operation, a second one, an unknown word — is a usage error, exit 2. A lone `--help` / `-h` prints the usage above and exits 0. |
+| Flag / argument       | Argument  | Default            | Meaning                                                                                                                                                                                                 |
+| --------------------- | --------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--cache-addr`        | address   | config (see below) | Token-cache daemon address for this call; repeatable, `--cache-addr=<addr>` also accepted. Wins over `FLEET_GH_CACHE` and the config file — the same cache-flag grammar the `gh` domain's verbs accept. |
+| `--no-cache`          | —         | off                | Skip the token cache entirely: resolve every credential in-process.                                                                                                                                     |
+| `<get\|store\|erase>` | operation | —                  | Exactly one operation, after the cache flags. Anything else — a missing operation, a second one, an unknown word — is a usage error, exit 2. A lone `--help` / `-h` prints the usage above and exits 0. |
 
 **Behaviour.** `fleet git-credential` is the git credential helper over the `gh` token rotation (#16577), routed in `main.rs` as a root built-in like `session`, not as a domain — git invokes it directly as the credential helper, and the rotation it walks is the gh domain's own (see [fleet gh](gh.md)). It exists because upstream `gh auth git-credential` offers the single credential gh resolves as active, with no rotation and no repo-visibility check: when that credential cannot see the target repo, plain `git fetch` / `git push` dies with `Repository not found` while `fleet gh` on the same seat works.
 

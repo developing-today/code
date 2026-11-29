@@ -86,7 +86,12 @@ pub fn parse_claude_code_root(root: &Path) -> Result<Vec<SessionRecord>> {
                     .iter()
                     .filter_map(Value::as_object)
                     .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                    .map(|block| block.get("text").and_then(Value::as_str).unwrap_or_default())
+                    .map(|block| {
+                        block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
                 _ => String::new(),

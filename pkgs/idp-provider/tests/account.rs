@@ -451,11 +451,12 @@ async fn post_decide(
 }
 
 fn audit_has(h: &Harness, endpoint: &str, outcome: &str, reason: &str, identity: &str) -> bool {
-    h.audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.endpoint == endpoint && e.outcome == outcome && e.reason == reason && e.identity == identity)
+    h.audit.entries().unwrap().iter().any(|e| {
+        e.endpoint == endpoint
+            && e.outcome == outcome
+            && e.reason == reason
+            && e.identity == identity
+    })
 }
 
 fn register_claim(h: &Harness, provider: &str, subject: &str, account: &str) {
@@ -519,13 +520,22 @@ async fn google_session_approves_claim_and_claimed_identity_then_signs_in_fully(
     assert_eq!(status, 200, "approve succeeds: {body}");
     assert_eq!(body["status"], "active");
     assert_eq!(
-        h.identities.status("google", PENDING_SUB).unwrap().as_deref(),
+        h.identities
+            .status("google", PENDING_SUB)
+            .unwrap()
+            .as_deref(),
         Some("active")
     );
-    assert!(h.identities.events().unwrap().iter().any(|e| e.event == "approve"
-        && e.provider == "google"
-        && e.subject == PENDING_SUB
-        && e.actor == "established-session"));
+    assert!(
+        h.identities
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.event == "approve"
+                && e.provider == "google"
+                && e.subject == PENDING_SUB
+                && e.actor == "established-session")
+    );
     assert!(audit_has(
         &h,
         "account/approve",
@@ -556,13 +566,22 @@ async fn reject_from_session_retires_claim_and_door_stays_shut() {
     assert_eq!(status, 200, "reject succeeds: {body}");
     assert_eq!(body["status"], "unlinked");
     assert_eq!(
-        h.identities.status("google", REJECT_SUB).unwrap().as_deref(),
+        h.identities
+            .status("google", REJECT_SUB)
+            .unwrap()
+            .as_deref(),
         Some("unlinked")
     );
-    assert!(h.identities.events().unwrap().iter().any(|e| e.event == "reject"
-        && e.provider == "google"
-        && e.subject == REJECT_SUB
-        && e.actor == "established-session"));
+    assert!(
+        h.identities
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.event == "reject"
+                && e.provider == "google"
+                && e.subject == REJECT_SUB
+                && e.actor == "established-session")
+    );
     assert!(audit_has(
         &h,
         "account/reject",
@@ -605,7 +624,10 @@ async fn account_surface_without_session_is_denied_and_audited() {
         .count();
     assert_eq!(denials, 3, "every no-session attempt audited");
     assert_eq!(
-        h.identities.status("google", PENDING_SUB).unwrap().as_deref(),
+        h.identities
+            .status("google", PENDING_SUB)
+            .unwrap()
+            .as_deref(),
         Some("pending"),
         "claim untouched by unauthenticated attempts"
     );
@@ -627,7 +649,10 @@ async fn cross_account_claim_is_invisible_and_not_actionable() {
     let (status, _) = post_decide(&h, Some(&cookie), "approve", "google", PENDING_SUB).await;
     assert_eq!(status, 404, "another account's claim reads as not found");
     assert_eq!(
-        h.identities.status("google", PENDING_SUB).unwrap().as_deref(),
+        h.identities
+            .status("google", PENDING_SUB)
+            .unwrap()
+            .as_deref(),
         Some("pending"),
         "claim untouched by a foreign session"
     );

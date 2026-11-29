@@ -28,26 +28,26 @@ the benefit of the doubt goes against conversion, per the criterion.
 
 ## Result
 
-| Class | Count | Disposition |
-| --- | ---: | --- |
-| Time parks (timer/backoff rechecks) | 213 | Leave parked — not manual candidates |
-| Condition parks (stated event/condition resume) | 78 | Leave parked — not manual candidates |
-| Keyword hits, adjudicated not manual | 47 | Leave parked — record shows a condition/event wait or lane-workable triage |
-| **Parked-for-manual candidates** | **6** | **Convert to `manual_only` — blocked on #16666 (below)** |
+| Class                                           | Count | Disposition                                                                |
+| ----------------------------------------------- | ----: | -------------------------------------------------------------------------- |
+| Time parks (timer/backoff rechecks)             |   213 | Leave parked — not manual candidates                                       |
+| Condition parks (stated event/condition resume) |    78 | Leave parked — not manual candidates                                       |
+| Keyword hits, adjudicated not manual            |    47 | Leave parked — record shows a condition/event wait or lane-workable triage |
+| **Parked-for-manual candidates**                | **6** | **Convert to `manual_only` — blocked on #16666 (below)**                   |
 
 No blanket conversion occurred; no task was converted by this audit, for the reason in
 the next section.
 
 ## The six candidates
 
-| Task | What it waits for | Record evidence |
-| ---: | --- | --- |
-| 15864 | The Summit session (design mill: pool & effort system, #9399) | "resume only on Summit/orchestrator disposition or explicit reassignment"; "body says summit session owns design-mill item" |
-| 17413 | The design mill's bound Summit session (Fleet CA v0.3 resume, #9155) | "release to queue; do not re-claim on a workhorse lane" |
-| 24232 | A human reviewer | The deliverable is "Human-reviewed translations" for opencode#2811 — no lane can produce a human review |
-| 25939 | The owner's answer (#8605) | Title/record: "needs-drew: close the alert incident when the question is answered" |
-| 23911 | The owner (GitHub plan tier) | Hands item: enabling org rulesets returns plan-tier 403 (#14295). **`not_before` already past — auto-claimable today** |
-| 26340 | A person (hands item) | Record stage is `triaged-hands-item` (#1687). **`not_before` already past — auto-claimable today** |
+|  Task | What it waits for                                                    | Record evidence                                                                                                             |
+| ----: | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 15864 | The Summit session (design mill: pool & effort system, #9399)        | "resume only on Summit/orchestrator disposition or explicit reassignment"; "body says summit session owns design-mill item" |
+| 17413 | The design mill's bound Summit session (Fleet CA v0.3 resume, #9155) | "release to queue; do not re-claim on a workhorse lane"                                                                     |
+| 24232 | A human reviewer                                                     | The deliverable is "Human-reviewed translations" for opencode#2811 — no lane can produce a human review                     |
+| 25939 | The owner's answer (#8605)                                           | Title/record: "needs-drew: close the alert incident when the question is answered"                                          |
+| 23911 | The owner (GitHub plan tier)                                         | Hands item: enabling org rulesets returns plan-tier 403 (#14295). **`not_before` already past — auto-claimable today**      |
+| 26340 | A person (hands item)                                                | Record stage is `triaged-hands-item` (#1687). **`not_before` already past — auto-claimable today**                          |
 
 Disposition for each: **convert to `manual_only`** as §4's migration bullet prescribes,
 and leave parked until conversion is possible.
@@ -78,13 +78,13 @@ the missing verb, and it is bounded to these six tasks.
 
 ## Near misses — read individually, deliberately not converted
 
-- **20342** — waits on the Summit *chain* (task 17413's dispatch plus rulings on
+- **20342** — waits on the Summit _chain_ (task 17413's dispatch plus rulings on
   #9155): an event gate on a sibling task, not a wait for a session to claim this one.
 - **16928** — primary gate is a date (retention to 2027-02-04); the Drew-approval
   component matters only after it. Converting now would hide it from its dated wake.
 - **20944** — three recorded gates; two are design-sequence/dependency conditions.
 - **23879, 24700** — hands items in fact (an expired owner session; a Porkbun account
-  action), but their *task records* do not show a human wait. The criterion's rule is
+  action), but their _task records_ do not show a human wait. The criterion's rule is
   the record, so they stay parked; #16667 would settle both either way next audit.
 - **24128** — "resume when owner resolves tests": the owner is an external PR author;
   an event condition.

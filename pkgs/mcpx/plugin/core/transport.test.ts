@@ -18,13 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DaemonClient } from "./daemon.ts";
-import {
-  bunSocketTransport,
-  isBunRuntime,
-  nodeSocketTransport,
-  socketTransport,
-  type Transport,
-} from "./transport.ts";
+import { bunSocketTransport, isBunRuntime, nodeSocketTransport, socketTransport, type Transport } from "./transport.ts";
 import { OPERATION_FINGERPRINT } from "./ops.gen.ts";
 
 const scratch: string[] = [];

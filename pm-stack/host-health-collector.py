@@ -236,9 +236,7 @@ def read_host_name():
     return {"host": name}
 
 
-def read_opencode_runtime(
-    proc_root=Path("/proc"), flake_lock=DEFAULT_FLAKE_LOCK
-):
+def read_opencode_runtime(proc_root=Path("/proc"), flake_lock=DEFAULT_FLAKE_LOCK):
     """Report the OpenCode service executable revision against this repo's pin.
 
     The process executable is read through /proc/<MainPID>/exe, not inferred
@@ -281,7 +279,10 @@ def read_opencode_runtime(
             raise ValueError("MainPID is not positive")
         executable = os.readlink(Path(proc_root) / str(pid) / "exe")
     except Exception as exc:
-        return {"state": "unknown", "detail": f"cannot read running opencode executable: {exc}"}
+        return {
+            "state": "unknown",
+            "detail": f"cannot read running opencode executable: {exc}",
+        }
 
     deleted = executable.endswith(" (deleted)")
     path = executable.removesuffix(" (deleted)")
@@ -296,7 +297,9 @@ def read_opencode_runtime(
             if isinstance(input_node, list):
                 input_node = input_node[-1]
         expected_revision = lock["nodes"][input_node]["locked"]["rev"]
-        if not isinstance(expected_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_revision):
+        if not isinstance(expected_revision, str) or not re.fullmatch(
+            r"[0-9a-f]{40}", expected_revision
+        ):
             raise ValueError("locked opencode revision is not a full commit hash")
     except Exception as exc:
         return {

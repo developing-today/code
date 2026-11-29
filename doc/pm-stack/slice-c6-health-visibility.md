@@ -1,20 +1,20 @@
 # Slice: #3989 C6 — health/watchdog visibility of backup age, active host, restore point
 
 **Issue:** [#3989](https://github.com/developing-today/code/issues/3989) — impl(pm-stack): move stateful services off the laptop and prove host failover
-**Criterion:** *"Backup age, active host, restore point, and failed/empty generations are visible in the existing health/watchdog path; no empty directory is reported as a successful backup."*
+**Criterion:** _"Backup age, active host, restore point, and failed/empty generations are visible in the existing health/watchdog path; no empty directory is reported as a successful backup."_
 **Slice type:** evidence/observability slice, not a data migration. This slice pins the "done" state for this criterion to inspectable code and tests on `origin/main` (tip `17c0ed1f019` at slice time).
 
 ## Acceptance state (checked against `origin/main`, not the issue's checkboxes)
 
-| Criterion | State | Evidence on `origin/main` |
-| --- | --- | --- |
-| 1. Documented deployment target + ownership map; one canonical home and one active writer each | Partial | `doc/pm-stack/current-state-ownership-map-2026-11-05.md` inventories homes/writers/hosts; the map itself records that native-store mapping into Supabase `muse-dev2` and backup-target/retention decisions under #1258 remain unresolved |
-| 2. Runtime/data usable laptop-off | Unchecked | No production cutover; see #1258 rulings and the map's "Relationship to #3989" section (map explicitly declines to claim this) |
-| 3. Route move keeps Cloudflare Access hostname; old writer fenced | Unchecked | Fencing approach documented in `doc/pm-stack/COLD-RESTORE-RUNBOOK.md`; the code fence changes referenced in the 2026-11-22 drill record are *drill/runbook* fencing, not a production failover promotion |
-| 4. Cold restore from off-machine verified backup per store + laptop-off drill | Partial | `doc/pm-stack/restore-drills/2026-11.md` records the 2026-11-22 isolated rehearsal and the 2026-11-23 off-machine simulation (RTO 145 s measured; Kaneo/aggregator RPO misses recorded as gaps); true new-host provisioning still unmeasured |
-| 5. Measured RTO/RPO recorded and met or explicitly revised | Partial | The same drill record records measured RTO/RPO against #1258 targets and explicitly marks two RPO misses (`aggregator` 20 h 40 m vs 15 min; `kaneo` 20 h 47 m vs 1 h) with named follow-ups |
+| Criterion                                                                                                               | State       | Evidence on `origin/main`                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Documented deployment target + ownership map; one canonical home and one active writer each                          | Partial     | `doc/pm-stack/current-state-ownership-map-2026-11-05.md` inventories homes/writers/hosts; the map itself records that native-store mapping into Supabase `muse-dev2` and backup-target/retention decisions under #1258 remain unresolved                                                                                                                                                    |
+| 2. Runtime/data usable laptop-off                                                                                       | Unchecked   | No production cutover; see #1258 rulings and the map's "Relationship to #3989" section (map explicitly declines to claim this)                                                                                                                                                                                                                                                              |
+| 3. Route move keeps Cloudflare Access hostname; old writer fenced                                                       | Unchecked   | Fencing approach documented in `doc/pm-stack/COLD-RESTORE-RUNBOOK.md`; the code fence changes referenced in the 2026-11-22 drill record are _drill/runbook_ fencing, not a production failover promotion                                                                                                                                                                                    |
+| 4. Cold restore from off-machine verified backup per store + laptop-off drill                                           | Partial     | `doc/pm-stack/restore-drills/2026-11.md` records the 2026-11-22 isolated rehearsal and the 2026-11-23 off-machine simulation (RTO 145 s measured; Kaneo/aggregator RPO misses recorded as gaps); true new-host provisioning still unmeasured                                                                                                                                                |
+| 5. Measured RTO/RPO recorded and met or explicitly revised                                                              | Partial     | The same drill record records measured RTO/RPO against #1258 targets and explicitly marks two RPO misses (`aggregator` 20 h 40 m vs 15 min; `kaneo` 20 h 47 m vs 1 h) with named follow-ups                                                                                                                                                                                                 |
 | **6. Backup age, active host, restore point, failed/empty generations visible in health/watchdog; empty dir ≠ success** | **Checked** | Implementation: `pm-stack/aggregator/src/host-health.ts`, `pm-stack/aggregator/src/health.ts`, `pm-stack/aggregator/src/watchdog.ts` and friends; tests: `pm-stack/aggregator/test/host-health.test.ts`, `pm-stack/aggregator/test/build-health.test.ts`; suite registered as `pm-stack.aggregator` in `.github/test-suite-registry.json` (invocation `cd pm-stack/aggregator && bun test`) |
-| 7. Dev/test path works; rollback without losing writes or two active writers | Unchecked | Not evaluated by this slice |
+| 7. Dev/test path works; rollback without losing writes or two active writers                                            | Unchecked   | Not evaluated by this slice                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## The slice's claim
 
@@ -32,7 +32,7 @@ the visibility contract.
 ## Explicitly not claimed
 
 No cutover, no writer fencing, no restore, no RPO/RTO result, and no change to backup
-job behavior. Backup-age *freshness* of `muse-dev2` (and the checked-in Supabase dump that
+job behavior. Backup-age _freshness_ of `muse-dev2` (and the checked-in Supabase dump that
 names `muse-dev`, not `muse-dev2`) stays open per the map and #1258.
 
 ## Next slice (so the next worker starts at step 3, not step 1)

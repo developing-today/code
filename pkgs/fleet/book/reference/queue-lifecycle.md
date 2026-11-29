@@ -518,15 +518,15 @@ priority).
 usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
 ```
 
-| Flag               | Argument  | Default                           | Meaning                                                                                                                                          |
-| ------------------ | --------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `<task-id>`        | task id   | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                             |
-| `--session`        | session id | unset                            | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                |
-| `--clear`          | —         | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                  |
-| `--worker`         | worker id | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
-| `--bound-session`  | session id | unset                            | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.  |
-| `--operator`       | —         | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                              |
-| `--reason`         | text      | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                |
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                                |
+| `--session`       | session id | unset                             | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                   |
+| `--clear`         | —          | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                     |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                   |
 
 **Behaviour.** Calls the broker's `POST /resume-update` (#9178 §1
 criterion 2, update half; the enqueue half landed with the storage
@@ -551,15 +551,15 @@ unauthorized caller, or a concurrent change to retry).
 usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
 ```
 
-| Flag               | Argument  | Default                           | Meaning                                                                                                                                          |
-| ------------------ | --------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `<task-id>`        | task id   | required                          | The live task whose `manual_only` flag changes. Terminal tasks are refused.                                                                        |
-| `--set`            | —         | off                               | Mark the task manual-only: automatic pick paths skip it; it can still be claimed by id. Mutually exclusive with `--clear`.                          |
-| `--clear`          | —         | off                               | Clear the flag: the task returns to the automatic pick paths.                                                                                      |
-| `--worker`         | worker id | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
-| `--bound-session`  | session id | unset                            | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.  |
-| `--operator`       | —         | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                              |
-| `--reason`         | text      | unset                             | Why the flag changed; recorded in the audit event. Required on the operator path.                                                                |
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose `manual_only` flag changes. Terminal tasks are refused.                                                                         |
+| `--set`           | —          | off                               | Mark the task manual-only: automatic pick paths skip it; it can still be claimed by id. Mutually exclusive with `--clear`.                          |
+| `--clear`         | —          | off                               | Clear the flag: the task returns to the automatic pick paths.                                                                                       |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the flag changed; recorded in the audit event. Required on the operator path.                                                                   |
 
 **Behaviour.** Calls the broker's `POST /manual-only-update`
 (#9178 §4 criterion 1, update half; #16666). Enqueue could already
@@ -587,12 +587,12 @@ caller, or a concurrent change to retry).
 usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]
 ```
 
-| Flag        | Argument   | Default                    | Meaning                                                                                          |
-| ----------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
-| `--from`    | YYYY-MM-DD | from `--days`              | First day of the inclusive measurement range. Must be passed together with `--through`.        |
-| `--through` | YYYY-MM-DD | today (UTC)                | Last day of the inclusive measurement range. Must be passed together with `--from`.            |
-| `--days`    | count      | 8                          | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
-| `--out`     | path       | unset                      | Also write the printed document to this file — the daily producer's `lane-share.json`.          |
+| Flag        | Argument   | Default       | Meaning                                                                                                                      |
+| ----------- | ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--from`    | YYYY-MM-DD | from `--days` | First day of the inclusive measurement range. Must be passed together with `--through`.                                      |
+| `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
+| `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
+| `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
 
 **Behaviour.** Calls the broker's `POST /lane-share-rows`
 (#1657), which starts from every terminal task in the range and

@@ -91,9 +91,11 @@ def export_one(db, stage_dir, export_cmd):
     """Run the export seam for one database; returns (dump, sqlite)."""
     dump = stage_dir / ("%s.sql" % db)
     sqlite = stage_dir / ("%s.db" % db)
-    template = export_cmd.replace("{db}", db).replace(
-        "{dump}", str(dump)
-    ).replace("{sqlite}", str(sqlite))
+    template = (
+        export_cmd.replace("{db}", db)
+        .replace("{dump}", str(dump))
+        .replace("{sqlite}", str(sqlite))
+    )
     proc = _run(shlex.split(template))
     if proc.returncode != 0:
         raise RuntimeError("export command failed (exit %d)" % proc.returncode)
@@ -105,9 +107,7 @@ def export_one(db, stage_dir, export_cmd):
 def compress_dump(dump, out_path, compress_cmd):
     """Stream ``dump`` through the compressor seam into ``out_path``."""
     with open(dump, "rb") as src, open(out_path, "wb") as dst:
-        proc = subprocess.run(
-            shlex.split(compress_cmd), stdin=src, stdout=dst
-        )
+        proc = subprocess.run(shlex.split(compress_cmd), stdin=src, stdout=dst)
     if proc.returncode != 0:
         raise RuntimeError("compressor failed (exit %d)" % proc.returncode)
 
@@ -137,9 +137,17 @@ def restic_retention(repo, restic_bin, env_extra):
         raise RuntimeError("restic forget failed (exit %d)" % proc.returncode)
 
 
-def run(databases, repo, export_cmd, work_dir, restic_bin="restic",
-        compress_cmd="zstd -q -c", password_env="RESTIC_PASSWORD",
-        exported_at=None, retention=True):
+def run(
+    databases,
+    repo,
+    export_cmd,
+    work_dir,
+    restic_bin="restic",
+    compress_cmd="zstd -q -c",
+    password_env="RESTIC_PASSWORD",
+    exported_at=None,
+    retention=True,
+):
     """Back up each database independently; returns a per-db report.
 
     The report maps each database name to "ok" or the failure text.
@@ -149,8 +157,7 @@ def run(databases, repo, export_cmd, work_dir, restic_bin="restic",
         # Named, never valued: say which variable is missing, nothing more.
         print(
             "turso-mesh-restic: WARNING: password env %s is not set; "
-            "restic will fail unless the repository needs no password"
-            % password_env,
+            "restic will fail unless the repository needs no password" % password_env,
             file=sys.stderr,
         )
     env = dict(os.environ)
@@ -203,18 +210,31 @@ def main(argv=None):
     )
     sub = parser.add_subparsers(dest="command", required=True)
     run_p = sub.add_parser("run", help="back up the class-A databases")
-    run_p.add_argument("--db", action="append", default=[],
-                       help="database to back up (repeatable; default: class-A three)")
-    run_p.add_argument("--repo", required=True,
-                       help="restic repository URL (live: R2 supabase-backups/%s)"
-                       % DEFAULT_REPOSITORY_NAME)
-    run_p.add_argument("--export-cmd", required=True,
-                       help="export seam template with {db} {dump} {sqlite}")
+    run_p.add_argument(
+        "--db",
+        action="append",
+        default=[],
+        help="database to back up (repeatable; default: class-A three)",
+    )
+    run_p.add_argument(
+        "--repo",
+        required=True,
+        help="restic repository URL (live: R2 supabase-backups/%s)"
+        % DEFAULT_REPOSITORY_NAME,
+    )
+    run_p.add_argument(
+        "--export-cmd",
+        required=True,
+        help="export seam template with {db} {dump} {sqlite}",
+    )
     run_p.add_argument("--work", default=None, help="staging work directory")
     run_p.add_argument("--restic-bin", default="restic")
     run_p.add_argument("--compress-cmd", default="zstd -q -c")
-    run_p.add_argument("--password-env", default="RESTIC_PASSWORD",
-                       help="NAME of the env var holding the restic password")
+    run_p.add_argument(
+        "--password-env",
+        default="RESTIC_PASSWORD",
+        help="NAME of the env var holding the restic password",
+    )
     run_p.add_argument("--exported-at", default=None)
     run_p.add_argument("--no-retention", action="store_true")
     args = parser.parse_args(argv)

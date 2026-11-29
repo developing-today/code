@@ -102,9 +102,7 @@ pub struct UnpushedFeed {
 
 /// Deterministic ordering key for competing reports: most
 /// recent report wins; ties break on source, session, commit.
-fn report_key(
-    report: &WorktreeStateReport,
-) -> (&str, &str, Option<&str>, Option<&str>) {
+fn report_key(report: &WorktreeStateReport) -> (&str, &str, Option<&str>, Option<&str>) {
     (
         report.reported_at.as_str(),
         report.source.as_str(),

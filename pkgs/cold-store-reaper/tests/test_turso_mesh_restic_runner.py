@@ -37,6 +37,7 @@ spec = importlib.util.spec_from_file_location("turso_mesh_restic_runner", SCRIPT
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
+
 class RunnerFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -98,8 +99,7 @@ class RunnerFixture(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_runner(self, extra_env=None, password_env="RESTIC_PASSWORD",
-                   drop_env=()):
+    def run_runner(self, extra_env=None, password_env="RESTIC_PASSWORD", drop_env=()):
         env = dict(self.env)
         if extra_env:
             env.update(extra_env)
@@ -153,8 +153,11 @@ class RunnerAcceptance(RunnerFixture):
         forgets = [e for e in entries if "forget" in e["argv"]]
         self.assertEqual(len(forgets), 1)
         argv = forgets[0]["argv"]
-        for flag, value in (("--keep-daily", "7"), ("--keep-weekly", "8"),
-                            ("--keep-monthly", "12")):
+        for flag, value in (
+            ("--keep-daily", "7"),
+            ("--keep-weekly", "8"),
+            ("--keep-monthly", "12"),
+        ):
             self.assertEqual(argv[argv.index(flag) + 1], value)
         self.assertIn("--prune", argv)
 
@@ -177,6 +180,7 @@ class RunnerAcceptance(RunnerFixture):
         # chunks) manifests with the sha256 of its full content without
         # the runner loading it whole.
         import hashlib
+
         report = self.run_runner(extra_env={"FAKE_EXPORT_BIG": "1"})
         self.assertEqual(report, {db: "ok" for db in mod.CLASS_A_DATABASES})
         backups = [e for e in self.entries() if "backup" in e["argv"]]

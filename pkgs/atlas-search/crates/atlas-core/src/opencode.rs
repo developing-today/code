@@ -65,18 +65,21 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// exist, then legacy sessions the v2 parse left textless; otherwise
 /// legacy sessions only.
 pub fn parse_opencode_db(db_path: &Path) -> Result<Vec<SessionRecord>> {
-    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(
+        |error| {
             Error::backend(format!(
                 "opencode adapter: opening {}: {error}",
                 db_path.display()
             ))
-        })?;
+        },
+    )?;
     let tables = table_names(&conn)?;
     let source_path = db_path.to_string_lossy().into_owned();
     let mut records = Vec::new();
 
-    if tables.iter().any(|name| name == "session_v2") && tables.iter().any(|name| name == "session_message") {
+    if tables.iter().any(|name| name == "session_v2")
+        && tables.iter().any(|name| name == "session_message")
+    {
         let mut yielded: Vec<String> = Vec::new();
         for (sid, title, created_ms) in
             query_sessions(&conn, "session_v2").map_err(|e| db_error(db_path, e))?
@@ -117,7 +120,9 @@ pub fn parse_opencode_db(db_path: &Path) -> Result<Vec<SessionRecord>> {
         return Ok(records);
     }
 
-    for (sid, title, created_ms) in query_sessions(&conn, "session").map_err(|e| db_error(db_path, e))? {
+    for (sid, title, created_ms) in
+        query_sessions(&conn, "session").map_err(|e| db_error(db_path, e))?
+    {
         let messages = legacy_messages(&conn, &sid).map_err(|e| db_error(db_path, e))?;
         if !messages.is_empty() {
             records.push(SessionRecord {
@@ -280,7 +285,9 @@ fn table_names(conn: &Connection) -> Result<Vec<String>> {
         .map_err(|e| Error::backend(format!("opencode adapter: listing tables: {e}")))?;
     let mut names = Vec::new();
     for row in rows {
-        names.push(row.map_err(|e| Error::backend(format!("opencode adapter: listing tables: {e}")))?);
+        names.push(
+            row.map_err(|e| Error::backend(format!("opencode adapter: listing tables: {e}")))?,
+        );
     }
     Ok(names)
 }
@@ -551,7 +558,10 @@ mod tests {
         assert_eq!(record.client, "opencode");
         assert_eq!(record.session_id, "s1");
         assert_eq!(record.title.as_deref(), Some("Legacy chat"));
-        assert_eq!(record.created_at.as_deref(), Some("2023-11-14T22:13:20+00:00"));
+        assert_eq!(
+            record.created_at.as_deref(),
+            Some("2023-11-14T22:13:20+00:00")
+        );
         assert_eq!(
             record.messages,
             vec![SessionMessage {

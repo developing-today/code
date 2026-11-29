@@ -259,7 +259,13 @@ function definitionsDoc(raw: unknown, setId: string): SetDefinitions | null {
       if (resolution !== null) question.resolution = resolution;
       questions.push(question);
     }
-    items.push({ ledgerId, title: itemTitle, group: typeof item.group === "string" ? item.group : "", links, questions });
+    items.push({
+      ledgerId,
+      title: itemTitle,
+      group: typeof item.group === "string" ? item.group : "",
+      links,
+      questions,
+    });
   }
   return {
     setId,

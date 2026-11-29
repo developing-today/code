@@ -37,22 +37,22 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 | `enqueue`             | Submit a packet to the queue.                                                                                                                                                                                                                                                           |
 | `list`                | List queue items using the requested filters.                                                                                                                                                                                                                                           |
 | `show`                | Read the full record for one item.                                                                                                                                                                                                                                                      |
-| `meta`                | Get, set, unset, or list a task's metadata keys (merge-patch semantics; values are JSON). |
-| `claim`               | Atomically claim the highest-priority eligible item for a worker and lane; also the by-id, by-ids batch (`--tasks`/`--take-over`), and manual-override (`--manual-override`) forms (#9178 §§2–3).                                                                                                                                                                                  |
+| `meta`                | Get, set, unset, or list a task's metadata keys (merge-patch semantics; values are JSON).                                                                                                                                                                                               |
+| `claim`               | Atomically claim the highest-priority eligible item for a worker and lane; also the by-id, by-ids batch (`--tasks`/`--take-over`), and manual-override (`--manual-override`) forms (#9178 §§2–3).                                                                                       |
 | `release`             | Release a held claim; requires a reason. A release whose claim consumed the last attempt fails the item at the cap (reason in `last_error`) instead of returning it to queued unclaimable.                                                                                              |
 | `lane`                | Inspect lane state or change a lane's state.                                                                                                                                                                                                                                            |
 | `bind`                | Bind an item to its task/session reference.                                                                                                                                                                                                                                             |
 | `heartbeat`           | Extend the current claim lease.                                                                                                                                                                                                                                                         |
 | `checkpoint`          | Save progress and the next action for a claimed item.                                                                                                                                                                                                                                   |
-| `reprioritize`        | Change a task's priority (a number, or a category name the validator maps to one); the reason is recorded with the change. |
-| `resume-update`       | Set or clear a live task's resume-session hint (`resume_session_id`); terminal tasks are refused. |
-| `manual-only-update`  | Set or clear a live task's manual-only flag: automatic pick paths skip it; it can still be claimed by id. Terminal tasks are refused. |
+| `reprioritize`        | Change a task's priority (a number, or a category name the validator maps to one); the reason is recorded with the change.                                                                                                                                                              |
+| `resume-update`       | Set or clear a live task's resume-session hint (`resume_session_id`); terminal tasks are refused.                                                                                                                                                                                       |
+| `manual-only-update`  | Set or clear a live task's manual-only flag: automatic pick paths skip it; it can still be claimed by id. Terminal tasks are refused.                                                                                                                                                   |
 | `park`                | Park an item until a delay or wake. Waiting on a person requires a hands item and a concrete action.                                                                                                                                                                                    |
 | `wake`                | Return a parked item to eligibility.                                                                                                                                                                                                                                                    |
 | `block`               | Block an item with a reason class. Human waits follow the same hands-item rule as `park`.                                                                                                                                                                                               |
 | `unblock`             | Clear an item's block.                                                                                                                                                                                                                                                                  |
 | `link`                | Add, remove, or list normalized issue, pull-request, and task relationships.                                                                                                                                                                                                            |
-| `note`                | Add, list, edit, or remove a task's notes — an append-only, authored stream. |
+| `note`                | Add, list, edit, or remove a task's notes — an append-only, authored stream.                                                                                                                                                                                                            |
 | `dep-recheck`         | Re-evaluate recorded dependency edges.                                                                                                                                                                                                                                                  |
 | `quarantine-recheck`  | Re-evaluate quarantined items.                                                                                                                                                                                                                                                          |
 | `time-recheck`        | Re-evaluate items blocked until a time; requeue the ones whose time has passed (#14212).                                                                                                                                                                                                |
@@ -65,9 +65,9 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 | `verify-disposition`  | Verify a recorded disposition.                                                                                                                                                                                                                                                          |
 | `timeline`            | Print one item's event timeline.                                                                                                                                                                                                                                                        |
 | `history`             | Alias for the item event timeline.                                                                                                                                                                                                                                                      |
-| `staleness`           | List stale tasks (no status transition inside the threshold) and claims near their lease cap. |
-| `lane-share`          | Daily lane-share measurement (#1657): tally the broker's terminal-task lane rows into the lane-share.json document — per-day/per-queue counts, rolling 7-day executed share, below-floor alert fire dates. |
-| `needs-user`          | List blocked and parked tasks carrying a question for the user (the stewardship needs-user read). |
+| `staleness`           | List stale tasks (no status transition inside the threshold) and claims near their lease cap.                                                                                                                                                                                           |
+| `lane-share`          | Daily lane-share measurement (#1657): tally the broker's terminal-task lane rows into the lane-share.json document — per-day/per-queue counts, rolling 7-day executed share, below-floor alert fire dates.                                                                              |
+| `needs-user`          | List blocked and parked tasks carrying a question for the user (the stewardship needs-user read).                                                                                                                                                                                       |
 | `models`              | Show model catalog and pool information.                                                                                                                                                                                                                                                |
 | `health`              | Show broker health and queue counts.                                                                                                                                                                                                                                                    |
 | `signal`              | Send a signal to a worker or item.                                                                                                                                                                                                                                                      |
@@ -137,15 +137,15 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 
 ## `proxy` — session proxy
 
-| Verb      | Purpose                                                                                                             |
-| --------- | ------------------------------------------------------------------------------------------------------------------- |
-| `serve`   | Run the proxy broker in the foreground.                                                                             |
-| `connect` | Connect to the proxy, ensure a broker answers, synchronize PATH shims, and optionally use stdio or issue a request. |
-| `init`    | Start this host's configured Fleet roles, as with the root `fleet init`.                                            |
-| `ssh`     | Open the configured recovery SSH path through the proxy.                                                            |
-| `splice`  | Relay a raw TCP stream through the proxy.                                                                           |
-| `get`     | Copy a remote laptop path to a local destination.                                                                   |
-| `put`     | Copy a local file or stdin to a remote laptop path.                                                                 |
+| Verb      | Purpose                                                                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serve`   | Run the proxy broker in the foreground.                                                                                                                                                                   |
+| `connect` | Connect to the proxy, ensure a broker answers, synchronize PATH shims, and optionally use stdio or issue a request.                                                                                       |
+| `init`    | Start this host's configured Fleet roles, as with the root `fleet init`.                                                                                                                                  |
+| `ssh`     | Open the configured recovery SSH path through the proxy.                                                                                                                                                  |
+| `splice`  | Relay a raw TCP stream through the proxy.                                                                                                                                                                 |
+| `get`     | Copy a remote laptop path to a local destination.                                                                                                                                                         |
+| `put`     | Copy a local file or stdin to a remote laptop path.                                                                                                                                                       |
 | `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote relays through this host, local-to-local is refused. |
 
 `connect`, `get`, `put`, and `copy` have argument-specific help. File transfers support mode and resume controls; see the leaf usage before scripting them.
@@ -288,11 +288,11 @@ with that App's JWT and follows every Link page. OAuth-token
 `/orgs/<org>/installations` reads are not authoritative. See
 [`orgs-registry.md`](../doc/fleet/orgs-registry.md) for configuration and schema.
 
-| Command                                             | Purpose                                                                             |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `fleet search QUERY` or `fleet search search QUERY` | Search the Atlas corpus using its filters and output modes.                         |
-| `fleet search get-chunk ...`                        | Fetch a chunk from the Atlas corpus.                                                |
-| `fleet search serve`                                | Start the search service role; prefer the equivalent `fleet serve search` spelling. |
+| Command                                                          | Purpose                                                                                                                                                                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fleet search QUERY` or `fleet search search QUERY`              | Search the Atlas corpus using its filters and output modes.                                                                                                                                      |
+| `fleet search get-chunk ...`                                     | Fetch a chunk from the Atlas corpus.                                                                                                                                                             |
+| `fleet search serve`                                             | Start the search service role; prefer the equivalent `fleet serve search` spelling.                                                                                                              |
 | `fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]` | Run the daily Atlas DB backup (the atlas-backup routine, #14129): consistent snapshot, deterministic gzip, filed to laptop + R2 + Google Drive with sha256 verification, manifest, and rotation. |
 
 The `atlas-search` executable alias is supported. `init` and `fetch-model` belong to the standalone `atlas-search` artifact, not the Fleet client.
@@ -357,21 +357,21 @@ standalone artifact).
 
 `fleet cert <group> <verb> [options]` (alias `fleet pki`) is the CLI over the library-first `fleet-cert` API: CA hierarchy material, leaf certificates, chains, bundles, and read-only inventory. Signing never discovers keys from ambient locations — root and issuer creation name their key destination/source explicitly. Unknown groups, verbs, options, or malformed values are usage errors (exit 2); operational, validation, and policy failures exit 1. `--json` emits one JSON value instead of text.
 
-| Group        | Verbs                    | Purpose                                                                                                                              |
-| ------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                               |
-| `issuer`     | create, inspect, list    | Issuer sets under a named root.                                                                                                      |
-| `leaf`       | issue, inspect, list     | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                             |
-| `ocsp`       | sign, inspect, test      | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                               |
-| `chain`      | build, test              | Signature-verified certificate paths under selected trust sets.                                                                      |
-| `bundle`     | inspect                  | Verify and read a bundle manifest and its indexed artifacts.                                                                         |
-| `inventory`  | list, show, search, audit | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
-| `key`        | generate, inspect        | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                |
-| `publish`    | plan, verify             | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                 |
-| `profile`    | list, show               | The built-in profiles.                                                                                                               |
-| `algorithms` | list, describe           | Supported signature algorithms.                                                                                                      |
-| `explain`    | [topic]                  | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                           |
-| `doctor`     | —                        | Distinguish implemented capabilities from deferred ones.                                                                             |
+| Group        | Verbs                           | Purpose                                                                                                                                                      |
+| ------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                                              |
+| `issuer`     | create, inspect, list           | Issuer sets under a named root.                                                                                                                              |
+| `leaf`       | issue, inspect, list            | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
+| `ocsp`       | sign, inspect, test             | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                                                       |
+| `chain`      | build, test                     | Signature-verified certificate paths under selected trust sets.                                                                                              |
+| `bundle`     | inspect                         | Verify and read a bundle manifest and its indexed artifacts.                                                                                                 |
+| `inventory`  | list, show, search, audit       | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
+| `key`        | generate, inspect               | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                                        |
+| `publish`    | plan, verify                    | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
+| `profile`    | list, show                      | The built-in profiles.                                                                                                                                       |
+| `algorithms` | list, describe                  | Supported signature algorithms.                                                                                                                              |
+| `explain`    | [topic]                         | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                                                   |
+| `doctor`     | —                               | Distinguish implemented capabilities from deferred ones.                                                                                                     |
 
 Full contract: [`fleet cert`](../book/reference/cert.md).
 

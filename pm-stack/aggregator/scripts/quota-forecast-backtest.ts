@@ -38,7 +38,14 @@ import {
   type ResetDurationPredictionInput,
 } from "../src/quota-forecast-accuracy.ts";
 
-const VALUE_OPTIONS = ["--store-dir", "--report-out", "--ledger-out", "--facts-out", "--as-of", "--predictions"] as const;
+const VALUE_OPTIONS = [
+  "--store-dir",
+  "--report-out",
+  "--ledger-out",
+  "--facts-out",
+  "--as-of",
+  "--predictions",
+] as const;
 type ValueOption = (typeof VALUE_OPTIONS)[number];
 
 function usageError(message: string): never {
@@ -132,9 +139,7 @@ async function loadResetDurationPredictions(path: string): Promise<ResetDuration
     });
   }
   if (malformed) {
-    console.error(
-      `quota-forecast-backtest: skipped ${malformed} malformed reset_duration record(s) in ${path}`,
-    );
+    console.error(`quota-forecast-backtest: skipped ${malformed} malformed reset_duration record(s) in ${path}`);
   }
   return out;
 }

@@ -83,7 +83,9 @@ class OpenchamberStartMarkerGuardTests(unittest.TestCase):
     def test_marked_config_refused_and_named(self):
         with tempfile.TemporaryDirectory() as d:
             config = Path(d) / "opencode.jsonc"
-            config.write_text('{\n  "plugin": [\n<<<<<<< HEAD\n    "a"\n=======\n    "b"\n>>>>>>> stash\n  ]\n}\n')
+            config.write_text(
+                '{\n  "plugin": [\n<<<<<<< HEAD\n    "a"\n=======\n    "b"\n>>>>>>> stash\n  ]\n}\n'
+            )
             r = run_with_config(dummy_serve_script(d), config_path=config)
             self.assertEqual(r.returncode, 1)
             self.assertIn("conflict markers", r.stderr)

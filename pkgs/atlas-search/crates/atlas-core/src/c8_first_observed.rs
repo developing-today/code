@@ -56,7 +56,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::c8_fingerprint::{
-    first_observation, ErrorFingerprint, ErrorOccurrence, FirstObservation,
+    ErrorFingerprint, ErrorOccurrence, FirstObservation, first_observation,
 };
 
 /// Version of the C8-E first-observed-search record shapes

@@ -13,7 +13,7 @@ for N in "$@"; do
       timeout 90 $FG gh api "repos/developing-today/code/issues/$N/comments?per_page=100" --paginate --jq '.[] | "\(.created_at) \(.user.login): \((.body // "") | gsub("\n";" ") | .[0:220])"' 2>&1 | tail -4
       echo "--- BLOCKED_BY ---"
       timeout 60 $FG gh api repos/developing-today/code/issues/$N/dependencies/blocked_by --jq '.[] | "\(.number) \(.state) \(.title)"' 2>&1 | head -10
-    } > "$OUT" 2>&1
+    } >"$OUT" 2>&1
   ) &
 done
 wait

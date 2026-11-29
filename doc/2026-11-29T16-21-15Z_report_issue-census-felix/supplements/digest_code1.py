@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 import json, os, sys
 
-DATA = os.path.expanduser("~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/code-1-data.json")
-GROUP = os.path.expanduser("~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/group-code-1.jsonl")
+DATA = os.path.expanduser(
+    "~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/code-1-data.json"
+)
+GROUP = os.path.expanduser(
+    "~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/group-code-1.jsonl"
+)
 
 nums = [json.loads(l)["number"] for l in open(GROUP) if l.strip()]
 data = json.load(open(DATA))
@@ -20,7 +24,9 @@ for n in nums[lo:hi]:
     labels = [l["name"] for l in iss.get("labels", [])]
     print(f"#{n} [{iss['state']}] {iss['title']}")
     print(f"labels: {labels}")
-    print(f"assignees: {[a['login'] for a in iss.get('assignees', [])]} created {iss['created_at']} updated {iss['updated_at']}")
+    print(
+        f"assignees: {[a['login'] for a in iss.get('assignees', [])]} created {iss['created_at']} updated {iss['updated_at']}"
+    )
     body = (iss.get("body") or "").strip()
     print(f"--- body ({len(body)} chars) ---")
     print(body[:3000])

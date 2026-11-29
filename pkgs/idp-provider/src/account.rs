@@ -92,10 +92,7 @@ fn rate_limit(flow: &FlowState, session: &Session) -> Result<(), Response> {
     }
 }
 
-pub async fn pending_list(
-    State(st): State<crate::AppState>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn pending_list(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
     let flow = match flow_or_503(&st) {
         Ok(f) => f,
         Err(resp) => return resp,
@@ -168,12 +165,7 @@ pub async fn pending_reject(
     decide(&st, &headers, &p, false)
 }
 
-fn decide(
-    st: &crate::AppState,
-    headers: &HeaderMap,
-    p: &ClaimParams,
-    approve: bool,
-) -> Response {
+fn decide(st: &crate::AppState, headers: &HeaderMap, p: &ClaimParams, approve: bool) -> Response {
     let endpoint = if approve {
         "account/approve"
     } else {
@@ -264,7 +256,11 @@ fn decide(
         .record(
             endpoint,
             "allowed",
-            if approve { "claim_approved" } else { "claim_rejected" },
+            if approve {
+                "claim_approved"
+            } else {
+                "claim_rejected"
+            },
             "",
             &identity_key,
         )

@@ -105,9 +105,7 @@ pub fn chatgpt_record(conv: &Value, source_path: &str) -> Option<SessionRecord> 
 pub fn parse_chatgpt_shard(source_path: &str, bytes: &[u8]) -> Result<Vec<SessionRecord>> {
     let decoded = String::from_utf8_lossy(bytes);
     let value: Value = serde_json::from_str(&decoded).map_err(|error| {
-        Error::backend(format!(
-            "chatgpt adapter: parsing {source_path}: {error}"
-        ))
+        Error::backend(format!("chatgpt adapter: parsing {source_path}: {error}"))
     })?;
     let Some(conversations) = value.as_array() else {
         return Err(Error::backend(format!(
@@ -393,10 +391,14 @@ mod tests {
             writer.start_file("conversations.json", options).unwrap();
             std::io::Write::write_all(
                 &mut writer,
-                serde_json::to_string(&vec![conversation("zipped")]).unwrap().as_bytes(),
+                serde_json::to_string(&vec![conversation("zipped")])
+                    .unwrap()
+                    .as_bytes(),
             )
             .unwrap();
-            writer.start_file("nested/conversations-9.json", options).unwrap();
+            writer
+                .start_file("nested/conversations-9.json", options)
+                .unwrap();
             std::io::Write::write_all(&mut writer, b"[]").unwrap();
             writer.start_file("user.json", options).unwrap();
             std::io::Write::write_all(&mut writer, b"{}").unwrap();

@@ -1,4 +1,5 @@
 # Census CODE-2 progress (Felix lane)
+
 Batch 1 DONE (comment posted + labels applied): 13973 13962 13952 13950(+edge->13948) 13938 13929 13926 13920 13919 13910 13894 13880 13879 13874 13872 13871 13844 13843
 Tally after batch 1: examined 18; priority added 17; priority dedupe removals 2 (13919,13920); kind added 17; status fixes 4; edges added 1; unblocked verified 1 (13973); closed 0.
 Needs Drew so far: 13962 (D23/D25/D42 decisions), 13952 (command naming), 13920 (Osseo physical check), 13910 (AliExpress access), 13919 s2 (opencode.jsonc config call).
@@ -9,6 +10,7 @@ Batch 5: already-censused (CEN-C13/fleet): 13643(-priority/normal dedupe) 13632 
 Running tally: examined 50; closed 1; edges added 4 total; needs-Drew adds: 13795 (name first SAML SP).
 
 ## COMPLETE — 2026-11-29 (all 134 examined)
+
 - Batches 10–17 done. My census comments: 83 (+1 close-out comment on #13623 = 84 posted).
 - Pre-censused by sibling lanes (CEN-C11/C12/C13, fleet-bot census), verified only, no duplicate comment: ~47.
 - Found already closed: #13245, #12986, #12677 (3). Closed by me: #13623 (1).

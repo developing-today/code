@@ -11,10 +11,10 @@
 //! refuse rewrites).
 
 use idp_provider::passkeys::{
-    PasskeyService, PasskeyStore, BINDING_PATH, BINDING_STANDALONE, STATUS_ACTIVE, STATUS_REVOKED,
+    BINDING_PATH, BINDING_STANDALONE, PasskeyService, PasskeyStore, STATUS_ACTIVE, STATUS_REVOKED,
 };
 use url::Url;
-use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
+use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
 
 const RP_ID: &str = "localhost";
 const ORIGIN: &str = "http://localhost:8911";
@@ -62,14 +62,7 @@ fn register(
         (None, None)
     };
     svc.finish_registration(
-        ACCOUNT,
-        &state,
-        &response,
-        name,
-        binding,
-        provider,
-        subject,
-        ACTOR,
+        ACCOUNT, &state, &response, name, binding, provider, subject, ACTOR,
     )
     .expect("finish registration")
     .credential_id
@@ -219,14 +212,16 @@ fn multiple_passkeys_per_account_coexist() {
 
     // Attaching one passkey to a second provider grows only its
     // attachment set, with an audit event.
-    assert!(svc
-        .store()
-        .attach_provider(&a, "github", ACTOR)
-        .expect("attach"));
-    assert!(!svc
-        .store()
-        .attach_provider(&a, "github", ACTOR)
-        .expect("re-attach is a no-op"));
+    assert!(
+        svc.store()
+            .attach_provider(&a, "github", ACTOR)
+            .expect("attach")
+    );
+    assert!(
+        !svc.store()
+            .attach_provider(&a, "github", ACTOR)
+            .expect("re-attach is a no-op")
+    );
     let rows = svc.store().list_for_account(ACCOUNT).expect("list");
     assert_eq!(
         rows[0].providers,
@@ -261,9 +256,10 @@ fn binding_shapes_are_validated() {
         )
         .expect_err("path binding without a path must be refused");
     assert!(err.contains("must name its bound provider"), "{err}");
-    assert!(svc
-        .store()
-        .list_for_account(ACCOUNT)
-        .expect("list")
-        .is_empty());
+    assert!(
+        svc.store()
+            .list_for_account(ACCOUNT)
+            .expect("list")
+            .is_empty()
+    );
 }

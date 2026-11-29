@@ -3,12 +3,23 @@ import json, subprocess, sys, os
 from concurrent.futures import ThreadPoolExecutor
 
 FLEET = os.path.expanduser("~/tools/fleet")
-GROUP = os.path.expanduser("~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/group-code-1.jsonl")
-OUT = os.path.expanduser("~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/code-1-data.json")
+GROUP = os.path.expanduser(
+    "~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/group-code-1.jsonl"
+)
+OUT = os.path.expanduser(
+    "~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/code-1-data.json"
+)
 REPO = "developing-today/code"
 
+
 def gh(path):
-    r = subprocess.run([FLEET, "gh", "api", path], capture_output=True, text=True, timeout=120, cwd=os.path.expanduser("~"))
+    r = subprocess.run(
+        [FLEET, "gh", "api", path],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=os.path.expanduser("~"),
+    )
     if r.returncode != 0:
         return {"_error": (r.stderr or r.stdout)[:300]}
     try:
@@ -16,11 +27,13 @@ def gh(path):
     except Exception:
         return {"_error": "bad json: " + r.stdout[:200]}
 
+
 def fetch(num):
     issue = gh(f"repos/{REPO}/issues/{num}")
     comments = gh(f"repos/{REPO}/issues/{num}/comments?per_page=100")
     blocked = gh(f"repos/{REPO}/issues/{num}/dependencies/blocked_by")
     return num, {"issue": issue, "comments": comments, "blocked_by": blocked}
+
 
 nums = []
 with open(GROUP) as f:

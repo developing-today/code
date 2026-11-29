@@ -24,10 +24,10 @@ use crate::audit::AuditLog;
 use crate::doors::PendingDoor;
 use crate::identities::IdentityStore;
 use crate::ratelimit::RateLimiter;
-use crate::session::SessionStore;
 use crate::registry::{
     LOCAL_DOOR_PROVIDER, ProviderConfig, now_unix, random_b64url, url_encode, verify_credential,
 };
+use crate::session::SessionStore;
 use crate::signing::TokenSigner;
 use crate::upstream::DoorRuntime;
 use axum::{
@@ -163,11 +163,7 @@ impl FlowState {
     /// response, or `None` when establishment is rate-limited or
     /// the session store is unavailable — the door login itself
     /// (the authorization code) is never affected either way.
-    pub fn establish_session_cookie(
-        &self,
-        identity_key: &str,
-        account_id: &str,
-    ) -> Option<String> {
+    pub fn establish_session_cookie(&self, identity_key: &str, account_id: &str) -> Option<String> {
         if !self.rate_limiter.allow(
             "session",
             identity_key,

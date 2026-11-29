@@ -605,14 +605,14 @@ var (
 	DaemonPollInterval   = mustDur(builtin.Plumbing.DaemonPollInterval, "plumbing.daemonPollInterval")
 	DaemonRestartSettle  = mustDur(builtin.Plumbing.DaemonRestartSettle, "plumbing.daemonRestartSettle")
 	SupervisorReapRetry  = mustDur(builtin.Plumbing.SupervisorReapRetry, "plumbing.supervisorReapRetry")
-	HTTPIdleTimeout     = mustDur(builtin.Plumbing.HTTPIdleTimeout, "plumbing.httpIdleTimeout")
-	HTTPRequestTimeout  = mustDur(builtin.Plumbing.HTTPRequestTimeout, "plumbing.httpRequestTimeout")
-	FollowPollInterval  = mustDur(builtin.Plumbing.FollowPollInterval, "plumbing.followPollInterval")
-	LogQueryLimit       = builtin.Plumbing.LogQueryLimit
-	RestartBackoffStep  = mustDur(builtin.Plumbing.RestartBackoffStep, "plumbing.restartBackoffStep")
-	RestartBackoffMax   = mustDur(builtin.Plumbing.RestartBackoffMax, "plumbing.restartBackoffMax")
-	RegistryTimeout     = mustDur(builtin.Plumbing.RegistryTimeout, "plumbing.registryTimeout")
-	EventHistory        = builtin.Plumbing.EventHistory
+	HTTPIdleTimeout      = mustDur(builtin.Plumbing.HTTPIdleTimeout, "plumbing.httpIdleTimeout")
+	HTTPRequestTimeout   = mustDur(builtin.Plumbing.HTTPRequestTimeout, "plumbing.httpRequestTimeout")
+	FollowPollInterval   = mustDur(builtin.Plumbing.FollowPollInterval, "plumbing.followPollInterval")
+	LogQueryLimit        = builtin.Plumbing.LogQueryLimit
+	RestartBackoffStep   = mustDur(builtin.Plumbing.RestartBackoffStep, "plumbing.restartBackoffStep")
+	RestartBackoffMax    = mustDur(builtin.Plumbing.RestartBackoffMax, "plumbing.restartBackoffMax")
+	RegistryTimeout      = mustDur(builtin.Plumbing.RegistryTimeout, "plumbing.registryTimeout")
+	EventHistory         = builtin.Plumbing.EventHistory
 	// EventSubscriberBuf is how many events one subscriber may fall behind
 	// before it is dropped as slow.
 	EventSubscriberBuf = builtin.Plumbing.EventSubscriberBuf

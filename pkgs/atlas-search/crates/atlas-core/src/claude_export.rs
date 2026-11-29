@@ -226,7 +226,10 @@ mod tests {
             .join("conversations.json")
             .to_string_lossy()
             .into_owned();
-        assert_eq!(meta["session_source"].as_str(), Some(expected_source.as_str()));
+        assert_eq!(
+            meta["session_source"].as_str(),
+            Some(expected_source.as_str())
+        );
 
         // The file itself is also a valid root, and replay is idempotent.
         let replay = ingest_claude_export_root(

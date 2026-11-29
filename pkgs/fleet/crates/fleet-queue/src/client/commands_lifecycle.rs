@@ -1233,16 +1233,19 @@ pub(super) fn cmd_resume_update(rest: &[String]) -> i32 {
     );
     reject_extra_pos("resume-update", &args, 1);
     let id = args.pos_i64(0, "task_id");
-    let mut body = json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    let mut body =
+        json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
     match (args.get("session"), args.has("clear")) {
         (Some(s), false) => body["resume_session_id"] = json!(s),
         (None, true) => body["resume_session_id"] = Value::Null,
-        (Some(_), true) => {
-            die(2, "resume-update: pass either --session <id> or --clear, not both")
-        }
-        (None, false) => {
-            die(2, "resume-update: pass --session <id> to set the hint or --clear to remove it")
-        }
+        (Some(_), true) => die(
+            2,
+            "resume-update: pass either --session <id> or --clear, not both",
+        ),
+        (None, false) => die(
+            2,
+            "resume-update: pass --session <id> to set the hint or --clear to remove it",
+        ),
     }
     if args.has("operator") {
         body["operator"] = json!(true);
@@ -1274,16 +1277,19 @@ pub(super) fn cmd_manual_only_update(rest: &[String]) -> i32 {
     );
     reject_extra_pos("manual-only-update", &args, 1);
     let id = args.pos_i64(0, "task_id");
-    let mut body = json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    let mut body =
+        json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
     match (args.has("set"), args.has("clear")) {
         (true, false) => body["manual_only"] = json!(true),
         (false, true) => body["manual_only"] = json!(false),
-        (true, true) => {
-            die(2, "manual-only-update: pass either --set or --clear, not both")
-        }
-        (false, false) => {
-            die(2, "manual-only-update: pass --set to mark the task manual-only or --clear to release it")
-        }
+        (true, true) => die(
+            2,
+            "manual-only-update: pass either --set or --clear, not both",
+        ),
+        (false, false) => die(
+            2,
+            "manual-only-update: pass --set to mark the task manual-only or --clear to release it",
+        ),
     }
     if args.has("operator") {
         body["operator"] = json!(true);

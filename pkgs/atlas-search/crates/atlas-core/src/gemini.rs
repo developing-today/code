@@ -43,9 +43,11 @@ mod tests {
     fn gemini_is_inventory_only() {
         let dir = std::env::temp_dir();
         assert!(parse_gemini_root(&dir).unwrap().is_empty());
-        assert!(parse_gemini_root(Path::new("/nonexistent-gemini-root"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            parse_gemini_root(Path::new("/nonexistent-gemini-root"))
+                .unwrap()
+                .is_empty()
+        );
         let mut conn = Connection::open_in_memory().unwrap();
         let report = ingest_gemini_root(&mut conn, "unit-1", &dir, "now").unwrap();
         assert_eq!(report, SessionStageReport::default());

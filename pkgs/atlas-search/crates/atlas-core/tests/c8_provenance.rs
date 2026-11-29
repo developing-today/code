@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 
 use atlas_core::c8_fingerprint::EdgeLabel;
 use atlas_core::c8_provenance::{
-    join_commit_provenance, CommitRecord, PullRequestRecord, QueueTaskRecord,
+    CommitRecord, PullRequestRecord, QueueTaskRecord, join_commit_provenance,
 };
 
 const SHA: &str = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111";
@@ -66,15 +66,12 @@ fn edge(join: &atlas_core::c8_provenance::ProvenanceJoin, kind: &str) -> Vec<Str
 
 #[test]
 fn explicit_chain_is_exact_and_completes_a_candidate() {
-    let join = join_commit_provenance(
-        &commit(),
-        &[pr(501, "Closes #777", &[SHA])],
-        &[],
-        None,
-    );
+    let join = join_commit_provenance(&commit(), &[pr(501, "Closes #777", &[SHA])], &[], None);
     assert_eq!(
         edge(&join, "commit_to_pull_request"),
-        ["commit:developing-today/code@aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111 -> pull_request:developing-today/code#501 [exact]"]
+        [
+            "commit:developing-today/code@aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111 -> pull_request:developing-today/code#501 [exact]"
+        ]
     );
     assert_eq!(
         edge(&join, "pull_request_to_issue"),
@@ -111,7 +108,11 @@ fn merge_commit_match_links_commit_to_pr() {
 fn mention_only_hop_is_inferred_and_downgrades_the_candidate() {
     let join = join_commit_provenance(
         &commit(),
-        &[pr(503, "This came up while looking at #779 last week.", &[SHA])],
+        &[pr(
+            503,
+            "This came up while looking at #779 last week.",
+            &[SHA],
+        )],
         &[],
         None,
     );
@@ -121,7 +122,10 @@ fn mention_only_hop_is_inferred_and_downgrades_the_candidate() {
         .find(|e| e.kind == "pull_request_to_issue")
         .expect("hop 2");
     assert_eq!(hop2.label, EdgeLabel::Inferred);
-    assert_eq!(hop2.confidence, Some(atlas_core::c8_provenance::MENTION_CONFIDENCE));
+    assert_eq!(
+        hop2.confidence,
+        Some(atlas_core::c8_provenance::MENTION_CONFIDENCE)
+    );
     assert_eq!(hop2.source.as_deref(), Some("github: pull request mention"));
     let candidate = join.candidate_change(&commit()).expect("completed chain");
     assert_eq!(candidate.label, EdgeLabel::Inferred);
@@ -129,7 +133,10 @@ fn mention_only_hop_is_inferred_and_downgrades_the_candidate() {
         candidate.confidence,
         Some(atlas_core::c8_provenance::MENTION_CONFIDENCE)
     );
-    assert!(candidate.source.is_some(), "inferred candidates carry provenance");
+    assert!(
+        candidate.source.is_some(),
+        "inferred candidates carry provenance"
+    );
 }
 
 #[test]
@@ -141,14 +148,21 @@ fn missing_pull_request_is_a_preserved_gap() {
     );
     assert_eq!(
         join.gaps,
-        ["missing link: commit_to_pull_request from commit:developing-today/code@aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"]
+        [
+            "missing link: commit_to_pull_request from commit:developing-today/code@aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        ]
     );
     assert!(join.candidate_change(&commit()).is_none());
 }
 
 #[test]
 fn missing_issue_link_is_a_preserved_gap() {
-    let join = join_commit_provenance(&commit(), &[pr(505, "No issue reference.", &[SHA])], &[], None);
+    let join = join_commit_provenance(
+        &commit(),
+        &[pr(505, "No issue reference.", &[SHA])],
+        &[],
+        None,
+    );
     assert_eq!(
         join.gaps,
         ["missing link: pull_request_to_issue from pull_request:developing-today/code#505"]
@@ -167,10 +181,11 @@ fn unauthorized_cross_repo_target_terminates_silently() {
     );
     // No edge to the unauthorized target, and no gap naming or
     // counting it (design §3/§6).
-    assert!(join
-        .edges
-        .iter()
-        .all(|e| e.to_id.as_deref() != Some("issue:secret-org/secret-repo#42")));
+    assert!(
+        join.edges
+            .iter()
+            .all(|e| e.to_id.as_deref() != Some("issue:secret-org/secret-repo#42"))
+    );
     assert!(join.gaps.iter().all(|g| !g.contains("secret")));
     assert!(join.candidate_change(&commit()).is_none());
 }
@@ -203,14 +218,18 @@ fn queue_context_edges_and_absent_session_is_unavailable() {
             "queue_task:23771 -> <gap> [exact]",
         ]
     );
-    assert!(join
-        .gaps
-        .contains(&"missing link: queue_task_to_session from queue_task:23771".to_string()));
+    assert!(
+        join.gaps
+            .contains(&"missing link: queue_task_to_session from queue_task:23771".to_string())
+    );
 }
 
 #[test]
 fn join_is_deterministic_and_idempotent() {
-    let records = vec![pr(501, "Closes #777", &[SHA]), pr(501, "Closes #777", &[SHA])];
+    let records = vec![
+        pr(501, "Closes #777", &[SHA]),
+        pr(501, "Closes #777", &[SHA]),
+    ];
     let first = join_commit_provenance(&commit(), &records, &[], None);
     let second = join_commit_provenance(&commit(), &records, &[], None);
     assert_eq!(first, second, "same gathered records, same join");

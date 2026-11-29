@@ -347,7 +347,9 @@ pub(crate) fn verb_manual_only_update(t: &TursoBackend, req: &Value) -> Value {
             .ok_or_else(|| format!("manual_only_update: task {id} does not exist"))?;
         let status = row.get("status").and_then(Value::as_str).unwrap_or("");
         if !["queued", "claimed", "parked", "blocked"].contains(&status) {
-            return Err(format!("manual_only_update: task {id} is terminal ({status})"));
+            return Err(format!(
+                "manual_only_update: task {id} is terminal ({status})"
+            ));
         }
         let prior = row
             .get("manual_only")
@@ -4115,7 +4117,6 @@ mod resume_session_storage_tests {
     }
 }
 
-
 #[cfg(test)]
 mod resume_update_tests {
     // #9178 §1 criterion 2, update half: the authorized
@@ -4187,8 +4188,7 @@ mod resume_update_tests {
         assert!(hint(&t, id).is_null());
         let events = events_for(&t, id, "resume_updated");
         assert_eq!(events.len(), 2, "{events:?}");
-        let detail: Value =
-            serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        let detail: Value = serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["prior"], "ses_target", "{detail}");
         assert!(detail["new"].is_null(), "{detail}");
     }
@@ -4385,8 +4385,7 @@ mod manual_only_update_tests {
         assert!(!flag(&t, id));
         let events = events_for(&t, id, "manual_only_updated");
         assert_eq!(events.len(), 2, "{events:?}");
-        let detail: Value =
-            serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        let detail: Value = serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["prior"], true, "{detail}");
         assert_eq!(detail["new"], false, "{detail}");
     }
@@ -4449,7 +4448,10 @@ mod manual_only_update_tests {
         assert!(flag(&t, id));
         let detail = updated_detail(&t, id);
         assert_eq!(detail["authorized_via"], "operator", "{detail}");
-        assert_eq!(detail["reason"], "waits on a named session (#9178 §4 audit)", "{detail}");
+        assert_eq!(
+            detail["reason"], "waits on a named session (#9178 §4 audit)",
+            "{detail}"
+        );
     }
 
     #[test]

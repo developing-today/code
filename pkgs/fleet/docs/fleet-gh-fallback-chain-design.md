@@ -69,7 +69,7 @@ connects are refused by policy. Reproduction evidence gathered for this design
 - `fleet gh cache-status` → local daemon `UP` but empty and accumulating
   misses (`entries=0 kinds:[] hits=0 misses=29`, five minutes later
   `misses=34`); laptop daemon `DOWN … connect failed: Operation not
-  permitted (os error 1)`.
+permitted (os error 1)`.
 
 Root defects, as diagnosed in the order:
 
@@ -86,12 +86,12 @@ Root defects, as diagnosed in the order:
 Failover is **immediate and automatic** — no sleeps, no retry loops inside a
 call; the moment a tier fails, the walk moves to the next tier.
 
-| Tier | Source | Transport |
-|---|---|---|
-| 1 | Local sandbox cache daemon | TCP, as today |
-| 2 | Laptop cache daemon | TCP (tailnet), as today |
-| 3 | Cloudflare token endpoint — Worker `fleet-gh-cache` | HTTPS `GET /token`, bearer auth |
-| 4 | Direct: existing in-process token resolution | App mint in-process, then personal tokens from the secrets broker (by name) |
+| Tier | Source                                              | Transport                                                                   |
+| ---- | --------------------------------------------------- | --------------------------------------------------------------------------- |
+| 1    | Local sandbox cache daemon                          | TCP, as today                                                               |
+| 2    | Laptop cache daemon                                 | TCP (tailnet), as today                                                     |
+| 3    | Cloudflare token endpoint — Worker `fleet-gh-cache` | HTTPS `GET /token`, bearer auth                                             |
+| 4    | Direct: existing in-process token resolution        | App mint in-process, then personal tokens from the secrets broker (by name) |
 
 Plus daemon-side: `cache-serve` must bound its mint (upstream HTTP timeout)
 and bound how long a request waits on an in-flight mint before returning the
@@ -169,19 +169,19 @@ Adopted from Drew's suggestion, with one deliberate tension kept and
 explained: the client gives up on a daemon (5s) **before** the daemon gives
 up on a mint (single-flight wait 10s, upstream 15s). That is correct, not a
 mistake — the client should never wait for a mint; the daemon keeps minting
-in the background and caches the result, so the *next* call hits. A client
+in the background and caches the result, so the _next_ call hits. A client
 that waits for mints re-creates today's convoy behind a stuck upstream.
 
-| Budget | Value | Applies to | Justification |
-|---|---|---|---|
-| TCP connect | **2s** | T1, T2 connect | Healthy LAN/tailnet connects complete in <100 ms; 2s is ≥20× headroom. Anything longer only delays failover — the exact defect being fixed. Policy-refused connects (today's laptop `EPERM`) fail instantly anyway. |
-| Daemon request | **5s** | T1, T2 whole request | A healthy daemon answers from cache in milliseconds. The only slow path is waiting on a mint, which the client must not do (above). 5s covers a loaded daemon and a slow LAN with room to spare. |
-| CF request | **8s** | T3 whole request (connect+TLS+response) | Public HTTPS through an egress proxy, plus a possible cold Worker mint upstream of the response. 8s covers TLS + Worker + GitHub round trips with headroom, and is still short enough that T1+T2+T3 worst case stays ≈18s. |
-| Mint upstream | **15s** | Daemon-side mint; T4 in-process mint | Total HTTP-client timeout for api.github.com calls (connect phase capped at 5s inside it). GitHub answers in <2s when reachable; 15s is generous for a sick-but-alive path and hard-bounds a dead one. |
-| Single-flight wait | **10s** | Daemon-side, per waiter | A waiter whose mint hasn't landed in 10s gets the cached-failure response (§6) instead of blocking. The mint itself continues detached under its own 15s budget and populates the cache. One stuck mint can never again convoy every request. |
-| Broker resolution | **5s** | Daemon-side and T4 secret lookups by name | Same class of local IPC as the daemon request; an unbounded broker call is the same bug wearing a different hat. (Included for completeness; if the existing broker client already bounds its calls, keep its bound and note it in the PR.) |
-| Status probe | **2s** TCP / **3s** CF | `cache-status` per endpoint | Status must stay fast and counts-only, as today. CF gets +1s for TLS. |
-| Skew guard | **30s** | T3 `expires_at`, cached entries | Tokens expiring within 30s are treated as absent. |
+| Budget             | Value                  | Applies to                                | Justification                                                                                                                                                                                                                                 |
+| ------------------ | ---------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TCP connect        | **2s**                 | T1, T2 connect                            | Healthy LAN/tailnet connects complete in <100 ms; 2s is ≥20× headroom. Anything longer only delays failover — the exact defect being fixed. Policy-refused connects (today's laptop `EPERM`) fail instantly anyway.                           |
+| Daemon request     | **5s**                 | T1, T2 whole request                      | A healthy daemon answers from cache in milliseconds. The only slow path is waiting on a mint, which the client must not do (above). 5s covers a loaded daemon and a slow LAN with room to spare.                                              |
+| CF request         | **8s**                 | T3 whole request (connect+TLS+response)   | Public HTTPS through an egress proxy, plus a possible cold Worker mint upstream of the response. 8s covers TLS + Worker + GitHub round trips with headroom, and is still short enough that T1+T2+T3 worst case stays ≈18s.                    |
+| Mint upstream      | **15s**                | Daemon-side mint; T4 in-process mint      | Total HTTP-client timeout for api.github.com calls (connect phase capped at 5s inside it). GitHub answers in <2s when reachable; 15s is generous for a sick-but-alive path and hard-bounds a dead one.                                        |
+| Single-flight wait | **10s**                | Daemon-side, per waiter                   | A waiter whose mint hasn't landed in 10s gets the cached-failure response (§6) instead of blocking. The mint itself continues detached under its own 15s budget and populates the cache. One stuck mint can never again convoy every request. |
+| Broker resolution  | **5s**                 | Daemon-side and T4 secret lookups by name | Same class of local IPC as the daemon request; an unbounded broker call is the same bug wearing a different hat. (Included for completeness; if the existing broker client already bounds its calls, keep its bound and note it in the PR.)   |
+| Status probe       | **2s** TCP / **3s** CF | `cache-status` per endpoint               | Status must stay fast and counts-only, as today. CF gets +1s for TLS.                                                                                                                                                                         |
+| Skew guard         | **30s**                | T3 `expires_at`, cached entries           | Tokens expiring within 30s are treated as absent.                                                                                                                                                                                             |
 
 Worst-case walk, everything dead: T1 5s + T2 5s (connect failures usually
 make these much faster) + T3 8s + T4 one bounded mint attempt per rotation
@@ -195,7 +195,7 @@ a clear model for a surprising one.
 
 ## 6. Failure caching
 
-Three layers, each with a distinct job; none caches a *value*, only failures
+Three layers, each with a distinct job; none caches a _value_, only failures
 (keys and token values never enter any failure record):
 
 1. **Daemon-side (existing, kept):** mint/resolution failures are cached
@@ -245,7 +245,7 @@ https://<cf-host>     DOWN  http=503 latency=180ms        (or: timeout after 3s)
   line and say so in the summary — pick one in the PR and test it; this
   design's preference: print the line, so an operator can see the tier
   exists but is unset).
-- **Exit code:** 3 only when *no* tier answered — now including tier 3. A CF
+- **Exit code:** 3 only when _no_ tier answered — now including tier 3. A CF
   UP with both daemons DOWN exits 0. Tier 4 is in-process and is not probed.
 
 `fleet gh tiers` (rotation-source headroom) is a different command and is

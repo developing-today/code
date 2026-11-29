@@ -42,9 +42,7 @@ use std::fmt;
 use serde_json::json;
 
 use crate::classify::sha256_hex;
-use crate::cold::{
-    ColdShard, HotVersionStore, RestoreOutcome, RestoredVersion, resolve_version,
-};
+use crate::cold::{ColdShard, HotVersionStore, RestoreOutcome, RestoredVersion, resolve_version};
 use crate::cold_shard::{ColdShardError, PackRequest, SourceMark, SpanInput, VersionEntry, pack};
 use crate::error::Result as AtlasResult;
 
@@ -332,10 +330,7 @@ fn hot_version(
 /// `span_index == expected.len()` means every span matched but
 /// `actual` has trailing bytes beyond the last span. `None` means
 /// byte-identical.
-fn first_divergent_span(
-    expected: &[Vec<u8>],
-    actual: &[u8],
-) -> Option<(usize, String, String)> {
+fn first_divergent_span(expected: &[Vec<u8>], actual: &[u8]) -> Option<(usize, String, String)> {
     let mut offset = 0usize;
     for (index, span) in expected.iter().enumerate() {
         let end = offset + span.len();
@@ -549,12 +544,7 @@ pub fn cold_roundtrip_verify(
     let expected_marks = serde_json::to_value(&req.source_marks).unwrap_or(json!([]));
     let actual_marks = serde_json::Value::Array(manifest.source_marks.clone());
     if actual_marks != expected_marks {
-        return Err(field(
-            subject,
-            "source_marks",
-            expected_marks,
-            actual_marks,
-        ));
+        return Err(field(subject, "source_marks", expected_marks, actual_marks));
     }
 
     // Cold → hot (§6) into the scratch store, then the per-version
@@ -736,8 +726,7 @@ pub fn cold_roundtrip_verify(
                     version_seq: entry.version_seq,
                     span_ref: span_ref.clone(),
                 })?;
-            let expected_bits: Vec<u32> =
-                expected_vector.iter().map(|v| v.to_bits()).collect();
+            let expected_bits: Vec<u32> = expected_vector.iter().map(|v| v.to_bits()).collect();
             let actual_bits: Vec<u32> =
                 restored_vector.vector.iter().map(|v| v.to_bits()).collect();
             if actual_bits != expected_bits {
@@ -800,12 +789,7 @@ pub fn cold_roundtrip_verify(
             .marked_hot
             .contains(&(file_id.clone(), entry.version_seq))
         {
-            return Err(field(
-                &subject,
-                "marked hot",
-                "marked",
-                "not marked",
-            ));
+            return Err(field(&subject, "marked hot", "marked", "not marked"));
         }
 
         verified.push(VerifiedVersion {
@@ -866,7 +850,10 @@ pub fn sample_pack_request(span_codec: &str) -> PackRequest {
                 source_id: Some("git".to_string()),
                 source_native_id: Some("aaa".to_string()),
                 lineage: crate::cold_shard::LineageSummary::default(),
-                occurrences: vec![(ref_a.clone(), 0, span_a.len()), (ref_b.clone(), 6, span_b.len())],
+                occurrences: vec![
+                    (ref_a.clone(), 0, span_a.len()),
+                    (ref_b.clone(), 6, span_b.len()),
+                ],
             },
             VersionEntry {
                 file_id: 7,
@@ -881,7 +868,10 @@ pub fn sample_pack_request(span_codec: &str) -> PackRequest {
                     predecessor_version_seq: Some(1),
                     edge_kind: Some("edit".to_string()),
                 },
-                occurrences: vec![(ref_a.clone(), 0, span_a.len()), (ref_c.clone(), 6, span_c.len())],
+                occurrences: vec![
+                    (ref_a.clone(), 0, span_a.len()),
+                    (ref_c.clone(), 6, span_c.len()),
+                ],
             },
             VersionEntry {
                 file_id: 9,
@@ -1039,8 +1029,7 @@ mod tests {
         assert_eq!(index, 1);
         let (index, _, _) = first_divergent_span(&expected, b"aabb").expect("span 2 truncated");
         assert_eq!(index, 2);
-        let (index, _, _) =
-            first_divergent_span(&expected, b"aabbccdd").expect("trailing bytes");
+        let (index, _, _) = first_divergent_span(&expected, b"aabbccdd").expect("trailing bytes");
         assert_eq!(index, 3);
     }
 

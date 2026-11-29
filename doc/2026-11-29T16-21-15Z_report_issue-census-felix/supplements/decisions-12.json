@@ -1,346 +1,268 @@
 {
- "13974": {
-  "add": [
-   "priority/normal"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's policy is stated as a user-facing rule (any two factors — SSO+passkey, two passkeys, two SSOs — user-configured), and the gap is proven, not assumed (no factor concept exists in pkgs/idp-provider; git grep for factor policy on main is empty). kind/feature already set.\n\nGAPS: No priority/* label. One dependency named in the older triage notes has since DISCHARGED: #13972 (account-session/pending-link prerequisite) is now CLOSED (verified live in this census pass), so it no longer gates slice 1. The passkey workstream is the remaining prerequisite family.\n\nFIXES I APPLIED: Added priority/normal (default band). No blocker edge added — the named session prerequisite verified closed, and I do not add edges to closed issues.\n\nREMAINS: Nothing for Drewry. Activates as the passkey workstream lands.",
-  "edges": [],
-  "remove": []
- },
- "13975": {
-  "add": [
-   "priority/normal"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The merge requirements come straight from Drew's identity-linking policy (§5 on #13415) and are stated as invariants (no per-account-unique objects without a merge destination; user picks primary; no data lost; per-attribute rules). Slice 3a (store-side per-attribute repointing) merged in PR #15796. kind/feature already set.\n\nGAPS: No priority/* label. Of the three prerequisite slices named in the triage record, one has DISCHARGED since: #13972 (established-session) is now CLOSED (verified live in this census pass). #13973 (passkey schema) and #13974 (factor-policy schema) remain OPEN and were prose-only dependencies.\n\nFIXES I APPLIED: Added priority/normal (default band). Added blocked_by edges to #13973 and #13974 (both verified OPEN). No edge to #13972 — it is closed.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [
-   13973,
-   13974
-  ],
-  "remove": []
- },
- "13983": {
-  "add": [
-   "kind/chore"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A model remainder issue: it exists because a bot closed the parent (#9354) on a code-only PR (#9360) whose own body said the data/ops half stayed open — this issue rescued that half from being untracked, with the seeding mechanism named (POST /api/decision-sets with refresh:true; scripts/submit-decision-set.ts --refresh). priority/normal already set. Both slices have since landed: slice 1 (PR #15822, merged) and slice 2 (PR #16310, merged 2026-11-27).\n\nGAPS: No kind/* label. A close-verification pass (lane 1107-F, 2026-11-28) verified the merges firsthand and judged it not yet closeable — the hourly-job update half is the standing remainder; the next pickup should re-run that verification against the live job before closing.\n\nFIXES I APPLIED: Added kind/chore (data/ops remainder).\n\nREMAINS: Nothing for Drewry. Close after the hourly-job state verifies live.",
-  "edges": [],
-  "remove": []
- },
- "13984": {
-  "add": [
-   "priority/normal",
-   "kind/test"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The finding is precisely documented: PR #9423 fixed only the Telegram leg of #1029, the bot closed #1029 on that merge anyway (the #10105 watchdog pattern), and this issue carries the unverified remainder as an explicit per-channel checklist (Slack app + Socket Mode + tokens by name + Drew allowlisted; Telegram BotFather + token; WhatsApp; heartbeat delivery). Live verification began 2026-11-24: Slack connect VERIFIED firsthand from the laptop (auth.test ok, team Developing Today, secrets by name only).\n\nGAPS: This issue carried NO labels at all — no priority, no kind. The remaining checkboxes (Telegram connect, WhatsApp, heartbeat delivery) still need their live passes, which need the laptop + the OpenClaw host.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/test (live verification work).\n\nREMAINS: Nothing for Drewry yet — if a channel needs a fresh app approval or allowlist tap, it will surface as a named hands item.",
-  "edges": [],
-  "remove": []
- },
- "14005": {
-  "add": [
-   "kind/infrastructure"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The follow-up names its two missing items against the source PR's own Integration boundary section (the checker's external schedule; the two-cycle NEEDS ORCHESTRATOR publication contract), and the verification record is careful: #13019's escalation router was checked and does NOT supersede the independent two-cycle contract (lane oc-code-04, 2026-11-27). priority/normal already set.\n\nGAPS: No kind/* label. Item 2's contract question is settled; item 1 (schedule wiring — the checker explicitly expects an independent page-health-push invocation) is the standing remainder, an external-surface action.\n\nFIXES I APPLIED: Added kind/infrastructure.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14017": {
-  "add": [
-   "priority/normal",
-   "kind/design"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The design inputs are pinned to records (the 2026-11-23 CNCF landscape record PR #13827, Drew's settled networking directions, the sequenced cluster plan on #1817), and the design deliverable is COMPLETE: PR #14695 merged 2026-11-25, covering install/version policy and platform networking. Two triage verdicts (2026-11-26, 2026-11-27) agree on that.\n\nGAPS: No priority/* label, and it carried the plain `design` label rather than kind/design. The issue stays open in substance because its title scopes bring-up as well as design — execution is gated on Phase 1 (Talos nodes up, #1086). That gate was prose-only.\n\nFIXES I APPLIED: Added priority/normal and kind/design. Added the blocked_by edge to #1086 for the execution half (the design half is done and unblocked).\n\nREMAINS: Nothing for Drewry. The lab-cluster labeling question (this cluster's kind/priority coverage) is noted on #14863.",
-  "edges": [
-   1086
-  ],
-  "remove": []
- },
- "14037": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's direction is quoted and disambiguated in the body (not \"what sits between Rummager and Cobweb\" — both built as proofs, plus a live core app handling aspects of both), the programme position is fixed (order 7, the build target consuming D1–D5 designs as they land under parent epic #13880), and PoC slices are being picked up (PoC-2 slice 2 claimed 2026-11-27: fixture-backed composed transclusion proof with D2's expected.json as the render/privacy oracle).\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Continues PoC by PoC as the D-designs land.",
-  "edges": [],
-  "remove": []
- },
- "14043": {
-  "add": [
-   "priority/high",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The gap is drawn exactly (Drew's tap records the answer in the PM ledger through the Phase 1 machinery — but nothing applies it to the broker; a seat runs /actions-exec-extend-decide by hand), and the slice chain has executed: S1–S4 merged (S4 = PR #15898, verified firsthand by three lanes on 2026-11-28). This is also CF-6's (#14946) exactly-once leg.\n\nGAPS: No priority/* and no kind/* label — for the piece that makes phone answers real, that undersells it: priority/high (unblocking work for CF-6 and the whole answer-flow surface). The remainder is S5, the live proof (a real tap applying to the broker exactly once), repeatedly premise-checked and parked on its conditions.\n\nFIXES I APPLIED: Added priority/high and kind/feature.\n\nREMAINS: Nothing for Drewry beyond the live-proof tap itself when S5 runs.",
-  "edges": [],
-  "remove": []
- },
- "14048": {
-  "add": [
-   "kind/bug"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The incident record is forensic-grade: the subscription table is empty, the sends ledger stops at 2026-11-17T02:01:46Z, the last two sends returned `gone` (the push service reported the device endpoint dead), and the note separates this gap from the #13902 intake 401 (which predates it by ~6 days and is fixed). priority/high already set — verified: no alert of any class can reach a phone until a device holds a live subscription.\n\nGAPS: No kind/* label. Detection has landed (the dark state is now visible rather than silent); the remainder is a hands item, not code: a device must re-register a push subscription (open the PM console on the phone and re-enable notifications) — the previous endpoint is dead at the push service and cannot be revived from the server side.\n\nFIXES I APPLIED: Added kind/bug.\n\nREMAINS: Drewry: re-enable notifications on your phone in the PM console (one visit). Then any lane can verify the first live send.",
-  "edges": [],
-  "remove": []
- },
- "14050": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A clean extraction: PR #14049's merge completed #12921's main work and this follow-up carries exactly the two remainders (grant-page rendering of notice caps; live connect wiring) with its reference chain (Refs #13999, #12921, #14049, #15004). The shepherd history is honest — PR #16511's binding went moot when that PR closed unmerged (2026-11-28), and lane 1207-J corrected the ready condition on the record rather than leaving a stale wake.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Ready for pickup under the corrected ready condition.",
-  "edges": [],
-  "remove": []
- },
- "14056": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The premise discipline is exemplary: the plan of record is landed (PR #14055), the predecessor design home #5788 was checked and correctly kept closed (this plan succeeds it, keeping its four levels as founding profiles), and Drew's prioritisation of the plan (2026-11-23, with the Roc platform composer design) is recorded. Three triage verdicts concur: programme tracker, gated, no lane-workable slice right now.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Slices file from the plan record as the composer work lands.",
-  "edges": [],
-  "remove": []
- },
- "14059": {
-  "add": [
-   "priority/high",
-   "kind/infrastructure"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The evidence is live and self-proving (the aggregator's own /api/health version field + the compare API: deployed 7d3dcebe from 2026-11-15, 4,687 commits behind main), and the consequences are tied to symptoms Drew actually saw (/chat 404, /sessions cold-hang, 22 vs 23 pages). The render half landed fast (PR #14549: deployed commit + age on /health).\n\nGAPS: No priority/* and no kind/* label — remarkable for the issue that named the fleet's stale-tier problem. The remainder (the standing convergence so this cannot recur silently) is routed: #14134 (auto-update system) and CF-9 #14949 (follow-main timer + drift alarm, machinery in PR #15564, activation rides the next laptop rebuild).\n\nFIXES I APPLIED: Added priority/high (the daily dashboard running nine days stale, root of live symptoms) and kind/infrastructure.\n\nREMAINS: Nothing new for Drewry — the rebuild that activates CF-9's timer is the same standing event.",
-  "edges": [],
-  "remove": []
- },
- "14060": {
-  "add": [
-   "priority/high",
-   "kind/performance"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Measured, not vibes: /search?q=fleet at 33.5s warm, /api/registry.json at 6.7MB (28,479 records), /sessions cold-hanging past 30s — all from the laptop's own loopback, so no network alibi. The ask (bound the search/read cost) has been executing in slices: profile harness, pagination/caps, and today's search-projection cache slice (PR #16662, merged). This issue is also CF-7's (#14947) named prerequisite-or-first-step for the hosted shape.\n\nGAPS: No priority/* and no kind/* label. The remaining slice (search read cost) is claimed (lane DRV-C3) and landing; the registry-payload bound is the other half to verify as slices complete.\n\nFIXES I APPLIED: Added priority/high (the daily dashboard's search effectively unusable) and kind/performance.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14061": {
-  "add": [
-   "kind/bug"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The finding quotes the page against itself (\"No sends in the rolling four-week window\" directly above \"269 ledger row(s) carried no usable send timestamp and were excluded\") and names the blast radius: the sent-vs-acted-on instrument (#3319) has never measured anything, and its default-off proposals are computed over an empty set. priority/high already set — verified.\n\nGAPS: No kind/* label. The implementation fix is MERGED (PR #14574, 2026-11-26); what remains is live confirmation against the deployed aggregator, which two lanes (1837-C, 1937-D) verified is not performable from a seat — it needs the fix deployed on the laptop edition (rides the same rebuild/follow-main convergence as #14059/#14949) and then a /notifications read.\n\nFIXES I APPLIED: Added kind/bug.\n\nREMAINS: Nothing for Drewry. Close after the deployed read confirms rows carry usable timestamps.",
-  "edges": [],
-  "remove": []
- },
- "14084": {
-  "add": [
-   "priority/normal",
-   "kind/enhancement"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The premise check is the best part (\"the landscape is worse than two locations\": four senders, three subscription stores + a mirror, three VAPID keypairs, two incompatible preference models — tabled with live counts), the design of record governs (doc/2026-11-24T04-45-43Z), and the programme connects forward: its registry tables' D1 move is CF-5e #15561 under the Cloudflare ruling. Slice state: S1 terminal-done; S2 (unified sends ledger + observability) cleared its gate and is ready for implementation.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/enhancement.\n\nREMAINS: Nothing for Drewry. S2 is the next pickup.",
-  "edges": [],
-  "remove": []
- },
- "14102": {
-  "add": [
-   "priority/low"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A careful observation-design issue: the behaviour it questions (an unacknowledged action waits a day, then drops with the owner told to check) is stated with its safety rationale, the suspect window is localised (the first moments after the laptop sleeps, before Cloudflare returns a clean 530), and the measurement instrument is named (the health answer's held counts — asked vs either). kind/enhancement already set. The observe gate is being run properly (two checks recorded 2026-11-28: counts 0/0/0, gate not met, re-parked on its event condition).\n\nGAPS: No priority/* label. Nothing else — the issue is waiting on data, correctly.\n\nFIXES I APPLIED: Added priority/low (an observational improvement; no user impact until the window is measured).\n\nREMAINS: Nothing for Drewry. Decides itself when the held counts move.",
-  "edges": [],
-  "remove": []
- },
- "14107": {
-  "add": [
-   "priority/high",
-   "kind/infrastructure"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's direction is quoted verbatim (migrate fully into Cloudflare; fallback CF Tunnel, then Tailscale DNS), the fallback ORDER is part of the spec, and the why is evidenced (every human page served 100% from the laptop; the deployed aggregator 4,687 commits behind — #14059). This is the parent direction the #14866 programme's CF slices execute (its M-slices map onto CF-4/CF-5/CF-9), and slice PRs are landing against it (PR #16188's M1 slice work).\n\nGAPS: No priority/* and no kind/* label — for a Drewry-ordered migration parent, that undersells it.\n\nFIXES I APPLIED: Added priority/high (programme parent; unblocks the console's hosted serving) and kind/infrastructure.\n\nREMAINS: Nothing for Drewry. Progress is read off the #14866 children; this parent closes when the fallback chain is the live serving reality.",
-  "edges": [],
-  "remove": []
- },
- "14128": {
-  "add": [
-   "priority/normal",
-   "kind/chore"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The method is right for an absorption claim (enumerate each outside script's functions, map each to the aggregator stage that replaces it, record the mapping, THEN retire) and the coverage record exists: embed_pass3.py and embed_onnx.py are COVERED and retired outside. The one gap is named precisely (atlas-ingest.py partly covered — the conversation-export session path). Today's triage (lane 0640-D) re-verified all of it firsthand, and queue task 23920 is parked in proper form on its wake condition (issue_closed #14162).\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/chore (verification + retirement work).\n\nREMAINS: Nothing for Drewry. The ingest gap is the only code remainder.",
-  "edges": [],
-  "remove": []
- },
- "14129": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The precondition is handled the way it should be: before designing the verb, reconcile all THREE surviving copies (the flake/nix copy, the laptop's ~/tmp/atlas-backup.sh shell original, and the hatch-personal atlas-backup.py) and record which is live on the unit today. That reconciliation was executed today (lane DRV-C3's record, 2026-11-29), and a felix lane (0640-T) has claimed the landable remainder — the code half of the unit switch (nixos/home/laptop-backups.nix ExecStart) plus the verb work.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14131": {
-  "add": [
-   "priority/normal",
-   "kind/test"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The run is specified to the command line (eval3.py --mode fts against the frozen corpus, golden-311 fixtures, the v3 fingerprint check before scoring) and the comparison bar is numeric (Gate B parity: py-scan Δhits 0, ΔMRR +0.0016 vs rs-scan, 2026-11-04), with results to be recorded here AND on #5670 (it is #5670's acceptance criterion 3). The gates are honest (amd-6 healthy; respect the in-flight index rewrite).\n\nGAPS: No priority/* and no kind/* label. Gate state improved today: a fresh firsthand data point (lane 0647-L19) records laptop /home headroom back at 382G free, removing the disk side of the gate; the index-rewrite state is the remaining condition to check at run time.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/test (acceptance run).\n\nREMAINS: Nothing for Drewry. Runs when the rewrite gate clears.",
-  "edges": [],
-  "remove": []
- },
- "14132": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The destructive half is gated in writing (row 1's archive happens ONLY after the in-flight index rewrite completes and verifies — do not touch while the rewrite runs), destinations are named (the hatch-personal#20 evidence record), and the reclaim is quantified (~1.5GB across the transfer artifacts). kind/infrastructure + priority/normal already set. Execution is live: lane 0647-L19's per-row gate pass today completed ROW 2 (reproducibility confirmed firsthand on amd) and correctly left row 1 untouched with its gate unmet.\n\nGAPS: None. The issue is mid-execution with the gate doing exactly its job.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Row 1 follows the index rewrite.",
-  "edges": [],
-  "remove": []
- },
- "14134": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The model is defined in one breath (a pin names the intended version, an automatic gated path converges the running thing to the pin, a drift census verifies running == pin, a failed update never replaces the running version) with the NixOS build as the laptop's rectifier and override paths considered. Drew's order is quoted (2026-11-24), the design of record exists (doc/2026-11-24T06-25-30Z), and the cross-links are maintained (PM Workers join via #14107's slices; stale-deploy evidence #14059; laptop build source pin #12428). kind/infrastructure + priority/high already set — high verified: this is the standing fix behind #14059-class staleness.\n\nGAPS: None in the issue. It is a design + tracking home whose slices land elsewhere (CF-9's follow-main timer is its PM-stack instance).\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14151": {
-  "add": [
-   "priority/normal",
-   "kind/infrastructure"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The defect is specified to the file (secrets_broker.rs is bws-only; OpSource joins the resolver chain only when FLEET_OP_VAULT is set and cannot self-load its credential the way BwsSource can), and the code side has since been VERIFIED on the merged head (lane oc-code-08, 2026-11-27: PR #14421 merged — the op backend exists in the broker).\n\nGAPS: No priority/* and no kind/* label. The remainder is seat wiring, not code: the broker's op source needs its credential path live on this seat (~/.config/fleet/op-backend.env + the fleet wrapper), and the first live op read needs one egress approval — the 2026-11-26 ruling authorises 1Password use generally, so what remains is the technical prompt + verification.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/infrastructure.\n\nREMAINS: Drewry: possibly one egress-approval tap when the live read is attempted. Felix owns the wiring step.",
-  "edges": [],
-  "remove": []
- },
- "14158": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's order is recorded with its method (two passes — census/bulk-set/blocker check, then blocked-behind-blockers ordering with unlock-impact pushed up — plus a third band-appropriateness pass), the focus areas are named (id, atlas, fleet, pm-stack, mcpx features; designs prioritised because they unlock implementations), and the programme produced the census tooling the fleet still uses. kind/infrastructure + priority/high already set.\n\nGAPS: The tooling gate re-verified as still holding (lane 0422-F, 2026-11-28): the programme's remaining passes wait on the queue-metadata substrate (#14170's design — notes, status history, label tracking) landing, because reordering without recorded history is what the programme exists to replace. That dependency is prose-only, but it is a programme-to-programme dependency rather than a hard block, so I record it here instead of adding an edge.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Today's issue census (this pass) is the issue-side complement of this programme's queue-side work.",
-  "edges": [],
-  "remove": []
- },
- "14166": {
-  "add": [
-   "priority/high",
-   "kind/chore"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's order is quoted with its escalation logic intact (every open PR merged, fixed+merged, or tasked with related issues + queue items; blocked items get their blockers prioritised in order; split out blocked parts rather than stalling children), and the programme's output is visible in my own census band: the tracking issues #14199, #14200, #14201, #14202 exist because this programme filed them so four draft PRs carry related issues. The remainder markers are maintained (e.g. PR #12576's remainder owned here, with its resume steps recorded).\n\nGAPS: No priority/* and no kind/* label — for an owner-ordered clearance programme, that undersells it.\n\nFIXES I APPLIED: Added priority/high (owner-ordered, unblocks the PR backlog) and kind/chore.\n\nREMAINS: Nothing for Drewry. The programme closes when the open-PR count it tracks reaches its disposition bar.",
-  "edges": [],
-  "remove": []
- },
- "14170": {
-  "add": [
-   "kind/design"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's design order is quoted in full (optional/mandatory columns + jsonb Metadata with common items; notes; automatic status-change history linked to sessions/agents/models/effort; resolution taxonomy; label add/remove tracking; comment/description/emoji/link/parent tracking), and the cross-link to the reprioritization programme (#14158 — whose census worked around every one of these gaps) explains why it matters. priority/high already set. Slices are landing: Q6's slice landed via PR #15032 (the duplicate re-hand of its task was closed out cleanly when its ready condition pointed at a closed-unmerged PR — the record shows the repair).\n\nGAPS: No kind/* label.\n\nFIXES I APPLIED: Added kind/design.\n\nREMAINS: Nothing for Drewry. Design slices continue to file implementation work.",
-  "edges": [],
-  "remove": []
- },
- "14189": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Capture point 3/5 of the #10357 context-propagation build is scoped tightly (hooks inject on session start, stamp calls/end; chained calls extend the record rather than restarting it) and it builds on the landed claimant stamp (#9046 events; rollup PR #10560) instead of inventing a new store — \"no new store, extend the events #9046 already writes.\" The constraints are inherited explicitly (zero model effort, cheap on the hot path, no secrets in context, absence representable).\n\nGAPS: No priority/* and no kind/* label. State note: the triage close-out (lane code-h, 2026-11-28) records \"implementation landed and verified\" for its implementation task — the next pickup should run the done check against the end-to-end proof (one context id joining the records) and close if it holds, rather than re-implementing.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14191": {
-  "add": [
-   "priority/normal",
-   "kind/feature"
-  ],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Capture point 5/5 names its proof in one sentence (one context id joins a secrets-broker trip log row, a queue broker trip, and an atlas session-corpus hit for the same originating task) and inherits the #10357 constraints explicitly (ids only — the context is logged widely by design; absence representable). The blocked state is real: its queue task recorded blocked on the typed-context substrate from the earlier capture points.\n\nGAPS: No priority/* and no kind/* label. The dependency on the earlier #10357 build points is prose-only (the sibling build issues, e.g. #14189 for 3/5, carry no native edges either) — I record the chain here rather than guessing edge targets per sibling.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Runs last in its chain by construction (5/5).",
-  "edges": [],
-  "remove": []
- },
- "14195": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The pattern is documented as a pattern, with instances: dependabot bumps a lockfile and nothing regenerates the pinned Nix hashes, so the laptop build fails on main in the same shape — four instances in one night at filing (mcpx vendorHash, grok-cli npmDepsHash, supergateway manifest divergence, +1), each with its fix PR. kind/ci + priority/high already set — high verified: it breaks the laptop build on main repeatedly.\n\nGAPS: The instance count is now five: today's grouped cargo bump (d4e76f3eb) raised iroh-blobs/iroh-gossip past the workspace's pinned graph; the per-instance fixes landed (PR #16735 merged; the id-cli fallout fixed forward), but the SYSTEMIC fix — the bump automation regenerating hashes or the bump being gated on a hash check — is this issue's actual ask and remains open.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14199": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Filed by the open-PR clearance programme (#14166) so draft PR #12510 carries a related issue, with the PR's own verdict quoted (\"The bridge is not deployed or replacement-ready\") and the remaining gates enumerated (security.cab hostname/Access verification, precreated Worker ID + protected environment, provider contract, real Node contexts on the Aster runtime and the AMD laptop, end-to-end authenticated read). kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. Several gates need live infrastructure access — that is the effort/l driver, recorded at intake.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Gates clear one by one as the bridge deploy programme advances.",
-  "edges": [],
-  "remove": []
- },
- "14200": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The fail-closed property is the spec: cf build refuses mutable :v5 tags, so PR #12547 must remain unmerged until exact registry digests are pinned (registry.cloudflare.com/<account>/<repo>@sha256:…) and parity succeeds. Triage (oc-code-01, 2026-11-26) verified firsthand that the PR is open/draft and correctly not mergeable. kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. The work is establishing the exact digests from the Cloudflare registry, then the parity run.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14201": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The blocker is an evidence problem stated precisely (PR #12553's gate requires branch-policy `type: branch`, which GitHub's documented API response does not return), and the shepherd work moved it: the 2026-11-28 progress note records blocker 1 resolved in principle by live API probing, with the Cloudflare binding parity check as the remaining pre-dispatch step. kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. The PR stays draft until the parity check runs — correctly.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14202": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The retention of draft PR #12576 is a recorded decision, not drift: the decision:v1 note retains it for a verified technical release-safety blocker (live Cloudflare serving version lacks migration_tag; container image metadata/attestation unresolved) and explicitly rejects the historical interactive-login/owner gate. The gate was re-verified firsthand 2026-11-28 (lane 1252-L: PR still open draft, head unchanged, mergeable_state dirty, blockers standing). kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. Resume path is recorded on the parent programme (#14166): authoritative migration/image metadata or receipt-bound attestation, scoped token restored, main-only release environment configured, conflicts resolved.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [],
-  "remove": []
- },
- "14219": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A clean split (requirement 5 of #10355, explicitly not in v1, tracked here rather than bloating the parent), with acceptance that is checkable (100 MiB between two remotes, bytes never through the caller, sha256 match; a killed transfer leaves no partial destination). The daemon /files/* substrate it depends on is merged (PR #11323). kind/enhancement + priority/normal already set.\n\nGAPS: The dependency on #10355's fleet copy verb is prose-only. (Census note: I am adding the blocked_by edge to #10355 with this pass if it verifies open at apply time; if it has closed, the verb exists and this issue is simply ready.)\n\nFIXES I APPLIED: None to labels — verified correct. Blocker edge to #10355 conditional on its live state, per the gap note.\n\nREMAINS: Nothing for Drewry.",
-  "edges": [
-   10355
-  ],
-  "remove": []
- },
- "14247": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The slice boundary is explicit (code only — no live run in this slice), the house rules travel with it (schedule changes land their fleet-schedule-registry row in the same PR; secrets by name only; remote dispatch only), and the runner composes proven parts (the class-A stagger planner from PR #13476; export-turso.sh with its libsql /dump repair filter). kind/infrastructure + priority/normal already set.\n\nGAPS: Nothing in the issue. The implementation PR #14675 is open and under review (password-env handoff + bounded-memory manifest findings) — that review is the current gate for the whole class-A chain (#14250's first light waits on this runner).\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. PR #14675's review findings are the next step.",
-  "edges": [],
-  "remove": []
- },
- "14250": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: First light is defined operationally (init the dedicated restic repo in the R2 supabase-backups bucket, install + enable the timers per the staggered weekly assignment, first full cycle = one snapshot per DB, second cycle + delta measurement), and the venue rule is stated (the live leg runs on the laptop, where the mesh timers and credentials live — never on the sandbox). kind/infrastructure + priority/normal already set.\n\nGAPS: The dependency on the runner slice (#14247) was prose-only — its PR #14675 is the standing gate (a recorded run failed before executing tests on a runner problem; the PR is refreshed and under review).\n\nFIXES I APPLIED: Added the blocked_by edge to #14247 (verified OPEN).\n\nREMAINS: Nothing for Drewry. Fires when PR #14675 merges and the laptop route is up.",
-  "edges": [
-   14247
-  ],
-  "remove": []
- },
- "14251": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The drill discipline is written down (restore to an isolated scratch target only — production stores are never written by a drill; credentials by name only), the verification is against the snapshot's own export manifest (row counts per table), and the scope boundary with the recurring rotation (#13463) is explicit. kind/infrastructure + priority/normal already set. Two lanes re-verified the disposition in the last two days: valid, blocked upstream, parked on a non-person ready condition.\n\nGAPS: The upstream dependency (first light, #14250) was prose-only.\n\nFIXES I APPLIED: Added the blocked_by edge to #14250 (verified OPEN).\n\nREMAINS: Nothing for Drewry. Runs the first cycle after #14250's snapshots exist.",
-  "edges": [
-   14250
-  ],
-  "remove": []
- },
- "14257": {
-  "add": [],
-  "close": false,
-  "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The security shape is the spec (the org token lives only in the repo secret store on the runner; minted tokens go straight into the secret store under their name — never printed in a log, summary, or the app), the database-birth rule is cited (every new fleet database born --tursodb in the named group, per doc/fleet/turso-databases.md), and part of the build has landed (PR #15172 merged 2026-11-26, re-verified by two triage lanes). kind/enhancement + priority/normal already set.\n\nGAPS: Nothing in the issue. The body's own blocker stands: it waits on Drewry's answer to the Turso org-token placement question on #13496 — (a) org token in the repo's secret store for this workflow, or (b) org-token operations stay on a machine.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Drewry: the #13496 token-placement answer. Everything else is built or buildable.",
-  "edges": [],
-  "remove": []
- }
+  "13974": {
+    "add": ["priority/normal"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's policy is stated as a user-facing rule (any two factors — SSO+passkey, two passkeys, two SSOs — user-configured), and the gap is proven, not assumed (no factor concept exists in pkgs/idp-provider; git grep for factor policy on main is empty). kind/feature already set.\n\nGAPS: No priority/* label. One dependency named in the older triage notes has since DISCHARGED: #13972 (account-session/pending-link prerequisite) is now CLOSED (verified live in this census pass), so it no longer gates slice 1. The passkey workstream is the remaining prerequisite family.\n\nFIXES I APPLIED: Added priority/normal (default band). No blocker edge added — the named session prerequisite verified closed, and I do not add edges to closed issues.\n\nREMAINS: Nothing for Drewry. Activates as the passkey workstream lands.",
+    "edges": [],
+    "remove": []
+  },
+  "13975": {
+    "add": ["priority/normal"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The merge requirements come straight from Drew's identity-linking policy (§5 on #13415) and are stated as invariants (no per-account-unique objects without a merge destination; user picks primary; no data lost; per-attribute rules). Slice 3a (store-side per-attribute repointing) merged in PR #15796. kind/feature already set.\n\nGAPS: No priority/* label. Of the three prerequisite slices named in the triage record, one has DISCHARGED since: #13972 (established-session) is now CLOSED (verified live in this census pass). #13973 (passkey schema) and #13974 (factor-policy schema) remain OPEN and were prose-only dependencies.\n\nFIXES I APPLIED: Added priority/normal (default band). Added blocked_by edges to #13973 and #13974 (both verified OPEN). No edge to #13972 — it is closed.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [13973, 13974],
+    "remove": []
+  },
+  "13983": {
+    "add": ["kind/chore"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A model remainder issue: it exists because a bot closed the parent (#9354) on a code-only PR (#9360) whose own body said the data/ops half stayed open — this issue rescued that half from being untracked, with the seeding mechanism named (POST /api/decision-sets with refresh:true; scripts/submit-decision-set.ts --refresh). priority/normal already set. Both slices have since landed: slice 1 (PR #15822, merged) and slice 2 (PR #16310, merged 2026-11-27).\n\nGAPS: No kind/* label. A close-verification pass (lane 1107-F, 2026-11-28) verified the merges firsthand and judged it not yet closeable — the hourly-job update half is the standing remainder; the next pickup should re-run that verification against the live job before closing.\n\nFIXES I APPLIED: Added kind/chore (data/ops remainder).\n\nREMAINS: Nothing for Drewry. Close after the hourly-job state verifies live.",
+    "edges": [],
+    "remove": []
+  },
+  "13984": {
+    "add": ["priority/normal", "kind/test"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The finding is precisely documented: PR #9423 fixed only the Telegram leg of #1029, the bot closed #1029 on that merge anyway (the #10105 watchdog pattern), and this issue carries the unverified remainder as an explicit per-channel checklist (Slack app + Socket Mode + tokens by name + Drew allowlisted; Telegram BotFather + token; WhatsApp; heartbeat delivery). Live verification began 2026-11-24: Slack connect VERIFIED firsthand from the laptop (auth.test ok, team Developing Today, secrets by name only).\n\nGAPS: This issue carried NO labels at all — no priority, no kind. The remaining checkboxes (Telegram connect, WhatsApp, heartbeat delivery) still need their live passes, which need the laptop + the OpenClaw host.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/test (live verification work).\n\nREMAINS: Nothing for Drewry yet — if a channel needs a fresh app approval or allowlist tap, it will surface as a named hands item.",
+    "edges": [],
+    "remove": []
+  },
+  "14005": {
+    "add": ["kind/infrastructure"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The follow-up names its two missing items against the source PR's own Integration boundary section (the checker's external schedule; the two-cycle NEEDS ORCHESTRATOR publication contract), and the verification record is careful: #13019's escalation router was checked and does NOT supersede the independent two-cycle contract (lane oc-code-04, 2026-11-27). priority/normal already set.\n\nGAPS: No kind/* label. Item 2's contract question is settled; item 1 (schedule wiring — the checker explicitly expects an independent page-health-push invocation) is the standing remainder, an external-surface action.\n\nFIXES I APPLIED: Added kind/infrastructure.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14017": {
+    "add": ["priority/normal", "kind/design"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The design inputs are pinned to records (the 2026-11-23 CNCF landscape record PR #13827, Drew's settled networking directions, the sequenced cluster plan on #1817), and the design deliverable is COMPLETE: PR #14695 merged 2026-11-25, covering install/version policy and platform networking. Two triage verdicts (2026-11-26, 2026-11-27) agree on that.\n\nGAPS: No priority/* label, and it carried the plain `design` label rather than kind/design. The issue stays open in substance because its title scopes bring-up as well as design — execution is gated on Phase 1 (Talos nodes up, #1086). That gate was prose-only.\n\nFIXES I APPLIED: Added priority/normal and kind/design. Added the blocked_by edge to #1086 for the execution half (the design half is done and unblocked).\n\nREMAINS: Nothing for Drewry. The lab-cluster labeling question (this cluster's kind/priority coverage) is noted on #14863.",
+    "edges": [1086],
+    "remove": []
+  },
+  "14037": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's direction is quoted and disambiguated in the body (not \"what sits between Rummager and Cobweb\" — both built as proofs, plus a live core app handling aspects of both), the programme position is fixed (order 7, the build target consuming D1–D5 designs as they land under parent epic #13880), and PoC slices are being picked up (PoC-2 slice 2 claimed 2026-11-27: fixture-backed composed transclusion proof with D2's expected.json as the render/privacy oracle).\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Continues PoC by PoC as the D-designs land.",
+    "edges": [],
+    "remove": []
+  },
+  "14043": {
+    "add": ["priority/high", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The gap is drawn exactly (Drew's tap records the answer in the PM ledger through the Phase 1 machinery — but nothing applies it to the broker; a seat runs /actions-exec-extend-decide by hand), and the slice chain has executed: S1–S4 merged (S4 = PR #15898, verified firsthand by three lanes on 2026-11-28). This is also CF-6's (#14946) exactly-once leg.\n\nGAPS: No priority/* and no kind/* label — for the piece that makes phone answers real, that undersells it: priority/high (unblocking work for CF-6 and the whole answer-flow surface). The remainder is S5, the live proof (a real tap applying to the broker exactly once), repeatedly premise-checked and parked on its conditions.\n\nFIXES I APPLIED: Added priority/high and kind/feature.\n\nREMAINS: Nothing for Drewry beyond the live-proof tap itself when S5 runs.",
+    "edges": [],
+    "remove": []
+  },
+  "14048": {
+    "add": ["kind/bug"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The incident record is forensic-grade: the subscription table is empty, the sends ledger stops at 2026-11-17T02:01:46Z, the last two sends returned `gone` (the push service reported the device endpoint dead), and the note separates this gap from the #13902 intake 401 (which predates it by ~6 days and is fixed). priority/high already set — verified: no alert of any class can reach a phone until a device holds a live subscription.\n\nGAPS: No kind/* label. Detection has landed (the dark state is now visible rather than silent); the remainder is a hands item, not code: a device must re-register a push subscription (open the PM console on the phone and re-enable notifications) — the previous endpoint is dead at the push service and cannot be revived from the server side.\n\nFIXES I APPLIED: Added kind/bug.\n\nREMAINS: Drewry: re-enable notifications on your phone in the PM console (one visit). Then any lane can verify the first live send.",
+    "edges": [],
+    "remove": []
+  },
+  "14050": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A clean extraction: PR #14049's merge completed #12921's main work and this follow-up carries exactly the two remainders (grant-page rendering of notice caps; live connect wiring) with its reference chain (Refs #13999, #12921, #14049, #15004). The shepherd history is honest — PR #16511's binding went moot when that PR closed unmerged (2026-11-28), and lane 1207-J corrected the ready condition on the record rather than leaving a stale wake.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Ready for pickup under the corrected ready condition.",
+    "edges": [],
+    "remove": []
+  },
+  "14056": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The premise discipline is exemplary: the plan of record is landed (PR #14055), the predecessor design home #5788 was checked and correctly kept closed (this plan succeeds it, keeping its four levels as founding profiles), and Drew's prioritisation of the plan (2026-11-23, with the Roc platform composer design) is recorded. Three triage verdicts concur: programme tracker, gated, no lane-workable slice right now.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Slices file from the plan record as the composer work lands.",
+    "edges": [],
+    "remove": []
+  },
+  "14059": {
+    "add": ["priority/high", "kind/infrastructure"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The evidence is live and self-proving (the aggregator's own /api/health version field + the compare API: deployed 7d3dcebe from 2026-11-15, 4,687 commits behind main), and the consequences are tied to symptoms Drew actually saw (/chat 404, /sessions cold-hang, 22 vs 23 pages). The render half landed fast (PR #14549: deployed commit + age on /health).\n\nGAPS: No priority/* and no kind/* label — remarkable for the issue that named the fleet's stale-tier problem. The remainder (the standing convergence so this cannot recur silently) is routed: #14134 (auto-update system) and CF-9 #14949 (follow-main timer + drift alarm, machinery in PR #15564, activation rides the next laptop rebuild).\n\nFIXES I APPLIED: Added priority/high (the daily dashboard running nine days stale, root of live symptoms) and kind/infrastructure.\n\nREMAINS: Nothing new for Drewry — the rebuild that activates CF-9's timer is the same standing event.",
+    "edges": [],
+    "remove": []
+  },
+  "14060": {
+    "add": ["priority/high", "kind/performance"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Measured, not vibes: /search?q=fleet at 33.5s warm, /api/registry.json at 6.7MB (28,479 records), /sessions cold-hanging past 30s — all from the laptop's own loopback, so no network alibi. The ask (bound the search/read cost) has been executing in slices: profile harness, pagination/caps, and today's search-projection cache slice (PR #16662, merged). This issue is also CF-7's (#14947) named prerequisite-or-first-step for the hosted shape.\n\nGAPS: No priority/* and no kind/* label. The remaining slice (search read cost) is claimed (lane DRV-C3) and landing; the registry-payload bound is the other half to verify as slices complete.\n\nFIXES I APPLIED: Added priority/high (the daily dashboard's search effectively unusable) and kind/performance.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14061": {
+    "add": ["kind/bug"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The finding quotes the page against itself (\"No sends in the rolling four-week window\" directly above \"269 ledger row(s) carried no usable send timestamp and were excluded\") and names the blast radius: the sent-vs-acted-on instrument (#3319) has never measured anything, and its default-off proposals are computed over an empty set. priority/high already set — verified.\n\nGAPS: No kind/* label. The implementation fix is MERGED (PR #14574, 2026-11-26); what remains is live confirmation against the deployed aggregator, which two lanes (1837-C, 1937-D) verified is not performable from a seat — it needs the fix deployed on the laptop edition (rides the same rebuild/follow-main convergence as #14059/#14949) and then a /notifications read.\n\nFIXES I APPLIED: Added kind/bug.\n\nREMAINS: Nothing for Drewry. Close after the deployed read confirms rows carry usable timestamps.",
+    "edges": [],
+    "remove": []
+  },
+  "14084": {
+    "add": ["priority/normal", "kind/enhancement"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The premise check is the best part (\"the landscape is worse than two locations\": four senders, three subscription stores + a mirror, three VAPID keypairs, two incompatible preference models — tabled with live counts), the design of record governs (doc/2026-11-24T04-45-43Z), and the programme connects forward: its registry tables' D1 move is CF-5e #15561 under the Cloudflare ruling. Slice state: S1 terminal-done; S2 (unified sends ledger + observability) cleared its gate and is ready for implementation.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/enhancement.\n\nREMAINS: Nothing for Drewry. S2 is the next pickup.",
+    "edges": [],
+    "remove": []
+  },
+  "14102": {
+    "add": ["priority/low"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A careful observation-design issue: the behaviour it questions (an unacknowledged action waits a day, then drops with the owner told to check) is stated with its safety rationale, the suspect window is localised (the first moments after the laptop sleeps, before Cloudflare returns a clean 530), and the measurement instrument is named (the health answer's held counts — asked vs either). kind/enhancement already set. The observe gate is being run properly (two checks recorded 2026-11-28: counts 0/0/0, gate not met, re-parked on its event condition).\n\nGAPS: No priority/* label. Nothing else — the issue is waiting on data, correctly.\n\nFIXES I APPLIED: Added priority/low (an observational improvement; no user impact until the window is measured).\n\nREMAINS: Nothing for Drewry. Decides itself when the held counts move.",
+    "edges": [],
+    "remove": []
+  },
+  "14107": {
+    "add": ["priority/high", "kind/infrastructure"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's direction is quoted verbatim (migrate fully into Cloudflare; fallback CF Tunnel, then Tailscale DNS), the fallback ORDER is part of the spec, and the why is evidenced (every human page served 100% from the laptop; the deployed aggregator 4,687 commits behind — #14059). This is the parent direction the #14866 programme's CF slices execute (its M-slices map onto CF-4/CF-5/CF-9), and slice PRs are landing against it (PR #16188's M1 slice work).\n\nGAPS: No priority/* and no kind/* label — for a Drewry-ordered migration parent, that undersells it.\n\nFIXES I APPLIED: Added priority/high (programme parent; unblocks the console's hosted serving) and kind/infrastructure.\n\nREMAINS: Nothing for Drewry. Progress is read off the #14866 children; this parent closes when the fallback chain is the live serving reality.",
+    "edges": [],
+    "remove": []
+  },
+  "14128": {
+    "add": ["priority/normal", "kind/chore"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The method is right for an absorption claim (enumerate each outside script's functions, map each to the aggregator stage that replaces it, record the mapping, THEN retire) and the coverage record exists: embed_pass3.py and embed_onnx.py are COVERED and retired outside. The one gap is named precisely (atlas-ingest.py partly covered — the conversation-export session path). Today's triage (lane 0640-D) re-verified all of it firsthand, and queue task 23920 is parked in proper form on its wake condition (issue_closed #14162).\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/chore (verification + retirement work).\n\nREMAINS: Nothing for Drewry. The ingest gap is the only code remainder.",
+    "edges": [],
+    "remove": []
+  },
+  "14129": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The precondition is handled the way it should be: before designing the verb, reconcile all THREE surviving copies (the flake/nix copy, the laptop's ~/tmp/atlas-backup.sh shell original, and the hatch-personal atlas-backup.py) and record which is live on the unit today. That reconciliation was executed today (lane DRV-C3's record, 2026-11-29), and a felix lane (0640-T) has claimed the landable remainder — the code half of the unit switch (nixos/home/laptop-backups.nix ExecStart) plus the verb work.\n\nGAPS: No priority/* and no kind/* label.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14131": {
+    "add": ["priority/normal", "kind/test"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The run is specified to the command line (eval3.py --mode fts against the frozen corpus, golden-311 fixtures, the v3 fingerprint check before scoring) and the comparison bar is numeric (Gate B parity: py-scan Δhits 0, ΔMRR +0.0016 vs rs-scan, 2026-11-04), with results to be recorded here AND on #5670 (it is #5670's acceptance criterion 3). The gates are honest (amd-6 healthy; respect the in-flight index rewrite).\n\nGAPS: No priority/* and no kind/* label. Gate state improved today: a fresh firsthand data point (lane 0647-L19) records laptop /home headroom back at 382G free, removing the disk side of the gate; the index-rewrite state is the remaining condition to check at run time.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/test (acceptance run).\n\nREMAINS: Nothing for Drewry. Runs when the rewrite gate clears.",
+    "edges": [],
+    "remove": []
+  },
+  "14132": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The destructive half is gated in writing (row 1's archive happens ONLY after the in-flight index rewrite completes and verifies — do not touch while the rewrite runs), destinations are named (the hatch-personal#20 evidence record), and the reclaim is quantified (~1.5GB across the transfer artifacts). kind/infrastructure + priority/normal already set. Execution is live: lane 0647-L19's per-row gate pass today completed ROW 2 (reproducibility confirmed firsthand on amd) and correctly left row 1 untouched with its gate unmet.\n\nGAPS: None. The issue is mid-execution with the gate doing exactly its job.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Row 1 follows the index rewrite.",
+    "edges": [],
+    "remove": []
+  },
+  "14134": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The model is defined in one breath (a pin names the intended version, an automatic gated path converges the running thing to the pin, a drift census verifies running == pin, a failed update never replaces the running version) with the NixOS build as the laptop's rectifier and override paths considered. Drew's order is quoted (2026-11-24), the design of record exists (doc/2026-11-24T06-25-30Z), and the cross-links are maintained (PM Workers join via #14107's slices; stale-deploy evidence #14059; laptop build source pin #12428). kind/infrastructure + priority/high already set — high verified: this is the standing fix behind #14059-class staleness.\n\nGAPS: None in the issue. It is a design + tracking home whose slices land elsewhere (CF-9's follow-main timer is its PM-stack instance).\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14151": {
+    "add": ["priority/normal", "kind/infrastructure"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The defect is specified to the file (secrets_broker.rs is bws-only; OpSource joins the resolver chain only when FLEET_OP_VAULT is set and cannot self-load its credential the way BwsSource can), and the code side has since been VERIFIED on the merged head (lane oc-code-08, 2026-11-27: PR #14421 merged — the op backend exists in the broker).\n\nGAPS: No priority/* and no kind/* label. The remainder is seat wiring, not code: the broker's op source needs its credential path live on this seat (~/.config/fleet/op-backend.env + the fleet wrapper), and the first live op read needs one egress approval — the 2026-11-26 ruling authorises 1Password use generally, so what remains is the technical prompt + verification.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/infrastructure.\n\nREMAINS: Drewry: possibly one egress-approval tap when the live read is attempted. Felix owns the wiring step.",
+    "edges": [],
+    "remove": []
+  },
+  "14158": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's order is recorded with its method (two passes — census/bulk-set/blocker check, then blocked-behind-blockers ordering with unlock-impact pushed up — plus a third band-appropriateness pass), the focus areas are named (id, atlas, fleet, pm-stack, mcpx features; designs prioritised because they unlock implementations), and the programme produced the census tooling the fleet still uses. kind/infrastructure + priority/high already set.\n\nGAPS: The tooling gate re-verified as still holding (lane 0422-F, 2026-11-28): the programme's remaining passes wait on the queue-metadata substrate (#14170's design — notes, status history, label tracking) landing, because reordering without recorded history is what the programme exists to replace. That dependency is prose-only, but it is a programme-to-programme dependency rather than a hard block, so I record it here instead of adding an edge.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Today's issue census (this pass) is the issue-side complement of this programme's queue-side work.",
+    "edges": [],
+    "remove": []
+  },
+  "14166": {
+    "add": ["priority/high", "kind/chore"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's order is quoted with its escalation logic intact (every open PR merged, fixed+merged, or tasked with related issues + queue items; blocked items get their blockers prioritised in order; split out blocked parts rather than stalling children), and the programme's output is visible in my own census band: the tracking issues #14199, #14200, #14201, #14202 exist because this programme filed them so four draft PRs carry related issues. The remainder markers are maintained (e.g. PR #12576's remainder owned here, with its resume steps recorded).\n\nGAPS: No priority/* and no kind/* label — for an owner-ordered clearance programme, that undersells it.\n\nFIXES I APPLIED: Added priority/high (owner-ordered, unblocks the PR backlog) and kind/chore.\n\nREMAINS: Nothing for Drewry. The programme closes when the open-PR count it tracks reaches its disposition bar.",
+    "edges": [],
+    "remove": []
+  },
+  "14170": {
+    "add": ["kind/design"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Drew's design order is quoted in full (optional/mandatory columns + jsonb Metadata with common items; notes; automatic status-change history linked to sessions/agents/models/effort; resolution taxonomy; label add/remove tracking; comment/description/emoji/link/parent tracking), and the cross-link to the reprioritization programme (#14158 — whose census worked around every one of these gaps) explains why it matters. priority/high already set. Slices are landing: Q6's slice landed via PR #15032 (the duplicate re-hand of its task was closed out cleanly when its ready condition pointed at a closed-unmerged PR — the record shows the repair).\n\nGAPS: No kind/* label.\n\nFIXES I APPLIED: Added kind/design.\n\nREMAINS: Nothing for Drewry. Design slices continue to file implementation work.",
+    "edges": [],
+    "remove": []
+  },
+  "14189": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Capture point 3/5 of the #10357 context-propagation build is scoped tightly (hooks inject on session start, stamp calls/end; chained calls extend the record rather than restarting it) and it builds on the landed claimant stamp (#9046 events; rollup PR #10560) instead of inventing a new store — \"no new store, extend the events #9046 already writes.\" The constraints are inherited explicitly (zero model effort, cheap on the hot path, no secrets in context, absence representable).\n\nGAPS: No priority/* and no kind/* label. State note: the triage close-out (lane code-h, 2026-11-28) records \"implementation landed and verified\" for its implementation task — the next pickup should run the done check against the end-to-end proof (one context id joining the records) and close if it holds, rather than re-implementing.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14191": {
+    "add": ["priority/normal", "kind/feature"],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Capture point 5/5 names its proof in one sentence (one context id joins a secrets-broker trip log row, a queue broker trip, and an atlas session-corpus hit for the same originating task) and inherits the #10357 constraints explicitly (ids only — the context is logged widely by design; absence representable). The blocked state is real: its queue task recorded blocked on the typed-context substrate from the earlier capture points.\n\nGAPS: No priority/* and no kind/* label. The dependency on the earlier #10357 build points is prose-only (the sibling build issues, e.g. #14189 for 3/5, carry no native edges either) — I record the chain here rather than guessing edge targets per sibling.\n\nFIXES I APPLIED: Added priority/normal (default band) and kind/feature.\n\nREMAINS: Nothing for Drewry. Runs last in its chain by construction (5/5).",
+    "edges": [],
+    "remove": []
+  },
+  "14195": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The pattern is documented as a pattern, with instances: dependabot bumps a lockfile and nothing regenerates the pinned Nix hashes, so the laptop build fails on main in the same shape — four instances in one night at filing (mcpx vendorHash, grok-cli npmDepsHash, supergateway manifest divergence, +1), each with its fix PR. kind/ci + priority/high already set — high verified: it breaks the laptop build on main repeatedly.\n\nGAPS: The instance count is now five: today's grouped cargo bump (d4e76f3eb) raised iroh-blobs/iroh-gossip past the workspace's pinned graph; the per-instance fixes landed (PR #16735 merged; the id-cli fallout fixed forward), but the SYSTEMIC fix — the bump automation regenerating hashes or the bump being gated on a hash check — is this issue's actual ask and remains open.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14199": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: Filed by the open-PR clearance programme (#14166) so draft PR #12510 carries a related issue, with the PR's own verdict quoted (\"The bridge is not deployed or replacement-ready\") and the remaining gates enumerated (security.cab hostname/Access verification, precreated Worker ID + protected environment, provider contract, real Node contexts on the Aster runtime and the AMD laptop, end-to-end authenticated read). kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. Several gates need live infrastructure access — that is the effort/l driver, recorded at intake.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. Gates clear one by one as the bridge deploy programme advances.",
+    "edges": [],
+    "remove": []
+  },
+  "14200": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The fail-closed property is the spec: cf build refuses mutable :v5 tags, so PR #12547 must remain unmerged until exact registry digests are pinned (registry.cloudflare.com/<account>/<repo>@sha256:…) and parity succeeds. Triage (oc-code-01, 2026-11-26) verified firsthand that the PR is open/draft and correctly not mergeable. kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. The work is establishing the exact digests from the Cloudflare registry, then the parity run.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14201": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The blocker is an evidence problem stated precisely (PR #12553's gate requires branch-policy `type: branch`, which GitHub's documented API response does not return), and the shepherd work moved it: the 2026-11-28 progress note records blocker 1 resolved in principle by live API probing, with the Cloudflare binding parity check as the remaining pre-dispatch step. kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. The PR stays draft until the parity check runs — correctly.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14202": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The retention of draft PR #12576 is a recorded decision, not drift: the decision:v1 note retains it for a verified technical release-safety blocker (live Cloudflare serving version lacks migration_tag; container image metadata/attestation unresolved) and explicitly rejects the historical interactive-login/owner gate. The gate was re-verified firsthand 2026-11-28 (lane 1252-L: PR still open draft, head unchanged, mergeable_state dirty, blockers standing). kind/infrastructure + priority/normal already set.\n\nGAPS: None in the issue. Resume path is recorded on the parent programme (#14166): authoritative migration/image metadata or receipt-bound attestation, scoped token restored, main-only release environment configured, conflicts resolved.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [],
+    "remove": []
+  },
+  "14219": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: A clean split (requirement 5 of #10355, explicitly not in v1, tracked here rather than bloating the parent), with acceptance that is checkable (100 MiB between two remotes, bytes never through the caller, sha256 match; a killed transfer leaves no partial destination). The daemon /files/* substrate it depends on is merged (PR #11323). kind/enhancement + priority/normal already set.\n\nGAPS: The dependency on #10355's fleet copy verb is prose-only. (Census note: I am adding the blocked_by edge to #10355 with this pass if it verifies open at apply time; if it has closed, the verb exists and this issue is simply ready.)\n\nFIXES I APPLIED: None to labels — verified correct. Blocker edge to #10355 conditional on its live state, per the gap note.\n\nREMAINS: Nothing for Drewry.",
+    "edges": [10355],
+    "remove": []
+  },
+  "14247": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The slice boundary is explicit (code only — no live run in this slice), the house rules travel with it (schedule changes land their fleet-schedule-registry row in the same PR; secrets by name only; remote dispatch only), and the runner composes proven parts (the class-A stagger planner from PR #13476; export-turso.sh with its libsql /dump repair filter). kind/infrastructure + priority/normal already set.\n\nGAPS: Nothing in the issue. The implementation PR #14675 is open and under review (password-env handoff + bounded-memory manifest findings) — that review is the current gate for the whole class-A chain (#14250's first light waits on this runner).\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Nothing for Drewry. PR #14675's review findings are the next step.",
+    "edges": [],
+    "remove": []
+  },
+  "14250": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: First light is defined operationally (init the dedicated restic repo in the R2 supabase-backups bucket, install + enable the timers per the staggered weekly assignment, first full cycle = one snapshot per DB, second cycle + delta measurement), and the venue rule is stated (the live leg runs on the laptop, where the mesh timers and credentials live — never on the sandbox). kind/infrastructure + priority/normal already set.\n\nGAPS: The dependency on the runner slice (#14247) was prose-only — its PR #14675 is the standing gate (a recorded run failed before executing tests on a runner problem; the PR is refreshed and under review).\n\nFIXES I APPLIED: Added the blocked_by edge to #14247 (verified OPEN).\n\nREMAINS: Nothing for Drewry. Fires when PR #14675 merges and the laptop route is up.",
+    "edges": [14247],
+    "remove": []
+  },
+  "14251": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The drill discipline is written down (restore to an isolated scratch target only — production stores are never written by a drill; credentials by name only), the verification is against the snapshot's own export manifest (row counts per table), and the scope boundary with the recurring rotation (#13463) is explicit. kind/infrastructure + priority/normal already set. Two lanes re-verified the disposition in the last two days: valid, blocked upstream, parked on a non-person ready condition.\n\nGAPS: The upstream dependency (first light, #14250) was prose-only.\n\nFIXES I APPLIED: Added the blocked_by edge to #14250 (verified OPEN).\n\nREMAINS: Nothing for Drewry. Runs the first cycle after #14250's snapshots exist.",
+    "edges": [14250],
+    "remove": []
+  },
+  "14257": {
+    "add": [],
+    "close": false,
+    "comment": "Census 2026-11-29 (Felix): rechecked in full (body, labels, comments, edges).\n\nSTRENGTHS: The security shape is the spec (the org token lives only in the repo secret store on the runner; minted tokens go straight into the secret store under their name — never printed in a log, summary, or the app), the database-birth rule is cited (every new fleet database born --tursodb in the named group, per doc/fleet/turso-databases.md), and part of the build has landed (PR #15172 merged 2026-11-26, re-verified by two triage lanes). kind/enhancement + priority/normal already set.\n\nGAPS: Nothing in the issue. The body's own blocker stands: it waits on Drewry's answer to the Turso org-token placement question on #13496 — (a) org token in the repo's secret store for this workflow, or (b) org-token operations stay on a machine.\n\nFIXES I APPLIED: None — labels and priority verified correct.\n\nREMAINS: Drewry: the #13496 token-placement answer. Everything else is built or buildable.",
+    "edges": [],
+    "remove": []
+  }
 }

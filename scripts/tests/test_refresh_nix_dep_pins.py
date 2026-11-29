@@ -124,8 +124,7 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             commit_all(repo, "bump npm dep")
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base",
-                 "--prefetch-cmd", str(shim)]
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)]
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Refreshed: pkgs/wrangler", result.stdout)
@@ -136,9 +135,17 @@ class TestRefreshNixDepPins(unittest.TestCase):
             # committed alongside the bump, the gate must pass.
             commit_all(repo, "refresh pin")
             gate = subprocess.run(
-                ["bash", str(repo / "scripts/check-nix-dep-gate.sh"),
-                 "--repo", str(repo), "--base", "base"],
-                text=True, capture_output=True, check=False,
+                [
+                    "bash",
+                    str(repo / "scripts/check-nix-dep-gate.sh"),
+                    "--repo",
+                    str(repo),
+                    "--base",
+                    "base",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
             )
             self.assertEqual(gate.returncode, 0, gate.stderr)
         finally:
@@ -150,14 +157,20 @@ class TestRefreshNixDepPins(unittest.TestCase):
             shim = fake_prefetch(repo, hash_value=OLD_HASH)
             before = (repo / "pkgs/wrangler/default.nix").read_text()
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base",
-                 "--only", "pkgs/wrangler", "--prefetch-cmd", str(shim)]
+                [
+                    "--repo",
+                    str(repo),
+                    "--base",
+                    "base",
+                    "--only",
+                    "pkgs/wrangler",
+                    "--prefetch-cmd",
+                    str(shim),
+                ]
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Pin fresh: pkgs/wrangler", result.stdout)
-            self.assertEqual(
-                (repo / "pkgs/wrangler/default.nix").read_text(), before
-            )
+            self.assertEqual((repo / "pkgs/wrangler/default.nix").read_text(), before)
         finally:
             tmp.cleanup()
 
@@ -171,14 +184,19 @@ class TestRefreshNixDepPins(unittest.TestCase):
             commit_all(repo, "bump npm dep")
             before = (repo / "pkgs/wrangler/default.nix").read_text()
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base", "--dry-run",
-                 "--prefetch-cmd", str(shim)]
+                [
+                    "--repo",
+                    str(repo),
+                    "--base",
+                    "base",
+                    "--dry-run",
+                    "--prefetch-cmd",
+                    str(shim),
+                ]
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("Would refresh: pkgs/wrangler", result.stdout)
-            self.assertEqual(
-                (repo / "pkgs/wrangler/default.nix").read_text(), before
-            )
+            self.assertEqual((repo / "pkgs/wrangler/default.nix").read_text(), before)
         finally:
             tmp.cleanup()
 
@@ -193,9 +211,7 @@ class TestRefreshNixDepPins(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("MANUAL", result.stderr)
             self.assertIn("pkgs/mcpx", result.stderr)
-            self.assertIn(
-                OLD_HASH, (repo / "pkgs/mcpx/package.nix").read_text()
-            )
+            self.assertIn(OLD_HASH, (repo / "pkgs/mcpx/package.nix").read_text())
         finally:
             tmp.cleanup()
 
@@ -209,19 +225,14 @@ class TestRefreshNixDepPins(unittest.TestCase):
                 '  echo "relocked" >> flake.lock\n'
                 "fi\n",
             )
-            (repo / "pkgs/id/flake.nix").write_text(
-                "{ inputs = { x = {}; }; }\n"
-            )
+            (repo / "pkgs/id/flake.nix").write_text("{ inputs = { x = {}; }; }\n")
             commit_all(repo, "bump flake input")
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base",
-                 "--nix-cmd", str(nix)]
+                ["--repo", str(repo), "--base", "base", "--nix-cmd", str(nix)]
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Refreshed: pkgs/id/flake.lock", result.stdout)
-            self.assertIn(
-                "relocked", (repo / "pkgs/id/flake.lock").read_text()
-            )
+            self.assertIn("relocked", (repo / "pkgs/id/flake.lock").read_text())
         finally:
             tmp.cleanup()
 
@@ -234,14 +245,11 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             commit_all(repo, "bump npm dep")
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base",
-                 "--prefetch-cmd", str(shim)]
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)]
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("FAILED", result.stderr)
-            self.assertIn(
-                OLD_HASH, (repo / "pkgs/wrangler/default.nix").read_text()
-            )
+            self.assertIn(OLD_HASH, (repo / "pkgs/wrangler/default.nix").read_text())
         finally:
             tmp.cleanup()
 
@@ -255,8 +263,16 @@ class TestRefreshNixDepPins(unittest.TestCase):
             args_file.write_text("")
             env = dict(os.environ, FAKE_ARGS_FILE=str(args_file))
             result = run_refresh(
-                ["--repo", str(repo), "--base", "base",
-                 "--only", "pkgs/cf", "--prefetch-cmd", str(shim)],
+                [
+                    "--repo",
+                    str(repo),
+                    "--base",
+                    "base",
+                    "--only",
+                    "pkgs/cf",
+                    "--prefetch-cmd",
+                    str(shim),
+                ],
                 env=env,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -280,9 +296,7 @@ class TestRefreshNixDepPins(unittest.TestCase):
     def test_uncomputable_diff_fails_closed(self):
         tmp, repo = make_repo(BASE_FILES)
         try:
-            result = run_refresh(
-                ["--repo", str(repo), "--base", "no-such-ref"]
-            )
+            result = run_refresh(["--repo", str(repo), "--base", "no-such-ref"])
             self.assertEqual(result.returncode, 2)
             self.assertIn("failing closed", result.stderr)
         finally:

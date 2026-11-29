@@ -240,8 +240,11 @@ describe("host-health snapshot normalization (#10141)", () => {
   test("OpenCode runtime state is preserved and malformed state is ignored", () => {
     const raw = JSON.parse(JSON.stringify(healthySnapshot()));
     raw.opencode = {
-      state: "mismatch", pid: 123, executable: "/nix/store/opencode-1.2.3+abcdef1/bin/opencode",
-      runtimeRevision: "abcdef1", expectedRevision: "0123456789abcdef0123456789abcdef01234567",
+      state: "mismatch",
+      pid: 123,
+      executable: "/nix/store/opencode-1.2.3+abcdef1/bin/opencode",
+      runtimeRevision: "abcdef1",
+      expectedRevision: "0123456789abcdef0123456789abcdef01234567",
     };
     const snap = normalizeHostHealthSnapshot(raw);
     expect(snap!.opencode).toMatchObject({ state: "mismatch", pid: 123, runtimeRevision: "abcdef1" });

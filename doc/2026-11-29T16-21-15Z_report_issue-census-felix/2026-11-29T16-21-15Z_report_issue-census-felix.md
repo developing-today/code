@@ -20,16 +20,16 @@ progress files) are preserved as supplements alongside this report.
 
 ## Totals
 
-| Group | Examined | Closed | Priority added | Edges added | Unblocked |
-|---|---|---|---|---|---|
-| CODE-1 (#16811–#13974) | 134 | 0 | 20 | 21 (−4 stale removed) | 6 |
-| CODE-2 | 134 | 1 | 17 | 5 | 4 |
-| CODE-3 | 134 | 0 | 21 | 2 | 11 |
-| CODE-4 | 134 | 0 | 0 | 20 | — |
-| CODE-5 | 134 | 4 | 0 (7 bands corrected) | 9 | 3 |
-| CODE-6R (oldest band) | 129 | 0 | — (6 duals resolved, 1 legacy normalized) | 10 | 2 |
-| SMALL-REPOS | 97 | 0 | assessed in text; applied as labels to all 34 personal-repo issues | 7 | 2 |
-| **Total** | **896** | **5** | **58+** | **~74** | **~28** |
+| Group                  | Examined | Closed | Priority added                                                     | Edges added           | Unblocked |
+| ---------------------- | -------- | ------ | ------------------------------------------------------------------ | --------------------- | --------- |
+| CODE-1 (#16811–#13974) | 134      | 0      | 20                                                                 | 21 (−4 stale removed) | 6         |
+| CODE-2                 | 134      | 1      | 17                                                                 | 5                     | 4         |
+| CODE-3                 | 134      | 0      | 21                                                                 | 2                     | 11        |
+| CODE-4                 | 134      | 0      | 0                                                                  | 20                    | —         |
+| CODE-5                 | 134      | 4      | 0 (7 bands corrected)                                              | 9                     | 3         |
+| CODE-6R (oldest band)  | 129      | 0      | — (6 duals resolved, 1 legacy normalized)                          | 10                    | 2         |
+| SMALL-REPOS            | 97       | 0      | assessed in text; applied as labels to all 34 personal-repo issues | 7                     | 2         |
+| **Total**              | **896**  | **5**  | **58+**                                                            | **~74**               | **~28**   |
 
 Kind/status label fixes were applied on well over a hundred issues in
 addition to the priority and edge work above.

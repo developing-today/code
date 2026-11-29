@@ -1,4826 +1,2958 @@
 [
- {
-  "number": 9497,
-  "title": "design(pm-orchestration): Read-only shadow/disable controls and rollback tests in src/work/selection.rs",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 29160,
-  "n_comments": 14,
-  "blocked_by": [
-   9491,
-   9496
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:38:26Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9495,
-  "title": "design(pm-orchestration): Seeded offline simulator/reference-model tests in src/work/selection.rs, no production service",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 56647,
-  "n_comments": 14,
-  "blocked_by": [
-   9493,
-   9494
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:38:15Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9494,
-  "title": "design(pm-orchestration): Durable run/disposition state machine in src/work/selection.rs with integration in existing src/turso_queue.rs",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work",
-   "priority/very-high"
-  ],
-  "prios": [
-   "priority/very-high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 50030,
-  "n_comments": 16,
-  "blocked_by": [
-   9492,
-   9513,
-   9493
-  ],
-  "named_blockers": [
-   9079,
-   9180,
-   9492
-  ],
-  "last_comment": [
-   "2026-11-29T14:38:04Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9493,
-  "title": "design(pm-orchestration): Versioned exploration profile and stable fixed-mass sampler in src/work/selection.rs, initially feature-disabled",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 50142,
-  "n_comments": 14,
-  "blocked_by": [
-   9492
-  ],
-  "named_blockers": [
-   9180,
-   9204,
-   9493
-  ],
-  "last_comment": [
-   "2026-11-29T14:37:53Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9492,
-  "title": "design(pm-orchestration): Typed claim revalidation in src/work/selection.rs plus existing pkgs/fleet/crates/fleet-queue/src/turso_queue.rs atomic claim",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 53934,
-  "n_comments": 13,
-  "blocked_by": [
-   9491,
-   9487,
-   9514,
-   9440
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:37:42Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9491,
-  "title": "design(pm-orchestration): Pure reference selector in pkgs/fleet/crates/fleet-queue/src/work/selection.rs",
-  "state": "open",
-  "labels": [
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work",
-   "priority/very-high"
-  ],
-  "prios": [
-   "priority/very-high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 53101,
-  "n_comments": 16,
-  "blocked_by": [],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:37:31Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9490,
-  "title": "design(pm-orchestration): Operational recovery/runbook and telemetry",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "status/blocked",
-   "source/queue-worker",
-   "priority/low",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "status/waiting-dependency",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do",
-   "status/waiting-dependency"
-  ],
-  "body_len": 25383,
-  "n_comments": 13,
-  "blocked_by": [
-   9513,
-   9514,
-   9515,
-   9516,
-   9517
-  ],
-  "named_blockers": [
-   9180,
-   9513
-  ],
-  "last_comment": [
-   "2026-11-29T14:37:20Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9489,
-  "title": "design(pm-orchestration): Migration, backfill, and rollback validation",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/needs-triage",
-   "status/blocked",
-   "priority/normal",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 26356,
-  "n_comments": 16,
-  "blocked_by": [
-   9434,
-   9487,
-   9073,
-   9076,
-   9519,
-   9515
-  ],
-  "named_blockers": [
-   9180,
-   9198
-  ],
-  "last_comment": [
-   "2026-11-29T14:37:09Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9488,
-  "title": "design(pm-orchestration): Hosted contract conformance for operation recovery",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/low",
-   "queue/blocked",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 25948,
-  "n_comments": 13,
-  "blocked_by": [
-   9434,
-   9487,
-   9073,
-   9076
-  ],
-  "named_blockers": [
-   9073,
-   9180,
-   9488
-  ],
-  "last_comment": [
-   "2026-11-29T14:36:42Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9487,
-  "title": "design(pm-orchestration): Monotone fence generation and conditional local mutations",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 60612,
-  "n_comments": 15,
-  "blocked_by": [
-   9512,
-   9511,
-   9502
-  ],
-  "named_blockers": [
-   9180,
-   9225
-  ],
-  "last_comment": [
-   "2026-11-29T14:39:12Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9485,
-  "title": "design(pm-orchestration): Read-only shadow report/test in pkgs/fleet/crates/fleet-queue/src/work/priority.rs",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/low",
-   "queue/blocked",
-   "effort/s",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 11789,
-  "n_comments": 11,
-  "blocked_by": [
-   9480
-  ],
-  "named_blockers": [
-   9180,
-   9199
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:48Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9480,
-  "title": "design(pm-orchestration): Cycle-safe hard-dependency pressure in pkgs/fleet/crates/fleet-queue/src/work/relations.rs, consumed by pkgs/fleet/crates/fleet-queue/src/work/priority.rs",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 26125,
-  "n_comments": 15,
-  "blocked_by": [
-   9443,
-   9511,
-   9446
-  ],
-  "named_blockers": [
-   9178,
-   9180,
-   9199
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:45Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9477,
-  "title": "design(pm-orchestration): Hosted PM/Fleet projection parity",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 11477,
-  "n_comments": 11,
-  "blocked_by": [
-   9468,
-   9079,
-   9081
-  ],
-  "named_blockers": [
-   9180,
-   9468
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9476,
-  "title": "design(pm-orchestration): Desired/observed reconciliation, freshness and rollback",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 9223,
-  "n_comments": 12,
-  "blocked_by": [
-   9472,
-   8580,
-   8581
-  ],
-  "named_blockers": [
-   8580,
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:39Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9475,
-  "title": "design(pm-orchestration): Dependencies, activity, outcomes and explicit view receipt",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 18406,
-  "n_comments": 13,
-  "blocked_by": [
-   9468,
-   9070,
-   9503,
-   9508,
-   8581
-  ],
-  "named_blockers": [
-   9180,
-   9225
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:36Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9474,
-  "title": "design(pm-orchestration): Session capability panel, live directions, status report and agent request",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 26389,
-  "n_comments": 12,
-  "blocked_by": [
-   9472,
-   9075,
-   9505
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:32Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9473,
-  "title": "design(pm-orchestration): Safe status, note, comment, and priority controls",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 25463,
-  "n_comments": 17,
-  "blocked_by": [
-   9178,
-   9179,
-   9201
-  ],
-  "named_blockers": [
-   9180,
-   15246
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:29Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9471,
-  "title": "design(pm-orchestration): Accessible compact responsive interaction system",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/low",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 16242,
-  "n_comments": 14,
-  "blocked_by": [
-   9467,
-   9470
-  ],
-  "named_blockers": [
-   9180,
-   9201,
-   9470
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:16Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9470,
-  "title": "design(pm-orchestration): Responsive mobile queue, item detail, and saved views",
-  "state": "open",
-  "labels": [
-   "source/queue-worker",
-   "priority/normal",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 15651,
-  "n_comments": 16,
-  "blocked_by": [],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:12Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9469,
-  "title": "design(pm-orchestration): Lifecycle projection, column precedence, and truthful claim binding",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "queue/queued",
-   "work/assigned",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 11755,
-  "n_comments": 16,
-  "blocked_by": [],
-  "named_blockers": [
-   9070,
-   9180,
-   9225
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:08Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9465,
-  "title": "design(pm-orchestration): Checkpoint and handoff snapshot interoperability",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/high",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 48158,
-  "n_comments": 15,
-  "blocked_by": [
-   9502,
-   9458,
-   9513,
-   9463,
-   9464
-  ],
-  "named_blockers": [
-   9180,
-   9225,
-   9502
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:05Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9464,
-  "title": "design(pm-orchestration): Private note CRUD/search and status-reason separation",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 47001,
-  "n_comments": 13,
-  "blocked_by": [
-   9463,
-   9438,
-   9432
-  ],
-  "named_blockers": [
-   9180,
-   9438,
-   9463
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:02Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9462,
-  "title": "design(pm-orchestration): Migration, performance, rollback, and hosted conformance",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 26705,
-  "n_comments": 13,
-  "blocked_by": [
-   9434,
-   9458,
-   9459,
-   9460,
-   9461,
-   9507,
-   9508,
-   9509,
-   9510
-  ],
-  "named_blockers": [
-   9180,
-   9198,
-   9507
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:59Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9461,
-  "title": "design(pm-orchestration): Full bounded hydration adapter and navigable summary",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/low",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 48858,
-  "n_comments": 16,
-  "blocked_by": [
-   9458,
-   9439,
-   9429,
-   9434,
-   9460
-  ],
-  "named_blockers": [
-   9180,
-   9458
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:51Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9460,
-  "title": "design(pm-orchestration): Immutable hydration generation with atomic publication",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 26763,
-  "n_comments": 17,
-  "blocked_by": [
-   9458,
-   9434,
-   9443,
-   9459
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:48Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9459,
-  "title": "design(pm-orchestration): Safe cross-repository source keys and artifact paths",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 32872,
-  "n_comments": 14,
-  "blocked_by": [
-   9458,
-   9439
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:45Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9458,
-  "title": "design(pm-orchestration): Freeze versioned hydration manifest and result envelope",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 41181,
-  "n_comments": 11,
-  "blocked_by": [
-   9434,
-   9438
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9457,
-  "title": "design(pm-orchestration): Typed degraded/unsupported/stale behavior and payload limits. Owns proposed src/work/distribution.rs, src/work/contracts.rs, and the same crate's fixture tests",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "effort/s",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 14411,
-  "n_comments": 11,
-  "blocked_by": [
-   9513,
-   9454
-  ],
-  "named_blockers": [
-   9180,
-   9200
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:26Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9456,
-  "title": "design(pm-orchestration): Cross-target fixture and canonical order hash. Owns Rust contract fixtures in pkgs/fleet/crates/fleet-queue/src/work/distribution.rs and existing hosted adapter test surfaces",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "priority/normal",
-   "queue/queued",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status:to-do"
-  ],
-  "body_len": 29321,
-  "n_comments": 15,
-  "blocked_by": [
-   9079,
-   9081
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:22Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9455,
-  "title": "design(pm-orchestration): Versioned desired/observed snapshot reconciler with dirty cursor + full audit. Owns proposed pm-stack/projector/src/priority-reconcile.ts, test/priority-reconcile.test.ts",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 17851,
-  "n_comments": 23,
-  "blocked_by": [
-   9514,
-   9516
-  ],
-  "named_blockers": [
-   9079,
-   9180,
-   9200,
-   9455,
-   9513,
-   9516,
-   12777,
-   13091,
-   15240
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:19Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9454,
-  "title": "design(pm-orchestration): Extend existing Projector webhook intake as authenticated bounded transport/dedup, then fan out a typed field-scoped operation through the existing Fleet authority adapter",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "status/waiting-dependency",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do",
-   "status/waiting-dependency"
-  ],
-  "body_len": 37763,
-  "n_comments": 17,
-  "blocked_by": [
-   9429,
-   9451,
-   9453,
-   9445
-  ],
-  "named_blockers": [
-   9079,
-   9180,
-   9225
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:14Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9453,
-  "title": "design(pm-orchestration): Accepted-intent write records work version + decision provenance + required operation intent through existing broker. Owns proposed src/work/distribution.rs, shared src/work/contracts.rs, integration src/turso_queue.rs",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 45076,
-  "n_comments": 13,
-  "blocked_by": [
-   9513,
-   9456
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:08Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9450,
-  "title": "design(pm-orchestration): Deployable source integration, observability and rollback",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "queue/queued",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "status/triaged",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:to-do",
-   "status/triaged"
-  ],
-  "body_len": 13921,
-  "n_comments": 19,
-  "blocked_by": [
-   9445,
-   9438,
-   9513,
-   9446,
-   9505,
-   9506,
-   9447
-  ],
-  "named_blockers": [
-   6533,
-   9180,
-   9225,
-   9446
-  ],
-  "last_comment": [
-   "2026-11-29T14:14:04Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9449,
-  "title": "design(pm-orchestration): Recovery, ambiguous remote outcome, race and failure-injection tests",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/low",
-   "queue/queued",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 35521,
-  "n_comments": 13,
-  "blocked_by": [
-   9513,
-   9447
-  ],
-  "named_blockers": [
-   9180,
-   9449,
-   9513
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:59Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9448,
-  "title": "design(pm-orchestration): Directives, owner authority and reauthorization rules",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "user/review",
-   "source/queue-worker",
-   "priority/normal",
-   "work/assigned",
-   "effort/m",
-   "meta/protocol-gap",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/in-progress",
-   "status:to-do"
-  ],
-  "body_len": 38501,
-  "n_comments": 23,
-  "blocked_by": [
-   9478,
-   9446
-  ],
-  "named_blockers": [
-   7030,
-   9178,
-   9180,
-   9446,
-   9478,
-   16109
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:56Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9447,
-  "title": "design(pm-orchestration): Auditable launch receipt and #6533 acceptance fixture",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/needs-triage",
-   "status/blocked",
-   "priority/low",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 59615,
-  "n_comments": 15,
-  "blocked_by": [
-   9505,
-   9506
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:53Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9446,
-  "title": "design(pm-orchestration): Item resolution, event router and policy decision table",
-  "state": "open",
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "source/queue-worker",
-   "queue/blocked",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work",
-   "priority/very-high"
-  ],
-  "prios": [
-   "priority/very-high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 47494,
-  "n_comments": 10,
-  "blocked_by": [
-   9445,
-   9070,
-   9478,
-   9438,
-   9444
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:48Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9444,
-  "title": "design(pm-orchestration): Seven relation types, native GitHub links, and resolved history",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 51927,
-  "n_comments": 15,
-  "blocked_by": [
-   9503,
-   9438,
-   9434,
-   9073,
-   9074,
-   9443
-  ],
-  "named_blockers": [
-   9180,
-   9206,
-   9503
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:30Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9443,
-  "title": "design(pm-orchestration): Hard dependency DAG cycle-safe mutation and complete readiness",
-  "state": "open",
-  "labels": [
-   "source/queue-worker",
-   "priority/low",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 57566,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:25Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9442,
-  "title": "design(pm-orchestration): Shared CLI registration and compatibility inventory (DEP-05 alias; one issue only)",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 49367,
-  "n_comments": 11,
-  "blocked_by": [
-   9503,
-   9464,
-   9429
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:21Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9441,
-  "title": "design(pm-orchestration): Typed work-resource link command semantics",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "status/blocked",
-   "priority/normal",
-   "queue/queued",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 26023,
-  "n_comments": 17,
-  "blocked_by": [
-   9208
-  ],
-  "named_blockers": [
-   9180,
-   9206,
-   9207,
-   9208,
-   9225
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:16Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9440,
-  "title": "design(pm-orchestration): Shared service composition for work next/open",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 57213,
-  "n_comments": 12,
-  "blocked_by": [
-   9512,
-   9491
-  ],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:12Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9437,
-  "title": "design(pm-orchestration): Real-adapter conformance and CI adoption",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "priority/low",
-   "queue/queued",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status:to-do"
-  ],
-  "body_len": 17259,
-  "n_comments": 29,
-  "blocked_by": [
-   9478,
-   9513,
-   9508,
-   9429
-  ],
-  "named_blockers": [
-   9180,
-   9225,
-   9437,
-   9513
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:08Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9434,
-  "title": "design(pm-orchestration): Cross-model schema owner and migration compatibility matrix",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "task/small-fix",
-   "source/queue-worker",
-   "priority/high",
-   "effort/m",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 36870,
-  "n_comments": 19,
-  "blocked_by": [],
-  "named_blockers": [
-   9180
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:04Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9432,
-  "title": "design(pm-orchestration): External attribution and uncertain origin",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "status/waiting-dependency",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status/waiting-dependency"
-  ],
-  "body_len": 13866,
-  "n_comments": 11,
-  "blocked_by": [
-   9438,
-   9513,
-   9508,
-   9429
-  ],
-  "named_blockers": [
-   9180,
-   9429
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:00Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9430,
-  "title": "design(pm-orchestration): Managed comment conflict and creation recovery; no exactly-once claim",
-  "state": "open",
-  "labels": [
-   "status/needs-triage",
-   "priority/normal",
-   "queue/queued",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/needs-triage",
-   "status:to-do"
-  ],
-  "body_len": 48484,
-  "n_comments": 15,
-  "blocked_by": [
-   9499,
-   9513,
-   9514,
-   9515,
-   9434
-  ],
-  "named_blockers": [
-   9180,
-   9434,
-   9499
-  ],
-  "last_comment": [
-   "2026-11-29T14:12:56Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9429,
-  "title": "design(pm-orchestration): Field ownership and scoped authorization contract",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/high",
-   "queue/blocked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 47741,
-  "n_comments": 15,
-  "blocked_by": [
-   9438,
-   9478,
-   9434,
-   9073,
-   9074,
-   9431
-  ],
-  "named_blockers": [
-   9180,
-   9225,
-   9429
-  ],
-  "last_comment": [
-   "2026-11-29T14:12:52Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9399,
-  "title": "Program: pool & effort system \u2014 effort tiers per pool, OpenChamber category pools, granular stats store (design mill)",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/normal",
-   "queue/parked",
-   "work/assigned",
-   "design",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 3323,
-  "n_comments": 91,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:47:19Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9372,
-  "title": "feat(bedside): BA-W08 source-list recovery and product-research acceptance gates",
-  "state": "open",
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "effort/l",
-   "status/triaged",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2495,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:46:02Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9371,
-  "title": "feat(bedside): BA-W07 backend integration, private release and operational evidence",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2795,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-27T01:19:28Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9370,
-  "title": "feat(bedside): BA-W06 general and contextual steering with verified orchestration",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "effort/l",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2666,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [
-   9365
-  ],
-  "last_comment": [
-   "2026-11-29T07:09:34Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9369,
-  "title": "feat(bedside): BA-W05 decision UX, inventory, receipt staging and reports",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 2443,
-  "n_comments": 5,
-  "blocked_by": [
-   9365,
-   9366,
-   9367,
-   9368
-  ],
-  "named_blockers": [
-   9365,
-   14863
-  ],
-  "last_comment": [
-   "2026-11-25T13:23:25Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9368,
-  "title": "feat(bedside): BA-W04 defaults, research jobs, evidence and scoped refresh",
-  "state": "open",
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "effort/l",
-   "status/triaged",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2592,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-27T01:42:21Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9367,
-  "title": "feat(bedside): BA-W03 versioned commands, durable history and safe replay",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2492,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-27T05:48:37Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9366,
-  "title": "feat(bedside): BA-W02 canonical item graph, variants, ordering and annotations",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2573,
-  "n_comments": 5,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-27T00:11:52Z",
-   "developing-today[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9365,
-  "title": "feat(bedside): BA-W01 identity, store membership and granular authorization",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "effort/l",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2698,
-  "n_comments": 17,
-  "blocked_by": [],
-  "named_blockers": [
-   11754
-  ],
-  "last_comment": [
-   "2026-11-27T07:44:09Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9359,
-  "title": "spec(bedside-and-away): run the initial design mill before implementation landing",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "app/bedside-and-away",
-   "epic/bedside-and-away"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 3677,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-27T01:21:11Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9221,
-  "title": "fleet gh: closure records + reason-required closes (audit trail by construction)",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "user/review",
-   "priority/normal",
-   "work/assigned",
-   "effort/m",
-   "meta/protocol-gap",
-   "status/triaged",
-   "app/fleet",
-   "epic/fleet-tool"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 3179,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [
-   9093
-  ],
-  "last_comment": [
-   "2026-11-28T05:32:07Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9209,
-  "title": "design(pm-orchestration): leases, fencing, transactional outbox & direct verified completion",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "status/triaged",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2857,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [
-   9209,
-   9434,
-   9487,
-   9518
-  ],
-  "last_comment": [
-   "2026-11-29T13:19:47Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9208,
-  "title": "design(pm-orchestration): typed dependencies, notes, journal & field authority",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "status/triaged",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2244,
-  "n_comments": 21,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T13:16:41Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9206,
-  "title": "design(pm-orchestration): work-item lifecycle & fleet subcommand surface",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "status/triaged",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2564,
-  "n_comments": 20,
-  "blocked_by": [],
-  "named_blockers": [
-   9196,
-   9207,
-   9434,
-   9440,
-   9478,
-   9491,
-   9501,
-   9512
-  ],
-  "last_comment": [
-   "2026-11-29T12:30:07Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9204,
-  "title": "design(pm-orchestration): queue selection & bounded exploration (weighted sampling, density correction)",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/high",
-   "priority/normal",
-   "queue/parked",
-   "work/assigned",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 2533,
-  "n_comments": 29,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-26T23:58:42Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9201,
-  "title": "design(pm-orchestration): PM projection & mobile control surface (Project #4, board, live-session direction)",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "status/triaged",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2711,
-  "n_comments": 23,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:53:56Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9199,
-  "title": "design(pm-orchestration): distributed priority model \u2014 urgency, importance, effective pressure",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 2481,
-  "n_comments": 17,
-  "blocked_by": [],
-  "named_blockers": [
-   9073
-  ],
-  "last_comment": [
-   "2026-11-29T14:53:40Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9198,
-  "title": "design(pm-orchestration): requirement crosswalk & current-state census",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "task/triage",
-   "priority/high",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 2236,
-  "n_comments": 11,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:53:25Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9196,
-  "title": "PM Stack & Fleet orchestration \u2014 priority, dispatch, and work-item lifecycle (design mill)",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "priority/normal",
-   "queue/parked",
-   "epic",
-   "app/pm-stack",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 11123,
-  "n_comments": 20,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:53:16Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9179,
-  "title": "Fleet park + cap audit (2026-11-12): parks that can never lapse, bound-work parks on verified-stale bindings, escalation-as-park, and BATCH_CLAIM_MAX for Drew's call",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "user/review",
-   "priority/high",
-   "work/assigned",
-   "effort/l",
-   "meta/protocol-gap",
-   "kind/infrastructure",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/infrastructure"
-  ],
-  "statuses": [
-   "status/in-progress"
-  ],
-  "body_len": 6399,
-  "n_comments": 19,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:15:26Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 9178,
-  "title": "fleet queue: resume-by-session, claim-any-task, and manual-only items",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "priority/high",
-   "queue/queued",
-   "app/fleet",
-   "epic/fleet-tool"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [],
-  "body_len": 14883,
-  "n_comments": 66,
-  "blocked_by": [],
-  "named_blockers": [
-   9180,
-   15032
-  ],
-  "last_comment": [
-   "2026-11-29T14:15:17Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9167,
-  "title": "fleet-ca: Merkle Tree Certificates experiment (OPTIONAL, nonblocking research)",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/low",
-   "queue/parked",
-   "effort/m",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 2032,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:13:52Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9166,
-  "title": "fleet-ca: federation & infrastructure research \u2014 OpenBao, SecureStore, Cloudflare, Kubernetes (nonblocking)",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/low",
-   "queue/parked",
-   "work/assigned",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 2058,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:13:48Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9165,
-  "title": "fleet-ca: operations, documentation, automation & test evidence",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1449,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [
-   9156
-  ],
-  "last_comment": [
-   "2026-11-29T14:13:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9164,
-  "title": "fleet-ca: issuer & leaf lifecycle, AIA/CDP/CRL/OCSP & publication",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "kind/design",
-   "status/triaged",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 1803,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [
-   9245,
-   13721
-  ],
-  "last_comment": [
-   "2026-11-29T14:12:08Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9163,
-  "title": "fleet-ca: PKI root bundle, cross-signing graph & root-key custody",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/high",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 1768,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:12:02Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9162,
-  "title": "fleet-ca: cryptographic generators & format adapters \u2014 passwords, tokens, SSH, iroh",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/high",
-   "queue/parked",
-   "work/assigned",
-   "effort/m",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 1467,
-  "n_comments": 60,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:11:56Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9160,
-  "title": "fleet-ca: provider benchmarks & fnox / SOPS-age integration",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1599,
-  "n_comments": 15,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:11:50Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9159,
-  "title": "fleet-ca: reconciliation engine \u2014 three-way merge, zz.delete history, event journal & recovery",
-  "state": "open",
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 1403,
-  "n_comments": 20,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:11:45Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9158,
-  "title": "fleet-ca: canonical secrets model, provider adapters & custody policy",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "priority/normal",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1367,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:11:40Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9157,
-  "title": "fleet-ca: Rust crate, API & CLI architecture \u2014 registry, profiles, typed capabilities",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 1181,
-  "n_comments": 26,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:39Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9156,
-  "title": "fleet-ca: repository census & v0.3 requirements traceability",
-  "state": "open",
-  "labels": [
-   "status/parked",
-   "priority/high",
-   "queue/parked",
-   "work/assigned",
-   "effort/l",
-   "kind/design",
-   "app/fleet",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 1140,
-  "n_comments": 91,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:32Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 9155,
-  "title": "Fleet CA, credentials & secrets \u2014 v0.3 design mill (Summit build-out)",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "epic",
-   "kind/design",
-   "status:to-do",
-   "app/fleet",
-   "epic/fleet-tool",
-   "epic/fleet-ca-secrets"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 7880,
-  "n_comments": 53,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:11:33Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 9140,
-  "title": "design(atlas): recommendation objects, search history, retention classes",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "kind/design",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 631,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:24Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9135,
-  "title": "research(atlas): tenant store placement \u2014 in-D1 vs SQLite files synced to S3/R2",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "effort/l",
-   "kind/design",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 518,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [
-   10167,
-   10212
-  ],
-  "last_comment": [
-   "2026-11-29T14:09:18Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9133,
-  "title": "research(atlas): benchmark harness \u2014 D1 vs R2 vs laptop redb vs laptop Turso, shards x growth",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "priority/low",
-   "kind/design",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal",
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 722,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:08:02Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9111,
-  "title": "design(id): modes & configuration surface \u2014 modes, link kinds, storages, tiering as config",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/normal",
-   "app/id",
-   "effort/m",
-   "kind/design",
-   "epic/id-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 660,
-  "n_comments": 20,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:07:58Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9109,
-  "title": "epic(atlas): Part C \u2014 Atlas-facing: storage economics, benchmarks, ID search, recommendations",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "epic",
-   "effort/l",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1018,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:07:50Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9106,
-  "title": "epic: ID/Atlas extensible primitives, federation, namespaces \u2014 major design iteration (2026-11-12 directive)",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "app/id",
-   "epic",
-   "status:to-do",
-   "epic/id-program",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 3218,
-  "n_comments": 49,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:07:45Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9101,
-  "title": "impl(fleet): worker search instructions rollout \u2014 runbooks + lane bodies gain a search section",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 2039,
-  "n_comments": 6,
-  "blocked_by": [
-   9092
-  ],
-  "named_blockers": [
-   9092
-  ],
-  "last_comment": [
-   "2026-11-29T14:07:38Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9100,
-  "title": "design(atlas): virtual filesystem over the content-addressed store + aggregated file index (Basin/Parquet evaluation)",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/normal",
-   "effort/l",
-   "kind/design",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 2819,
-  "n_comments": 45,
-  "blocked_by": [],
-  "named_blockers": [
-   9091,
-   9095,
-   9100,
-   9115
-  ],
-  "last_comment": [
-   "2026-11-29T14:05:40Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9099,
-  "title": "impl(atlas): query-as-data \u2014 query embeds, full tool/parameter provenance, permanent result archive, versioning",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 2256,
-  "n_comments": 5,
-  "blocked_by": [
-   9095
-  ],
-  "named_blockers": [
-   9096
-  ],
-  "last_comment": [
-   "2026-11-29T14:05:37Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9098,
-  "title": "bench(atlas): embed-storage economics \u2014 vectors+hash+metadata in Turso, raw content content-addressed (feeds #9084)",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "priority/normal",
-   "queue/blocked",
-   "effort/l",
-   "status/triaged",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 2726,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:05:31Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9097,
-  "title": "impl(atlas): continuous ingestion \u2014 queue/PM/GitHub/Muse/OpenCode/ID corpora + sources inventory",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "kind/feature",
-   "priority/normal",
-   "queue/queued",
-   "effort/l",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 2927,
-  "n_comments": 22,
-  "blocked_by": [],
-  "named_blockers": [
-   9097,
-   14317
-  ],
-  "last_comment": [
-   "2026-11-29T14:05:28Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9095,
-  "title": "design(atlas+pm): Metadata schema v1 + evolution doctrine \u2014 additive-only, extras, strict enums, breaking-change parking lot",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "task/small-fix",
-   "status/needs-review",
-   "priority/low",
-   "queue/needs-review",
-   "effort/l",
-   "kind/design",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review",
-   "status/needs-review"
-  ],
-  "body_len": 4271,
-  "n_comments": 22,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:05:25Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9093,
-  "title": "impl(atlas/fleet): backup mesh \u2014 all-Turso 14d restic-zstd to R2, R2/laptop/Drive mesh, D1+laptop DBs into Turso",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "priority/high",
-   "effort/l",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [],
-  "body_len": 3506,
-  "n_comments": 23,
-  "blocked_by": [],
-  "named_blockers": [
-   9094,
-   13185
-  ],
-  "last_comment": [
-   "2026-11-29T14:05:21Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9092,
-  "title": "impl(atlas-search): search v1 \u2014 build-out, Workers fan-out, shard benchmarks, cache policy, second embedder",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "priority/normal",
-   "effort/l",
-   "status/triaged",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 3707,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:05:19Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9091,
-  "title": "design(atlas): Atlas v1 build-out \u2014 design-mill starter (proto design \u2192 full design set)",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/high",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "kind/design",
-   "status:to-do",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/blocked",
-   "status:to-do"
-  ],
-  "body_len": 2673,
-  "n_comments": 46,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:05:16Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 9086,
-  "title": "design(pm-stack): SSO relying-party integration \u2014 hosted editions consume #9077; tenancy accounts aligned with #1253 roles",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "design",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 2392,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:05:13Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 9084,
-  "title": "design(pm-stack): content-addressed media/data plane \u2014 R2 dedup, reference-based access, GC when the last reference drops",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/normal",
-   "queue/parked",
-   "app/pm-stack",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 2328,
-  "n_comments": 17,
-  "blocked_by": [],
-  "named_blockers": [
-   13316
-  ],
-  "last_comment": [
-   "2026-11-29T14:05:09Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9079,
-  "title": "design(pm-stack): PM service, Workers edition \u2014 TypeScript equivalent of aggregator/dashboard/reconcile as one hosted service",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/normal",
-   "effort/l",
-   "app/pm-stack",
-   "kind/design",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 2401,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:34:20Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9078,
-  "title": "epic: hosted editions \u2014 PM service, ID service, and fleet tool as workable Cloudflare Workers equivalents (multi-tenant Turso/R2 architecture)",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "epic",
-   "app/pm-stack",
-   "status:to-do",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status:to-do"
-  ],
-  "body_len": 4752,
-  "n_comments": 14,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:34:11Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 9077,
-  "title": "SSO for fleet services: GitHub/Google/Microsoft login gated to Drew + devtoday OIDC provider with roles + account linking",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "kind/feature",
-   "priority/high",
-   "priority/normal",
-   "app/pm-stack",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 4084,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:34:03Z",
-   "developing-today-fleet[bot]"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 9068,
-  "title": "impl(pm-stack): design-spawn backfill \u2014 native parenting of sub-design tracking issues + spawn rollup",
-  "state": "open",
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "status/parked",
-   "priority/normal",
-   "queue/parked",
-   "effort/l",
-   "app/pm-stack",
-   "epic/design-register",
-   "primary-parent/design-register",
-   "stray-work"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/feature"
-  ],
-  "statuses": [
-   "status/parked"
-  ],
-  "body_len": 832,
-  "n_comments": 59,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:15:49Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 9060,
-  "title": "pm stack: multi-board hierarchy + full task genealogy",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/normal",
-   "epic",
-   "queue/blocked",
-   "app/pm-stack",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 9644,
-  "n_comments": 16,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:15:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": true
- },
- {
-  "number": 8993,
-  "title": "epic: mcpx \u2014 one canonical MCP gateway and server parity",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "priority/normal",
-   "queue/claimed",
-   "epic",
-   "work/assigned",
-   "epic/mcpx"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/in-progress"
-  ],
-  "body_len": 1247,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:10:12Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8992,
-  "title": "epic: fleet apps \u2014 GitHub Apps registry, permissions, and org coverage",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "epic",
-   "effort/l",
-   "status/triaged",
-   "epic/fleet-apps"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 1061,
-  "n_comments": 5,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:10:06Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8991,
-  "title": "epic: pool routing \u2014 pool intelligence, live dispatch, and routing control",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "area/infra",
-   "epic",
-   "epic/pool-routing"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1459,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:10:02Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8990,
-  "title": "epic: fleet tool \u2014 one door for coordination, mirroring, and backups",
-  "state": "open",
-  "labels": [
-   "user/review",
-   "priority/high",
-   "epic",
-   "meta/protocol-gap",
-   "epic/fleet-tool"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1072,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:56Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8989,
-  "title": "epic: SaaS service \u2014 ID, Atlas, and fleet as a managed service",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "priority/low",
-   "epic",
-   "epic/saas-service"
-  ],
-  "prios": [
-   "priority/normal",
-   "priority/low"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1336,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:52Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8988,
-  "title": "epic: storage program \u2014 backups, cold store, and disk headroom",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "area/infra",
-   "epic",
-   "effort/l",
-   "status/triaged",
-   "epic/storage"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 1442,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:48Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8987,
-  "title": "epic: Turso + Cloudflare integration \u2014 databases, edge, gateway, and DNS",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "area/infra",
-   "epic",
-   "epic/turso-cloudflare"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1429,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8986,
-  "title": "epic: design register \u2014 every design tracked, boarded, and monitored",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "user/review",
-   "priority/normal",
-   "epic",
-   "work/assigned",
-   "meta/protocol-gap",
-   "app/pm-stack",
-   "epic/design-register"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/in-progress"
-  ],
-  "body_len": 1577,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:38Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8985,
-  "title": "epic: GitHub and dynamic compute \u2014 rulesets, CI capacity, and elastic compute across the orgs",
-  "state": "open",
-  "labels": [
-   "priority/normal",
-   "area/ci",
-   "area/infra",
-   "epic",
-   "epic/github-dynamic-compute"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1691,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:32Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8983,
-  "title": "epic: Atlas program \u2014 unified search and memory index over every corpus",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "priority/normal",
-   "area/infra",
-   "epic",
-   "epic/atlas",
-   "epic/atlas-program"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/normal"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 2333,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:26Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8979,
-  "title": "epic: scheduled tasks \u2014 recurring Scheduled Bolt / Palette / Suggestions reports",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "epic",
-   "epic/scheduled-tasks"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 744,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:20Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8978,
-  "title": "epic: daily maintenance \u2014 recurring daily innovation & flake-sync reports",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "epic",
-   "epic/daily-maintenance"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 1166,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:13Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8976,
-  "title": "epic: main-broken \u2014 main-branch CI failure reports",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "epic",
-   "epic/main-broken"
-  ],
-  "prios": [
-   "priority/high"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 903,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:09:07Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8926,
-  "title": "Daily flake sync & config optimization",
-  "state": "open",
-  "labels": [
-   "kind/chore",
-   "priority/low",
-   "source/dispatch",
-   "epic/daily-maintenance"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/chore"
-  ],
-  "statuses": [],
-  "body_len": 2348,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:07:37Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8925,
-  "title": "openai.alternate final reserve burned +16pp weekly in ~1h, unattributed (steward run 316, 2026-11-11)",
-  "state": "open",
-  "labels": [
-   "status/blocked",
-   "priority/high",
-   "queue/blocked",
-   "epic/fleet-orchestration",
-   "primary-parent/fleet-orchestration",
-   "stray-work",
-   "priority/medium"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/medium"
-  ],
-  "kinds": [],
-  "statuses": [
-   "status/blocked"
-  ],
-  "body_len": 1877,
-  "n_comments": 4,
-  "blocked_by": [
-   4919
-  ],
-  "named_blockers": [
-   4919
-  ],
-  "last_comment": [
-   "2026-11-29T14:07:31Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8886,
-  "title": "Epic: fleet GitHub Apps \u2014 permission parity, org coverage, registry",
-  "state": "open",
-  "labels": [
-   "priority/high",
-   "priority/low",
-   "epic",
-   "epic/fleet-apps"
-  ],
-  "prios": [
-   "priority/high",
-   "priority/low"
-  ],
-  "kinds": [],
-  "statuses": [],
-  "body_len": 4752,
-  "n_comments": 11,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:06:22Z",
-   "dezren39"
-  ],
-  "has_acceptance": true,
-  "has_files": false
- },
- {
-  "number": 8873,
-  "title": "design(P9): Lab integration \u2014 DRAFT for Drew's ratification",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "priority/normal",
-   "kind/design",
-   "design",
-   "epic/lab-cluster"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/in-progress"
-  ],
-  "body_len": 885,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:06:18Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8872,
-  "title": "design(P8): Storage program \u2014 DRAFT for Drew's ratification",
-  "state": "open",
-  "labels": [
-   "status/in-progress",
-   "priority/normal",
-   "work/assigned",
-   "kind/design",
-   "design",
-   "epic/storage"
-  ],
-  "prios": [
-   "priority/normal"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/in-progress"
-  ],
-  "body_len": 941,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:06:13Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8870,
-  "title": "design(P6): Turso + Cloudflare integration \u2014 DRAFT for Drew's ratification",
-  "state": "open",
-  "labels": [
-   "status:in-review",
-   "priority/normal",
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/turso-cloudflare"
-  ],
-  "prios": [
-   "priority/normal",
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status:in-review"
-  ],
-  "body_len": 840,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:06:09Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": false
- },
- {
-  "number": 8837,
-  "title": "Late-night shift standing rule \u2014 silence no longer means no work (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 924,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:25Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8836,
-  "title": "Account connection campaign \u2014 every service signed in on Muse's machine (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1040,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:23Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8835,
-  "title": "Globalping outside-in availability watch (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 754,
-  "n_comments": 6,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:20Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8833,
-  "title": "Cold-store backup design + nightly run (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "status/triaged",
-   "design",
-   "epic/design-register",
-   "epic/storage"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [
-   "status/triaged"
-  ],
-  "body_len": 1034,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:17Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8832,
-  "title": "Turso + Cloudflare idea engine \u2014 the standing idea cron (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "effort/xs",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/turso-cloudflare"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1088,
-  "n_comments": 7,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:14Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8831,
-  "title": "Pending-questions ledger / Outstanding Questions system (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "app/pm-stack",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1044,
-  "n_comments": 5,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:08Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8830,
-  "title": "PM stack needs-user action model \u2014 design + contracts (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "app/pm-stack",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1174,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:03:03Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8829,
-  "title": "Project-tracking tooling evaluation \u2014 GitHub Projects vs Linear vs self-hosted (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "app/pm-stack",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/pm-stack"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1010,
-  "n_comments": 9,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:58Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8827,
-  "title": "One-queue model \u2014 one queue, claim-time filters, two-sided requires (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "effort/xs",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1052,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:55Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8826,
-  "title": "Fleet roles \u2014 ONE fleet minder, dropped-thread catcher, Builder's Advocate (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1154,
-  "n_comments": 13,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:51Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8825,
-  "title": "Quota full-utilization program + burn plan (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "design/quota-plane",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 1053,
-  "n_comments": 8,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:47Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8824,
-  "title": "Routine-task architecture redesign \u2014 one merged job, time-based sections, todo allowlists (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 877,
-  "n_comments": 10,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:44Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- },
- {
-  "number": 8823,
-  "title": "Fleet sweep/review job family \u2014 rotation, merge authority, PR review, reporting split (shipped \u2014 tracking home)",
-  "state": "open",
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/fleet-orchestration"
-  ],
-  "prios": [
-   "priority/low"
-  ],
-  "kinds": [
-   "kind/design"
-  ],
-  "statuses": [],
-  "body_len": 905,
-  "n_comments": 12,
-  "blocked_by": [],
-  "named_blockers": [],
-  "last_comment": [
-   "2026-11-29T14:02:42Z",
-   "dezren39"
-  ],
-  "has_acceptance": false,
-  "has_files": true
- }
+  {
+    "number": 9497,
+    "title": "design(pm-orchestration): Read-only shadow/disable controls and rollback tests in src/work/selection.rs",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 29160,
+    "n_comments": 14,
+    "blocked_by": [9491, 9496],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:38:26Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9495,
+    "title": "design(pm-orchestration): Seeded offline simulator/reference-model tests in src/work/selection.rs, no production service",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 56647,
+    "n_comments": 14,
+    "blocked_by": [9493, 9494],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:38:15Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9494,
+    "title": "design(pm-orchestration): Durable run/disposition state machine in src/work/selection.rs with integration in existing src/turso_queue.rs",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work",
+      "priority/very-high"
+    ],
+    "prios": ["priority/very-high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 50030,
+    "n_comments": 16,
+    "blocked_by": [9492, 9513, 9493],
+    "named_blockers": [9079, 9180, 9492],
+    "last_comment": ["2026-11-29T14:38:04Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9493,
+    "title": "design(pm-orchestration): Versioned exploration profile and stable fixed-mass sampler in src/work/selection.rs, initially feature-disabled",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 50142,
+    "n_comments": 14,
+    "blocked_by": [9492],
+    "named_blockers": [9180, 9204, 9493],
+    "last_comment": ["2026-11-29T14:37:53Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9492,
+    "title": "design(pm-orchestration): Typed claim revalidation in src/work/selection.rs plus existing pkgs/fleet/crates/fleet-queue/src/turso_queue.rs atomic claim",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 53934,
+    "n_comments": 13,
+    "blocked_by": [9491, 9487, 9514, 9440],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:37:42Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9491,
+    "title": "design(pm-orchestration): Pure reference selector in pkgs/fleet/crates/fleet-queue/src/work/selection.rs",
+    "state": "open",
+    "labels": [
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work",
+      "priority/very-high"
+    ],
+    "prios": ["priority/very-high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:to-do"],
+    "body_len": 53101,
+    "n_comments": 16,
+    "blocked_by": [],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:37:31Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9490,
+    "title": "design(pm-orchestration): Operational recovery/runbook and telemetry",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "status/blocked",
+      "source/queue-worker",
+      "priority/low",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "status/waiting-dependency",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do", "status/waiting-dependency"],
+    "body_len": 25383,
+    "n_comments": 13,
+    "blocked_by": [9513, 9514, 9515, 9516, 9517],
+    "named_blockers": [9180, 9513],
+    "last_comment": ["2026-11-29T14:37:20Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9489,
+    "title": "design(pm-orchestration): Migration, backfill, and rollback validation",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/needs-triage",
+      "status/blocked",
+      "priority/normal",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do"],
+    "body_len": 26356,
+    "n_comments": 16,
+    "blocked_by": [9434, 9487, 9073, 9076, 9519, 9515],
+    "named_blockers": [9180, 9198],
+    "last_comment": ["2026-11-29T14:37:09Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9488,
+    "title": "design(pm-orchestration): Hosted contract conformance for operation recovery",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/low",
+      "queue/blocked",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 25948,
+    "n_comments": 13,
+    "blocked_by": [9434, 9487, 9073, 9076],
+    "named_blockers": [9073, 9180, 9488],
+    "last_comment": ["2026-11-29T14:36:42Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9487,
+    "title": "design(pm-orchestration): Monotone fence generation and conditional local mutations",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 60612,
+    "n_comments": 15,
+    "blocked_by": [9512, 9511, 9502],
+    "named_blockers": [9180, 9225],
+    "last_comment": ["2026-11-29T14:39:12Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9485,
+    "title": "design(pm-orchestration): Read-only shadow report/test in pkgs/fleet/crates/fleet-queue/src/work/priority.rs",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/low",
+      "queue/blocked",
+      "effort/s",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 11789,
+    "n_comments": 11,
+    "blocked_by": [9480],
+    "named_blockers": [9180, 9199],
+    "last_comment": ["2026-11-29T14:15:48Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9480,
+    "title": "design(pm-orchestration): Cycle-safe hard-dependency pressure in pkgs/fleet/crates/fleet-queue/src/work/relations.rs, consumed by pkgs/fleet/crates/fleet-queue/src/work/priority.rs",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 26125,
+    "n_comments": 15,
+    "blocked_by": [9443, 9511, 9446],
+    "named_blockers": [9178, 9180, 9199],
+    "last_comment": ["2026-11-29T14:15:45Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9477,
+    "title": "design(pm-orchestration): Hosted PM/Fleet projection parity",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 11477,
+    "n_comments": 11,
+    "blocked_by": [9468, 9079, 9081],
+    "named_blockers": [9180, 9468],
+    "last_comment": ["2026-11-29T14:15:42Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9476,
+    "title": "design(pm-orchestration): Desired/observed reconciliation, freshness and rollback",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 9223,
+    "n_comments": 12,
+    "blocked_by": [9472, 8580, 8581],
+    "named_blockers": [8580, 9180],
+    "last_comment": ["2026-11-29T14:15:39Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9475,
+    "title": "design(pm-orchestration): Dependencies, activity, outcomes and explicit view receipt",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 18406,
+    "n_comments": 13,
+    "blocked_by": [9468, 9070, 9503, 9508, 8581],
+    "named_blockers": [9180, 9225],
+    "last_comment": ["2026-11-29T14:15:36Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9474,
+    "title": "design(pm-orchestration): Session capability panel, live directions, status report and agent request",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 26389,
+    "n_comments": 12,
+    "blocked_by": [9472, 9075, 9505],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:15:32Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9473,
+    "title": "design(pm-orchestration): Safe status, note, comment, and priority controls",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 25463,
+    "n_comments": 17,
+    "blocked_by": [9178, 9179, 9201],
+    "named_blockers": [9180, 15246],
+    "last_comment": ["2026-11-29T14:15:29Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9471,
+    "title": "design(pm-orchestration): Accessible compact responsive interaction system",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/low",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 16242,
+    "n_comments": 14,
+    "blocked_by": [9467, 9470],
+    "named_blockers": [9180, 9201, 9470],
+    "last_comment": ["2026-11-29T14:15:16Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9470,
+    "title": "design(pm-orchestration): Responsive mobile queue, item detail, and saved views",
+    "state": "open",
+    "labels": [
+      "source/queue-worker",
+      "priority/normal",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 15651,
+    "n_comments": 16,
+    "blocked_by": [],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:15:12Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9469,
+    "title": "design(pm-orchestration): Lifecycle projection, column precedence, and truthful claim binding",
+    "state": "open",
+    "labels": [
+      "priority/normal",
+      "queue/queued",
+      "work/assigned",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:to-do"],
+    "body_len": 11755,
+    "n_comments": 16,
+    "blocked_by": [],
+    "named_blockers": [9070, 9180, 9225],
+    "last_comment": ["2026-11-29T14:15:08Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9465,
+    "title": "design(pm-orchestration): Checkpoint and handoff snapshot interoperability",
+    "state": "open",
+    "labels": [
+      "status:in-review",
+      "priority/high",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 48158,
+    "n_comments": 15,
+    "blocked_by": [9502, 9458, 9513, 9463, 9464],
+    "named_blockers": [9180, 9225, 9502],
+    "last_comment": ["2026-11-29T14:15:05Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9464,
+    "title": "design(pm-orchestration): Private note CRUD/search and status-reason separation",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 47001,
+    "n_comments": 13,
+    "blocked_by": [9463, 9438, 9432],
+    "named_blockers": [9180, 9438, 9463],
+    "last_comment": ["2026-11-29T14:15:02Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9462,
+    "title": "design(pm-orchestration): Migration, performance, rollback, and hosted conformance",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 26705,
+    "n_comments": 13,
+    "blocked_by": [9434, 9458, 9459, 9460, 9461, 9507, 9508, 9509, 9510],
+    "named_blockers": [9180, 9198, 9507],
+    "last_comment": ["2026-11-29T14:14:59Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9461,
+    "title": "design(pm-orchestration): Full bounded hydration adapter and navigable summary",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/low",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 48858,
+    "n_comments": 16,
+    "blocked_by": [9458, 9439, 9429, 9434, 9460],
+    "named_blockers": [9180, 9458],
+    "last_comment": ["2026-11-29T14:14:51Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9460,
+    "title": "design(pm-orchestration): Immutable hydration generation with atomic publication",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do"],
+    "body_len": 26763,
+    "n_comments": 17,
+    "blocked_by": [9458, 9434, 9443, 9459],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:14:48Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9459,
+    "title": "design(pm-orchestration): Safe cross-repository source keys and artifact paths",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 32872,
+    "n_comments": 14,
+    "blocked_by": [9458, 9439],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:14:45Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9458,
+    "title": "design(pm-orchestration): Freeze versioned hydration manifest and result envelope",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 41181,
+    "n_comments": 11,
+    "blocked_by": [9434, 9438],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:14:42Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9457,
+    "title": "design(pm-orchestration): Typed degraded/unsupported/stale behavior and payload limits. Owns proposed src/work/distribution.rs, src/work/contracts.rs, and the same crate's fixture tests",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "effort/s",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 14411,
+    "n_comments": 11,
+    "blocked_by": [9513, 9454],
+    "named_blockers": [9180, 9200],
+    "last_comment": ["2026-11-29T14:14:26Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9456,
+    "title": "design(pm-orchestration): Cross-target fixture and canonical order hash. Owns Rust contract fixtures in pkgs/fleet/crates/fleet-queue/src/work/distribution.rs and existing hosted adapter test surfaces",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "priority/normal",
+      "queue/queued",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status:to-do"],
+    "body_len": 29321,
+    "n_comments": 15,
+    "blocked_by": [9079, 9081],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:14:22Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9455,
+    "title": "design(pm-orchestration): Versioned desired/observed snapshot reconciler with dirty cursor + full audit. Owns proposed pm-stack/projector/src/priority-reconcile.ts, test/priority-reconcile.test.ts",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 17851,
+    "n_comments": 23,
+    "blocked_by": [9514, 9516],
+    "named_blockers": [9079, 9180, 9200, 9455, 9513, 9516, 12777, 13091, 15240],
+    "last_comment": ["2026-11-29T14:14:19Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9454,
+    "title": "design(pm-orchestration): Extend existing Projector webhook intake as authenticated bounded transport/dedup, then fan out a typed field-scoped operation through the existing Fleet authority adapter",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "status/waiting-dependency",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do", "status/waiting-dependency"],
+    "body_len": 37763,
+    "n_comments": 17,
+    "blocked_by": [9429, 9451, 9453, 9445],
+    "named_blockers": [9079, 9180, 9225],
+    "last_comment": ["2026-11-29T14:14:14Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9453,
+    "title": "design(pm-orchestration): Accepted-intent write records work version + decision provenance + required operation intent through existing broker. Owns proposed src/work/distribution.rs, shared src/work/contracts.rs, integration src/turso_queue.rs",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 45076,
+    "n_comments": 13,
+    "blocked_by": [9513, 9456],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:14:08Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9450,
+    "title": "design(pm-orchestration): Deployable source integration, observability and rollback",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "queue/queued",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "status/triaged",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:to-do", "status/triaged"],
+    "body_len": 13921,
+    "n_comments": 19,
+    "blocked_by": [9445, 9438, 9513, 9446, 9505, 9506, 9447],
+    "named_blockers": [6533, 9180, 9225, 9446],
+    "last_comment": ["2026-11-29T14:14:04Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9449,
+    "title": "design(pm-orchestration): Recovery, ambiguous remote outcome, race and failure-injection tests",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/low",
+      "queue/queued",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 35521,
+    "n_comments": 13,
+    "blocked_by": [9513, 9447],
+    "named_blockers": [9180, 9449, 9513],
+    "last_comment": ["2026-11-29T14:13:59Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9448,
+    "title": "design(pm-orchestration): Directives, owner authority and reauthorization rules",
+    "state": "open",
+    "labels": [
+      "status/in-progress",
+      "user/review",
+      "source/queue-worker",
+      "priority/normal",
+      "work/assigned",
+      "effort/m",
+      "meta/protocol-gap",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/in-progress", "status:to-do"],
+    "body_len": 38501,
+    "n_comments": 23,
+    "blocked_by": [9478, 9446],
+    "named_blockers": [7030, 9178, 9180, 9446, 9478, 16109],
+    "last_comment": ["2026-11-29T14:13:56Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9447,
+    "title": "design(pm-orchestration): Auditable launch receipt and #6533 acceptance fixture",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/needs-triage",
+      "status/blocked",
+      "priority/low",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do"],
+    "body_len": 59615,
+    "n_comments": 15,
+    "blocked_by": [9505, 9506],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:53Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9446,
+    "title": "design(pm-orchestration): Item resolution, event router and policy decision table",
+    "state": "open",
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "source/queue-worker",
+      "queue/blocked",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work",
+      "priority/very-high"
+    ],
+    "prios": ["priority/very-high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 47494,
+    "n_comments": 10,
+    "blocked_by": [9445, 9070, 9478, 9438, 9444],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:48Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9444,
+    "title": "design(pm-orchestration): Seven relation types, native GitHub links, and resolved history",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do"],
+    "body_len": 51927,
+    "n_comments": 15,
+    "blocked_by": [9503, 9438, 9434, 9073, 9074, 9443],
+    "named_blockers": [9180, 9206, 9503],
+    "last_comment": ["2026-11-29T14:13:30Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9443,
+    "title": "design(pm-orchestration): Hard dependency DAG cycle-safe mutation and complete readiness",
+    "state": "open",
+    "labels": [
+      "source/queue-worker",
+      "priority/low",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 57566,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:25Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9442,
+    "title": "design(pm-orchestration): Shared CLI registration and compatibility inventory (DEP-05 alias; one issue only)",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 49367,
+    "n_comments": 11,
+    "blocked_by": [9503, 9464, 9429],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:21Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9441,
+    "title": "design(pm-orchestration): Typed work-resource link command semantics",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "status/blocked",
+      "priority/normal",
+      "queue/queued",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status/blocked", "status:to-do"],
+    "body_len": 26023,
+    "n_comments": 17,
+    "blocked_by": [9208],
+    "named_blockers": [9180, 9206, 9207, 9208, 9225],
+    "last_comment": ["2026-11-29T14:13:16Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9440,
+    "title": "design(pm-orchestration): Shared service composition for work next/open",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 57213,
+    "n_comments": 12,
+    "blocked_by": [9512, 9491],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:12Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9437,
+    "title": "design(pm-orchestration): Real-adapter conformance and CI adoption",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "priority/low",
+      "queue/queued",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status:to-do"],
+    "body_len": 17259,
+    "n_comments": 29,
+    "blocked_by": [9478, 9513, 9508, 9429],
+    "named_blockers": [9180, 9225, 9437, 9513],
+    "last_comment": ["2026-11-29T14:13:08Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9434,
+    "title": "design(pm-orchestration): Cross-model schema owner and migration compatibility matrix",
+    "state": "open",
+    "labels": [
+      "status:in-review",
+      "task/small-fix",
+      "source/queue-worker",
+      "priority/high",
+      "effort/m",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 36870,
+    "n_comments": 19,
+    "blocked_by": [],
+    "named_blockers": [9180],
+    "last_comment": ["2026-11-29T14:13:04Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9432,
+    "title": "design(pm-orchestration): External attribution and uncertain origin",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "status/waiting-dependency",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status/waiting-dependency"],
+    "body_len": 13866,
+    "n_comments": 11,
+    "blocked_by": [9438, 9513, 9508, 9429],
+    "named_blockers": [9180, 9429],
+    "last_comment": ["2026-11-29T14:13:00Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9430,
+    "title": "design(pm-orchestration): Managed comment conflict and creation recovery; no exactly-once claim",
+    "state": "open",
+    "labels": [
+      "status/needs-triage",
+      "priority/normal",
+      "queue/queued",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/needs-triage", "status:to-do"],
+    "body_len": 48484,
+    "n_comments": 15,
+    "blocked_by": [9499, 9513, 9514, 9515, 9434],
+    "named_blockers": [9180, 9434, 9499],
+    "last_comment": ["2026-11-29T14:12:56Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9429,
+    "title": "design(pm-orchestration): Field ownership and scoped authorization contract",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/high",
+      "queue/blocked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 47741,
+    "n_comments": 15,
+    "blocked_by": [9438, 9478, 9434, 9073, 9074, 9431],
+    "named_blockers": [9180, 9225, 9429],
+    "last_comment": ["2026-11-29T14:12:52Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9399,
+    "title": "Program: pool & effort system \u2014 effort tiers per pool, OpenChamber category pools, granular stats store (design mill)",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/normal",
+      "queue/parked",
+      "work/assigned",
+      "design",
+      "stray-work",
+      "stray/needs-parent"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/parked"],
+    "body_len": 3323,
+    "n_comments": 91,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:47:19Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9372,
+    "title": "feat(bedside): BA-W08 source-list recovery and product-research acceptance gates",
+    "state": "open",
+    "labels": [
+      "task/triage",
+      "priority/normal",
+      "effort/l",
+      "status/triaged",
+      "app/bedside-and-away",
+      "epic/bedside-and-away"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/triaged"],
+    "body_len": 2495,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:46:02Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9371,
+    "title": "feat(bedside): BA-W07 backend integration, private release and operational evidence",
+    "state": "open",
+    "labels": ["priority/normal", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2795,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-27T01:19:28Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9370,
+    "title": "feat(bedside): BA-W06 general and contextual steering with verified orchestration",
+    "state": "open",
+    "labels": ["priority/normal", "effort/l", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2666,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [9365],
+    "last_comment": ["2026-11-29T07:09:34Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9369,
+    "title": "feat(bedside): BA-W05 decision UX, inventory, receipt staging and reports",
+    "state": "open",
+    "labels": ["status/blocked", "priority/normal", "queue/blocked", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/blocked"],
+    "body_len": 2443,
+    "n_comments": 5,
+    "blocked_by": [9365, 9366, 9367, 9368],
+    "named_blockers": [9365, 14863],
+    "last_comment": ["2026-11-25T13:23:25Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9368,
+    "title": "feat(bedside): BA-W04 defaults, research jobs, evidence and scoped refresh",
+    "state": "open",
+    "labels": [
+      "task/triage",
+      "priority/normal",
+      "effort/l",
+      "status/triaged",
+      "app/bedside-and-away",
+      "epic/bedside-and-away"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/triaged"],
+    "body_len": 2592,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-27T01:42:21Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9367,
+    "title": "feat(bedside): BA-W03 versioned commands, durable history and safe replay",
+    "state": "open",
+    "labels": ["priority/normal", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2492,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-27T05:48:37Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9366,
+    "title": "feat(bedside): BA-W02 canonical item graph, variants, ordering and annotations",
+    "state": "open",
+    "labels": ["priority/normal", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2573,
+    "n_comments": 5,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-27T00:11:52Z", "developing-today[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9365,
+    "title": "feat(bedside): BA-W01 identity, store membership and granular authorization",
+    "state": "open",
+    "labels": ["priority/normal", "effort/l", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2698,
+    "n_comments": 17,
+    "blocked_by": [],
+    "named_blockers": [11754],
+    "last_comment": ["2026-11-27T07:44:09Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9359,
+    "title": "spec(bedside-and-away): run the initial design mill before implementation landing",
+    "state": "open",
+    "labels": ["priority/normal", "app/bedside-and-away", "epic/bedside-and-away"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 3677,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-27T01:21:11Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9221,
+    "title": "fleet gh: closure records + reason-required closes (audit trail by construction)",
+    "state": "open",
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "user/review",
+      "priority/normal",
+      "work/assigned",
+      "effort/m",
+      "meta/protocol-gap",
+      "status/triaged",
+      "app/fleet",
+      "epic/fleet-tool"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/triaged"],
+    "body_len": 3179,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [9093],
+    "last_comment": ["2026-11-28T05:32:07Z", "developing-today-fleet[bot]"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9209,
+    "title": "design(pm-orchestration): leases, fencing, transactional outbox & direct verified completion",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "status/triaged",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 2857,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [9209, 9434, 9487, 9518],
+    "last_comment": ["2026-11-29T13:19:47Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9208,
+    "title": "design(pm-orchestration): typed dependencies, notes, journal & field authority",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "status/triaged",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 2244,
+    "n_comments": 21,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T13:16:41Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9206,
+    "title": "design(pm-orchestration): work-item lifecycle & fleet subcommand surface",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "status/triaged",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 2564,
+    "n_comments": 20,
+    "blocked_by": [],
+    "named_blockers": [9196, 9207, 9434, 9440, 9478, 9491, 9501, 9512],
+    "last_comment": ["2026-11-29T12:30:07Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9204,
+    "title": "design(pm-orchestration): queue selection & bounded exploration (weighted sampling, density correction)",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/high",
+      "priority/normal",
+      "queue/parked",
+      "work/assigned",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/parked"],
+    "body_len": 2533,
+    "n_comments": 29,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-26T23:58:42Z", "developing-today-fleet[bot]"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9201,
+    "title": "design(pm-orchestration): PM projection & mobile control surface (Project #4, board, live-session direction)",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "status/triaged",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 2711,
+    "n_comments": 23,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:53:56Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9199,
+    "title": "design(pm-orchestration): distributed priority model \u2014 urgency, importance, effective pressure",
+    "state": "open",
+    "labels": ["priority/normal", "effort/l", "app/pm-stack", "kind/design", "app/fleet", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 2481,
+    "n_comments": 17,
+    "blocked_by": [],
+    "named_blockers": [9073],
+    "last_comment": ["2026-11-29T14:53:40Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9198,
+    "title": "design(pm-orchestration): requirement crosswalk & current-state census",
+    "state": "open",
+    "labels": [
+      "status:in-review",
+      "task/triage",
+      "priority/high",
+      "effort/l",
+      "app/pm-stack",
+      "kind/design",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 2236,
+    "n_comments": 11,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:53:25Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9196,
+    "title": "PM Stack & Fleet orchestration \u2014 priority, dispatch, and work-item lifecycle (design mill)",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "priority/normal",
+      "queue/parked",
+      "epic",
+      "app/pm-stack",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/pm-stack"
+    ],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:to-do"],
+    "body_len": 11123,
+    "n_comments": 20,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:53:16Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9179,
+    "title": "Fleet park + cap audit (2026-11-12): parks that can never lapse, bound-work parks on verified-stale bindings, escalation-as-park, and BATCH_CLAIM_MAX for Drew's call",
+    "state": "open",
+    "labels": [
+      "status/in-progress",
+      "user/review",
+      "priority/high",
+      "work/assigned",
+      "effort/l",
+      "meta/protocol-gap",
+      "kind/infrastructure",
+      "stray-work",
+      "stray/needs-parent"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/infrastructure"],
+    "statuses": ["status/in-progress"],
+    "body_len": 6399,
+    "n_comments": 19,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:15:26Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 9178,
+    "title": "fleet queue: resume-by-session, claim-any-task, and manual-only items",
+    "state": "open",
+    "labels": ["kind/feature", "priority/high", "queue/queued", "app/fleet", "epic/fleet-tool"],
+    "prios": ["priority/high"],
+    "kinds": ["kind/feature"],
+    "statuses": [],
+    "body_len": 14883,
+    "n_comments": 66,
+    "blocked_by": [],
+    "named_blockers": [9180, 15032],
+    "last_comment": ["2026-11-29T14:15:17Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9167,
+    "title": "fleet-ca: Merkle Tree Certificates experiment (OPTIONAL, nonblocking research)",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/low",
+      "queue/parked",
+      "effort/m",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/parked"],
+    "body_len": 2032,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:13:52Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9166,
+    "title": "fleet-ca: federation & infrastructure research \u2014 OpenBao, SecureStore, Cloudflare, Kubernetes (nonblocking)",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/low",
+      "queue/parked",
+      "work/assigned",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/parked"],
+    "body_len": 2058,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:13:48Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9165,
+    "title": "fleet-ca: operations, documentation, automation & test evidence",
+    "state": "open",
+    "labels": ["priority/normal", "kind/design", "app/fleet", "epic/fleet-ca-secrets"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1449,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [9156],
+    "last_comment": ["2026-11-29T14:13:42Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9164,
+    "title": "fleet-ca: issuer & leaf lifecycle, AIA/CDP/CRL/OCSP & publication",
+    "state": "open",
+    "labels": ["priority/normal", "kind/design", "status/triaged", "app/fleet", "epic/fleet-ca-secrets"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 1803,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [9245, 13721],
+    "last_comment": ["2026-11-29T14:12:08Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9163,
+    "title": "fleet-ca: PKI root bundle, cross-signing graph & root-key custody",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/high",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 1768,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:12:02Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9162,
+    "title": "fleet-ca: cryptographic generators & format adapters \u2014 passwords, tokens, SSH, iroh",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/high",
+      "queue/parked",
+      "work/assigned",
+      "effort/m",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/parked"],
+    "body_len": 1467,
+    "n_comments": 60,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:11:56Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9160,
+    "title": "fleet-ca: provider benchmarks & fnox / SOPS-age integration",
+    "state": "open",
+    "labels": ["priority/normal", "kind/design", "app/fleet", "epic/fleet-ca-secrets"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1599,
+    "n_comments": 15,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:11:50Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9159,
+    "title": "fleet-ca: reconciliation engine \u2014 three-way merge, zz.delete history, event journal & recovery",
+    "state": "open",
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 1403,
+    "n_comments": 20,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:11:45Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9158,
+    "title": "fleet-ca: canonical secrets model, provider adapters & custody policy",
+    "state": "open",
+    "labels": ["priority/high", "priority/normal", "kind/design", "app/fleet", "epic/fleet-ca-secrets"],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1367,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:11:40Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9157,
+    "title": "fleet-ca: Rust crate, API & CLI architecture \u2014 registry, profiles, typed capabilities",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked"],
+    "body_len": 1181,
+    "n_comments": 26,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:39Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9156,
+    "title": "fleet-ca: repository census & v0.3 requirements traceability",
+    "state": "open",
+    "labels": [
+      "status/parked",
+      "priority/high",
+      "queue/parked",
+      "work/assigned",
+      "effort/l",
+      "kind/design",
+      "app/fleet",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/parked"],
+    "body_len": 1140,
+    "n_comments": 91,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:32Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 9155,
+    "title": "Fleet CA, credentials & secrets \u2014 v0.3 design mill (Summit build-out)",
+    "state": "open",
+    "labels": [
+      "priority/high",
+      "epic",
+      "kind/design",
+      "status:to-do",
+      "app/fleet",
+      "epic/fleet-tool",
+      "epic/fleet-ca-secrets"
+    ],
+    "prios": ["priority/high"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:to-do"],
+    "body_len": 7880,
+    "n_comments": 53,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:11:33Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 9140,
+    "title": "design(atlas): recommendation objects, search history, retention classes",
+    "state": "open",
+    "labels": ["priority/normal", "kind/design", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 631,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:24Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9135,
+    "title": "research(atlas): tenant store placement \u2014 in-D1 vs SQLite files synced to S3/R2",
+    "state": "open",
+    "labels": ["priority/normal", "effort/l", "kind/design", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 518,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [10167, 10212],
+    "last_comment": ["2026-11-29T14:09:18Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9133,
+    "title": "research(atlas): benchmark harness \u2014 D1 vs R2 vs laptop redb vs laptop Turso, shards x growth",
+    "state": "open",
+    "labels": ["priority/normal", "priority/low", "kind/design", "epic/atlas-program"],
+    "prios": ["priority/normal", "priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 722,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:08:02Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9111,
+    "title": "design(id): modes & configuration surface \u2014 modes, link kinds, storages, tiering as config",
+    "state": "open",
+    "labels": ["status:in-review", "priority/normal", "app/id", "effort/m", "kind/design", "epic/id-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 660,
+    "n_comments": 20,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:07:58Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9109,
+    "title": "epic(atlas): Part C \u2014 Atlas-facing: storage economics, benchmarks, ID search, recommendations",
+    "state": "open",
+    "labels": ["priority/normal", "epic", "effort/l", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1018,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:07:50Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9106,
+    "title": "epic: ID/Atlas extensible primitives, federation, namespaces \u2014 major design iteration (2026-11-12 directive)",
+    "state": "open",
+    "labels": ["priority/normal", "app/id", "epic", "status:to-do", "epic/id-program", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status:to-do"],
+    "body_len": 3218,
+    "n_comments": 49,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:07:45Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9101,
+    "title": "impl(fleet): worker search instructions rollout \u2014 runbooks + lane bodies gain a search section",
+    "state": "open",
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "epic/atlas-program"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/blocked"],
+    "body_len": 2039,
+    "n_comments": 6,
+    "blocked_by": [9092],
+    "named_blockers": [9092],
+    "last_comment": ["2026-11-29T14:07:38Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9100,
+    "title": "design(atlas): virtual filesystem over the content-addressed store + aggregated file index (Basin/Parquet evaluation)",
+    "state": "open",
+    "labels": ["status:in-review", "priority/normal", "effort/l", "kind/design", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 2819,
+    "n_comments": 45,
+    "blocked_by": [],
+    "named_blockers": [9091, 9095, 9100, 9115],
+    "last_comment": ["2026-11-29T14:05:40Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9099,
+    "title": "impl(atlas): query-as-data \u2014 query embeds, full tool/parameter provenance, permanent result archive, versioning",
+    "state": "open",
+    "labels": ["kind/feature", "status/blocked", "priority/normal", "queue/blocked", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/blocked"],
+    "body_len": 2256,
+    "n_comments": 5,
+    "blocked_by": [9095],
+    "named_blockers": [9096],
+    "last_comment": ["2026-11-29T14:05:37Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9098,
+    "title": "bench(atlas): embed-storage economics \u2014 vectors+hash+metadata in Turso, raw content content-addressed (feeds #9084)",
+    "state": "open",
+    "labels": ["kind/feature", "priority/normal", "queue/blocked", "effort/l", "status/triaged", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/triaged"],
+    "body_len": 2726,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:05:31Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9097,
+    "title": "impl(atlas): continuous ingestion \u2014 queue/PM/GitHub/Muse/OpenCode/ID corpora + sources inventory",
+    "state": "open",
+    "labels": ["status:in-review", "kind/feature", "priority/normal", "queue/queued", "effort/l", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status:in-review"],
+    "body_len": 2927,
+    "n_comments": 22,
+    "blocked_by": [],
+    "named_blockers": [9097, 14317],
+    "last_comment": ["2026-11-29T14:05:28Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9095,
+    "title": "design(atlas+pm): Metadata schema v1 + evolution doctrine \u2014 additive-only, extras, strict enums, breaking-change parking lot",
+    "state": "open",
+    "labels": [
+      "status:in-review",
+      "task/small-fix",
+      "status/needs-review",
+      "priority/low",
+      "queue/needs-review",
+      "effort/l",
+      "kind/design",
+      "epic/atlas-program"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review", "status/needs-review"],
+    "body_len": 4271,
+    "n_comments": 22,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:05:25Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9093,
+    "title": "impl(atlas/fleet): backup mesh \u2014 all-Turso 14d restic-zstd to R2, R2/laptop/Drive mesh, D1+laptop DBs into Turso",
+    "state": "open",
+    "labels": ["kind/feature", "priority/high", "effort/l", "epic/atlas-program"],
+    "prios": ["priority/high"],
+    "kinds": ["kind/feature"],
+    "statuses": [],
+    "body_len": 3506,
+    "n_comments": 23,
+    "blocked_by": [],
+    "named_blockers": [9094, 13185],
+    "last_comment": ["2026-11-29T14:05:21Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9092,
+    "title": "impl(atlas-search): search v1 \u2014 build-out, Workers fan-out, shard benchmarks, cache policy, second embedder",
+    "state": "open",
+    "labels": ["kind/feature", "priority/normal", "effort/l", "status/triaged", "epic/atlas-program"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/triaged"],
+    "body_len": 3707,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:05:19Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9091,
+    "title": "design(atlas): Atlas v1 build-out \u2014 design-mill starter (proto design \u2192 full design set)",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/high",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "kind/design",
+      "status:to-do",
+      "epic/atlas-program"
+    ],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/blocked", "status:to-do"],
+    "body_len": 2673,
+    "n_comments": 46,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:05:16Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 9086,
+    "title": "design(pm-stack): SSO relying-party integration \u2014 hosted editions consume #9077; tenancy accounts aligned with #1253 roles",
+    "state": "open",
+    "labels": ["priority/normal", "effort/l", "app/pm-stack", "kind/design", "design", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 2392,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:05:13Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 9084,
+    "title": "design(pm-stack): content-addressed media/data plane \u2014 R2 dedup, reference-based access, GC when the last reference drops",
+    "state": "open",
+    "labels": ["status:in-review", "priority/normal", "queue/parked", "app/pm-stack", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status:in-review"],
+    "body_len": 2328,
+    "n_comments": 17,
+    "blocked_by": [],
+    "named_blockers": [13316],
+    "last_comment": ["2026-11-29T14:05:09Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9079,
+    "title": "design(pm-stack): PM service, Workers edition \u2014 TypeScript equivalent of aggregator/dashboard/reconcile as one hosted service",
+    "state": "open",
+    "labels": ["status:in-review", "priority/normal", "effort/l", "app/pm-stack", "kind/design", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 2401,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:34:20Z", "developing-today-fleet[bot]"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9078,
+    "title": "epic: hosted editions \u2014 PM service, ID service, and fleet tool as workable Cloudflare Workers equivalents (multi-tenant Turso/R2 architecture)",
+    "state": "open",
+    "labels": ["priority/normal", "epic", "app/pm-stack", "status:to-do", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status:to-do"],
+    "body_len": 4752,
+    "n_comments": 14,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:34:11Z", "developing-today-fleet[bot]"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 9077,
+    "title": "SSO for fleet services: GitHub/Google/Microsoft login gated to Drew + devtoday OIDC provider with roles + account linking",
+    "state": "open",
+    "labels": ["status:in-review", "kind/feature", "priority/high", "priority/normal", "app/pm-stack", "epic/pm-stack"],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status:in-review"],
+    "body_len": 4084,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:34:03Z", "developing-today-fleet[bot]"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 9068,
+    "title": "impl(pm-stack): design-spawn backfill \u2014 native parenting of sub-design tracking issues + spawn rollup",
+    "state": "open",
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "status/parked",
+      "priority/normal",
+      "queue/parked",
+      "effort/l",
+      "app/pm-stack",
+      "epic/design-register",
+      "primary-parent/design-register",
+      "stray-work"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/feature"],
+    "statuses": ["status/parked"],
+    "body_len": 832,
+    "n_comments": 59,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:15:49Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 9060,
+    "title": "pm stack: multi-board hierarchy + full task genealogy",
+    "state": "open",
+    "labels": ["status/blocked", "priority/normal", "epic", "queue/blocked", "app/pm-stack", "epic/pm-stack"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/blocked"],
+    "body_len": 9644,
+    "n_comments": 16,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:15:42Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": true
+  },
+  {
+    "number": 8993,
+    "title": "epic: mcpx \u2014 one canonical MCP gateway and server parity",
+    "state": "open",
+    "labels": ["status/in-progress", "priority/normal", "queue/claimed", "epic", "work/assigned", "epic/mcpx"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/in-progress"],
+    "body_len": 1247,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:10:12Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8992,
+    "title": "epic: fleet apps \u2014 GitHub Apps registry, permissions, and org coverage",
+    "state": "open",
+    "labels": ["priority/normal", "epic", "effort/l", "status/triaged", "epic/fleet-apps"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/triaged"],
+    "body_len": 1061,
+    "n_comments": 5,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:10:06Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8991,
+    "title": "epic: pool routing \u2014 pool intelligence, live dispatch, and routing control",
+    "state": "open",
+    "labels": ["priority/normal", "area/infra", "epic", "epic/pool-routing"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1459,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:10:02Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8990,
+    "title": "epic: fleet tool \u2014 one door for coordination, mirroring, and backups",
+    "state": "open",
+    "labels": ["user/review", "priority/high", "epic", "meta/protocol-gap", "epic/fleet-tool"],
+    "prios": ["priority/high"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1072,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:56Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8989,
+    "title": "epic: SaaS service \u2014 ID, Atlas, and fleet as a managed service",
+    "state": "open",
+    "labels": ["priority/normal", "priority/low", "epic", "epic/saas-service"],
+    "prios": ["priority/normal", "priority/low"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1336,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:52Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8988,
+    "title": "epic: storage program \u2014 backups, cold store, and disk headroom",
+    "state": "open",
+    "labels": ["priority/normal", "area/infra", "epic", "effort/l", "status/triaged", "epic/storage"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/triaged"],
+    "body_len": 1442,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:48Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8987,
+    "title": "epic: Turso + Cloudflare integration \u2014 databases, edge, gateway, and DNS",
+    "state": "open",
+    "labels": ["priority/normal", "area/infra", "epic", "epic/turso-cloudflare"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1429,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:42Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8986,
+    "title": "epic: design register \u2014 every design tracked, boarded, and monitored",
+    "state": "open",
+    "labels": [
+      "status/in-progress",
+      "user/review",
+      "priority/normal",
+      "epic",
+      "work/assigned",
+      "meta/protocol-gap",
+      "app/pm-stack",
+      "epic/design-register"
+    ],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": ["status/in-progress"],
+    "body_len": 1577,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:38Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8985,
+    "title": "epic: GitHub and dynamic compute \u2014 rulesets, CI capacity, and elastic compute across the orgs",
+    "state": "open",
+    "labels": ["priority/normal", "area/ci", "area/infra", "epic", "epic/github-dynamic-compute"],
+    "prios": ["priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1691,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:32Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8983,
+    "title": "epic: Atlas program \u2014 unified search and memory index over every corpus",
+    "state": "open",
+    "labels": ["priority/high", "priority/normal", "area/infra", "epic", "epic/atlas", "epic/atlas-program"],
+    "prios": ["priority/high", "priority/normal"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 2333,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:26Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8979,
+    "title": "epic: scheduled tasks \u2014 recurring Scheduled Bolt / Palette / Suggestions reports",
+    "state": "open",
+    "labels": ["priority/low", "epic", "epic/scheduled-tasks"],
+    "prios": ["priority/low"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 744,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:20Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8978,
+    "title": "epic: daily maintenance \u2014 recurring daily innovation & flake-sync reports",
+    "state": "open",
+    "labels": ["priority/low", "epic", "epic/daily-maintenance"],
+    "prios": ["priority/low"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 1166,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:13Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8976,
+    "title": "epic: main-broken \u2014 main-branch CI failure reports",
+    "state": "open",
+    "labels": ["priority/high", "epic", "epic/main-broken"],
+    "prios": ["priority/high"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 903,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:09:07Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8926,
+    "title": "Daily flake sync & config optimization",
+    "state": "open",
+    "labels": ["kind/chore", "priority/low", "source/dispatch", "epic/daily-maintenance"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/chore"],
+    "statuses": [],
+    "body_len": 2348,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:07:37Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8925,
+    "title": "openai.alternate final reserve burned +16pp weekly in ~1h, unattributed (steward run 316, 2026-11-11)",
+    "state": "open",
+    "labels": [
+      "status/blocked",
+      "priority/high",
+      "queue/blocked",
+      "epic/fleet-orchestration",
+      "primary-parent/fleet-orchestration",
+      "stray-work",
+      "priority/medium"
+    ],
+    "prios": ["priority/high", "priority/medium"],
+    "kinds": [],
+    "statuses": ["status/blocked"],
+    "body_len": 1877,
+    "n_comments": 4,
+    "blocked_by": [4919],
+    "named_blockers": [4919],
+    "last_comment": ["2026-11-29T14:07:31Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8886,
+    "title": "Epic: fleet GitHub Apps \u2014 permission parity, org coverage, registry",
+    "state": "open",
+    "labels": ["priority/high", "priority/low", "epic", "epic/fleet-apps"],
+    "prios": ["priority/high", "priority/low"],
+    "kinds": [],
+    "statuses": [],
+    "body_len": 4752,
+    "n_comments": 11,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:06:22Z", "dezren39"],
+    "has_acceptance": true,
+    "has_files": false
+  },
+  {
+    "number": 8873,
+    "title": "design(P9): Lab integration \u2014 DRAFT for Drew's ratification",
+    "state": "open",
+    "labels": ["status/in-progress", "priority/normal", "kind/design", "design", "epic/lab-cluster"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/in-progress"],
+    "body_len": 885,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:06:18Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8872,
+    "title": "design(P8): Storage program \u2014 DRAFT for Drew's ratification",
+    "state": "open",
+    "labels": ["status/in-progress", "priority/normal", "work/assigned", "kind/design", "design", "epic/storage"],
+    "prios": ["priority/normal"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/in-progress"],
+    "body_len": 941,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:06:13Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8870,
+    "title": "design(P6): Turso + Cloudflare integration \u2014 DRAFT for Drew's ratification",
+    "state": "open",
+    "labels": ["status:in-review", "priority/normal", "priority/low", "kind/design", "design", "epic/turso-cloudflare"],
+    "prios": ["priority/normal", "priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status:in-review"],
+    "body_len": 840,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:06:09Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": false
+  },
+  {
+    "number": 8837,
+    "title": "Late-night shift standing rule \u2014 silence no longer means no work (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 924,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:25Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8836,
+    "title": "Account connection campaign \u2014 every service signed in on Muse's machine (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1040,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:23Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8835,
+    "title": "Globalping outside-in availability watch (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 754,
+    "n_comments": 6,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:20Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8833,
+    "title": "Cold-store backup design + nightly run (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "status/triaged", "design", "epic/design-register", "epic/storage"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": ["status/triaged"],
+    "body_len": 1034,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:17Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8832,
+    "title": "Turso + Cloudflare idea engine \u2014 the standing idea cron (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "effort/xs", "kind/design", "design", "epic/design-register", "epic/turso-cloudflare"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1088,
+    "n_comments": 7,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:14Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8831,
+    "title": "Pending-questions ledger / Outstanding Questions system (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "app/pm-stack", "kind/design", "design", "epic/design-register", "epic/pm-stack"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1044,
+    "n_comments": 5,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:08Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8830,
+    "title": "PM stack needs-user action model \u2014 design + contracts (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "app/pm-stack", "kind/design", "design", "epic/design-register", "epic/pm-stack"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1174,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:03:03Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8829,
+    "title": "Project-tracking tooling evaluation \u2014 GitHub Projects vs Linear vs self-hosted (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "app/pm-stack", "kind/design", "design", "epic/design-register", "epic/pm-stack"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1010,
+    "n_comments": 9,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:58Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8827,
+    "title": "One-queue model \u2014 one queue, claim-time filters, two-sided requires (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": [
+      "priority/low",
+      "effort/xs",
+      "kind/design",
+      "design",
+      "epic/design-register",
+      "epic/fleet-orchestration"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1052,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:55Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8826,
+    "title": "Fleet roles \u2014 ONE fleet minder, dropped-thread catcher, Builder's Advocate (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1154,
+    "n_comments": 13,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:51Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8825,
+    "title": "Quota full-utilization program + burn plan (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": [
+      "priority/low",
+      "kind/design",
+      "design",
+      "epic/design-register",
+      "design/quota-plane",
+      "epic/fleet-orchestration"
+    ],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 1053,
+    "n_comments": 8,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:47Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8824,
+    "title": "Routine-task architecture redesign \u2014 one merged job, time-based sections, todo allowlists (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 877,
+    "n_comments": 10,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:44Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  },
+  {
+    "number": 8823,
+    "title": "Fleet sweep/review job family \u2014 rotation, merge authority, PR review, reporting split (shipped \u2014 tracking home)",
+    "state": "open",
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/fleet-orchestration"],
+    "prios": ["priority/low"],
+    "kinds": ["kind/design"],
+    "statuses": [],
+    "body_len": 905,
+    "n_comments": 12,
+    "blocked_by": [],
+    "named_blockers": [],
+    "last_comment": ["2026-11-29T14:02:42Z", "dezren39"],
+    "has_acceptance": false,
+    "has_files": true
+  }
 ]

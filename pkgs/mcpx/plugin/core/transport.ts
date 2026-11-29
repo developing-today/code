@@ -47,12 +47,16 @@ export const isBunRuntime = (): boolean => typeof (globalThis as any).Bun !== "u
 export const fetchTransport: Transport = (url, init) => fetch(url, init);
 
 /** A socket target under Bun: fetch with Bun's `unix` option. */
-export const bunSocketTransport = (socketPath: string): Transport =>
-  (url, init) => fetch(url, { ...init, unix: socketPath } as RequestInit);
+export const bunSocketTransport =
+  (socketPath: string): Transport =>
+  (url, init) =>
+    fetch(url, { ...init, unix: socketPath } as RequestInit);
 
 /** A socket target under Node: `node:http` with `socketPath`. */
-export const nodeSocketTransport = (socketPath: string): Transport =>
-  (url, init) => nodeSocketRequest(socketPath, url, init);
+export const nodeSocketTransport =
+  (socketPath: string): Transport =>
+  (url, init) =>
+    nodeSocketRequest(socketPath, url, init);
 
 /** The socket transport for whichever runtime this code finds itself in. */
 export const socketTransport = (socketPath: string): Transport =>

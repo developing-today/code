@@ -3,19 +3,19 @@
 # All GitHub via fleet gh (REST). Logs each step; safe to inspect mid-run.
 cd ~ || exit 1
 LOG=~/workspace/goals/code-repo-issue-resolution/hidden_files/census-2026-11-29/val-1-work/apply-val.log
-: > "$LOG"
+: >"$LOG"
 
 add_label() { # $1 issue, $2 label
-  fleet gh api "repos/developing-today/code/issues/$1/labels" -X POST -f "labels[]=$2" >>"$LOG" 2>&1 \
-    && echo "ADD-OK #$1 $2" >>"$LOG" || echo "ADD-FAIL #$1 $2" >>"$LOG"
+  fleet gh api "repos/developing-today/code/issues/$1/labels" -X POST -f "labels[]=$2" >>"$LOG" 2>&1 &&
+    echo "ADD-OK #$1 $2" >>"$LOG" || echo "ADD-FAIL #$1 $2" >>"$LOG"
 }
 del_label() { # $1 issue, $2 url-encoded label
-  fleet gh api "repos/developing-today/code/issues/$1/labels/$2" -X DELETE >>"$LOG" 2>&1 \
-    && echo "DEL-OK #$1 $2" >>"$LOG" || echo "DEL-FAIL #$1 $2" >>"$LOG"
+  fleet gh api "repos/developing-today/code/issues/$1/labels/$2" -X DELETE >>"$LOG" 2>&1 &&
+    echo "DEL-OK #$1 $2" >>"$LOG" || echo "DEL-FAIL #$1 $2" >>"$LOG"
 }
 comment() { # $1 issue, $2 body
-  fleet gh api "repos/developing-today/code/issues/$1/comments" -X POST -f "body=$2" >>"$LOG" 2>&1 \
-    && echo "COMMENT-OK #$1" >>"$LOG" || echo "COMMENT-FAIL #$1" >>"$LOG"
+  fleet gh api "repos/developing-today/code/issues/$1/comments" -X POST -f "body=$2" >>"$LOG" 2>&1 &&
+    echo "COMMENT-OK #$1" >>"$LOG" || echo "COMMENT-FAIL #$1" >>"$LOG"
 }
 swap() { # $1 issue, $2 old-encoded, $3 new label
   del_label "$1" "$2"

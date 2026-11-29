@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 
 use atlas_core::c8_fingerprint::{ErrorFingerprint, ErrorOccurrence, FirstObservationKind};
 use atlas_core::c8_first_observed::{
-    search_first_observed, FirstObservedQuery, TelemetryOccurrence,
+    FirstObservedQuery, TelemetryOccurrence, search_first_observed,
 };
 
 const ERROR: &str = "fleet queue: bind failed: address in use";
@@ -95,10 +95,12 @@ fn unknown_floor_labels_earliest_retained_and_reports_the_gap() {
         FirstObservationKind::EarliestRetainedObservation
     );
     assert_eq!(result.retention_floor, None);
-    assert!(result
-        .gaps
-        .iter()
-        .any(|g| g.contains("retention floor unknown")));
+    assert!(
+        result
+            .gaps
+            .iter()
+            .any(|g| g.contains("retention floor unknown"))
+    );
 }
 
 #[test]
@@ -181,10 +183,12 @@ fn no_exact_occurrence_is_a_gap_with_the_floor_still_stated() {
     let result = search_first_observed(&records, &query(&["ops"]));
     assert!(result.first.is_none());
     assert_eq!(result.retention_floor.as_deref(), Some(FLOOR));
-    assert!(result
-        .gaps
-        .iter()
-        .any(|g| g.contains("no exact occurrence")));
+    assert!(
+        result
+            .gaps
+            .iter()
+            .any(|g| g.contains("no exact occurrence"))
+    );
     assert!(result.gaps.iter().all(|g| !g.contains("never")));
 }
 

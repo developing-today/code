@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 use atlas_core::c8_fingerprint::UnpushedCommitStatus;
-use atlas_core::c8_unpushed::{derive_unpushed_check, WorktreeStateReport};
+use atlas_core::c8_unpushed::{WorktreeStateReport, derive_unpushed_check};
 
 const SHA: &str = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222";
 const SHA2: &str = "cccc3333cccc3333cccc3333cccc3333cccc3333";
@@ -73,7 +73,11 @@ fn source_reporting_unpushed_yields_found_with_its_commit() {
     // final commit; the check records that commit, the check
     // time, and the source.
     let feed = derive_unpushed_check(
-        &[stated("fleet-queue: session record", "2026-11-29T10:00:00Z", false)],
+        &[stated(
+            "fleet-queue: session record",
+            "2026-11-29T10:00:00Z",
+            false,
+        )],
         None,
     );
     assert_eq!(feed.check.status, UnpushedCommitStatus::UnpushedFound);
@@ -81,7 +85,10 @@ fn source_reporting_unpushed_yields_found_with_its_commit() {
         feed.check.commit_id.as_deref(),
         Some(format!("commit:developing-today/code@{SHA}").as_str())
     );
-    assert_eq!(feed.check.checked_at.as_deref(), Some("2026-11-29T10:00:00Z"));
+    assert_eq!(
+        feed.check.checked_at.as_deref(),
+        Some("2026-11-29T10:00:00Z")
+    );
     assert_eq!(
         feed.check.source.as_deref(),
         Some("fleet-queue: session record")
@@ -102,7 +109,10 @@ fn all_reports_stating_pushed_yields_none_found() {
         None,
     );
     assert_eq!(feed.check.status, UnpushedCommitStatus::NoneFound);
-    assert_eq!(feed.check.checked_at.as_deref(), Some("2026-11-29T10:00:00Z"));
+    assert_eq!(
+        feed.check.checked_at.as_deref(),
+        Some("2026-11-29T10:00:00Z")
+    );
     assert_eq!(
         feed.check.source.as_deref(),
         Some("session host: worktree state")
@@ -138,7 +148,10 @@ fn silent_report_blocks_the_negative() {
         feed.check.source.as_deref(),
         Some("session host: worktree state")
     );
-    assert_eq!(feed.check.checked_at.as_deref(), Some("2026-11-29T11:00:00Z"));
+    assert_eq!(
+        feed.check.checked_at.as_deref(),
+        Some("2026-11-29T11:00:00Z")
+    );
     assert_eq!(
         feed.gaps,
         vec![
@@ -177,7 +190,10 @@ fn unpushed_wins_over_pushed_and_latest_unpushed_wins() {
         feed.check.commit_id.as_deref(),
         Some(format!("commit:developing-today/code@{SHA2}").as_str())
     );
-    assert_eq!(feed.check.checked_at.as_deref(), Some("2026-11-29T10:00:00Z"));
+    assert_eq!(
+        feed.check.checked_at.as_deref(),
+        Some("2026-11-29T10:00:00Z")
+    );
     assert_eq!(
         feed.check.source.as_deref(),
         Some("session host: worktree state")

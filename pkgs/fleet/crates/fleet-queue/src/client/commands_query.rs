@@ -141,12 +141,7 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// (UTC) is used. `--out <path>` also writes the document to a
 /// file, which is how the daily producer publishes it.
 pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args(
-        "lane-share",
-        rest,
-        &["from", "through", "days", "out"],
-        &[],
-    );
+    let args = parse_verb_args("lane-share", rest, &["from", "through", "days", "out"], &[]);
     reject_extra_pos("lane-share", &args, 0);
     let (from, through) = match (args.get("from"), args.get("through")) {
         (Some(from), Some(through)) => (from, through),
@@ -176,7 +171,10 @@ pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
                 format!("{y:04}-{m:02}-{d:02}"),
             )
         }
-        _ => die(2, "lane-share: pass --from and --through together, or --days"),
+        _ => die(
+            2,
+            "lane-share: pass --from and --through together, or --days",
+        ),
     };
     let resp = unwrap_ok(call(
         "/lane-share-rows",

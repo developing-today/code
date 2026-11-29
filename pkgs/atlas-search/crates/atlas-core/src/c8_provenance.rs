@@ -204,8 +204,19 @@ impl ProvenanceJoin {
 /// Keywords that make an issue reference in a PR title/body an
 /// explicit link (§3): the PR states it addresses the issue.
 const LINK_KEYWORDS: &[&str] = &[
-    "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
-    "ref", "refs", "references", "implements",
+    "close",
+    "closes",
+    "closed",
+    "fix",
+    "fixes",
+    "fixed",
+    "resolve",
+    "resolves",
+    "resolved",
+    "ref",
+    "refs",
+    "references",
+    "implements",
 ];
 
 /// One issue reference extracted from PR text.
@@ -271,7 +282,10 @@ fn extract_issue_refs(pr: &PullRequestRecord) -> Vec<IssueRef> {
             .filter(|w| !w.is_empty())
             .any(|w| LINK_KEYWORDS.contains(&w));
         if number > 0 {
-            match refs.iter_mut().find(|r| r.repo == repo && r.number == number) {
+            match refs
+                .iter_mut()
+                .find(|r| r.repo == repo && r.number == number)
+            {
                 Some(existing) => existing.linked = existing.linked || linked,
                 None => refs.push(IssueRef {
                     repo,
@@ -290,12 +304,7 @@ fn extract_issue_refs(pr: &PullRequestRecord) -> Vec<IssueRef> {
 /// always names the interface that stated the relation, per
 /// #16674's per-edge source requirement. Confidence stays `None`:
 /// exact edges never carry one.)
-fn exact_edge(
-    kind: &str,
-    from_id: String,
-    to_id: String,
-    source: &str,
-) -> InvestigationEdge {
+fn exact_edge(kind: &str, from_id: String, to_id: String, source: &str) -> InvestigationEdge {
     InvestigationEdge {
         kind: kind.to_string(),
         from_id,
@@ -348,7 +357,10 @@ pub fn join_commit_provenance(
         matched.push(pr);
     }
     if matched.is_empty() {
-        edges.push(InvestigationEdge::missing("commit_to_pull_request", from.clone()));
+        edges.push(InvestigationEdge::missing(
+            "commit_to_pull_request",
+            from.clone(),
+        ));
     }
 
     // Hop 2: PR -> issue, from the PR's own text.
@@ -404,7 +416,10 @@ pub fn join_commit_provenance(
             }
         }
         if let Some((repo, number)) = &task.pull_request {
-            if matched.iter().any(|pr| &pr.repo == repo && pr.number == *number) {
+            if matched
+                .iter()
+                .any(|pr| &pr.repo == repo && pr.number == *number)
+            {
                 edges.push(exact_edge(
                     "pull_request_to_queue_task",
                     pull_request_id(repo, *number),
@@ -432,9 +447,7 @@ pub fn join_commit_provenance(
 
     // Deterministic order; re-joining the same records is
     // idempotent (§3: re-resolution is idempotent).
-    edges.sort_by(|a, b| {
-        (&a.kind, &a.from_id, &a.to_id).cmp(&(&b.kind, &b.from_id, &b.to_id))
-    });
+    edges.sort_by(|a, b| (&a.kind, &a.from_id, &a.to_id).cmp(&(&b.kind, &b.from_id, &b.to_id)));
     edges.dedup();
     let gaps = edges.iter().filter_map(|e| e.gap_description()).collect();
     ProvenanceJoin { edges, gaps }

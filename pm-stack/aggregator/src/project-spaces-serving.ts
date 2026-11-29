@@ -80,9 +80,7 @@ export function renderProjectSpaces(spaces: ProjectSpace[]): string {
             return `<h3>${esc(section.name)}</h3><p>not available</p>`;
           }
           if (section.name === "related") {
-            const links = space.related
-              .map((key) => `<a href="#space-${esc(key)}">${esc(key)}</a>`)
-              .join(", ");
+            const links = space.related.map((key) => `<a href="#space-${esc(key)}">${esc(key)}</a>`).join(", ");
             return `<h3>related</h3><p>${links}</p>`;
           }
           return `<h3>${esc(section.name)}</h3><p>${esc(section.text).replaceAll("\n", "<br>")}</p>`;
@@ -110,8 +108,7 @@ export function renderTimeline(view: TimelineView): string {
               const days = week.days
                 .map((day) => {
                   const bits = [`${day.recordIds.length} record(s)`];
-                  if (day.designMilestones.length > 0)
-                    bits.push(`${day.designMilestones.length} design milestone(s)`);
+                  if (day.designMilestones.length > 0) bits.push(`${day.designMilestones.length} design milestone(s)`);
                   if (day.specialReports.length > 0) bits.push(`${day.specialReports.length} special report(s)`);
                   return `<li>${esc(day.day)}: ${esc(bits.join(", "))}</li>`;
                 })

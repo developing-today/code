@@ -11,28 +11,32 @@ mkdir -p "$(dirname "$LOG")"
 TS=$(date -u +%FT%TZ)
 AGY=/etc/profiles/per-user/user/bin/agy
 [ -x "$AGY" ] || AGY=$(command -v agy || true)
-if [ -z "${AGY:-}" ]; then echo "$TS FAIL agy-not-installed" >> "$LOG"; exit 1; fi
+if [ -z "${AGY:-}" ]; then
+  echo "$TS FAIL agy-not-installed" >>"$LOG"
+  exit 1
+fi
 OUT=$(mktemp)
 ERR=$(mktemp)
 FIFO=$(mktemp -u)
 mkfifo "$FIFO"
-timeout 45 "$AGY" acp < "$FIFO" > "$OUT" 2> "$ERR" &
+timeout 45 "$AGY" acp <"$FIFO" >"$OUT" 2>"$ERR" &
 PID=$!
-exec 9> "$FIFO"
+exec 9>"$FIFO"
 printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"agy-auth-verify","version":"1.0"}}}' >&9
 sleep 4
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/user","mcpServers":[]}}' >&9
 sleep 8
 exec 9>&-
-kill $PID 2>/dev/null; wait $PID 2>/dev/null
+kill $PID 2>/dev/null
+wait $PID 2>/dev/null
 rm -f "$FIFO"
 if grep -q '"sessionId"' "$OUT"; then
   TIER=$(grep -o '"name":"[^"]*Quota[^"]*"' "$OUT" | head -1 | cut -d'"' -f4)
-  echo "$TS OK session-created tier=${TIER:-unknown}" >> "$LOG"
+  echo "$TS OK session-created tier=${TIER:-unknown}" >>"$LOG"
   rm -f "$OUT" "$ERR"
   exit 0
 fi
 REASON=$(grep -o '"message":"[^"]*"' "$OUT" "$ERR" 2>/dev/null | head -1 | cut -d'"' -f4)
-echo "$TS FAIL no-session ${REASON:-no-response}" >> "$LOG"
+echo "$TS FAIL no-session ${REASON:-no-response}" >>"$LOG"
 rm -f "$OUT" "$ERR"
 exit 1

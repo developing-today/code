@@ -436,7 +436,13 @@ impl PasskeyStore {
         let Some(account_id) = account_id else {
             return Err(format!("unknown credential {credential_id}"));
         };
-        Self::record_event(&conn, "passkey_auth_denied", credential_id, &account_id, actor)
+        Self::record_event(
+            &conn,
+            "passkey_auth_denied",
+            credential_id,
+            &account_id,
+            actor,
+        )
     }
 
     /// Revoke a credential: status flips to `revoked`, the row is
@@ -587,10 +593,9 @@ impl PasskeyStore {
 /// is already canonical; anything else is raw bytes to encode.
 fn canonical_cred_id(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
-        if let Ok(raw) = base64::Engine::decode(
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            text,
-        ) {
+        if let Ok(raw) =
+            base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, text)
+        {
             if raw.len() >= 16 && crate::b64url(&raw) == text {
                 return text.to_string();
             }
@@ -770,19 +775,14 @@ impl PasskeyService {
                 row.status
             ));
         }
-        let result = match self
-            .webauthn
-            .finish_passkey_authentication(response, state)
-        {
+        let result = match self.webauthn.finish_passkey_authentication(response, state) {
             Ok(result) => result,
             Err(e) => {
                 // A failed verification is a denial too: audit it
                 // before returning (denied assertions are audited,
                 // #13973).
                 let _ = self.store.record_auth_denied(&credential_id, actor);
-                return Err(format!(
-                    "passkey authentication verification failed: {e}"
-                ));
+                return Err(format!("passkey authentication verification failed: {e}"));
             }
         };
         let new_counter = result.counter();

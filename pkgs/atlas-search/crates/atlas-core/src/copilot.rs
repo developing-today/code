@@ -32,7 +32,10 @@ pub fn parse_copilot_root(root: &Path) -> Result<Vec<SessionRecord>> {
     let mut records = Vec::new();
     for path in files {
         let bytes = fs::read(&path).map_err(|error| {
-            Error::backend(format!("copilot adapter: reading {}: {error}", path.display()))
+            Error::backend(format!(
+                "copilot adapter: reading {}: {error}",
+                path.display()
+            ))
         })?;
         // The Python adapter skips a file it cannot parse.
         let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
@@ -61,7 +64,11 @@ pub fn parse_copilot_root(root: &Path) -> Result<Vec<SessionRecord>> {
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_object)
-                .map(|item| item.get("value").and_then(Value::as_str).unwrap_or_default())
+                .map(|item| {
+                    item.get("value")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             if !answer.trim().is_empty() {
@@ -112,7 +119,10 @@ pub fn ingest_copilot_root(
 
 fn collect_chat_sessions(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let entries = fs::read_dir(dir).map_err(|error| {
-        Error::backend(format!("copilot adapter: listing {}: {error}", dir.display()))
+        Error::backend(format!(
+            "copilot adapter: listing {}: {error}",
+            dir.display()
+        ))
     })?;
     for entry in entries {
         let entry = entry.map_err(|error| {

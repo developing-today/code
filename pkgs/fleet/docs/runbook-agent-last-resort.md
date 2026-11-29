@@ -3,6 +3,7 @@
 For the local agent when **every** `fleet gh` tier has failed (local daemon, laptop daemon, Cloudflare token endpoint, in-process direct). Drew's order, 2026-11-29: "if all that fails the local agent can retry with gh or curl api or something directly with each secret."
 
 Rules that never bend:
+
 - Secrets are fetched **by name only** via `fleet secrets get <name>` (broker-first; the value is used in-process — environment variable or stdin — and **never** printed, logged, written to a file, or placed on a command line where `ps` can see it).
 - Rotation order is `fleet gh`'s own: **GitHub App installations first, personal tokens last**. Do not invent a second list; if a source refuses (401/403/rate-limit), move to the next source, one attempt each.
 - Every attempt is bounded (`timeout`, `curl -m`). A hang is a failure — record it and move on; never wait minutes on one source.

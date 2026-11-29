@@ -9,27 +9,27 @@ Totals: **896 issues** — developing-today/code 799, dezren39/darwin-nix 25, de
 
 ## Verdict totals
 
-| Group | Issues | Ready | Blocked | Stale | Needs-detail | Other |
-|---|---|---|---|---|---|---|
-| C01 | 50 | 5 | 38 | 5 | 1 | 1 not-verified (#194) |
-| C02 | 50 | 11 | 35 | 3 | 1 | |
-| C03 | 50 | 24 | 24 | 0 | 2 | |
-| C04 | 50 | 16 | 32 | 2 | 0 | |
-| C05 | 50 | 17 | 26 | 6 | 1 | |
-| C06 | 50 | 11 | 17 | 20 | 2 | |
-| C07 | 50 | 2 | 44 | 4 | 0 | |
-| C08 | 50 | 3 | 44 | 2 | 1 | |
-| C09 | 50 | 8 | 39 | 1 | 2 | |
-| C10 | 50 | 12 | 31 | 6 | 0 | 1 closed during census (#10671) |
-| C11 | 50 | 9 | 25 | 16 | 0 | |
-| C12 | 50 | 18 | 30 | 2 | 0 | (per-issue count; lane header said 16/26) |
-| C13 | 50 | 21 | 21 | 6 | 2 | |
-| C14 | 50 | 15 | 27 | 7 | 1 | |
-| C15 | 50 | 14 | 36 | 0 | 0 | |
-| C16 | 49 | 14 | 32 | 3 | 0 | |
-| X01 | 59 | 13 | 20 | 23 | 3 | |
-| X02 | 38 | 18 | 17 | 3 | 0 | |
-| **TOTAL** | **896** | **231** | **538** | **109** | **16** | **1 not-verified, 1 closed during census** |
+| Group     | Issues  | Ready   | Blocked | Stale   | Needs-detail | Other                                      |
+| --------- | ------- | ------- | ------- | ------- | ------------ | ------------------------------------------ |
+| C01       | 50      | 5       | 38      | 5       | 1            | 1 not-verified (#194)                      |
+| C02       | 50      | 11      | 35      | 3       | 1            |                                            |
+| C03       | 50      | 24      | 24      | 0       | 2            |                                            |
+| C04       | 50      | 16      | 32      | 2       | 0            |                                            |
+| C05       | 50      | 17      | 26      | 6       | 1            |                                            |
+| C06       | 50      | 11      | 17      | 20      | 2            |                                            |
+| C07       | 50      | 2       | 44      | 4       | 0            |                                            |
+| C08       | 50      | 3       | 44      | 2       | 1            |                                            |
+| C09       | 50      | 8       | 39      | 1       | 2            |                                            |
+| C10       | 50      | 12      | 31      | 6       | 0            | 1 closed during census (#10671)            |
+| C11       | 50      | 9       | 25      | 16      | 0            |                                            |
+| C12       | 50      | 18      | 30      | 2       | 0            | (per-issue count; lane header said 16/26)  |
+| C13       | 50      | 21      | 21      | 6       | 2            |                                            |
+| C14       | 50      | 15      | 27      | 7       | 1            |                                            |
+| C15       | 50      | 14      | 36      | 0       | 0            |                                            |
+| C16       | 49      | 14      | 32      | 3       | 0            |                                            |
+| X01       | 59      | 13      | 20      | 23      | 3            |                                            |
+| X02       | 38      | 18      | 17      | 3       | 0            |                                            |
+| **TOTAL** | **896** | **231** | **538** | **109** | **16**       | **1 not-verified, 1 closed during census** |
 
 The one not-verified issue is code #194: the pooled-gh fetch of its body/comments tripped a runtime safety check on the tool result, so the lane stopped per the guard rule (no comment, no labels). It needs a later pass via a route that clears the check.
 
@@ -42,18 +42,18 @@ The one not-verified issue is code #194: the pooled-gh fetch of its body/comment
 
 ## Priority moves (10)
 
-| Issue | Move | Why (lane record) |
-|---|---|---|
-| code #557 | normal → high | C01 |
-| code #1377 | normal → low | accepted-risk deferral to ~2027-02-16 |
-| code #6992 | normal → high | pm-dispatch 502 outage still recurring 2026-11-29 (HTTP 530/1033); root cause never diagnosed |
-| code #9095 | normal → low | standing reference home, no active work |
-| code #10192 | normal → high | C10 |
-| code #10639 | low → high | C10 |
-| code #12228 | critical → normal | defect fixed; only the soak remains (wake 2026-11-29T17:10Z) — also stops the priority rung cycling a slice-less item |
-| code #12236 | high → normal | all build items landed |
-| code #16207 | low → normal | consistency with sibling backup-freshness alerts #15501–#15503 |
-| darwin-nix #1895 | normal → low | dispatch vehicle, no pending work |
+| Issue            | Move              | Why (lane record)                                                                                                     |
+| ---------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| code #557        | normal → high     | C01                                                                                                                   |
+| code #1377       | normal → low      | accepted-risk deferral to ~2027-02-16                                                                                 |
+| code #6992       | normal → high     | pm-dispatch 502 outage still recurring 2026-11-29 (HTTP 530/1033); root cause never diagnosed                         |
+| code #9095       | normal → low      | standing reference home, no active work                                                                               |
+| code #10192      | normal → high     | C10                                                                                                                   |
+| code #10639      | low → high        | C10                                                                                                                   |
+| code #12228      | critical → normal | defect fixed; only the soak remains (wake 2026-11-29T17:10Z) — also stops the priority rung cycling a slice-less item |
+| code #12236      | high → normal     | all build items landed                                                                                                |
+| code #16207      | low → normal      | consistency with sibling backup-freshness alerts #15501–#15503                                                        |
+| darwin-nix #1895 | normal → low      | dispatch vehicle, no pending work                                                                                     |
 
 ## Drew-decision / Drew-action list (deduplicated)
 
@@ -101,11 +101,11 @@ At consolidation time, four groups had delivery tails outstanding because GitHub
 **Final result: all four tails completed with zero failures and no duplicates.**
 
 | Group | Posted in completion pass | Already present | Tail total |
-|---|---|---|---|
-| C02 | 22 | 1 | 23 |
-| C13 | 49 | 1 | 50 |
-| C15 | 43 | 7 | 50 |
-| C16 | 47 | 2 | 49 |
+| ----- | ------------------------- | --------------- | ---------- |
+| C02   | 22                        | 1               | 23         |
+| C13   | 49                        | 1               | 50         |
+| C15   | 43                        | 7               | 50         |
+| C16   | 47                        | 2               | 49         |
 
 Net delivery: **643 confirmed at consolidation + 161 re-delivered = 804 census comments confirmed posted.** Every one of the 896 issues now carries its census comment. (C04's 7 initially rate-limited comments and C07's 19-comment tail had already landed before consolidation and are inside the 643.)
 

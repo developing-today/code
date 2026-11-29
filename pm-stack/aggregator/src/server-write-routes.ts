@@ -37,7 +37,12 @@ import {
   type ReportRecordSource,
 } from "./report-records.ts";
 import { renderReportReview, reportBlockReviews } from "./report-review.ts";
-import { buildProjectSpaces, buildTimelineView, renderProjectSpaces, renderTimeline } from "./project-spaces-serving.ts";
+import {
+  buildProjectSpaces,
+  buildTimelineView,
+  renderProjectSpaces,
+  renderTimeline,
+} from "./project-spaces-serving.ts";
 import {
   capUnits,
   cfg,

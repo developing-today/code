@@ -32,7 +32,10 @@ pub fn parse_codex_root(root: &Path) -> Result<Vec<SessionRecord>> {
     let mut records = Vec::new();
     for path in files {
         let text = fs::read_to_string(&path).map_err(|error| {
-            Error::backend(format!("codex adapter: reading {}: {error}", path.display()))
+            Error::backend(format!(
+                "codex adapter: reading {}: {error}",
+                path.display()
+            ))
         })?;
         let mut messages = Vec::new();
         for line in text.lines() {
@@ -176,7 +179,11 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::write(day.join("notes.jsonl"), "{\"payload\":{\"type\":\"message\"}}").unwrap();
+        fs::write(
+            day.join("notes.jsonl"),
+            "{\"payload\":{\"type\":\"message\"}}",
+        )
+        .unwrap();
 
         let records = parse_codex_root(&dir).unwrap();
         assert_eq!(records.len(), 1);

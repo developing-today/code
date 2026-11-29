@@ -1,2414 +1,1834 @@
 {
- "8822": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/mcpx",
-   "epic/mcpx-platform"
-  ],
-  "title": "mcpx dedup \u2014 one canonical mcpx source in developing-today/code (shipped \u2014 tracking home)"
- },
- "8821": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status/needs-triage",
-   "priority/low",
-   "effort/m",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/turso-cloudflare"
-  ],
-  "title": "AI Gateway \"opencode-gateway\" (shipped \u2014 tracking home)"
- },
- "8820": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/xs"
-  ],
-  "labels": [
-   "status/needs-triage",
-   "priority/low",
-   "effort/xs",
-   "kind/design",
-   "design",
-   "epic/design-register",
-   "epic/turso-cloudflare"
-  ],
-  "title": "Cloudflare credential architecture \u2014 scoped tokens + Bitwarden backup (shipped \u2014 tracking home)"
- },
- "8810": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "task/small-fix",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "meta/follow-up",
-   "user/escalated",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "mode/online",
-   "design",
-   "epic/design-register",
-   "epic/mcpx-platform"
-  ],
-  "title": "One-command local agent CLI via this VM's mcpx \u2014 needs Drew's OS / call-method / auth answers"
- },
- "8809": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "meta/follow-up",
-   "user/escalated",
-   "work/assigned",
-   "effort/m",
-   "mode/online",
-   "design",
-   "epic/design-register",
-   "epic/mcpx",
-   "epic/mcpx-platform"
-  ],
-  "title": "mcpx parity: GitHub / Atlassian / Datadog MCP server logins (Drew-gated OAuth/PAT)"
- },
- "8808": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/needs-triage",
-   "user/review",
-   "source/human",
-   "priority/normal",
-   "meta/follow-up",
-   "effort/m",
-   "mode/online",
-   "design",
-   "epic/design-register",
-   "epic/turso-cloudflare"
-  ],
-  "title": "Registrar/DNS: per-domain classification for Drew's transfer/DNS picks (Porkbun stays the default layer)"
- },
- "8807": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "user/review",
-   "source/human",
-   "priority/normal",
-   "meta/follow-up",
-   "effort/m",
-   "meta/protocol-gap",
-   "mode/online",
-   "design",
-   "epic/design-register",
-   "epic/turso-cloudflare"
-  ],
-  "title": "Grounded search plane: AI Gateway billing decision \u2014 load ~$10 credits vs BYOK vs hold"
- },
- "8787": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "user/escalated",
-   "effort/m",
-   "kind/infrastructure",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "title": "Attribution: declarative auditd for signal syscalls on the laptop (follow-up to #8777)"
- },
- "8777": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "user/escalated",
-   "queue/blocked",
-   "work/assigned",
-   "effort/s",
-   "kind/infrastructure",
-   "epic/pm-stack"
-  ],
-  "title": "Decisions page 'crash' 2026-11-11: pm-aggregator + pm-dispatch SIGTERM'd mid-session, no self-heal (Restart=on-failure treats SIGTERM as clean)"
- },
- "8625": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status/needs-triage",
-   "priority/high",
-   "effort/m",
-   "kind/design",
-   "area/atlas-search",
-   "epic/atlas",
-   "design/atlas-memory-integration",
-   "epic/atlas-program"
-  ],
-  "title": "atlas memory slice 3: MCP query surface over the unified Atlas index (mcpx namespace) (#8567)"
- },
- "8605": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/bug",
-   "task/small-fix",
-   "status/parked",
-   "priority/normal",
-   "work/assigned",
-   "effort/s",
-   "app/pm-stack",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "title": "needs-drew: close the alert incident when the question is answered"
- },
- "8585": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "kind/infrastructure",
-   "epic/fleet-tool",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Fleet unification slice 7: label de-mirroring and the final reconciliation"
- },
- "8583": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "priority/high",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "kind/infrastructure",
-   "epic/fleet-tool",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Fleet unification slice 5: local coordination replica for database-down resilience"
- },
- "8581": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/parked",
-   "priority/high",
-   "queue/parked",
-   "work/assigned",
-   "effort/l",
-   "kind/infrastructure",
-   "epic/fleet-tool",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Fleet unification slice 3: fleet verb contract v2 \u2014 routes and degraded modes in the tool"
- },
- "8575": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status/needs-triage",
-   "priority/normal",
-   "effort/m",
-   "kind/design",
-   "epic/fleet-tool",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Design: one door, one home per fact \u2014 the fleet tool owns every route and every fallback"
- },
- "8570": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "priority/normal",
-   "effort/l",
-   "app/pm-stack",
-   "design/pm-notifications",
-   "epic/pm-stack"
-  ],
-  "title": "pm-stack Phase 3: consolidation \u2014 merge aggregator, quota gatherer, fleet-feed collector and projector into one pm-core service (dispatch stays separate)"
- },
- "8546": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "status/in-progress",
-   "priority/normal",
-   "app/id",
-   "work/assigned",
-   "effort/l",
-   "epic/id-program"
-  ],
-  "title": "id: implement program update channels + update flow into worlds (from #6293)"
- },
- "8479": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [],
-  "labels": [
-   "status/in-progress",
-   "priority/high",
-   "area/infra",
-   "work/assigned",
-   "kind/enhancement",
-   "epic/atlas",
-   "design/atlas-memory-integration",
-   "epic/atlas-program"
-  ],
-  "title": "Atlas boundary remediation: secret-bearing rows still live in the production monolith and a local replica (#6021 wave 1)"
- },
- "8465": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/test",
-   "task/small-fix",
-   "priority/normal",
-   "app/mcpx",
-   "effort/l",
-   "epic/mcpx-platform"
-  ],
-  "title": "mcpx coverage burn-down: CLI commands (running group) with no integration-test exercise"
- },
- "8408": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/low",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "kind/enhancement",
-   "epic/lab-cluster"
-  ],
-  "title": "impl(cluster): enforce egress admission and degraded-link priorities"
- },
- "8324": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/low",
-   "source/dispatch",
-   "kind/tracker",
-   "epic/scheduled-tasks"
-  ],
-  "title": "Scheduled Suggestions \u2014 developing-today/code"
- },
- "8282": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status:in-review",
-   "task/small-fix",
-   "priority/normal",
-   "queue/parked",
-   "app/id",
-   "effort/l",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "id: implement template-world snapshot export/import (from #6278)"
- },
- "8231": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "area/infra",
-   "queue/blocked",
-   "effort/m",
-   "status/triaged",
-   "epic/atlas-program"
-  ],
-  "title": "Atlas cold tier: shard compaction for partial retirement \u2014 #6042 follow-on 5"
- },
- "8230": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "priority/normal",
-   "queue/queued",
-   "area/infra",
-   "effort/l",
-   "epic/atlas-program"
-  ],
-  "title": "Atlas cold tier: cold-roundtrip-verify tool \u2014 #6042 follow-on 4"
- },
- "8170": {
-  "priority": [
-   "priority/critical"
-  ],
-  "effort": [],
-  "labels": [
-   "task/small-fix",
-   "status/in-progress",
-   "priority/critical",
-   "queue/claimed",
-   "work/assigned",
-   "kind/infrastructure",
-   "epic/pm-stack"
-  ],
-  "title": "fleet-stalling: primary clone dirt blocks OpenCode claimant and pm-git-sync"
- },
- "8102": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/security",
-   "status/parked",
-   "priority/low",
-   "queue/parked",
-   "work/assigned",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Provider self-renewal audit 2026-11-09 \u2014 every door checked against Drew's rule (all providers renew themselves)"
- },
- "8052": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "priority/low",
-   "source/dispatch",
-   "epic/scheduled-tasks"
-  ],
-  "title": "Scheduled Suggestions \u2014 developing-today/code"
- },
- "8043": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "task/small-fix",
-   "status/in-progress",
-   "priority/low",
-   "work/assigned",
-   "epic/scheduled-tasks",
-   "primary-parent/scheduled-tasks",
-   "stray-work"
-  ],
-  "title": "Close three false Globalping incidents on /alerts (2026-11-09 05:41 CST fabricated-result posts; services verified healthy)"
- },
- "7969": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "status/parked",
-   "priority/normal",
-   "queue/parked",
-   "effort/l",
-   "epic/atlas-program"
-  ],
-  "title": "impl(atlas): recurring ingestion sweep runner + guardrail monitor + plan-headroom reporting (#6019)"
- },
- "7944": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/security",
-   "task/small-fix",
-   "status/parked",
-   "priority/normal",
-   "queue/parked",
-   "app/id",
-   "epic/id-program"
-  ],
-  "title": "id: implement the #5905 provider security model \u2014 admission verification and ceiling-composition audit"
- },
- "7938": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "status/in-progress",
-   "source/queue-worker",
-   "priority/normal",
-   "meta/follow-up",
-   "app/id",
-   "epic/id-program"
-  ],
-  "title": "id: implement: native Android client v1 \u2014 slices from the #5780 design"
- },
- "7849": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "priority/low",
-   "app/id",
-   "effort/l",
-   "epic/id-program"
-  ],
-  "title": "id: implement thread resolution & change proposals (per #5874 decision record)"
- },
- "7612": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "app/id",
-   "queue/blocked",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "id: implement native graph navigation API v1 (per #5831 decision record)"
- },
- "7574": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/parked",
-   "priority/low",
-   "app/id",
-   "work/assigned",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "status/waiting-dependency",
-   "epic/id-program"
-  ],
-  "title": "id: spill v2 phase 3 \u2014 multi-world spill admission control and fairness budgets (#5787)"
- },
- "7573": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "priority/low",
-   "app/id",
-   "queue/blocked",
-   "work/assigned",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "status/waiting-dependency",
-   "epic/id-program"
-  ],
-  "title": "id: spill v2 phase 2 \u2014 read replicas with position-watermark staleness contract (#5787)"
- },
- "7572": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/blocked",
-   "priority/high",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "id: spill v2 phase 1 \u2014 pool roster, reader-then-holder eligibility, automatic lease failover (#5787)"
- },
- "7297": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/low",
-   "kind/tracker",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "title": "Unowned PR batch from branch disposition (2026-11-07)"
- },
- "7079": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/in-progress",
-   "priority/normal",
-   "queue/queued",
-   "work/assigned",
-   "effort/m",
-   "meta/enriched",
-   "kind/tracker",
-   "epic/pm-stack"
-  ],
-  "title": "Closure audit: every closed issue/PR verified; unmerged branches + unpushed worktrees inventoried"
- },
- "7030": {
-  "priority": [
-   "priority/critical"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status:in-review",
-   "task/small-fix",
-   "source/creator",
-   "priority/critical",
-   "queue/queued",
-   "effort/m",
-   "kind/enhancement",
-   "epic/pm-stack"
-  ],
-  "title": "fleet-stalling: Drew's expedite set has no active worker"
- },
- "7013": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "kind/tracker",
-   "epic/fleet-orchestration"
-  ],
-  "title": "watch: model deprecations + stealth refreshes \u2014 design, seed list, and the announcement gap"
- },
- "7011": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "status/parked",
-   "source/creator",
-   "priority/normal",
-   "queue/parked",
-   "work/assigned",
-   "kind/research"
-  ],
-  "title": "investigate: CPU/memory load over time + parallelism sweet spot on the sandbox VM"
- },
- "6992": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/bug",
-   "task/ci-investigation",
-   "priority/high",
-   "queue/parked",
-   "effort/m",
-   "status/triaged",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "title": "pm-dispatch: POST /v1/sessions and /v1/tasks answer HTTP 502 \u2014 daily upstream sync dead since 2026-11-04"
- },
- "6972": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "priority/low",
-   "area/infra",
-   "meta/enriched",
-   "status/triaged",
-   "status/waiting-dependency",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Flag: right-size the Beam seat in beam-plan / scout \u2014 AA II sub-20 on two consecutive pulls (17.7 \u2192 17.73)"
- },
- "6827": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "area/infra",
-   "effort/s",
-   "meta/enriched",
-   "kind/infrastructure",
-   "epic/turso-cloudflare"
-  ],
-  "title": "turso CLI: no rename and no libsql->TursoDB mode conversion \u2014 every fix is a full export/import data move"
- },
- "6816": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/blocked",
-   "source/queue-worker",
-   "priority/high",
-   "effort/l",
-   "meta/enriched",
-   "kind/infrastructure",
-   "app/pm-stack",
-   "design/pm-data-migrations",
-   "epic/pm-stack"
-  ],
-  "title": "impl(pm-stack): Kaneo/Grist/Pad canonical stores to Supabase-backed homes + cold-restore runbook and first laptop-off drill (#3989 slice)"
- },
- "6759": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "priority/normal",
-   "queue/parked",
-   "area/infra",
-   "status/triaged",
-   "epic/fleet-orchestration"
-  ],
-  "title": "impl: telemetry rollup \u2014 one stats pipeline under fleet init (implements the #5925 design)"
- },
- "6666": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "effort/m",
-   "meta/enriched",
-   "kind/enhancement",
-   "meta/epic",
-   "app/atlas-search",
-   "epic/atlas-program"
-  ],
-  "title": "atlas shard consumer: serve-mode (fleet serve search role) and #5668 snapshot-id integration (follow-up of #5755 slice 1)"
- },
- "6581": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status:in-review",
-   "task/small-fix",
-   "priority/high",
-   "work/assigned",
-   "effort/l",
-   "kind/infrastructure",
-   "design/supabase-turso-migration",
-   "epic/turso-cloudflare"
-  ],
-  "title": "Supabase \u2192 Turso migration \u2014 merged wave plan (executes #5690\u2013#5693)"
- },
- "6513": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/small-fix",
-   "priority/normal",
-   "app/id",
-   "effort/l",
-   "epic/id-program"
-  ],
-  "title": "id: implement Notion importer per #6436 design"
- },
- "6381": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/parked",
-   "source/human",
-   "priority/low",
-   "queue/parked",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "[Innovation] AI-Powered File Management Integration"
- },
- "6312": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/normal",
-   "app/id",
-   "epic",
-   "effort/l",
-   "meta/enriched",
-   "status:to-do",
-   "epic/id-platform",
-   "design/id-phase-14"
-  ],
-  "title": "id: Phase 14 \u2014 hosted, federated, local-first (plan of record)"
- },
- "6307": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "queue/blocked",
-   "effort/s",
-   "meta/enriched",
-   "status/triaged",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Scale & performance hardening \u2014 v4 \u2014 outline: public-server targets"
- },
- "6306": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/low",
-   "queue/queued",
-   "app/id",
-   "effort/s",
-   "meta/enriched",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Scale & performance hardening \u2014 v3 \u2014 outline: multi-node chaos"
- },
- "6305": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/high",
-   "app/id",
-   "queue/blocked",
-   "work/assigned",
-   "effort/m",
-   "meta/enriched",
-   "status/triaged",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Scale & performance hardening \u2014 v2 \u2014 outline: growth policy"
- },
- "6304": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status:in-review",
-   "kind/feature",
-   "source/human",
-   "priority/high",
-   "queue/queued",
-   "app/id",
-   "effort/m",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Scale & performance hardening \u2014 v1 \u2014 first-iteration design"
- },
- "6299": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "queue/blocked",
-   "work/assigned",
-   "effort/s",
-   "meta/enriched",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v4 \u2014 outline: third-party shells"
- },
- "6298": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/parked",
-   "source/human",
-   "priority/low",
-   "queue/parked",
-   "app/id",
-   "work/assigned",
-   "effort/s",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v3 \u2014 outline: hardware shell"
- },
- "6297": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status:in-review",
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "effort/m",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v2 \u2014 outline: native & TUI completion"
- },
- "6286": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "queue/queued",
-   "app/id",
-   "effort/s",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v4 \u2014 outline: public-server operation"
- },
- "6285": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/low",
-   "queue/queued",
-   "app/id",
-   "effort/s",
-   "meta/enriched",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v3 \u2014 outline: many nodes"
- },
- "6284": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "effort/m",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v2 \u2014 outline: custody & lifecycle"
- },
- "6282": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Creator tooling & insight \u2014 core topic (research + design)"
- },
- "6281": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Scale & performance hardening \u2014 core topic (research + design)"
- },
- "6280": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/parked",
-   "source/human",
-   "priority/normal",
-   "queue/parked",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "status/triaged",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Agents in worlds (MCP bridge) \u2014 core topic (research + design)"
- },
- "6279": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/human",
-   "priority/low",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 core topic (research + design)"
- },
- "6277": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "source/human",
-   "priority/normal",
-   "app/id",
-   "effort/l",
-   "meta/enriched",
-   "status/triaged",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Discovery, registry & federation \u2014 core topic (research + design)"
- },
- "6276": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/high",
-   "queue/queued",
-   "app/id",
-   "next",
-   "effort/l",
-   "status/waiting-dependency",
-   "epic/id-platform",
-   "design/id-phase-14",
-   "epic/id-program"
-  ],
-  "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 core topic (research + design)"
- },
- "6254": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "status/blocked",
-   "priority/low",
-   "area/infra",
-   "queue/blocked",
-   "work/assigned",
-   "meta/enriched",
-   "epic/opencode-platform"
-  ],
-  "title": "pool flag: add Tencent Hy4 to the Flash pool family via opencode-go \u2014 AA 34.6 vs Flash #high 28.6 (+6.0), Go catalog door $0.834/$2.501, AA 93.5 t/s"
- },
- "6228": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/in-progress",
-   "priority/normal",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "app/atlas",
-   "epic/atlas-program"
-  ],
-  "title": "feat(atlas): schema-driven filter surface \u2014 implementation programme (from design #5410)"
- },
- "6167": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "queue/queued",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "epic/fleet-orchestration"
-  ],
-  "title": "OpenClaw: post-fix follow-ups \u2014 activation queue behind #6156, memory-wiki, channel completion menu, gateway-death alerting"
- },
- "6077": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "kind/chore",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "queue/blocked",
-   "effort/l",
-   "meta/enriched",
-   "mode/physical",
-   "task/small_fix",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): cluster interconnect \u2014 connect the dozen cluster machines + 2\u20133 mini PCs"
- },
- "6075": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/chore",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "effort/m",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): rack Dell switch 3 \u2014 rails, firmware, initial config, config stored, labels"
- },
- "6074": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "queue/blocked",
-   "effort/m",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): rack Dell switch 2 \u2014 rails, firmware, initial config, config stored, labels"
- },
- "6073": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "queue/blocked",
-   "effort/m",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): rack Dell switch 1 \u2014 rails, firmware, initial config, config stored, labels"
- },
- "6071": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "status/blocked",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "queue/blocked",
-   "effort/s",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): install 3 more Celestia DX010 units"
- },
- "6070": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/chore",
-   "source/human",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "effort/s",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): another 4 each of racking (as dictated)"
- },
- "6068": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "source/human",
-   "priority/normal",
-   "queue/queued",
-   "area/infra",
-   "work/assigned",
-   "effort/m",
-   "meta/enriched",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): rewire the mesh Wi-Fi"
- },
- "6067": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "status/blocked",
-   "priority/normal",
-   "area/infra",
-   "queue/blocked",
-   "mode/physical",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(lab): reconfigure the edge routing and rewire"
- },
- "6066": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "priority/normal",
-   "area/infra",
-   "status/triaged",
-   "epic/lab-cluster"
-  ],
-  "title": "epic(lab): home lab build-out \u2014 racking, switches, edge routing, mesh Wi-Fi, cluster bring-up (tracking)"
- },
- "6052": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/normal",
-   "queue/queued",
-   "area/infra",
-   "kind/design",
-   "status/waiting-dependency",
-   "epic/atlas-program"
-  ],
-  "title": "decision(atlas): external-content ingestion policy \u2014 the three zones and what is stored per zone"
- },
- "6029": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "status/blocked",
-   "priority/normal",
-   "area/infra",
-   "queue/blocked",
-   "epic/atlas-program"
-  ],
-  "title": "task(atlas): audit existing embeds for provenance/path correctness against the marking standard"
- },
- "6025": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "area/infra",
-   "queue/blocked",
-   "kind/enhancement",
-   "epic/atlas-program"
-  ],
-  "title": "task(atlas): first-pass corpus ingestion \u2014 all code repos, all findable docs, dezren39/cairn"
- },
- "6024": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "area/infra",
-   "kind/design",
-   "status/triaged",
-   "epic/atlas-program"
-  ],
-  "title": "research(licensing): may we ingest external GitHub comments/discussions into Atlas? \u2014 gate for the external corpus"
- },
- "6018": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "area/infra",
-   "kind/tracker",
-   "epic/atlas",
-   "epic/atlas-program"
-  ],
-  "title": "atlas ingestion program: semi-automated updates, versioning, provenance, feedback \u2014 long-term design + tasks (2026-11-04 brief)"
- },
- "5964": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "app/id",
-   "effort/l",
-   "kind/design",
-   "epic/id-program"
-  ],
-  "title": "id: design: dynamic user functions \u2014 server-compiled DLLs, hot-swap into running worlds without world recompile"
- },
- "5955": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/small-fix",
-   "priority/normal",
-   "queue/queued",
-   "app/id",
-   "effort/l",
-   "kind/design",
-   "epic/id-program"
-  ],
-  "title": "id: design program: worlds \u2014 advanced Roc libraries, capabilities, permissions, dynamic user functions, licensing (2026-11-04 brief)"
- },
- "5893": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/small-fix",
-   "status/blocked",
-   "priority/normal",
-   "app/id",
-   "queue/blocked",
-   "kind/design",
-   "task/fix",
-   "epic/id-program"
-  ],
-  "title": "id: design: CI tiering for adversarial & benchmark suites (from #5685)"
- },
- "5783": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "priority/low",
-   "queue/parked",
-   "app/id",
-   "kind/design",
-   "status/triaged",
-   "epic/id-program"
-  ],
-  "title": "id: design: ESP32 hardware platform line \u2014 boards, provisioning, firmware lifecycle, OTA, power"
- },
- "5774": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "priority/normal",
-   "status:to-do",
-   "task/fix",
-   "epic/atlas-program"
-  ],
-  "title": "atlas search: query-time parameter surface \u2014 every retrieval knob as a CLI flag / raw-query field, no hardcoded constants (extends #5741, #5668)"
- },
- "5773": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "task/fix",
-   "epic/atlas-program"
-  ],
-  "title": "atlas search: query-understanding front-end \u2014 spell correction + LLM query planner/rewriter as toggleable stages, dual submission with provenance (extends #5741)"
- },
- "5772": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "status/parked",
-   "priority/normal",
-   "queue/parked",
-   "work/assigned",
-   "kind/infrastructure",
-   "epic/lab-cluster"
-  ],
-  "title": "VMs: declarative guest definitions (nixvirt / microvm.nix) + mutable carve-out list"
- },
- "5765": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/normal",
-   "kind/tracker",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Epic: deployment architecture \u2014 services layer + deploy tool (tracking)"
- },
- "5760": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "user/review",
-   "priority/high",
-   "kind/infrastructure",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Fleet path Nix-build state: deployed fleet lags pkgs/fleet HEAD; remaining non-Nix pieces"
- },
- "5756": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/performance",
-   "status/in-progress",
-   "priority/normal",
-   "work/assigned",
-   "epic/fleet-orchestration"
-  ],
-  "title": "Connection perf: multiplexed persistent streams over one tunnel (replace HTTP-per-call + pool of 50)"
- },
- "5755": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "priority/normal",
-   "status:to-do",
-   "epic/atlas-program",
-   "primary-parent/atlas-program",
-   "stray-work"
-  ],
-  "title": "atlas core consumer wiring: fleet atlas-search fan-out over the TursoDB shard core (tier ceilings, merge, --expand hydration)"
- },
- "5753": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/in-progress",
-   "source/creator",
-   "priority/normal",
-   "queue/queued",
-   "app/id",
-   "effort/l",
-   "kind/design",
-   "epic/id-program"
-  ],
-  "title": "id: research/design: fork a Rust KDL stack for ID \u2014 universal + multiple annotations, upstream archaeology, fork-base selection (extends #5688)"
- },
- "5715": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "priority/normal",
-   "effort/s",
-   "app/pm-stack",
-   "epic/pm-stack"
-  ],
-  "title": "feat(pm-stack): publish freshness notices from orchestration-pass after durable commits"
- },
- "5696": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/low",
-   "kind/design",
-   "status/triaged",
-   "epic/fleet-tool",
-   "primary-parent/fleet-tool",
-   "stray-work"
-  ],
-  "title": "design: eBPF on the laptop (privileged host) \u2014 observability deferred with triggers, data-path acceleration rejected"
- },
- "5695": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "kind/design",
-   "status/triaged",
-   "epic/turso-cloudflare"
-  ],
-  "title": "design: move tiny config/KV tables (sources registries, public.muse_notes) from Supabase to D1 \u2014 gated on \u00a79.4 Q2"
- },
- "5693": {
-  "priority": [
-   "priority/normal",
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "status/parked",
-   "priority/normal",
-   "priority/low",
-   "queue/parked",
-   "kind/design",
-   "design/supabase-turso-migration",
-   "epic/turso-cloudflare"
-  ],
-  "title": "design: move ci.events webhook ledger from Supabase to Turso staging"
- },
- "5692": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "priority/normal",
-   "queue/blocked",
-   "work/assigned",
-   "kind/design",
-   "design/supabase-turso-migration",
-   "epic/turso-cloudflare"
-  ],
-  "title": "design: move sheet-derived domain staging + curated rows (19 tables) from Supabase to Turso"
- },
- "5690": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "priority/normal",
-   "kind/design",
-   "design/supabase-turso-migration",
-   "epic/turso-cloudflare"
-  ],
-  "title": "design: move agent append streams (agent.events, agent.quota_records) from Supabase to Turso staging"
- },
- "5685": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "app/id",
-   "effort/l",
-   "mode/online",
-   "kind/design",
-   "source/design-architect",
-   "status/triaged",
-   "epic/id-program"
-  ],
-  "title": "design(id): DoS suite & performance benchmark programme \u2014 adversarial CI coverage and per-interface regression gates"
- },
- "5678": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "app/id",
-   "kind/design",
-   "epic/id-program"
-  ],
-  "title": "id: design: Knowledge layer feature program \u2014 competitor feature matrix, import/export, read-authority"
- },
- "5674": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "app/id",
-   "kind/design",
-   "status/triaged",
-   "epic/id-program"
-  ],
-  "title": "id: design: Wire format & transport adapters \u2014 postcard schema, non-UDP carriers, relays/proxies"
- },
- "5670": {
-  "priority": [
-   "priority/medium"
-  ],
-  "effort": [],
-  "labels": [
-   "task/small-fix",
-   "kind/infrastructure",
-   "epic/atlas-program",
-   "priority/medium"
-  ],
-  "title": "migrate all Atlas/search/embedder scripts into developing-today/code + fleet binary; retire outside copies"
- },
- "5648": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "user/review",
-   "priority/low",
-   "meta/protocol-gap",
-   "source/dispatch",
-   "triage/invalid-as-work-item",
-   "epic/scheduled-tasks"
-  ],
-  "title": "Scheduled Suggestions \u2014 developing-today/code"
- },
- "5536": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "status/in-progress",
-   "priority/normal",
-   "app/id",
-   "work/assigned",
-   "epic/id-platform",
-   "epic/id-program"
-  ],
-  "title": "id: implement ID conversion engine - linked transfer pairs and rate authorisation (design #2063)"
- },
- "5535": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/feature",
-   "priority/normal",
-   "epic/id-program"
-  ],
-  "title": "id: implement Zettelkasten layer - multiplayer docs/wiki on ID (design #2048)"
- },
- "5534": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [],
-  "labels": [
-   "status:in-review",
-   "priority/high",
-   "app/id",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "id: implement ID messaging and relay protocol v1 (design #2036)"
- },
- "5528": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "status/in-progress",
-   "priority/normal",
-   "app/id",
-   "work/assigned",
-   "effort/l",
-   "kind/infrastructure",
-   "epic/id-program"
-  ],
-  "title": "id: implement Jurisdiction-partitioned hosted worlds and world blobs (design #3397)"
- },
- "5523": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "priority/normal",
-   "app/id",
-   "kind/enhancement",
-   "epic/id-program"
-  ],
-  "title": "id: implement Jurisdiction-aware per-user hosted stores (design #2283)"
- },
- "5451": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/triage",
-   "priority/normal",
-   "work/assigned",
-   "effort/s",
-   "meta/enriched",
-   "kind/enhancement",
-   "status/triaged",
-   "epic/storage"
-  ],
-  "title": "bws.yaml mirror freshness check: periodic bws-to-sops dry-run diff"
- },
- "5447": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/chore",
-   "task/triage",
-   "status/parked",
-   "priority/low",
-   "queue/parked",
-   "work/assigned",
-   "status/waiting-dependency",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "title": "chore(deps): remove the nixpkgs-25 regex-pcre pkg-config/pcre override once stock regex-pcre builds at the channel rev"
- },
- "5350": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "source/human",
-   "priority/high",
-   "effort/l",
-   "meta/enriched",
-   "kind/enhancement",
-   "meta/epic",
-   "epic/atlas",
-   "design/atlas-rust-binary",
-   "epic/atlas-program"
-  ],
-  "title": "Epic: Atlas as a Rust binary + multi-client search service (b+c)"
- },
- "5203": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/in-progress",
-   "priority/normal",
-   "area/infra",
-   "work/assigned",
-   "effort/l",
-   "meta/enriched",
-   "kind/infrastructure",
-   "epic/lab-cluster"
-  ],
-  "title": "impl(cluster): establish measured egress budgets and alerting"
- },
- "5082": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [],
-  "labels": [
-   "kind/bug",
-   "task/triage",
-   "priority/high",
-   "epic/pm-stack",
-   "primary-parent/pm-stack",
-   "stray-work"
-  ],
-  "title": "pm-stack(aggregator): /board, /api/board.json, /api/overview.json + /frag/overview die with empty replies at ~12s; /program HTML regrown to 1.16MB"
- },
- "5065": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "task/triage",
-   "source/queue-worker",
-   "priority/normal",
-   "meta/follow-up",
-   "area/infra",
-   "effort/m",
-   "meta/enriched",
-   "kind/enhancement",
-   "status/triaged",
-   "epic/fleet-orchestration"
-  ],
-  "title": "conductor babysitter: emit structured babysitter-escalation:v1 payload for every escalation (from #2021 design)"
- },
- "5060": {
-  "priority": [
-   "priority/high"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "priority/high",
-   "area/infra",
-   "queue/blocked",
-   "effort/m",
-   "meta/enriched",
-   "kind/design",
-   "epic/opencode-platform"
-  ],
-  "title": "quota(opendesign): billing quota ask cannot terminate at the OpenCode server \u2014 session-cookie credential the server cannot hold or use"
- },
- "5030": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "user/review",
-   "source/creator",
-   "priority/normal",
-   "area/infra",
-   "effort/l",
-   "meta/protocol-gap",
-   "kind/infrastructure",
-   "epic/lab-cluster"
-  ],
-  "title": "design(cluster): egress strategy for 2 Gbps home fiber \u2014 budgets, tunnel topology, failure matrix"
- },
- "5008": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "source/creator",
-   "priority/normal",
-   "queue/blocked",
-   "effort/l",
-   "meta/enriched",
-   "app/pm-stack",
-   "kind/enhancement",
-   "design/pm-data-migrations",
-   "epic/pm-stack"
-  ],
-  "title": "pm stack \u2192 Supabase phase 5 (#3142): central management surface \u2014 inspect / pause / repair every component's state"
- },
- "5007": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "effort/l",
-   "meta/enriched",
-   "app/pm-stack",
-   "kind/enhancement",
-   "status/waiting-dependency",
-   "design/pm-data-migrations",
-   "epic/pm-stack"
-  ],
-  "title": "pm stack \u2192 Supabase phase 4 (#3142): backlog state derived from DB + GitHub, markdown becomes a view"
- },
- "5006": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/l"
-  ],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "source/creator",
-   "priority/normal",
-   "queue/blocked",
-   "effort/l",
-   "meta/enriched",
-   "app/pm-stack",
-   "kind/enhancement",
-   "status/waiting-dependency",
-   "design/pm-data-migrations",
-   "epic/pm-stack"
-  ],
-  "title": "pm stack \u2192 Supabase phase 3 (#3142): fleet-feed snapshots land as DB rows first, served JSON derived"
- },
- "4989": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/triage",
-   "status/blocked",
-   "source/queue-worker",
-   "priority/normal",
-   "area/infra",
-   "user/escalated",
-   "queue/blocked",
-   "effort/s",
-   "kind/infrastructure",
-   "epic/turso-cloudflare"
-  ],
-  "title": "infra/dns apply window: clear the phantom state entry, re-save encrypted state, decide the 9 unmanaged developing-today.com records \u2014 needs Drew's go-ahead"
- },
- "4986": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [],
-  "labels": [
-   "source/creator",
-   "priority/normal",
-   "queue/queued",
-   "meta/protocol-gap",
-   "kind/infrastructure",
-   "status/triaged",
-   "epic/fleet-orchestration"
-  ],
-  "title": "implement: placement framework v1 \u2014 machine-readable decision table + placement record on fleet dispatches (from #2024)"
- },
- "4921": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "effort/s",
-   "kind/infrastructure",
-   "epic/fleet-orchestration"
-  ],
-  "title": "steward ledger: queue-health figures require two agreeing on-disk reads before recording (6 corrections in 2 windows)"
- },
- "4919": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/s"
-  ],
-  "labels": [
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "effort/s",
-   "kind/infrastructure",
-   "epic/fleet-orchestration"
-  ],
-  "title": "fleet telemetry adoption: workers complete tasks without pool/model/effort/cost fields (1 of 846 post-#1582 completions)"
- },
- "4904": {
-  "priority": [
-   "priority/low"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status/blocked",
-   "source/creator",
-   "priority/low",
-   "area/infra",
-   "user/escalated",
-   "queue/blocked",
-   "effort/m",
-   "kind/infrastructure",
-   "mode/online",
-   "epic/lab-cluster"
-  ],
-  "title": "ops(cluster): OCI tenancy access + Always Free fleet provisioning (child of #1091)"
- },
- "4825": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "kind/feature",
-   "task/triage",
-   "source/creator",
-   "priority/normal",
-   "effort/m",
-   "app/pm-stack",
-   "status/waiting-dependency",
-   "epic/pm-stack"
-  ],
-  "title": "impl(pm-stack): cost-anomaly detection to Needs-you via the alert throat (#1259 slice 4)"
- },
- "4604": {
-  "priority": [
-   "priority/normal"
-  ],
-  "effort": [
-   "effort/m"
-  ],
-  "labels": [
-   "status/in-progress",
-   "source/queue-worker",
-   "priority/normal",
-   "area/infra",
-   "effort/m",
-   "meta/enriched",
-   "kind/infrastructure",
-   "stray-work",
-   "stray/needs-parent"
-  ],
-  "title": "Standing sweep: git-hygiene-sweep job \u2014 publish reconciliation + idle build-artifact cleanup (tracking)"
- }
+  "8822": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": ["priority/low", "kind/design", "design", "epic/design-register", "epic/mcpx", "epic/mcpx-platform"],
+    "title": "mcpx dedup \u2014 one canonical mcpx source in developing-today/code (shipped \u2014 tracking home)"
+  },
+  "8821": {
+    "priority": ["priority/low"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status/needs-triage",
+      "priority/low",
+      "effort/m",
+      "kind/design",
+      "design",
+      "epic/design-register",
+      "epic/turso-cloudflare"
+    ],
+    "title": "AI Gateway \"opencode-gateway\" (shipped \u2014 tracking home)"
+  },
+  "8820": {
+    "priority": ["priority/low"],
+    "effort": ["effort/xs"],
+    "labels": [
+      "status/needs-triage",
+      "priority/low",
+      "effort/xs",
+      "kind/design",
+      "design",
+      "epic/design-register",
+      "epic/turso-cloudflare"
+    ],
+    "title": "Cloudflare credential architecture \u2014 scoped tokens + Bitwarden backup (shipped \u2014 tracking home)"
+  },
+  "8810": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "task/small-fix",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "meta/follow-up",
+      "user/escalated",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "mode/online",
+      "design",
+      "epic/design-register",
+      "epic/mcpx-platform"
+    ],
+    "title": "One-command local agent CLI via this VM's mcpx \u2014 needs Drew's OS / call-method / auth answers"
+  },
+  "8809": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "meta/follow-up",
+      "user/escalated",
+      "work/assigned",
+      "effort/m",
+      "mode/online",
+      "design",
+      "epic/design-register",
+      "epic/mcpx",
+      "epic/mcpx-platform"
+    ],
+    "title": "mcpx parity: GitHub / Atlassian / Datadog MCP server logins (Drew-gated OAuth/PAT)"
+  },
+  "8808": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/needs-triage",
+      "user/review",
+      "source/human",
+      "priority/normal",
+      "meta/follow-up",
+      "effort/m",
+      "mode/online",
+      "design",
+      "epic/design-register",
+      "epic/turso-cloudflare"
+    ],
+    "title": "Registrar/DNS: per-domain classification for Drew's transfer/DNS picks (Porkbun stays the default layer)"
+  },
+  "8807": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "user/review",
+      "source/human",
+      "priority/normal",
+      "meta/follow-up",
+      "effort/m",
+      "meta/protocol-gap",
+      "mode/online",
+      "design",
+      "epic/design-register",
+      "epic/turso-cloudflare"
+    ],
+    "title": "Grounded search plane: AI Gateway billing decision \u2014 load ~$10 credits vs BYOK vs hold"
+  },
+  "8787": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "user/escalated",
+      "effort/m",
+      "kind/infrastructure",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "title": "Attribution: declarative auditd for signal syscalls on the laptop (follow-up to #8777)"
+  },
+  "8777": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "user/escalated",
+      "queue/blocked",
+      "work/assigned",
+      "effort/s",
+      "kind/infrastructure",
+      "epic/pm-stack"
+    ],
+    "title": "Decisions page 'crash' 2026-11-11: pm-aggregator + pm-dispatch SIGTERM'd mid-session, no self-heal (Restart=on-failure treats SIGTERM as clean)"
+  },
+  "8625": {
+    "priority": ["priority/high"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status/needs-triage",
+      "priority/high",
+      "effort/m",
+      "kind/design",
+      "area/atlas-search",
+      "epic/atlas",
+      "design/atlas-memory-integration",
+      "epic/atlas-program"
+    ],
+    "title": "atlas memory slice 3: MCP query surface over the unified Atlas index (mcpx namespace) (#8567)"
+  },
+  "8605": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/bug",
+      "task/small-fix",
+      "status/parked",
+      "priority/normal",
+      "work/assigned",
+      "effort/s",
+      "app/pm-stack",
+      "epic/pm-stack",
+      "primary-parent/pm-stack",
+      "stray-work"
+    ],
+    "title": "needs-drew: close the alert incident when the question is answered"
+  },
+  "8585": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "kind/infrastructure",
+      "epic/fleet-tool",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Fleet unification slice 7: label de-mirroring and the final reconciliation"
+  },
+  "8583": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "priority/high",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "kind/infrastructure",
+      "epic/fleet-tool",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Fleet unification slice 5: local coordination replica for database-down resilience"
+  },
+  "8581": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "status/parked",
+      "priority/high",
+      "queue/parked",
+      "work/assigned",
+      "effort/l",
+      "kind/infrastructure",
+      "epic/fleet-tool",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Fleet unification slice 3: fleet verb contract v2 \u2014 routes and degraded modes in the tool"
+  },
+  "8575": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status/needs-triage",
+      "priority/normal",
+      "effort/m",
+      "kind/design",
+      "epic/fleet-tool",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Design: one door, one home per fact \u2014 the fleet tool owns every route and every fallback"
+  },
+  "8570": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "priority/normal",
+      "effort/l",
+      "app/pm-stack",
+      "design/pm-notifications",
+      "epic/pm-stack"
+    ],
+    "title": "pm-stack Phase 3: consolidation \u2014 merge aggregator, quota gatherer, fleet-feed collector and projector into one pm-core service (dispatch stays separate)"
+  },
+  "8546": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "status/in-progress",
+      "priority/normal",
+      "app/id",
+      "work/assigned",
+      "effort/l",
+      "epic/id-program"
+    ],
+    "title": "id: implement program update channels + update flow into worlds (from #6293)"
+  },
+  "8479": {
+    "priority": ["priority/high"],
+    "effort": [],
+    "labels": [
+      "status/in-progress",
+      "priority/high",
+      "area/infra",
+      "work/assigned",
+      "kind/enhancement",
+      "epic/atlas",
+      "design/atlas-memory-integration",
+      "epic/atlas-program"
+    ],
+    "title": "Atlas boundary remediation: secret-bearing rows still live in the production monolith and a local replica (#6021 wave 1)"
+  },
+  "8465": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": ["kind/test", "task/small-fix", "priority/normal", "app/mcpx", "effort/l", "epic/mcpx-platform"],
+    "title": "mcpx coverage burn-down: CLI commands (running group) with no integration-test exercise"
+  },
+  "8408": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/low",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "kind/enhancement",
+      "epic/lab-cluster"
+    ],
+    "title": "impl(cluster): enforce egress admission and degraded-link priorities"
+  },
+  "8324": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": ["priority/low", "source/dispatch", "kind/tracker", "epic/scheduled-tasks"],
+    "title": "Scheduled Suggestions \u2014 developing-today/code"
+  },
+  "8282": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status:in-review",
+      "task/small-fix",
+      "priority/normal",
+      "queue/parked",
+      "app/id",
+      "effort/l",
+      "kind/enhancement",
+      "epic/id-program"
+    ],
+    "title": "id: implement template-world snapshot export/import (from #6278)"
+  },
+  "8231": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "area/infra",
+      "queue/blocked",
+      "effort/m",
+      "status/triaged",
+      "epic/atlas-program"
+    ],
+    "title": "Atlas cold tier: shard compaction for partial retirement \u2014 #6042 follow-on 5"
+  },
+  "8230": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/small-fix",
+      "priority/normal",
+      "queue/queued",
+      "area/infra",
+      "effort/l",
+      "epic/atlas-program"
+    ],
+    "title": "Atlas cold tier: cold-roundtrip-verify tool \u2014 #6042 follow-on 4"
+  },
+  "8170": {
+    "priority": ["priority/critical"],
+    "effort": [],
+    "labels": [
+      "task/small-fix",
+      "status/in-progress",
+      "priority/critical",
+      "queue/claimed",
+      "work/assigned",
+      "kind/infrastructure",
+      "epic/pm-stack"
+    ],
+    "title": "fleet-stalling: primary clone dirt blocks OpenCode claimant and pm-git-sync"
+  },
+  "8102": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "kind/security",
+      "status/parked",
+      "priority/low",
+      "queue/parked",
+      "work/assigned",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Provider self-renewal audit 2026-11-09 \u2014 every door checked against Drew's rule (all providers renew themselves)"
+  },
+  "8052": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": ["kind/chore", "priority/low", "source/dispatch", "epic/scheduled-tasks"],
+    "title": "Scheduled Suggestions \u2014 developing-today/code"
+  },
+  "8043": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "kind/chore",
+      "task/small-fix",
+      "status/in-progress",
+      "priority/low",
+      "work/assigned",
+      "epic/scheduled-tasks",
+      "primary-parent/scheduled-tasks",
+      "stray-work"
+    ],
+    "title": "Close three false Globalping incidents on /alerts (2026-11-09 05:41 CST fabricated-result posts; services verified healthy)"
+  },
+  "7969": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": ["kind/feature", "status/parked", "priority/normal", "queue/parked", "effort/l", "epic/atlas-program"],
+    "title": "impl(atlas): recurring ingestion sweep runner + guardrail monitor + plan-headroom reporting (#6019)"
+  },
+  "7944": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/security",
+      "task/small-fix",
+      "status/parked",
+      "priority/normal",
+      "queue/parked",
+      "app/id",
+      "epic/id-program"
+    ],
+    "title": "id: implement the #5905 provider security model \u2014 admission verification and ceiling-composition audit"
+  },
+  "7938": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "status/in-progress",
+      "source/queue-worker",
+      "priority/normal",
+      "meta/follow-up",
+      "app/id",
+      "epic/id-program"
+    ],
+    "title": "id: implement: native Android client v1 \u2014 slices from the #5780 design"
+  },
+  "7849": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": ["kind/feature", "priority/low", "app/id", "effort/l", "epic/id-program"],
+    "title": "id: implement thread resolution & change proposals (per #5874 decision record)"
+  },
+  "7612": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "app/id",
+      "queue/blocked",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "epic/id-program"
+    ],
+    "title": "id: implement native graph navigation API v1 (per #5831 decision record)"
+  },
+  "7574": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/parked",
+      "priority/low",
+      "app/id",
+      "work/assigned",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "status/waiting-dependency",
+      "epic/id-program"
+    ],
+    "title": "id: spill v2 phase 3 \u2014 multi-world spill admission control and fairness budgets (#5787)"
+  },
+  "7573": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "priority/low",
+      "app/id",
+      "queue/blocked",
+      "work/assigned",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "status/waiting-dependency",
+      "epic/id-program"
+    ],
+    "title": "id: spill v2 phase 2 \u2014 read replicas with position-watermark staleness contract (#5787)"
+  },
+  "7572": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/blocked",
+      "priority/high",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "epic/id-program"
+    ],
+    "title": "id: spill v2 phase 1 \u2014 pool roster, reader-then-holder eligibility, automatic lease failover (#5787)"
+  },
+  "7297": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": ["priority/low", "kind/tracker", "stray-work", "stray/needs-parent"],
+    "title": "Unowned PR batch from branch disposition (2026-11-07)"
+  },
+  "7079": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "task/small-fix",
+      "status/in-progress",
+      "priority/normal",
+      "queue/queued",
+      "work/assigned",
+      "effort/m",
+      "meta/enriched",
+      "kind/tracker",
+      "epic/pm-stack"
+    ],
+    "title": "Closure audit: every closed issue/PR verified; unmerged branches + unpushed worktrees inventoried"
+  },
+  "7030": {
+    "priority": ["priority/critical"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status:in-review",
+      "task/small-fix",
+      "source/creator",
+      "priority/critical",
+      "queue/queued",
+      "effort/m",
+      "kind/enhancement",
+      "epic/pm-stack"
+    ],
+    "title": "fleet-stalling: Drew's expedite set has no active worker"
+  },
+  "7013": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["task/triage", "source/creator", "priority/normal", "kind/tracker", "epic/fleet-orchestration"],
+    "title": "watch: model deprecations + stealth refreshes \u2014 design, seed list, and the announcement gap"
+  },
+  "7011": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "status/parked",
+      "source/creator",
+      "priority/normal",
+      "queue/parked",
+      "work/assigned",
+      "kind/research"
+    ],
+    "title": "investigate: CPU/memory load over time + parallelism sweet spot on the sandbox VM"
+  },
+  "6992": {
+    "priority": ["priority/high"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/bug",
+      "task/ci-investigation",
+      "priority/high",
+      "queue/parked",
+      "effort/m",
+      "status/triaged",
+      "stray-work",
+      "stray/needs-parent"
+    ],
+    "title": "pm-dispatch: POST /v1/sessions and /v1/tasks answer HTTP 502 \u2014 daily upstream sync dead since 2026-11-04"
+  },
+  "6972": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "priority/low",
+      "area/infra",
+      "meta/enriched",
+      "status/triaged",
+      "status/waiting-dependency",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Flag: right-size the Beam seat in beam-plan / scout \u2014 AA II sub-20 on two consecutive pulls (17.7 \u2192 17.73)"
+  },
+  "6827": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "area/infra",
+      "effort/s",
+      "meta/enriched",
+      "kind/infrastructure",
+      "epic/turso-cloudflare"
+    ],
+    "title": "turso CLI: no rename and no libsql->TursoDB mode conversion \u2014 every fix is a full export/import data move"
+  },
+  "6816": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/blocked",
+      "source/queue-worker",
+      "priority/high",
+      "effort/l",
+      "meta/enriched",
+      "kind/infrastructure",
+      "app/pm-stack",
+      "design/pm-data-migrations",
+      "epic/pm-stack"
+    ],
+    "title": "impl(pm-stack): Kaneo/Grist/Pad canonical stores to Supabase-backed homes + cold-restore runbook and first laptop-off drill (#3989 slice)"
+  },
+  "6759": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "priority/normal",
+      "queue/parked",
+      "area/infra",
+      "status/triaged",
+      "epic/fleet-orchestration"
+    ],
+    "title": "impl: telemetry rollup \u2014 one stats pipeline under fleet init (implements the #5925 design)"
+  },
+  "6666": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "effort/m",
+      "meta/enriched",
+      "kind/enhancement",
+      "meta/epic",
+      "app/atlas-search",
+      "epic/atlas-program"
+    ],
+    "title": "atlas shard consumer: serve-mode (fleet serve search role) and #5668 snapshot-id integration (follow-up of #5755 slice 1)"
+  },
+  "6581": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status:in-review",
+      "task/small-fix",
+      "priority/high",
+      "work/assigned",
+      "effort/l",
+      "kind/infrastructure",
+      "design/supabase-turso-migration",
+      "epic/turso-cloudflare"
+    ],
+    "title": "Supabase \u2192 Turso migration \u2014 merged wave plan (executes #5690\u2013#5693)"
+  },
+  "6513": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": ["kind/feature", "task/small-fix", "priority/normal", "app/id", "effort/l", "epic/id-program"],
+    "title": "id: implement Notion importer per #6436 design"
+  },
+  "6381": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/parked",
+      "source/human",
+      "priority/low",
+      "queue/parked",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "epic/id-program"
+    ],
+    "title": "[Innovation] AI-Powered File Management Integration"
+  },
+  "6312": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/normal",
+      "app/id",
+      "epic",
+      "effort/l",
+      "meta/enriched",
+      "status:to-do",
+      "epic/id-platform",
+      "design/id-phase-14"
+    ],
+    "title": "id: Phase 14 \u2014 hosted, federated, local-first (plan of record)"
+  },
+  "6307": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "queue/blocked",
+      "effort/s",
+      "meta/enriched",
+      "status/triaged",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Scale & performance hardening \u2014 v4 \u2014 outline: public-server targets"
+  },
+  "6306": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/low",
+      "queue/queued",
+      "app/id",
+      "effort/s",
+      "meta/enriched",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Scale & performance hardening \u2014 v3 \u2014 outline: multi-node chaos"
+  },
+  "6305": {
+    "priority": ["priority/high"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/high",
+      "app/id",
+      "queue/blocked",
+      "work/assigned",
+      "effort/m",
+      "meta/enriched",
+      "status/triaged",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Scale & performance hardening \u2014 v2 \u2014 outline: growth policy"
+  },
+  "6304": {
+    "priority": ["priority/high"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status:in-review",
+      "kind/feature",
+      "source/human",
+      "priority/high",
+      "queue/queued",
+      "app/id",
+      "effort/m",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Scale & performance hardening \u2014 v1 \u2014 first-iteration design"
+  },
+  "6299": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "queue/blocked",
+      "work/assigned",
+      "effort/s",
+      "meta/enriched",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v4 \u2014 outline: third-party shells"
+  },
+  "6298": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/parked",
+      "source/human",
+      "priority/low",
+      "queue/parked",
+      "app/id",
+      "work/assigned",
+      "effort/s",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v3 \u2014 outline: hardware shell"
+  },
+  "6297": {
+    "priority": ["priority/low"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status:in-review",
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "effort/m",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 v2 \u2014 outline: native & TUI completion"
+  },
+  "6286": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "queue/queued",
+      "app/id",
+      "effort/s",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v4 \u2014 outline: public-server operation"
+  },
+  "6285": {
+    "priority": ["priority/low"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/low",
+      "queue/queued",
+      "app/id",
+      "effort/s",
+      "meta/enriched",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v3 \u2014 outline: many nodes"
+  },
+  "6284": {
+    "priority": ["priority/low"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "effort/m",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 v2 \u2014 outline: custody & lifecycle"
+  },
+  "6282": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Creator tooling & insight \u2014 core topic (research + design)"
+  },
+  "6281": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Scale & performance hardening \u2014 core topic (research + design)"
+  },
+  "6280": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/parked",
+      "source/human",
+      "priority/normal",
+      "queue/parked",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "status/triaged",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Agents in worlds (MCP bridge) \u2014 core topic (research + design)"
+  },
+  "6279": {
+    "priority": ["priority/low"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/human",
+      "priority/low",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): More shells (mobile, native, hardware) \u2014 core topic (research + design)"
+  },
+  "6277": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "source/human",
+      "priority/normal",
+      "app/id",
+      "effort/l",
+      "meta/enriched",
+      "status/triaged",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Discovery, registry & federation \u2014 core topic (research + design)"
+  },
+  "6276": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/high",
+      "queue/queued",
+      "app/id",
+      "next",
+      "effort/l",
+      "status/waiting-dependency",
+      "epic/id-platform",
+      "design/id-phase-14",
+      "epic/id-program"
+    ],
+    "title": "id(phase-14): Hosted worlds & always-on hosting \u2014 core topic (research + design)"
+  },
+  "6254": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "status/blocked",
+      "priority/low",
+      "area/infra",
+      "queue/blocked",
+      "work/assigned",
+      "meta/enriched",
+      "epic/opencode-platform"
+    ],
+    "title": "pool flag: add Tencent Hy4 to the Flash pool family via opencode-go \u2014 AA 34.6 vs Flash #high 28.6 (+6.0), Go catalog door $0.834/$2.501, AA 93.5 t/s"
+  },
+  "6228": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/in-progress",
+      "priority/normal",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "app/atlas",
+      "epic/atlas-program"
+    ],
+    "title": "feat(atlas): schema-driven filter surface \u2014 implementation programme (from design #5410)"
+  },
+  "6167": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "queue/queued",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "epic/fleet-orchestration"
+    ],
+    "title": "OpenClaw: post-fix follow-ups \u2014 activation queue behind #6156, memory-wiki, channel completion menu, gateway-death alerting"
+  },
+  "6077": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "kind/chore",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "queue/blocked",
+      "effort/l",
+      "meta/enriched",
+      "mode/physical",
+      "task/small_fix",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): cluster interconnect \u2014 connect the dozen cluster machines + 2\u20133 mini PCs"
+  },
+  "6075": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/chore",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "effort/m",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): rack Dell switch 3 \u2014 rails, firmware, initial config, config stored, labels"
+  },
+  "6074": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "queue/blocked",
+      "effort/m",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): rack Dell switch 2 \u2014 rails, firmware, initial config, config stored, labels"
+  },
+  "6073": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "queue/blocked",
+      "effort/m",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): rack Dell switch 1 \u2014 rails, firmware, initial config, config stored, labels"
+  },
+  "6071": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "status/blocked",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "queue/blocked",
+      "effort/s",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): install 3 more Celestia DX010 units"
+  },
+  "6070": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "kind/chore",
+      "source/human",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "effort/s",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): another 4 each of racking (as dictated)"
+  },
+  "6068": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "source/human",
+      "priority/normal",
+      "queue/queued",
+      "area/infra",
+      "work/assigned",
+      "effort/m",
+      "meta/enriched",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): rewire the mesh Wi-Fi"
+  },
+  "6067": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "status/blocked",
+      "priority/normal",
+      "area/infra",
+      "queue/blocked",
+      "mode/physical",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(lab): reconfigure the edge routing and rewire"
+  },
+  "6066": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["kind/chore", "task/triage", "priority/normal", "area/infra", "status/triaged", "epic/lab-cluster"],
+    "title": "epic(lab): home lab build-out \u2014 racking, switches, edge routing, mesh Wi-Fi, cluster bring-up (tracking)"
+  },
+  "6052": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "priority/normal",
+      "queue/queued",
+      "area/infra",
+      "kind/design",
+      "status/waiting-dependency",
+      "epic/atlas-program"
+    ],
+    "title": "decision(atlas): external-content ingestion policy \u2014 the three zones and what is stored per zone"
+  },
+  "6029": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["kind/chore", "status/blocked", "priority/normal", "area/infra", "queue/blocked", "epic/atlas-program"],
+    "title": "task(atlas): audit existing embeds for provenance/path correctness against the marking standard"
+  },
+  "6025": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "area/infra",
+      "queue/blocked",
+      "kind/enhancement",
+      "epic/atlas-program"
+    ],
+    "title": "task(atlas): first-pass corpus ingestion \u2014 all code repos, all findable docs, dezren39/cairn"
+  },
+  "6024": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["task/triage", "priority/normal", "area/infra", "kind/design", "status/triaged", "epic/atlas-program"],
+    "title": "research(licensing): may we ingest external GitHub comments/discussions into Atlas? \u2014 gate for the external corpus"
+  },
+  "6018": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["task/triage", "priority/normal", "area/infra", "kind/tracker", "epic/atlas", "epic/atlas-program"],
+    "title": "atlas ingestion program: semi-automated updates, versioning, provenance, feedback \u2014 long-term design + tasks (2026-11-04 brief)"
+  },
+  "5964": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": ["task/triage", "priority/normal", "app/id", "effort/l", "kind/design", "epic/id-program"],
+    "title": "id: design: dynamic user functions \u2014 server-compiled DLLs, hot-swap into running worlds without world recompile"
+  },
+  "5955": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/small-fix",
+      "priority/normal",
+      "queue/queued",
+      "app/id",
+      "effort/l",
+      "kind/design",
+      "epic/id-program"
+    ],
+    "title": "id: design program: worlds \u2014 advanced Roc libraries, capabilities, permissions, dynamic user functions, licensing (2026-11-04 brief)"
+  },
+  "5893": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/small-fix",
+      "status/blocked",
+      "priority/normal",
+      "app/id",
+      "queue/blocked",
+      "kind/design",
+      "task/fix",
+      "epic/id-program"
+    ],
+    "title": "id: design: CI tiering for adversarial & benchmark suites (from #5685)"
+  },
+  "5783": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "priority/low",
+      "queue/parked",
+      "app/id",
+      "kind/design",
+      "status/triaged",
+      "epic/id-program"
+    ],
+    "title": "id: design: ESP32 hardware platform line \u2014 boards, provisioning, firmware lifecycle, OTA, power"
+  },
+  "5774": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["kind/feature", "priority/normal", "status:to-do", "task/fix", "epic/atlas-program"],
+    "title": "atlas search: query-time parameter surface \u2014 every retrieval knob as a CLI flag / raw-query field, no hardcoded constants (extends #5741, #5668)"
+  },
+  "5773": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "task/fix",
+      "epic/atlas-program"
+    ],
+    "title": "atlas search: query-understanding front-end \u2014 spell correction + LLM query planner/rewriter as toggleable stages, dual submission with provenance (extends #5741)"
+  },
+  "5772": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "status/parked",
+      "priority/normal",
+      "queue/parked",
+      "work/assigned",
+      "kind/infrastructure",
+      "epic/lab-cluster"
+    ],
+    "title": "VMs: declarative guest definitions (nixvirt / microvm.nix) + mutable carve-out list"
+  },
+  "5765": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["priority/normal", "kind/tracker", "epic/fleet-orchestration"],
+    "title": "Epic: deployment architecture \u2014 services layer + deploy tool (tracking)"
+  },
+  "5760": {
+    "priority": ["priority/high"],
+    "effort": [],
+    "labels": ["task/triage", "user/review", "priority/high", "kind/infrastructure", "epic/fleet-orchestration"],
+    "title": "Fleet path Nix-build state: deployed fleet lags pkgs/fleet HEAD; remaining non-Nix pieces"
+  },
+  "5756": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/performance",
+      "status/in-progress",
+      "priority/normal",
+      "work/assigned",
+      "epic/fleet-orchestration"
+    ],
+    "title": "Connection perf: multiplexed persistent streams over one tunnel (replace HTTP-per-call + pool of 50)"
+  },
+  "5755": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "priority/normal",
+      "status:to-do",
+      "epic/atlas-program",
+      "primary-parent/atlas-program",
+      "stray-work"
+    ],
+    "title": "atlas core consumer wiring: fleet atlas-search fan-out over the TursoDB shard core (tier ceilings, merge, --expand hydration)"
+  },
+  "5753": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/in-progress",
+      "source/creator",
+      "priority/normal",
+      "queue/queued",
+      "app/id",
+      "effort/l",
+      "kind/design",
+      "epic/id-program"
+    ],
+    "title": "id: research/design: fork a Rust KDL stack for ID \u2014 universal + multiple annotations, upstream archaeology, fork-base selection (extends #5688)"
+  },
+  "5715": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": ["kind/feature", "task/triage", "priority/normal", "effort/s", "app/pm-stack", "epic/pm-stack"],
+    "title": "feat(pm-stack): publish freshness notices from orchestration-pass after durable commits"
+  },
+  "5696": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "priority/low",
+      "kind/design",
+      "status/triaged",
+      "epic/fleet-tool",
+      "primary-parent/fleet-tool",
+      "stray-work"
+    ],
+    "title": "design: eBPF on the laptop (privileged host) \u2014 observability deferred with triggers, data-path acceleration rejected"
+  },
+  "5695": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["task/triage", "priority/normal", "kind/design", "status/triaged", "epic/turso-cloudflare"],
+    "title": "design: move tiny config/KV tables (sources registries, public.muse_notes) from Supabase to D1 \u2014 gated on \u00a79.4 Q2"
+  },
+  "5693": {
+    "priority": ["priority/normal", "priority/low"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "status/parked",
+      "priority/normal",
+      "priority/low",
+      "queue/parked",
+      "kind/design",
+      "design/supabase-turso-migration",
+      "epic/turso-cloudflare"
+    ],
+    "title": "design: move ci.events webhook ledger from Supabase to Turso staging"
+  },
+  "5692": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "priority/normal",
+      "queue/blocked",
+      "work/assigned",
+      "kind/design",
+      "design/supabase-turso-migration",
+      "epic/turso-cloudflare"
+    ],
+    "title": "design: move sheet-derived domain staging + curated rows (19 tables) from Supabase to Turso"
+  },
+  "5690": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "priority/normal",
+      "kind/design",
+      "design/supabase-turso-migration",
+      "epic/turso-cloudflare"
+    ],
+    "title": "design: move agent append streams (agent.events, agent.quota_records) from Supabase to Turso staging"
+  },
+  "5685": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "priority/normal",
+      "app/id",
+      "effort/l",
+      "mode/online",
+      "kind/design",
+      "source/design-architect",
+      "status/triaged",
+      "epic/id-program"
+    ],
+    "title": "design(id): DoS suite & performance benchmark programme \u2014 adversarial CI coverage and per-interface regression gates"
+  },
+  "5678": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["task/triage", "source/creator", "priority/normal", "app/id", "kind/design", "epic/id-program"],
+    "title": "id: design: Knowledge layer feature program \u2014 competitor feature matrix, import/export, read-authority"
+  },
+  "5674": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "task/triage",
+      "source/creator",
+      "priority/normal",
+      "app/id",
+      "kind/design",
+      "status/triaged",
+      "epic/id-program"
+    ],
+    "title": "id: design: Wire format & transport adapters \u2014 postcard schema, non-UDP carriers, relays/proxies"
+  },
+  "5670": {
+    "priority": ["priority/medium"],
+    "effort": [],
+    "labels": ["task/small-fix", "kind/infrastructure", "epic/atlas-program", "priority/medium"],
+    "title": "migrate all Atlas/search/embedder scripts into developing-today/code + fleet binary; retire outside copies"
+  },
+  "5648": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "user/review",
+      "priority/low",
+      "meta/protocol-gap",
+      "source/dispatch",
+      "triage/invalid-as-work-item",
+      "epic/scheduled-tasks"
+    ],
+    "title": "Scheduled Suggestions \u2014 developing-today/code"
+  },
+  "5536": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "kind/feature",
+      "status/in-progress",
+      "priority/normal",
+      "app/id",
+      "work/assigned",
+      "epic/id-platform",
+      "epic/id-program"
+    ],
+    "title": "id: implement ID conversion engine - linked transfer pairs and rate authorisation (design #2063)"
+  },
+  "5535": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["kind/feature", "priority/normal", "epic/id-program"],
+    "title": "id: implement Zettelkasten layer - multiplayer docs/wiki on ID (design #2048)"
+  },
+  "5534": {
+    "priority": ["priority/high"],
+    "effort": [],
+    "labels": ["status:in-review", "priority/high", "app/id", "kind/enhancement", "epic/id-program"],
+    "title": "id: implement ID messaging and relay protocol v1 (design #2036)"
+  },
+  "5528": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "status/in-progress",
+      "priority/normal",
+      "app/id",
+      "work/assigned",
+      "effort/l",
+      "kind/infrastructure",
+      "epic/id-program"
+    ],
+    "title": "id: implement Jurisdiction-partitioned hosted worlds and world blobs (design #3397)"
+  },
+  "5523": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": ["priority/normal", "app/id", "kind/enhancement", "epic/id-program"],
+    "title": "id: implement Jurisdiction-aware per-user hosted stores (design #2283)"
+  },
+  "5451": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/triage",
+      "priority/normal",
+      "work/assigned",
+      "effort/s",
+      "meta/enriched",
+      "kind/enhancement",
+      "status/triaged",
+      "epic/storage"
+    ],
+    "title": "bws.yaml mirror freshness check: periodic bws-to-sops dry-run diff"
+  },
+  "5447": {
+    "priority": ["priority/low"],
+    "effort": [],
+    "labels": [
+      "kind/chore",
+      "task/triage",
+      "status/parked",
+      "priority/low",
+      "queue/parked",
+      "work/assigned",
+      "status/waiting-dependency",
+      "stray-work",
+      "stray/needs-parent"
+    ],
+    "title": "chore(deps): remove the nixpkgs-25 regex-pcre pkg-config/pcre override once stock regex-pcre builds at the channel rev"
+  },
+  "5350": {
+    "priority": ["priority/high"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "source/human",
+      "priority/high",
+      "effort/l",
+      "meta/enriched",
+      "kind/enhancement",
+      "meta/epic",
+      "epic/atlas",
+      "design/atlas-rust-binary",
+      "epic/atlas-program"
+    ],
+    "title": "Epic: Atlas as a Rust binary + multi-client search service (b+c)"
+  },
+  "5203": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/in-progress",
+      "priority/normal",
+      "area/infra",
+      "work/assigned",
+      "effort/l",
+      "meta/enriched",
+      "kind/infrastructure",
+      "epic/lab-cluster"
+    ],
+    "title": "impl(cluster): establish measured egress budgets and alerting"
+  },
+  "5082": {
+    "priority": ["priority/high"],
+    "effort": [],
+    "labels": ["kind/bug", "task/triage", "priority/high", "epic/pm-stack", "primary-parent/pm-stack", "stray-work"],
+    "title": "pm-stack(aggregator): /board, /api/board.json, /api/overview.json + /frag/overview die with empty replies at ~12s; /program HTML regrown to 1.16MB"
+  },
+  "5065": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "task/triage",
+      "source/queue-worker",
+      "priority/normal",
+      "meta/follow-up",
+      "area/infra",
+      "effort/m",
+      "meta/enriched",
+      "kind/enhancement",
+      "status/triaged",
+      "epic/fleet-orchestration"
+    ],
+    "title": "conductor babysitter: emit structured babysitter-escalation:v1 payload for every escalation (from #2021 design)"
+  },
+  "5060": {
+    "priority": ["priority/high"],
+    "effort": ["effort/m"],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "priority/high",
+      "area/infra",
+      "queue/blocked",
+      "effort/m",
+      "meta/enriched",
+      "kind/design",
+      "epic/opencode-platform"
+    ],
+    "title": "quota(opendesign): billing quota ask cannot terminate at the OpenCode server \u2014 session-cookie credential the server cannot hold or use"
+  },
+  "5030": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "user/review",
+      "source/creator",
+      "priority/normal",
+      "area/infra",
+      "effort/l",
+      "meta/protocol-gap",
+      "kind/infrastructure",
+      "epic/lab-cluster"
+    ],
+    "title": "design(cluster): egress strategy for 2 Gbps home fiber \u2014 budgets, tunnel topology, failure matrix"
+  },
+  "5008": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "source/creator",
+      "priority/normal",
+      "queue/blocked",
+      "effort/l",
+      "meta/enriched",
+      "app/pm-stack",
+      "kind/enhancement",
+      "design/pm-data-migrations",
+      "epic/pm-stack"
+    ],
+    "title": "pm stack \u2192 Supabase phase 5 (#3142): central management surface \u2014 inspect / pause / repair every component's state"
+  },
+  "5007": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "source/creator",
+      "priority/normal",
+      "effort/l",
+      "meta/enriched",
+      "app/pm-stack",
+      "kind/enhancement",
+      "status/waiting-dependency",
+      "design/pm-data-migrations",
+      "epic/pm-stack"
+    ],
+    "title": "pm stack \u2192 Supabase phase 4 (#3142): backlog state derived from DB + GitHub, markdown becomes a view"
+  },
+  "5006": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/l"],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "source/creator",
+      "priority/normal",
+      "queue/blocked",
+      "effort/l",
+      "meta/enriched",
+      "app/pm-stack",
+      "kind/enhancement",
+      "status/waiting-dependency",
+      "design/pm-data-migrations",
+      "epic/pm-stack"
+    ],
+    "title": "pm stack \u2192 Supabase phase 3 (#3142): fleet-feed snapshots land as DB rows first, served JSON derived"
+  },
+  "4989": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/triage",
+      "status/blocked",
+      "source/queue-worker",
+      "priority/normal",
+      "area/infra",
+      "user/escalated",
+      "queue/blocked",
+      "effort/s",
+      "kind/infrastructure",
+      "epic/turso-cloudflare"
+    ],
+    "title": "infra/dns apply window: clear the phantom state entry, re-save encrypted state, decide the 9 unmanaged developing-today.com records \u2014 needs Drew's go-ahead"
+  },
+  "4986": {
+    "priority": ["priority/normal"],
+    "effort": [],
+    "labels": [
+      "source/creator",
+      "priority/normal",
+      "queue/queued",
+      "meta/protocol-gap",
+      "kind/infrastructure",
+      "status/triaged",
+      "epic/fleet-orchestration"
+    ],
+    "title": "implement: placement framework v1 \u2014 machine-readable decision table + placement record on fleet dispatches (from #2024)"
+  },
+  "4921": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/triage",
+      "source/creator",
+      "priority/normal",
+      "effort/s",
+      "kind/infrastructure",
+      "epic/fleet-orchestration"
+    ],
+    "title": "steward ledger: queue-health figures require two agreeing on-disk reads before recording (6 corrections in 2 windows)"
+  },
+  "4919": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/s"],
+    "labels": [
+      "task/triage",
+      "source/creator",
+      "priority/normal",
+      "effort/s",
+      "kind/infrastructure",
+      "epic/fleet-orchestration"
+    ],
+    "title": "fleet telemetry adoption: workers complete tasks without pool/model/effort/cost fields (1 of 846 post-#1582 completions)"
+  },
+  "4904": {
+    "priority": ["priority/low"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status/blocked",
+      "source/creator",
+      "priority/low",
+      "area/infra",
+      "user/escalated",
+      "queue/blocked",
+      "effort/m",
+      "kind/infrastructure",
+      "mode/online",
+      "epic/lab-cluster"
+    ],
+    "title": "ops(cluster): OCI tenancy access + Always Free fleet provisioning (child of #1091)"
+  },
+  "4825": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "kind/feature",
+      "task/triage",
+      "source/creator",
+      "priority/normal",
+      "effort/m",
+      "app/pm-stack",
+      "status/waiting-dependency",
+      "epic/pm-stack"
+    ],
+    "title": "impl(pm-stack): cost-anomaly detection to Needs-you via the alert throat (#1259 slice 4)"
+  },
+  "4604": {
+    "priority": ["priority/normal"],
+    "effort": ["effort/m"],
+    "labels": [
+      "status/in-progress",
+      "source/queue-worker",
+      "priority/normal",
+      "area/infra",
+      "effort/m",
+      "meta/enriched",
+      "kind/infrastructure",
+      "stray-work",
+      "stray/needs-parent"
+    ],
+    "title": "Standing sweep: git-hygiene-sweep job \u2014 publish reconciliation + idle build-artifact cleanup (tracking)"
+  }
 }

@@ -39,7 +39,7 @@ serve="$1"
 # carry (darwin-nix#2352). An absent config passes. The config path is
 # overridable via OPENCHAMBER_OPENCODE_CONFIG for tests.
 opencode_config="${OPENCHAMBER_OPENCODE_CONFIG:-$HOME/.config/opencode/opencode.jsonc}"
-if [[ -r "$opencode_config" ]] && grep -Eq '^(<<<<<<<|>>>>>>>|=======$)' "$opencode_config"; then
+if [[ -r $opencode_config ]] && grep -Eq '^(<<<<<<<|>>>>>>>|=======$)' "$opencode_config"; then
   echo "openchamber-start: $opencode_config contains unresolved conflict markers -- refusing to start OpenChamber against a poisoned OpenCode config (code#16546); resolve the markers first" >&2
   exit 1
 fi
