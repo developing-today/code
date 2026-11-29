@@ -43,6 +43,7 @@ pub mod boundary;
 pub mod c8_fingerprint;
 pub mod c8_profile;
 pub mod catalog;
+pub mod chatgpt;
 pub mod classification;
 pub mod classify;
 pub mod cold;
