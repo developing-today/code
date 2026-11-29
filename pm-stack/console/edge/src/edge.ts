@@ -54,6 +54,7 @@ import {
   SIGNATURE,
   SYNC_REFUSALS,
   HOST_QUIET_MS,
+  TREE_DIVERGED_MS,
   ACT_LIMIT,
   HELD_MAX,
   DRAIN_AGAIN_MS,
@@ -374,6 +375,14 @@ export class Edge {
   private unsure = 0;
   private hostVersion: string | null = null;
   private hostTree: string | null = null;
+  /** The full tree of the console code this Worker itself runs, as
+   * stamped at release; null when the deploy did not stamp it, and
+   * then no machine's tree is ever compared (#13833). */
+  private ownTree: string | null = null;
+  /** When the first machine's tree first differed from this Worker's
+   * own; null while the two match or either is unknown. Kept in the
+   * "host" record, as the tree itself is. */
+  private hostTreeDivergedSince: number | null = null;
   /** What the machine that reports says of itself: its name and what
    * it can do. Null until one has said, or from a console older than
    * the saying. */
@@ -487,6 +496,8 @@ export class Edge {
       refused: new Limiter(60, 60_000, this.now),
     };
     this.notifier = new Notifier(this.docs, this.push, kvStore(this.kv, "seen"), this.now);
+    this.ownTree =
+      typeof options.ownTree === "string" && /^[0-9a-f]{40}$/.test(options.ownTree) ? options.ownTree : null;
     this.table = {
       ...ownActions(this.push, devices),
       // What this side was turned away for is tried here again now, not
@@ -1210,6 +1221,26 @@ export class Edge {
     }
   }
 
+  /** When a machine's running other console code than this Worker's
+   * began, carried over its reports: the first report whose tree
+   * differs starts it, a change to another differing tree does not
+   * restart it (it has run other code throughout), and a report of
+   * this Worker's own tree — or of no tree, or with this Worker's
+   * tree unknown — clears it (#13833). */
+  private divergedSince(tree: string | null, since: number | null, now: number): number | null {
+    if (this.ownTree === null || tree === null || tree === this.ownTree) return null;
+    return since ?? now;
+  }
+
+  /** How long a machine has run other code than this Worker's, in
+   * milliseconds, once that has lasted long enough to say on the
+   * Machines screen; null before then, and while nothing is kept. */
+  private treeDivergedFor(since: number | null): number | null {
+    if (since === null) return null;
+    const forMs = this.now() - since;
+    return forMs >= TREE_DIVERGED_MS ? forMs : null;
+  }
+
   /** The platform's own part, each machine that reports, and what is
    * held for one: what the Machines screen is drawn from. Answered
    * here, so it is there with every machine away. */
@@ -1224,6 +1255,7 @@ export class Edge {
     // Every machine that reports: the first, whose key this side learned
     // through the tunnel, then each the owner enrolled under its own key.
     // An enrolled machine that never reported yet shows with seen null.
+    const primaryDivergedFor = this.treeDivergedFor(this.hostTreeDivergedSince);
     const machines: MachinesAnswer["machines"] =
       seen === null
         ? []
@@ -1235,6 +1267,7 @@ export class Edge {
               quiet: this.now() - seen >= HOST_QUIET_MS,
               version: this.hostVersion,
               tree: this.hostTree,
+              ...(primaryDivergedFor !== null ? { treeDivergedFor: primaryDivergedFor } : {}),
               actions: this.machine?.actions ?? [],
               sections: this.machine?.sections ?? [],
               ...(differs.length > 0 ? { differs } : {}),
@@ -1245,6 +1278,7 @@ export class Edge {
       const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
       const said = machineReport(kept?.machine);
       const at = kept?.seen ?? null;
+      const divergedFor = this.treeDivergedFor(kept?.treeDivergedSince ?? null);
       machines.push({
         name: said?.name ?? "A machine",
         kid: enrolled,
@@ -1253,6 +1287,7 @@ export class Edge {
         quiet: at === null || this.now() - at >= HOST_QUIET_MS,
         version: kept?.version ?? null,
         tree: kept?.tree ?? null,
+        ...(divergedFor !== null ? { treeDivergedFor: divergedFor } : {}),
         actions: said?.actions ?? [],
         sections: said?.sections ?? [],
         ...(differs.length > 0 ? { differs } : {}),
@@ -1374,6 +1409,7 @@ export class Edge {
             confirmed?: Record<string, { hash: string; at: number; error: string | null }>;
             version?: string | null;
             tree?: string | null;
+            treeDivergedSince?: number | null;
             machine?: unknown;
             settingsRev?: number | null;
           }
@@ -1383,6 +1419,7 @@ export class Edge {
       this.confirmed = host?.confirmed ?? {};
       this.hostVersion = host?.version ?? null;
       this.hostTree = typeof host?.tree === "string" && /^[0-9a-f]{40}$/.test(host.tree) ? host.tree : null;
+      this.hostTreeDivergedSince = typeof host?.treeDivergedSince === "number" ? host.treeDivergedSince : null;
       this.machine = machineReport(host?.machine);
       this.hostSettingsRev = settingsRevSaid(host?.settingsRev);
       // When each enrolled second machine last reported, so a new object
@@ -2263,6 +2300,7 @@ export class Edge {
       this.hostSeq = msg.at;
       this.hostVersion = version;
       this.hostTree = tree;
+      this.hostTreeDivergedSince = this.divergedSince(tree, this.hostTreeDivergedSince, now);
       this.machine = said;
       this.hostSettingsRev = settingsRev;
       await this.kv.put("host", {
@@ -2271,6 +2309,7 @@ export class Edge {
         confirmed: this.confirmed,
         version: this.hostVersion,
         tree: this.hostTree,
+        treeDivergedSince: this.hostTreeDivergedSince,
         machine: this.machine,
         settingsRev: this.hostSettingsRev,
       });
@@ -2281,6 +2320,7 @@ export class Edge {
         seq: msg.at,
         version,
         tree,
+        treeDivergedSince: this.divergedSince(tree, kept?.treeDivergedSince ?? null, now),
         machine: said,
         settingsRev,
       } satisfies MachineHost);

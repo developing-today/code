@@ -42,6 +42,11 @@ export interface MachineHost {
    * or a console older than the saying). Records kept before this field
    * existed read back without it, which the answer says as null. */
   tree: string | null;
+  /** When this machine's tree first differed from the Worker's own,
+   * as the first machine's is kept; null while the two match or
+   * either is unknown. Records kept before this field existed read
+   * back without it, which the answer says as null (#13833). */
+  treeDivergedSince?: number | null;
   machine: unknown;
   settingsRev: number | null;
 }
@@ -92,6 +97,13 @@ export const SYNC_REFUSALS = 20;
 
 /** With no report for this long, the laptop is not there to ask. */
 export const HOST_QUIET_MS = 60_000;
+
+/** A machine that has run other console code than the Worker's for
+ * this long is said so on the Machines screen (#13833): long enough
+ * that a machine mid-update, which follows within a minute or two,
+ * is never named, short enough that a machine stuck on old code is
+ * seen the same hour. */
+export const TREE_DIVERGED_MS = 5 * 60_000;
 
 export const ACT_LIMIT = 256 * 1024;
 export const HELD_MAX = 100;
@@ -225,6 +237,13 @@ export const kvStore = (kv: KV, key: string): Store => ({
 export interface EdgeOptions {
   kv: KV;
   now?: () => number;
+  /** The full Git tree OID of the console code this Worker itself was
+   * deployed from, stamped at release time (the TREE var release.mjs
+   * sets beside VERSION). A machine's reported tree is compared with
+   * it to say when a machine runs other code than Cloudflare (#13833).
+   * Absent or null — a deploy that did not stamp it — no comparison
+   * is made and nothing is ever said. */
+  ownTree?: string | null;
   /** Reaches the sign-in issuer's keys and the push services. */
   fetchImpl?: typeof fetch;
   /** What the edge does itself: the switch, the two tokens, and the

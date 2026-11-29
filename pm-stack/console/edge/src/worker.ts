@@ -20,6 +20,10 @@ interface Env {
   PUBLIC_HOST: string;
   VERSION?: string;
   DEPLOYED_AT?: string;
+  /** The full tree of the commit VERSION names, stamped beside it at
+   * release: what the edge compares a machine's reported tree with
+   * (#13833). Absent on a deploy that did not stamp it. */
+  TREE?: string;
   /** What lets the edge do the core itself. The tokens are Worker
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
@@ -154,6 +158,7 @@ export class PmEdge extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     const bridge = env.BRIDGE;
     this.edge = new Edge({
+      ownTree: env.TREE ?? null,
       fetchImpl: keysFetch(env),
       kv: {
         get: (key) => ctx.storage.get(key),
