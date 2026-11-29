@@ -19,6 +19,8 @@ up7="$migrations/20261129_0004_shared_items_links.up.sql"
 down7="$migrations/20261129_0004_shared_items_links.down.sql"
 up8="$migrations/20261129_0005_agg_quota_current.up.sql"
 down8="$migrations/20261129_0005_agg_quota_current.down.sql"
+up9="$migrations/20261129_0006_agg_coverage.up.sql"
+down9="$migrations/20261129_0006_agg_coverage.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -86,6 +88,10 @@ psql_test <"$up7"
 # earlier table (windows reference entries inside the same
 # migration); they apply after shared_items / shared_links.
 psql_test <"$up8"
+# #1744 Move 1 step 3: the agg_coverage_* tables depend on no
+# earlier table (repo rows reference reports inside the same
+# migration); they apply after the quota-current tables.
+psql_test <"$up9"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -684,6 +690,53 @@ if [[ $qc_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_quota_current_* created and removed by the paired migrations"
+
+# --- #1744 agg_coverage_*: shape, grants, and constraints ---------------------
+psql_test -c "INSERT INTO public.agg_coverage_reports
+  (slot, generated_at, anchor_at)
+  VALUES ('current', now(), '2026-11-24T00:00:00Z');"
+psql_test -c "INSERT INTO public.agg_coverage_repos
+  (slot, repo, open_issues, gate_now, gate_next, stale_open_issues,
+   pool_items, pool_unset_status, pool_unset_area)
+  VALUES ('current', 'developing-today/code', 1200, 3, 9, 400, 55, 2, 1);"
+psql_test -c "INSERT INTO public.agg_coverage_repos
+  (slot, repo) VALUES ('current', 'developing-today/fleet');"
+
+cv_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_coverage_reports'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_coverage_reports', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_reports', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_repos', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_repos', 'DELETE')::text)")"
+if [[ $cv_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_coverage_*: $cv_privs" >&2
+  exit 1
+fi
+echo "ok - agg_coverage_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad coverage slot" "INSERT INTO public.agg_coverage_reports
+  (slot, generated_at) VALUES ('yesterday', now())"
+expect_rejected "#1744 negative coverage count" "INSERT INTO public.agg_coverage_repos
+  (slot, repo, open_issues) VALUES ('current', 'o/r', -1)"
+expect_rejected "#1744 coverage repo for a missing report" "INSERT INTO public.agg_coverage_repos
+  (slot, repo) VALUES ('weekly', 'developing-today/code')"
+expect_rejected "#1744 delete of a coverage report with repos" "DELETE FROM public.agg_coverage_reports
+  WHERE slot = 'current'"
+
+if psql_test <"$down9" >/dev/null 2>&1; then
+  echo "#1744 agg_coverage down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_coverage down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_coverage_repos; DELETE FROM public.agg_coverage_reports;'
+psql_test <"$down9"
+cv_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_coverage_reports') IS NULL
+  AND to_regclass('public.agg_coverage_repos') IS NULL)::text")"
+if [[ $cv_remaining != true ]]; then
+  echo "#1744 agg_coverage down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_coverage_* created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"

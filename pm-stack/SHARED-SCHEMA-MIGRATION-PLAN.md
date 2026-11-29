@@ -51,8 +51,10 @@ out of the shared schema — it holds Web Push key material). The
   libSQL database (Move 2 step 4) with no shared contract. The quota
   cache followed the same way (`migrations/20261129_0005_agg_quota_current`:
   `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
-  step 3's first refreshable cache). P1 remains open for the other
-  `agg_*` groups (feed, identity registry, coverage).
+  step 3's first refreshable cache), and the coverage snapshot
+  followed (`migrations/20261129_0006_agg_coverage`:
+  `agg_coverage_reports` + `agg_coverage_repos`). P1 remains open
+  for the other `agg_*` groups (feed, identity registry).
 
 ## Moves (ordered)
 

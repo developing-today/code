@@ -643,6 +643,50 @@ class ConstraintTests(unittest.TestCase):
             " WHERE service_id = 'claude' AND provider_id = 'claude-code'"
         )
 
+    def test_coverage_report_slots_and_repo_counts(self):
+        insert_report = (
+            "INSERT INTO agg_coverage_reports (slot, generated_at,"
+            " anchor_at) VALUES (?, '2026-11-29T00:00:00Z',"
+            " '2026-11-24T00:00:00Z')"
+        )
+        self.ok(insert_report, ("current",))
+        self.ok(insert_report, ("baseline",))
+        self.refused(insert_report, ("yesterday",))
+        self.refused(insert_report, ("current",))
+        insert_repo = (
+            "INSERT INTO agg_coverage_repos (slot, repo, open_issues,"
+            " gate_now, gate_next, stale_open_issues, pool_items,"
+            " pool_unset_status, pool_unset_area) VALUES ('current',"
+            " 'developing-today/code', ?, ?, ?, ?, ?, ?, ?)"
+        )
+        self.ok(insert_repo, (1200, 3, 9, 400, 55, 2, 1))
+        self.ok(
+            insert_repo.replace(
+                "'developing-today/code'", "'developing-today/fleet'"
+            ),
+            (None, None, None, None, None, None, None),
+        )
+        self.refused(insert_repo, (-1, 0, 0, 0, 0, 0, 0))
+
+    def test_coverage_repo_needs_a_known_report(self):
+        self.refused(
+            "INSERT INTO agg_coverage_repos (slot, repo) VALUES"
+            " ('weekly', 'developing-today/code')"
+        )
+
+    def test_coverage_report_with_repos_cannot_be_deleted(self):
+        self.ok(
+            "INSERT INTO agg_coverage_reports (slot, generated_at)"
+            " VALUES ('weekly', '2026-11-29T00:00:00Z')"
+        )
+        self.ok(
+            "INSERT INTO agg_coverage_repos (slot, repo) VALUES"
+            " ('weekly', 'developing-today/code')"
+        )
+        self.refused(
+            "DELETE FROM agg_coverage_reports WHERE slot = 'weekly'"
+        )
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"
