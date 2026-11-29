@@ -40,12 +40,12 @@ V4 adds the **creator ecosystem surface**: an author dashboard served from the a
 
 ## 3. Principles check
 
-| Principle (#1240)                    | How V4 satisfies it                                                                                                              |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| Local-first always                   | Dashboard, growth, and retention views are projections over the author's own journal; bucketing and suppression happen on-node.  |
-| Hostable by anyone, any scale        | Same projection and signal code runs on a laptop node and on a hosted endpoint; only data volume differs.                         |
+| Principle (#1240)                    | How V4 satisfies it                                                                                                                    |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Local-first always                   | Dashboard, growth, and retention views are projections over the author's own journal; bucketing and suppression happen on-node.        |
+| Hostable by anyone, any scale        | Same projection and signal code runs on a laptop node and on a hosted endpoint; only data volume differs.                              |
 | P2P identical to hosted              | A peer with no hosted instance gets the same dashboard and can recompute the same placement signals for any listing surface it serves. |
-| Hosted is a backstop, never required | No feature reads from our instance. Our endpoint's placement signals cover its own listings and never propagate as protocol truth. |
+| Hosted is a backstop, never required | No feature reads from our instance. Our endpoint's placement signals cover its own listings and never propagate as protocol truth.     |
 
 ## 4. Open questions and recommendations
 
