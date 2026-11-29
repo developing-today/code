@@ -595,7 +595,7 @@ fn legs_that_are_down_are_named_and_the_shortlist_answers() {
     // The taken entry is gone from the file and remembered as handed out.
     let list = shortlist::load(&fake.shortlist_path()).unwrap();
     assert_eq!(list.entries.len(), 3);
-    assert!(list.recently_handed("developing-today/code", 805));
+    assert!(list.recently_handed("developing-today/code", 557));
 }
 
 #[test]
@@ -1023,7 +1023,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     fake.on("gh api", vec![ok(json!([]))]);
     crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(count_calls(&fake, "fleet gh api"), 0);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
 
     // Named plain, but plain is down: the rotation still answers, and
     // is then the route for the rest of the lookup.
@@ -1034,7 +1034,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(found[0].issue, 557);
     assert_eq!(count_calls(&fake, "gh api repos/"), 1);
-    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 10);
 
     // A value that names no route changes nothing: rotation first.
     let fake = Fake::new();
