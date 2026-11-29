@@ -285,7 +285,7 @@ def read_opencode_runtime(
 
     deleted = executable.endswith(" (deleted)")
     path = executable.removesuffix(" (deleted)")
-    match = re.search(r"(?:^|/)opencode-[^/]*\+([0-9a-f]{7,40})(?:/|$)", path)
+    match = re.search(r"(?:^|[/-])opencode-[^/]*\+([0-9a-f]{7,40})(?:/|$)", path)
     runtime_revision = match.group(1) if match else None
     try:
         lock = json.loads(Path(flake_lock).read_text())
