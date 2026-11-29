@@ -1,35 +1,39 @@
 package e2e_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// Throwaway diagnostic for #13481 (lane 0156-W-D): replicate
-// TestEveryToolInToolsListIsReachableFromAScript up to its control check
-// (adapters spec + toolsList first) and dump what the generated client
-// actually contains for the demo namespace.
+// Throwaway diagnostic for #13481 (lane 0156-W-D), variant 3: tools/list
+// first (no adapters) — is the serve-first sequence alone enough to make
+// the daemon's client snapshot cold for demo? Variant 4 (same test, second
+// half): after a blocking mcpx call, is the client warm?
 func TestProbeToolparityClient(t *testing.T) {
 	e := newEnv(t, oneServer)
-	spec := filepath.Join(e.dir, "adapters.json")
-	if err := os.WriteFile(spec, []byte(`{"adapters":[{"name":"greet","command":"echo",
-      "description":"say hello",
-      "tools":[{"name":"once","description":"say it once","args":["hello"],
-        "params":[{"name":"who","type":"string","required":true,"description":"whom to greet"}]}]}]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	e.envVars = append(e.envVars, "MCPX_PATHS_ADAPTERS="+spec)
 
 	listed := toolsList(t, e)
-	t.Logf("tools/list: %v", listed)
+	t.Logf("tools/list has demo_echo: %v (n=%d)", contains(listed, "demo_echo"), len(listed))
 
 	client := e.run("client")
-	t.Logf("client bytes: %d", len(client))
-	for _, line := range strings.Split(client, "\n") {
-		if strings.Contains(line, "demo") || strings.Contains(line, "echo") || strings.Contains(line, "greet") {
-			t.Logf("CLIENTLINE: %s", line)
+	t.Logf("client after serve: demo eager=%v demo lazy=%v",
+		strings.Contains(client, `"demo", "echo"`),
+		strings.Contains(client, `export const demo = __lazyNamespace`))
+
+	e.run("call", "demo.echo", `{"message":"warm"}`)
+	client2 := e.run("client")
+	t.Logf("client after call: demo eager=%v demo lazy=%v",
+		strings.Contains(client2, `"demo", "echo"`),
+		strings.Contains(client2, `export const demo = __lazyNamespace`))
+	listed2 := toolsList(t, e)
+	t.Logf("tools/list after call has demo_echo: %v (n=%d)", contains(listed2, "demo_echo"), len(listed2))
+}
+
+func contains(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
 		}
 	}
+	return false
 }
