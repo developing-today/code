@@ -20,6 +20,7 @@
 //! Link state lives in the identity store (#13415): the local door
 //! checks it exactly like a federated door does.
 
+use crate::account::{AccountSession, RateLimiter};
 use crate::audit::AuditLog;
 use crate::doors::PendingDoor;
 use crate::identities::IdentityStore;
@@ -68,6 +69,10 @@ pub struct FlowState {
     pub http: reqwest::Client,
     /// Parked federated-door authorize requests, by state handle.
     pub pending_doors: Mutex<HashMap<String, PendingDoor>>,
+    /// Established account sessions (#16655), by opaque token.
+    pub sessions: Mutex<HashMap<String, AccountSession>>,
+    /// Claim-registration and account-surface rate limits (#16655).
+    pub rate_limiter: RateLimiter,
     codes: Mutex<HashMap<String, AuthCode>>,
     pub issuer: String,
 }
@@ -102,6 +107,8 @@ impl FlowState {
             doors,
             http: reqwest::Client::new(),
             pending_doors: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
+            rate_limiter: RateLimiter::new(),
             codes: Mutex::new(HashMap::new()),
             issuer,
         }
@@ -539,7 +546,19 @@ fn authorize(flow: &FlowState, p: AuthorizeParams) -> Response {
     if let Some(state) = &p.state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // the account session (#16655): the local door is a door.
+    match crate::account::establish_session(flow, &account_id, &identity_key) {
+        Some(token) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, location),
+                (header::SET_COOKIE, crate::account::session_cookie(&token)),
+            ],
+        )
+            .into_response(),
+        None => (StatusCode::FOUND, [(header::LOCATION, location)]).into_response(),
+    }
 }
 
 pub async fn authorize_get(

@@ -37,6 +37,7 @@ use crate::upstream::{
     fetch_upstream_jwks, subject_from_claims, verified_oidc_email, verify_upstream_id_token,
 };
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -60,6 +61,73 @@ pub struct PendingDoor {
     pub upstream_nonce: Option<String>,
     pub pkce_verifier: Option<String>,
     pub expires_at: i64,
+    /// Set only for a session-add request (#16655): the account
+    /// whose established session started this door flow. The
+    /// callback then resolves the returning identity as a pending
+    /// claim against that account instead of running the
+    /// relying-party login path, and the RP fields above are empty.
+    pub session_account: Option<String>,
+}
+
+/// Build the upstream authorize URL for a parked door request —
+/// shared by the relying-party start and the session-add start
+/// (#16655), which differ in how the request was parked, never in
+/// how the user is sent upstream.
+pub(crate) fn upstream_location(
+    door: &DoorRuntime,
+    issuer: &str,
+    handle: &str,
+    upstream_nonce: Option<&str>,
+    pkce_verifier: Option<&str>,
+) -> String {
+    let callback = door.callback_uri(issuer);
+    let mut params: Vec<(&str, String)> = vec![
+        ("client_id", door.config.client_id.clone()),
+        ("redirect_uri", callback),
+        ("state", handle.to_string()),
+    ];
+    if door.config.kind == "oidc" {
+        let scope = if door.config.scopes.is_empty() {
+            "openid".to_string()
+        } else {
+            door.config.scopes.join(" ")
+        };
+        let scope = if !scope.split_whitespace().any(|s| s == "email") {
+            format!("{scope} email")
+        } else {
+            scope
+        };
+        params.push(("response_type", "code".to_string()));
+        params.push(("scope", scope));
+        if let Some(nonce) = upstream_nonce {
+            params.push(("nonce", nonce.to_string()));
+        }
+        if let Some(verifier) = pkce_verifier {
+            let challenge = crate::b64url(&Sha256::digest(verifier.as_bytes()));
+            params.push(("code_challenge", challenge));
+            params.push(("code_challenge_method", "S256".to_string()));
+        }
+    } else {
+        let scope = if door.config.scopes.is_empty() {
+            "read:user".to_string()
+        } else {
+            door.config.scopes.join(" ")
+        };
+        let scope = if door.config.kind == "github"
+            && !scope.split_whitespace().any(|s| s == "user:email")
+        {
+            format!("{scope} user:email")
+        } else {
+            scope
+        };
+        params.push(("scope", scope));
+    }
+    let query = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{}?{}", door.config.authorize_url, query)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -150,6 +218,7 @@ pub async fn door_start(
         upstream_nonce: upstream_nonce.clone(),
         pkce_verifier: pkce_verifier.clone(),
         expires_at: now_unix() + PENDING_TTL_SECS,
+        session_account: None,
     };
     match flow.pending_doors.lock() {
         Ok(mut map) => {
@@ -173,54 +242,13 @@ pub async fn door_start(
         "",
     );
 
-    let callback = door.callback_uri(&flow.issuer);
-    let mut params: Vec<(&str, String)> = vec![
-        ("client_id", door.config.client_id.clone()),
-        ("redirect_uri", callback),
-        ("state", handle),
-    ];
-    if is_oidc {
-        let scope = if door.config.scopes.is_empty() {
-            "openid".to_string()
-        } else {
-            door.config.scopes.join(" ")
-        };
-        let scope = if !scope.split_whitespace().any(|s| s == "email") {
-            format!("{scope} email")
-        } else {
-            scope
-        };
-        params.push(("response_type", "code".to_string()));
-        params.push(("scope", scope));
-        if let Some(nonce) = &upstream_nonce {
-            params.push(("nonce", nonce.clone()));
-        }
-        if let Some(verifier) = &pkce_verifier {
-            let challenge = crate::b64url(&Sha256::digest(verifier.as_bytes()));
-            params.push(("code_challenge", challenge));
-            params.push(("code_challenge_method", "S256".to_string()));
-        }
-    } else {
-        let scope = if door.config.scopes.is_empty() {
-            "read:user".to_string()
-        } else {
-            door.config.scopes.join(" ")
-        };
-        let scope = if door.config.kind == "github"
-            && !scope.split_whitespace().any(|s| s == "user:email")
-        {
-            format!("{scope} user:email")
-        } else {
-            scope
-        };
-        params.push(("scope", scope));
-    }
-    let query = params
-        .iter()
-        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    let location = format!("{}?{}", door.config.authorize_url, query);
+    let location = upstream_location(
+        door,
+        &flow.issuer,
+        &handle,
+        upstream_nonce.as_deref(),
+        pkce_verifier.as_deref(),
+    );
     (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
 }
 
@@ -442,6 +470,17 @@ pub async fn door_callback(
     };
     let identity_key = format!("{}:{}", door.identity_provider(), subject);
 
+    // Session-add (#16655): this door flow was started from inside
+    // an established account session, so the returning identity
+    // resolves as a claim against THAT account — never as a
+    // relying-party login. The established session is the trust
+    // anchor, so the allowlist gate does not apply here; the claim
+    // still grants nothing until the account holder approves it
+    // from a later session.
+    if let Some(target) = &pending.session_account {
+        return session_add_outcome(flow, &name, &subject, &identity_key, target);
+    }
+
     // A verified email can propose a link to one uniquely matching
     // account, but never grants access. This narrow path is checked
     // only for identities the store has never seen; active, pending,
@@ -459,6 +498,22 @@ pub async fn door_callback(
                 }
             };
             if let Some(account_id) = matched_account {
+                // Claim-spam control (#13972 §4): registrations are
+                // capped per account and per provider subject.
+                if !crate::account::claim_registration_allowed(
+                    flow, &account_id, &name, &subject,
+                ) {
+                    return denied(
+                        flow,
+                        &endpoint(&name),
+                        "claim_rate_limited",
+                        &client_id,
+                        &identity_key,
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "rate_limited",
+                        "too many pending registrations; try again later",
+                    );
+                }
                 if flow
                     .identities
                     .register_pending(&name, &subject, &account_id, "email-match")
@@ -600,5 +655,119 @@ pub async fn door_callback(
     if let Some(state) = &pending.rp_state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // the account session (#16655) on the provider's own origin:
+    // the relying party's redirect carries it as a cookie the
+    // browser keeps for the provider, not for the RP.
+    match crate::account::establish_session(flow, &account_id, &identity_key) {
+        Some(token) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, location),
+                (header::SET_COOKIE, crate::account::session_cookie(&token)),
+            ],
+        )
+            .into_response(),
+        None => (StatusCode::FOUND, [(header::LOCATION, location)]).into_response(),
+    }
+}
+
+/// Resolve a session-add door return (#16655): the identity that
+/// came back through a door started from an established session.
+/// An unseen identity registers pending against the session's
+/// account (`claimed_via=session-add`); an identity already active
+/// on that same account is a no-op; anything else — active on
+/// another account, pending for another account, or unlinked — is
+/// denied, so a session can never pull an identity off another
+/// account or undo an operator's unlink.
+fn session_add_outcome(
+    flow: &FlowState,
+    name: &str,
+    subject: &str,
+    identity_key: &str,
+    target: &str,
+) -> Response {
+    let status = flow.identities.status(name, subject);
+    let account = flow.identities.account_id_for(name, subject);
+    let (status, account) = match (status, account) {
+        (Ok(s), Ok(a)) => (s, a),
+        _ => {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "identity store unavailable",
+            );
+        }
+    };
+    let ok = |status: &str| -> Response {
+        let _ = flow
+            .audit
+            .record("account/add", "allowed", status, "", identity_key);
+        Json(serde_json::json!({
+            "status": status,
+            "provider": name,
+            "subject": subject,
+            "account_id": target,
+        }))
+        .into_response()
+    };
+    match (status.as_deref(), account.as_deref()) {
+        (Some("active"), Some(a)) if a == target => ok("already_linked"),
+        (Some("active"), _) => denied(
+            flow,
+            "account/add",
+            "identity_active_elsewhere",
+            "",
+            identity_key,
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "identity is linked to a different account",
+        ),
+        (Some("pending"), Some(a)) if a == target => ok("already_pending"),
+        (Some("pending"), _) => denied(
+            flow,
+            "account/add",
+            "identity_pending_elsewhere",
+            "",
+            identity_key,
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "identity already has a pending claim on a different account",
+        ),
+        (Some(_), _) => denied(
+            flow,
+            "account/add",
+            "identity_unlinked",
+            "",
+            identity_key,
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "identity is not linked to an account",
+        ),
+        (None, _) => {
+            if !crate::account::claim_registration_allowed(flow, target, name, subject) {
+                return denied(
+                    flow,
+                    "account/add",
+                    "claim_rate_limited",
+                    "",
+                    identity_key,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    "too many pending registrations; try again later",
+                );
+            }
+            match flow
+                .identities
+                .register_pending(name, subject, target, "session-add")
+            {
+                Ok(_) => ok("pending_registered"),
+                Err(_) => err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "identity registration failed",
+                ),
+            }
+        }
+    }
 }
