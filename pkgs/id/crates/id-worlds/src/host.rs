@@ -3478,10 +3478,7 @@ mod tests {
         service.world().chat(token, "hello").await.unwrap();
         let synced = std::sync::Mutex::new(Vec::new());
         let recording_sync = |path: &Path| -> Result<()> {
-            assert!(
-                path.exists(),
-                "directory sync ran before the rename landed"
-            );
+            assert!(path.exists(), "directory sync ran before the rename landed");
             synced.lock().unwrap().push(path.to_path_buf());
             Ok(())
         };
@@ -3533,9 +3530,7 @@ mod tests {
             .await
             .unwrap();
         service.world().chat(token, "hello").await.unwrap();
-        let failing_sync = |_: &Path| -> Result<()> {
-            bail!("injected directory sync failure")
-        };
+        let failing_sync = |_: &Path| -> Result<()> { bail!("injected directory sync failure") };
         let mut run = SnapshotRun::default();
         let error = snapshot_live_world_with_dir_sync(
             &service,

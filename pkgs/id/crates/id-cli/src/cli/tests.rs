@@ -3637,14 +3637,7 @@ fn test_cli_parse_host_adopt() {
         _ => panic!("Expected host adopt"),
     }
     let cli = Cli::parse_from([
-        "id",
-        "host",
-        "adopt",
-        "/data",
-        "arrived",
-        "--actor",
-        "alice",
-        "--json",
+        "id", "host", "adopt", "/data", "arrived", "--actor", "alice", "--json",
     ]);
     match cli.command {
         Some(Command::Host(HostCommand::Adopt { actor, json, .. })) => {

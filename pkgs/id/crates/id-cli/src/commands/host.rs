@@ -340,12 +340,7 @@ async fn import_act(
 /// through the host running on `root` when one answers, or into the
 /// host file directly when none does (#10697 copy-in). Prints
 /// `<world> asleep`, or the answer as JSON with `--json`.
-async fn adopt_act(
-    root: &std::path::Path,
-    world: String,
-    actor: String,
-    json: bool,
-) -> Result<()> {
+async fn adopt_act(root: &std::path::Path, world: String, actor: String, json: bool) -> Result<()> {
     #[cfg(unix)]
     {
         use id_worlds::host_control::{ControlRequest, try_request};
@@ -992,9 +987,14 @@ mod tests {
         let dir = root.path().join("arrived");
         std::fs::create_dir_all(dir.join("modules")).unwrap();
         std::fs::write(dir.join("journal.jsonl"), "").unwrap();
-        adopt_act(root.path(), "arrived".to_owned(), "operator".to_owned(), false)
-            .await
-            .unwrap();
+        adopt_act(
+            root.path(),
+            "arrived".to_owned(),
+            "operator".to_owned(),
+            false,
+        )
+        .await
+        .unwrap();
         let file = HostFile::load(root.path()).unwrap();
         assert_eq!(file.worlds.len(), 2);
         assert_eq!(
@@ -1005,20 +1005,35 @@ mod tests {
 
         // Already recorded, missing, and journal-less are all refused.
         assert!(
-            adopt_act(root.path(), "arrived".to_owned(), "operator".to_owned(), false)
-                .await
-                .is_err()
+            adopt_act(
+                root.path(),
+                "arrived".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
         );
         assert!(
-            adopt_act(root.path(), "missing".to_owned(), "operator".to_owned(), false)
-                .await
-                .is_err()
+            adopt_act(
+                root.path(),
+                "missing".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
         );
         std::fs::create_dir_all(root.path().join("notaworld")).unwrap();
         assert!(
-            adopt_act(root.path(), "notaworld".to_owned(), "operator".to_owned(), false)
-                .await
-                .is_err()
+            adopt_act(
+                root.path(),
+                "notaworld".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
         );
         assert_eq!(HostFile::load(root.path()).unwrap().worlds.len(), 2);
     }

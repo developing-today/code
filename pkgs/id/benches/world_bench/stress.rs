@@ -825,13 +825,8 @@ fn bench_stress_mem_resident(tier: &StressTier, seed: u64) -> Result<()> {
     black_box(&resident);
 
     let held = resident.len();
-    let per_world = |delta: u64, count: usize| -> u64 {
-        if count == 0 {
-            0
-        } else {
-            delta / count as u64
-        }
-    };
+    let per_world =
+        |delta: u64, count: usize| -> u64 { if count == 0 { 0 } else { delta / count as u64 } };
     println!(
         "profile stress_mem tier={} seed={} worlds_held={} idle_held={} active_held={} hot_held={} rss_start_bytes={} rss_after_idle_bytes={} rss_after_active_bytes={} rss_final_bytes={} peak_rss_bytes={} rss_per_world_bytes={} rss_per_idle_world_bytes={} rss_per_active_world_bytes={} rss_hot_delta_bytes={} walls={} elapsed_secs={:.3}",
         tier.name,

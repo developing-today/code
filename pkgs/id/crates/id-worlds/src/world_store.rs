@@ -2206,8 +2206,7 @@ mod tests {
         let path = root.path().join(TEMPLATE_GAPS_FILE);
         let failing_sync =
             |_: &Path| -> Result<()> { Err(anyhow::anyhow!("injected directory sync failure")) };
-        let error =
-            write_template_gaps_with_dir_sync(&path, b"[]\n", &failing_sync).unwrap_err();
+        let error = write_template_gaps_with_dir_sync(&path, b"[]\n", &failing_sync).unwrap_err();
         assert!(
             format!("{error:#}").contains("injected directory sync failure"),
             "unexpected error: {error:#}"

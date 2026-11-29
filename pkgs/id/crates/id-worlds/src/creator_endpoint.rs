@@ -350,10 +350,10 @@ mod tests {
 
     use super::*;
     use crate::creator_dashboard::DashboardBuilder;
-    use crate::program_bundle::{export, ProgramBundle, ProgramSpec};
-    use crate::program_publish_state::{record_fact, ProgramPublishFact};
-    use crate::world::Records;
+    use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
+    use crate::program_publish_state::{ProgramPublishFact, record_fact};
     use crate::world::MAX_JOURNAL_VERSION;
+    use crate::world::Records;
     use crate::world_session::encode_hex;
 
     const NOW: u64 = 1_795_000_000_000;
