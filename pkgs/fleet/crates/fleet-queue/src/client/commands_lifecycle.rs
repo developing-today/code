@@ -138,6 +138,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             }
         }
     }
+    // #16904: still no stamp — fall back to the enrolled agent
+    // profile's recorded model (#14843), the same stamp
+    // `fleet agent next` forwards into its claims (#1334). A
+    // direct queue claim reaches the broker through this builder
+    // alone, so this is the step that stamps the lane surfaces'
+    // claims; derivation failure never fails the claim.
+    if body.get("model_provider").is_none() {
+        if let Some((provider, model, variant)) = derive_profile_claim_model_stamp() {
+            body["model_provider"] = json!(provider);
+            body["model_id"] = json!(model);
+            if let Some(v) = variant {
+                body["model_variant"] = json!(v);
+            }
+        }
+    }
     // --handoff: the no-id collection of the next recorded
     // opencode handoff from the sink (status 'handed_off', #8234;
     // #8097 Rule 1) — the claimant's default handoff path. The
