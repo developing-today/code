@@ -188,15 +188,55 @@ function liveConfig(): LiveConfig | null {
   return { baseUrl: baseUrl.replace(/\/$/, ""), token };
 }
 
-async function liveCall(cfg: LiveConfig, path: string, body: unknown): Promise<JsonObject> {
-  const res = await fetch(`${cfg.baseUrl}${path}`, {
+async function liveCall(
+  cfg: LiveConfig,
+  path: string,
+  body: unknown,
+  transport: typeof fetch = fetch,
+): Promise<JsonObject> {
+  const res = await transport(`${cfg.baseUrl}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify(body ?? {}),
   });
-  assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  if (res.status !== 200) {
+    assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  }
   return (await res.json()) as JsonObject;
 }
+
+// Oracle: native Response enforces single-use bodies; the request and parsed
+// result must match these credential-free golden fixtures without any network.
+test("liveCall parses a native 200 response and sends the authenticated JSON POST", async () => {
+  const cfg = { baseUrl: "https://door.example.test", token: "fixture-only-token" };
+  const body = { queue: QUEUE, worker: WORKER };
+  const expected = { ok: true, row: { id: 900103 } };
+  let calls = 0;
+  const transport: typeof fetch = async (input, init) => {
+    calls += 1;
+    assert.equal(input, "https://door.example.test/v1/queue/claim");
+    assert.equal(init?.method, "POST");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer fixture-only-token");
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.equal(init?.body, JSON.stringify(body));
+    return new Response(JSON.stringify(expected), { status: 200 });
+  };
+
+  assert.deepEqual(await liveCall(cfg, "/v1/queue/claim", body, transport), expected);
+  assert.equal(calls, 1);
+});
+
+// Oracle: a native non-200 response must retain the path, status and body in
+// the assertion diagnostic, even when its body is not JSON.
+test("liveCall retains the path, status and response body in a 503 diagnostic", async () => {
+  const transport: typeof fetch = async () => new Response("temporarily unavailable", { status: 503 });
+
+  await assert.rejects(
+    liveCall({ baseUrl: "https://door.example.test", token: "fixture-only-token" }, "/v1/queue/claim", {}, transport),
+    { name: "AssertionError", message: /\/v1\/queue\/claim answers 200, got 503: temporarily unavailable/ },
+  );
+});
 
 test("live door: the queue-scoped token round-trips enqueue/claim/park/complete", async (t) => {
   const cfg = liveConfig();
