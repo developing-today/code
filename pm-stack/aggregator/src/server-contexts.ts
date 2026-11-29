@@ -264,11 +264,16 @@ export async function searchContext(query: string) {
     // per-request stages must not leak into the stored entry.
     return { results: computed.results, items: computed.items, timings: { ...computed.timings } };
   });
+  // The hit fallback is a SearchTimings like the miss path's: typed
+  // as the bare literal, the returned timings would narrow to
+  // { cache: number } on this branch and the handlers' stage writes
+  // (render/serialize/total) would not typecheck (#16901).
+  const hitTimings: SearchTimings = { ...value.timings, cache: performance.now() - started };
   return {
     query,
     results: value.results,
     items: value.items,
-    timings: missTimings ?? { ...value.timings, cache: performance.now() - started },
+    timings: missTimings ?? hitTimings,
   };
 }
 
