@@ -160,7 +160,7 @@ iroh-tickets = "1"
 # needs iroh-blobs 0.103 and iroh-gossip 0.101).
 iroh-blobs = "0.103"
 iroh-docs = "0.101"
-iroh-gossip = { version = "0.103", features = ["net"] }
+iroh-gossip = { version = "0.101", features = ["net"] }
 p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 # Store traits only. The default features would pull in SQLite (explainers section 14).
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
