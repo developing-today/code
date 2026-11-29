@@ -1114,7 +1114,15 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 		opts.StateDir = StateDir()
 	}
 	if opts.SpawnTimeout <= 0 {
-		opts.SpawnTimeout = 5 * time.Second
+		// 20s, not 5s: the wait covers re-exec of this binary, the
+		// supervisor's own start, and its child spawn, all of which
+		// slow down under load (a full test suite, a busy daemon
+		// host). At 5s a healthy-but-slow supervisor lost the race
+		// and the caller reported "did not attach" for a server that
+		// was in fact coming up (#13481 item 5). The supervisor's
+		// own first-attach grace is 10s; the spawn wait must not be
+		// shorter than the grace the other side allows.
+		opts.SpawnTimeout = 20 * time.Second
 	}
 	sock := SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 
@@ -1168,7 +1176,14 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 	deadline := time.Now().Add(opts.SpawnTimeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		tr, err := attachSupervisor(sock, opts, "")
+		// A poll attempt gets a short handshake bound, not the 5s a
+		// live attach allows: a supervisor that is still starting
+		// (listener up, child spawn in flight) can hold a dialed
+		// connection unanswered, and one such attempt at the full
+		// bound would consume the whole spawn window in a single
+		// try, leaving no polls for the moment it does come up
+		// (#13481 item 5).
+		tr, err := attachSupervisorBounded(sock, opts, "", 2*time.Second)
 		if err == nil {
 			return tr, nil
 		}
@@ -1179,6 +1194,14 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 }
 
 func attachSupervisor(sock string, opts SupervisedOptions, action string) (*SupervisedTransport, error) {
+	return attachSupervisorBounded(sock, opts, action, 5*time.Second)
+}
+
+// attachSupervisorBounded is attachSupervisor with the handshake reply
+// bound set by the caller. The spawn poll passes a short bound so a
+// still-starting supervisor cannot eat the whole spawn window in one
+// attempt; live attaches keep the 5s bound.
+func attachSupervisorBounded(sock string, opts SupervisedOptions, action string, handshakeTimeout time.Duration) (*SupervisedTransport, error) {
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 	if err != nil {
 		return nil, err
@@ -1189,7 +1212,7 @@ func attachSupervisor(sock string, opts SupervisedOptions, action string) (*Supe
 		_ = conn.Close()
 		return nil, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
 	line, err := r.ReadBytes('\n')
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
