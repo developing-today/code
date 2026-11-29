@@ -47,7 +47,7 @@ export interface BrokerTaskRow {
   id?: number;
   queue?: string;
   title?: string;
-  priority?: number;
+  priority?: number | null;
   status?: string;
   dedupe_key?: string;
   created_at?: string;
@@ -123,7 +123,8 @@ export interface QueueTask {
   id: number;
   queue: string;
   title: string;
-  priority: number;
+  /** Stored broker priority; null = untriaged (no stored priority). Never fabricated on read (#16860, #9199). */
+  priority: number | null;
   status: string;
   dedupeKey: string | null;
   /** Join result: the GitHub repo + issue this task serves. */
@@ -192,7 +193,7 @@ export function projectQueueTask(row: BrokerTaskRow): QueueTask {
     id: row.id ?? 0,
     queue: row.queue ?? "",
     title: row.title ?? "",
-    priority: row.priority ?? 0,
+    priority: row.priority ?? null,
     status: row.status ?? "",
     dedupeKey: row.dedupe_key ?? null,
     repo,
