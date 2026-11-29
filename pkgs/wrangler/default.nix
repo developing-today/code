@@ -10,7 +10,7 @@
 #   Source: https://github.com/cloudflare/workers-sdk (packages/wrangler)
 #
 # Why this exists rather than using pkgs.wrangler:
-#   nixpkgs carries 4.94.0 while npm latest is 4.147.0 -- fifty-three minor
+#   nixpkgs carries 4.94.0 while npm latest is 4.169.1 -- seventy-five minor
 #   versions behind, the largest gap of anything in this config. Wrangler tracks
 #   the Workers runtime closely, so that gap is not cosmetic.
 #
@@ -35,7 +35,7 @@
 #     above, then set npmDepsHash from the build failure message.
 
 let
-  version = "4.147.0";
+  version = "4.169.1";
 in
 buildNpmPackage {
   pname = "wrangler";
@@ -43,7 +43,7 @@ buildNpmPackage {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/wrangler/-/wrangler-${version}.tgz";
-    hash = "sha256-xC0hD6GfbkC2Oo3zsSd0ATbf/nUl7p7YK4qxg9LNg5U=";
+    hash = "sha256-kxB9r0lBnWUiaYuSm7EU9O0WfDTUzkVrkdKuwQUy5rs=";
   };
 
   postPatch = ''
@@ -60,7 +60,7 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-jRqQr6X4Z8cchDhDDVGOszCavEjSY6GSGkPyL4TMfB4=";
+  npmDepsHash = "sha256-RFDylq4qsTboFBT+scetAKfIVOf9g31SiLrUYnD4SH8=";
 
   npmFlags = [
     "--ignore-scripts"
