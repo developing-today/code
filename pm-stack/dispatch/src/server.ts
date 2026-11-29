@@ -284,6 +284,7 @@ async function launchSession(
       enabled: cfg.placementGuardEnabled,
       executable: cfg.placementRecordExecutable,
       policyFile: cfg.placementPolicyFile,
+      hardStopsFile: cfg.placementHardStopsFile,
       quotaCurrentFile: cfg.quotaCurrentFile,
     },
     { taskId: task.id, repo: req.repo, model: req.model, activeGoAccountLabel },

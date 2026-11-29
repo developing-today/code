@@ -99,6 +99,9 @@ export interface Config {
   placementPolicyFile: string;
   /** Quota gatherer's latest quota-current.json snapshot. */
   quotaCurrentFile: string;
+  /** Steward hard-stop registry consumed by placement-record (#16612);
+   * empty means the source is not wired on this seat. */
+  placementHardStopsFile: string;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -174,5 +177,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.QUOTA_CURRENT_PATH,
       fromHome("QUOTA_CURRENT_PATH", ".local", "state", "pm-aggregator", "quota-current.json"),
     ),
+    placementHardStopsFile: s(env.PM_DISPATCH_PLACEMENT_HARD_STOPS, ""),
   };
 }
