@@ -662,7 +662,7 @@ pub(crate) fn registry_without_surfaces(registry: &Value, ids: &[String]) -> Val
 /// in `session list` with why each surface was tried and refused,
 /// instead of leaving no record at all.
 pub fn failed_session_record(
-    mut rec: Map,
+    mut rec: Map<String, Value>,
     surface_id: &str,
     attempts: &[Value],
     reasoning: &[String],
