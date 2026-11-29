@@ -3098,6 +3098,127 @@ mod task_history_tests {
         assert_eq!(blocked["actor"], "oracle-w");
     }
 
+    /// Oracle (#16904 item 2): a completion records its telemetry
+    /// on the stored result and on the completed event. Caller
+    /// fields win; fields the caller left out are filled from the
+    /// claim stamp (a route-provider stamp fills pool, never
+    /// model; a "default" variant is not an effort); cost_usd is
+    /// never invented. Before this, the broker stored the result
+    /// verbatim and the completed event carried no telemetry at
+    /// all, so completions arriving outside the filling client
+    /// recorded another null row for #4919's measurement.
+    #[test]
+    fn verb_complete_records_completion_telemetry_16904() {
+        let (t, _) = fake_backend();
+        let disposition = || {
+            json!({
+                "checked_at": now_iso(), "source": "oracle",
+                "issue": {"number": 16904, "state": "closed", "closed_at": now_iso()},
+                "pulls": [{"number": 16925, "state": "closed", "merged_at": now_iso()}],
+                "verdict": "merged_verified"
+            })
+        };
+        let run_scenario = |queue: &str,
+                            key: &str,
+                            claim: Value,
+                            mut result: Value|
+         -> (Value, Value) {
+            let enq = verb_enqueue(
+                &t,
+                &json!({"queue": queue, "packet": {
+                    "title": "telemetry oracle", "priority": 90,
+                    "dedupe_key": key,
+                    "payload": {
+                        "schema": "repo-task/v1", "kind": "small_fix",
+                        "repo": "developing-today/code", "problem": "p", "priority_reason": "r",
+                        "evidence": ["e"], "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+                        "scope": {"include": ["x"], "exclude": ["y"]}, "risk": {"level": "low", "flags": []},
+                        "timebox_minutes": 45, "issue": {"number": 16904},
+                        "dedupe": {"checked_at": "2026-11-29T00:00:00Z", "basis": "test"}
+                    }
+                }}),
+            );
+            assert_eq!(enq["ok"], true, "{enq}");
+            let id = enq["row"]["id"].as_i64().expect("enqueued task id");
+            let mut claim_req = json!({"worker": "oracle-w", "queue": queue});
+            for (k, v) in claim.as_object().unwrap() {
+                claim_req[k] = v.clone();
+            }
+            let c = verb_claim(&t, &claim_req);
+            assert_eq!(c["ok"], true, "{c}");
+            result["evidence"] = json!("https://github.com/developing-today/code/pull/16925");
+            result["disposition"] = disposition();
+            let done = verb_complete(
+                &t,
+                &json!({"task_id": id, "worker": "oracle-w", "result": result}),
+            );
+            assert_eq!(done["ok"], true, "{done}");
+            let row = get_task(&t, id).unwrap().unwrap();
+            let evs = events_for(&t, id, "completed");
+            assert_eq!(evs.len(), 1, "exactly one completed event");
+            let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
+            (row["result"].clone(), detail["telemetry"].clone())
+        };
+
+        // (a) No caller telemetry: the claim stamp supplies model
+        // and effort; pool and cost stay honestly null.
+        let (stored, event_tel) = run_scenario(
+            "tel-a",
+            "repo-health:v1:fix:developing-today/code:issue:16904:a",
+            json!({"session_id": "ses_a", "model_provider": "anthropic",
+                   "model_id": "claude-sonnet-5-5", "model_variant": "high"}),
+            json!({}),
+        );
+        assert_eq!(stored["model"], json!("claude-sonnet-5-5"), "{stored}");
+        assert_eq!(stored["effort"], json!("high"), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "claude-sonnet-5-5", "effort": "high", "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (b) Route-provider stamp: claim_model is the pool (route
+        // id), never the model; a "default" variant is no effort.
+        let (stored, event_tel) = run_scenario(
+            "tel-b",
+            "repo-health:v1:fix:developing-today/code:issue:16904:b",
+            json!({"session_id": "ses_b", "model_provider": "opencode-route",
+                   "model_id": "workhorse", "model_variant": "default"}),
+            json!({}),
+        );
+        assert_eq!(stored["pool"], json!("workhorse"), "{stored}");
+        assert_eq!(stored["model"], Value::Null, "{stored}");
+        assert_eq!(stored["effort"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": "workhorse", "model": null, "effort": null, "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (c) Caller fields win where well-formed; the rest fill
+        // from the claim stamp; an ill-typed caller field (pool as
+        // a number) is sanitized to the honest value.
+        let (stored, event_tel) = run_scenario(
+            "tel-c",
+            "repo-health:v1:fix:developing-today/code:issue:16904:c",
+            json!({"session_id": "ses_c", "model_provider": "anthropic",
+                   "model_id": "claim-model", "model_variant": "low"}),
+            json!({"model": "caller-model", "cost_usd": 2.5, "pool": 42}),
+        );
+        assert_eq!(stored["model"], json!("caller-model"), "{stored}");
+        assert_eq!(stored["effort"], json!("low"), "{stored}");
+        assert_eq!(stored["cost_usd"], json!(2.5), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "caller-model", "effort": "low", "cost_usd": 2.5}),
+            "{event_tel}"
+        );
+    }
+
     /// Oracle (#14170 Q1): backfill inserts one row per mapped event
     /// that has none (source='backfill'), reports census = inserted +
     /// skipped, is idempotent, and history-since returns the rows in
