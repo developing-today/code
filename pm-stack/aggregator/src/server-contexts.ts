@@ -264,11 +264,15 @@ export async function searchContext(query: string) {
     // per-request stages must not leak into the stored entry.
     return { results: computed.results, items: computed.items, timings: { ...computed.timings } };
   });
+  // Annotated explicitly: without it TS infers the cache-hit object
+  // literal's type as { cache: number } and callers' per-request stage
+  // writes (render/serialize/total) fail to typecheck (#16835).
+  const timings: SearchTimings = missTimings ?? { ...value.timings, cache: performance.now() - started };
   return {
     query,
     results: value.results,
     items: value.items,
-    timings: missTimings ?? { ...value.timings, cache: performance.now() - started },
+    timings,
   };
 }
 
