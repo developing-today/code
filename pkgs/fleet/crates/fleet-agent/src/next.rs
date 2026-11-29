@@ -65,14 +65,12 @@ pub const BUSY_LABELS: [&str; 5] = [
 ];
 /// Labels an agent put on work it parked on the owner. Not holds.
 pub const OWNER_PARK_LABELS: [&str; 2] = ["user/escalated", "status/blocked"];
-/// The label queries the priority rung makes, soonest first.
-pub const RANKED_LABELS: [&str; 5] = [
-    "expedite",
-    "priority/critical",
-    "now",
-    "priority/high",
-    "next",
-];
+/// The label queries the priority rung makes, soonest first: every
+/// label in the intake total order (`shortlist::LABEL_RANKS`), in
+/// rank order — the full ratified band set, the singleton gate
+/// labels, and the legacy bands under their re-judged equivalents
+/// (#16863). One table drives the queries, the ranking and the
+/// shortlist hand-out, so the paths cannot drift apart again.
 
 /// The lease, in seconds, that a queue claim taken by `next`
 /// carries. Agent work runs one to three hours between the claim
@@ -218,15 +216,19 @@ fn kept_out(issue: &Value) -> Option<&'static str> {
     None
 }
 
-/// Open issues worth doing next in `repo`, soonest first: by label
-/// rank, then oldest. Pull requests, held issues and issues someone is
-/// already on are left out. Owner parks are kept.
+/// Open issues worth doing next in `repo`, in the intake total
+/// order (`shortlist::LABEL_RANKS`): by label rank, then oldest —
+/// the per-label queries ask for creation order ascending and the
+/// collected set is sorted (rank, issue number), which is the same
+/// order, as the table's doc explains. Pull requests, held issues
+/// and issues someone is already on are left out. Owner parks are
+/// kept.
 pub fn candidates(world: &dyn World, repo: &str, want: usize) -> Result<Vec<Entry>, String> {
     let mut found: Vec<Entry> = Vec::new();
     let mut answered = false;
     let mut last_error = String::new();
     let mut route = first_route(world);
-    for label in RANKED_LABELS {
+    for (label, _) in shortlist::LABEL_RANKS {
         for page_number in 1..=MAX_PAGES_PER_RANK {
             if found.len() >= want {
                 break;

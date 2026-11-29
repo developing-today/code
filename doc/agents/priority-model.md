@@ -170,7 +170,9 @@ low` on board items are display data from the Project, not the
   label taxonomy.
 - **Shortlist / ladder ranks** — the `fleet agent next` intake
   ordering over labels (expedite 0, critical 1, now 2, high 3,
-  next 4, normal 5, unranked 6) is an intake mechanism, not an axis.
+  very-high 3 as high, next-up 4, next 5, normal 6, medium 6 as
+  normal, low 7, unranked 8; ties by lowest issue number) is an
+  intake mechanism, not an axis.
 - **Code Book tiers** — the programme-level merged list's seven
   tiers are a dependency argument, explicitly not a ranking of
   importance.

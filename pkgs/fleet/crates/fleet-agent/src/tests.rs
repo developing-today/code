@@ -5,8 +5,9 @@
 //! * the intake ladder's contract is the design's four rungs in order;
 //!   each test scripts what the legs answer and states the rung that
 //!   must win, by hand;
-//! * the shortlist's order is "lowest rank, then oldest": the property
-//!   test checks it against a sort of the same entries;
+//! * the shortlist's order is the intake total order, "lowest rank,
+//!   then lowest issue number (oldest)": the property test checks it
+//!   against a sort of the same entries;
 //! * shell quoting is checked against `/bin/sh` itself: a quoted word,
 //!   echoed back by a real shell, must equal the original.
 //!
@@ -573,8 +574,10 @@ fn legs_that_are_down_are_named_and_the_shortlist_answers() {
     let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
     assert_eq!(code, EXIT_OK);
     assert_eq!(out["rung"], "shortlist");
-    // Lowest rank first (2), then the older of the two rank-2 entries (#805, added at 15).
-    assert_eq!(out["task"]["issue"], 805);
+    // The intake total order (#16863): lowest rank first (2), then the
+    // lowest issue number of the two rank-2 entries (#557) — added_at
+    // no longer breaks the tie, so the paths cannot disagree.
+    assert_eq!(out["task"]["issue"], 557);
     let tried = rung_results(&out);
     assert_eq!(
         tried,
@@ -909,11 +912,49 @@ fn candidates_rank_across_labels_and_never_repeat_an_issue() {
         "labels=priority%2Fhigh",
         vec![ok(json!([issue(796, &["priority/high"])]))],
     )
-    .on("labels=next", vec![ok(json!([issue(786, &["next"])]))]);
+    // The next-up rule is registered before next: the plain `next`
+    // needle is a substring of the next-up query.
+    .on(
+        "labels=next-up",
+        vec![ok(json!([issue(940, &["next-up"])]))],
+    )
+    .on("labels=next", vec![ok(json!([issue(786, &["next"])]))])
+    .on(
+        "labels=priority%2Fvery-high",
+        vec![ok(json!([issue(900, &["priority/very-high"])]))],
+    )
+    .on(
+        "labels=priority%2Fnormal",
+        vec![ok(json!([issue(950, &["priority/normal"])]))],
+    )
+    .on(
+        "labels=priority%2Fmedium",
+        vec![ok(json!([issue(960, &["priority/medium"])]))],
+    )
+    .on(
+        "labels=priority%2Flow",
+        vec![ok(json!([issue(970, &["priority/low"])]))],
+    );
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     let order: Vec<(u64, u64)> = found.iter().map(|e| (e.issue, e.rank)).collect();
-    // expedite=0, now=2, priority/high=3, next=4; #3418 appears once.
-    assert_eq!(order, vec![(3418, 0), (557, 2), (796, 3), (786, 4)]);
+    // The full draw (#16863): expedite=0, now=2, priority/high=3,
+    // legacy very-high=3 (as high), next-up=4, next=5,
+    // priority/normal=6, legacy medium=6 (as normal), priority/low=7;
+    // #3418 appears once.
+    assert_eq!(
+        order,
+        vec![
+            (3418, 0),
+            (557, 2),
+            (796, 3),
+            (900, 3),
+            (940, 4),
+            (786, 5),
+            (950, 6),
+            (960, 6),
+            (970, 7)
+        ]
+    );
     // The label with a slash is percent-encoded in the query.
     assert!(fake.called("labels=priority%2Fcritical"));
 }
@@ -959,9 +1000,9 @@ fn count_calls(fake: &Fake, prefix: &str) -> usize {
 
 #[test]
 fn a_github_route_that_cannot_answer_is_paid_for_once_per_lookup() {
-    // Oracle: five ranked labels are asked. The route that fails is
-    // tried for the first only; the other four go straight to the
-    // route that answered.
+    // Oracle: ten ranked labels are asked (the full intake table,
+    // #16863). The route that fails is tried for the first only; the
+    // other nine go straight to the route that answered.
     let fake = Fake::new();
     fake.on(
         "fleet gh api",
@@ -971,7 +1012,7 @@ fn a_github_route_that_cannot_answer_is_paid_for_once_per_lookup() {
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert!(found.is_empty());
     assert_eq!(count_calls(&fake, "fleet gh api repos/"), 1);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
 }
 
 #[test]
@@ -1031,7 +1072,32 @@ fn enrolment_records_the_github_route_that_answered_and_later_lookups_start_ther
     assert_eq!(count_calls(&fake, "fleet gh api"), 1);
     crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(count_calls(&fake, "fleet gh api"), 1);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
+}
+
+#[test]
+fn rank_of_covers_the_full_band_set_and_names_the_legacy_treatment() {
+    // Oracle (#16863, doc/agents/priority-model.md): the ratified
+    // bands in band order; legacy medium/very-high rank as their
+    // re-judged equivalents, never as unlabelled.
+    let rank = |labels: &[&str]| {
+        shortlist::rank_of(&labels.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(rank(&["expedite"]), 0);
+    assert_eq!(rank(&["priority/critical"]), 1);
+    assert_eq!(rank(&["now"]), 2);
+    assert_eq!(rank(&["priority/high"]), 3);
+    assert_eq!(rank(&["priority/very-high"]), 3, "legacy: as high");
+    assert_eq!(rank(&["next-up"]), 4);
+    assert_eq!(rank(&["next"]), 5);
+    assert_eq!(rank(&["priority/normal"]), 6);
+    assert_eq!(rank(&["priority/medium"]), 6, "legacy: as normal");
+    assert_eq!(rank(&["priority/low"]), 7);
+    assert_eq!(rank(&["kind/bug"]), shortlist::RANK_UNRANKED);
+    assert_eq!(rank(&[]), shortlist::RANK_UNRANKED);
+    // Several ranked labels: the best rank wins.
+    assert_eq!(rank(&["priority/low", "priority/high"]), 3);
+    assert_eq!(rank(&["priority/medium", "expedite"]), 0);
 }
 
 // ---- the shortlist ----
@@ -1172,20 +1238,22 @@ fn shortlist_take_on_an_empty_list_is_exit_five() {
 }
 
 proptest! {
-    /// Taking until empty yields the entries in (rank, added_at, issue)
-    /// order, each exactly once, and every take is remembered.
+    /// Taking until empty yields the entries in the intake total
+    /// order — (rank, issue), #16863 — each exactly once, and every
+    /// take is remembered. added_at varies freely in the generated
+    /// specs and must not move an entry.
     #[test]
-    fn take_order_matches_a_sort(specs in proptest::collection::btree_map(1u64..500, (0u64..7, 0u64..1000), 0..12)) {
+    fn take_order_matches_a_sort(specs in proptest::collection::btree_map(1u64..500, (0u64..9, 0u64..1000), 0..12)) {
         let mut list = Shortlist::default();
         for (issue, (rank, added_at)) in &specs {
             list.add(entry(*issue, *rank, *added_at));
         }
-        let mut expected: Vec<(u64, u64, u64)> =
-            specs.iter().map(|(issue, (rank, at))| (*rank, *at, *issue)).collect();
+        let mut expected: Vec<(u64, u64)> =
+            specs.iter().map(|(issue, (rank, _))| (*rank, *issue)).collect();
         expected.sort();
         let mut got = Vec::new();
         while let Some(e) = list.take("muse-3", 5000) {
-            got.push((e.rank, e.added_at, e.issue));
+            got.push((e.rank, e.issue));
         }
         prop_assert_eq!(&got, &expected);
         prop_assert_eq!(list.handed.len(), specs.len());
@@ -3345,8 +3413,8 @@ fn a_rank_that_never_ends_is_read_a_bounded_number_of_pages() {
     fake.on("gh api", vec![ok(Value::Array(held))]);
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert!(found.is_empty());
-    // Five ranked labels, five pages each at most.
-    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 25);
+    // Ten ranked labels, five pages each at most.
+    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 50);
 }
 
 #[test]

@@ -181,15 +181,19 @@ shortlist is the agent domain's concern, and any interplay is at the caller
 level.
 
 **Rank** (lower is sooner): `expedite` → 0, `priority/critical` → 1,
-`now` → 2, `priority/high` → 3, `next` → 4, `priority/normal` → 5, anything
-else unranked = 6. Hand-out order is lowest rank, then oldest `added_at`,
-then lowest issue number.
+`now` → 2, `priority/high` → 3, `next-up` → 4, `next` → 5,
+`priority/normal` → 6, `priority/low` → 7, anything else unranked = 8.
+The legacy bands rank as their re-judged equivalents:
+`priority/very-high` → 3 (as high), `priority/medium` → 6 (as normal).
+Hand-out order — the one intake total order — is lowest rank, then
+lowest issue number (oldest first: a repo's numbers are issued in
+creation order).
 
 **Defaults: low-water 3, target 8.** A list is _low_ when
 `entries ≤ low_water` — so a list of exactly 3 is already low.
 `shortlist status [--low-water N]` reports the list, its count, `low`, and
 the refill state. `shortlist add --issue N --title T [--repo R] [--rank N]
-[--why TEXT]` adds one entry (rank defaults to unranked 6; duplicates —
+[--why TEXT]` adds one entry (rank defaults to unranked 8; duplicates —
 same repo and issue already listed — are refused). `shortlist take` hands
 out the soonest entry; `shortlist clear` empties the list and clears the
 refill marker. `shortlist fill [--repo R] [--target N]` tops the list up to
