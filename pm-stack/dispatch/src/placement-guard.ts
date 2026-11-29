@@ -51,14 +51,30 @@ const POOL_BY_PROVIDER: Readonly<Record<string, string>> = {
   // Ported from serviceIdFor in pm-stack/aggregator/src/quota-gather-map.ts
   // (#16612 follow-up): the entries where the provider alone names one
   // pool. _openai is deliberately absent — its pool is credential-split
-  // (openaiPoolServiceId) — and antigravity/_antigravity are absent —
-  // their pools are per-model splits (antigravityPoolForModel); both
-  // classes stay skipped until a split-aware port lands.
+  // (openaiPoolServiceId) — and stays skipped. antigravity/_antigravity
+  // are absent here because their pools are per-model splits; they are
+  // resolved by antigravityPoolId below (the antigravityPoolForModel port).
   "_muse": "meta",
   meta: "meta",
   opendesign: "opendesign",
   "_commandcode": "_commandcode",
 };
+
+/** Per-model Antigravity pool, ported from antigravityPoolForModel in
+ * pm-stack/aggregator/src/quota-gather-map.ts (#16612 follow-up): the
+ * canonical _antigravity provider splits into _antigravity.gemini /
+ * _antigravity.claude-gpt and the legacy antigravity provider into
+ * antigravity-direct.gemini / antigravity-direct.claude-gpt, split on
+ * whether the model id starts with "gemini". Null for other providers. */
+export function antigravityPoolId(providerID: string, modelId: string): string | null {
+  if (providerID === "_antigravity") {
+    return modelId.startsWith("gemini") ? "_antigravity.gemini" : "_antigravity.claude-gpt";
+  }
+  if (providerID === "antigravity") {
+    return modelId.startsWith("gemini") ? "antigravity-direct.gemini" : "antigravity-direct.claude-gpt";
+  }
+  return null;
+}
 
 /** Resolve an explicit model to its quota serviceId and session provider. */
 export function placementForModel(model: ModelRef | null, activeGoAccountLabel?: string): PlacementGuardResult | null {
@@ -76,6 +92,10 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
       sessionModel: { ...model, providerID: `${providerPrefix}.${activeGoAccountLabel}` },
     };
   }
+  const splitPoolId = antigravityPoolId(model.providerID, model.id);
+  if (splitPoolId) {
+    return { poolId: splitPoolId, sessionModel: model };
+  }
   if (Object.hasOwn(POOL_BY_PROVIDER, model.providerID)) {
     return { poolId: POOL_BY_PROVIDER[model.providerID]!, sessionModel: model };
   }
@@ -85,10 +105,10 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
 /**
  * Run placement-record before this dispatch creates an OpenCode session.
  * This wiring covers explicit Go/Zen account routes, a bare Go route
- * resolved to its active account, ClinePass hints, and the unambiguous
- * serviceIdFor ports (Meta, OpenDesign, CommandCode). Credential-split
- * (_openai) and per-model-split (antigravity) providers, plus
- * unknown/default routes, stay skipped (their seatings carry the
+ * resolved to its active account, ClinePass hints, the unambiguous
+ * serviceIdFor ports (Meta, OpenDesign, CommandCode), and the per-model
+ * Antigravity split (antigravityPoolId). Credential-split
+ * (_openai) providers, plus unknown/default routes, stay skipped (their seatings carry the
  * countable skipped trace below, because placement-record truthfully
  * cannot record a pool-drawn option without naming its pool).
  *
