@@ -204,12 +204,21 @@ impl ProviderTable {
                 guard.by_holder.remove(&(ann.world.clone(), ann.node_id))
             {
                 let world_map = guard.worlds.entry(ann.world.clone()).or_default();
+                // Drop only the hash maps this removal emptied — a
+                // retain over the whole world would keep the pass
+                // O(hashes in world) and defeat the index.
+                let mut emptied: Vec<Hash> = Vec::new();
                 for hash in &previous {
                     if let Some(hash_map) = world_map.get_mut(hash) {
                         hash_map.remove(&ann.node_id);
+                        if hash_map.is_empty() {
+                            emptied.push(*hash);
+                        }
                     }
                 }
-                world_map.retain(|_, hash_map| !hash_map.is_empty());
+                for hash in emptied {
+                    world_map.remove(&hash);
+                }
             }
         }
 
