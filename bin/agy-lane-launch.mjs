@@ -18,12 +18,23 @@
 // ~/.local/state/fleet/agy-lanes/<key>.json (the keeper reads these)
 // and the transcript accumulates in <key>.log beside it.
 //
+// Credits circuit breaker: if a prompt comes back with the
+// AI-credits-exhausted error ("Your AI credits balance is too low to
+// continue"), the lane ends immediately with the distinct end-reason
+// `credits-exhausted` (state status `credits-exhausted`, not a generic
+// completion) and arms the shared hold file
+// ~/.local/state/fleet/agy-lanes/credits-hold.json. While the hold is
+// active the keeper launches nothing except one probe lane per
+// cooldown (see agy-lane-keeper.mjs). A probe lane (keeper-launched
+// with --probe) that gets a real answer clears the hold. Deleting the
+// hold file by hand also clears the breaker.
+//
 // Usage:
 //   node agy-lane-launch.mjs --slot <n> --letter <L> --key <HHMM-L>
-//        --effort <medium|low> [--failure-lane] [--dry-run]
+//        --effort <medium|low> [--failure-lane] [--probe] [--dry-run]
 // Runs on the laptop. Zero dependencies. Node >= 18.
 import { spawn, execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -35,6 +46,8 @@ const TEMPLATE = join(HERE, "lane-brief-template.txt");
 const MAX_PROMPTS = Number(process.env.AGY_LANE_MAX_PROMPTS || 12);
 const PROMPT_CAP_MS = Number(process.env.AGY_LANE_PROMPT_CAP_MS || 2 * 3600 * 1000);
 const TOTAL_CAP_MS = 12 * 3600 * 1000;
+const HOLD_FILE = join(STATE_DIR, "credits-hold.json");
+const CREDITS_RE = /AI credits balance is too low/i;
 const DRY = process.argv.includes("--dry-run");
 
 function argVal(name, def) {
@@ -46,6 +59,7 @@ const LETTER = argVal("--letter", String.fromCharCode(65 + (SLOT % 26)));
 const KEY = argVal("--key", `AGY-${LETTER}`);
 const EFFORT = argVal("--effort", "medium");
 const FAILURE_LANE = process.argv.includes("--failure-lane");
+const PROBE = process.argv.includes("--probe");
 const WORKTREE = argVal("--worktree", join(HOME, "git", `wt-agy-lane-${LETTER.toLowerCase()}`));
 const STATE_FILE = join(STATE_DIR, `${KEY}.json`);
 const LOG_FILE = join(STATE_DIR, `${KEY}.log`);
@@ -64,6 +78,44 @@ function writeState(patch) {
   Object.assign(s, patch);
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
+}
+
+// ---------- credits circuit breaker (shared with the keeper) ----------
+function creditsSnippet(text) {
+  const m = String(text).match(/[^\n]*AI credits balance is too low[^\n]*/i);
+  return (m ? m[0] : String(text)).trim().slice(0, 200);
+}
+function armCreditsHold(snippet) {
+  let prev = {};
+  try { prev = JSON.parse(readFileSync(HOLD_FILE, "utf8")); } catch {}
+  const hold = {
+    since: new Date().toISOString(),
+    error: snippet,
+    armedBy: KEY,
+    lastProbeAt: null,
+  };
+  // Preserve the keeper's notify throttle across re-arms.
+  if (prev.lastNotifiedAt) hold.lastNotifiedAt = prev.lastNotifiedAt;
+  if (prev.lastNotifyAttemptAt) hold.lastNotifyAttemptAt = prev.lastNotifyAttemptAt;
+  try {
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(HOLD_FILE, JSON.stringify(hold, null, 2));
+  } catch {}
+}
+function clearCreditsHold() {
+  try {
+    if (existsSync(HOLD_FILE)) { unlinkSync(HOLD_FILE); return true; }
+  } catch {}
+  return false;
+}
+function creditsExit(lane, snippet) {
+  armCreditsHold(snippet);
+  writeState({
+    status: "credits-exhausted", endReason: "credits-exhausted",
+    endedAt: new Date().toISOString(), error: snippet,
+  });
+  log("CREDITS EXHAUSTED — lane ended, credits hold armed:", snippet);
+  lane.close();
 }
 
 function buildBrief() {
@@ -213,7 +265,7 @@ async function main() {
   const brief = buildBrief();
   writeState({
     key: KEY, slot: SLOT, letter: LETTER, effort: EFFORT,
-    failureLane: FAILURE_LANE, mechanism: "acp-direct",
+    failureLane: FAILURE_LANE, probe: PROBE, mechanism: "acp-direct",
     worktree: WORKTREE, pid: process.pid,
     startedAt: new Date().toISOString(), status: "running", prompts: 0,
   });
@@ -226,11 +278,31 @@ async function main() {
     await lane.start();
     writeState({ sessionId: lane.sessionId });
     let text = brief;
+    let probeCleared = false;
     for (let n = 1; n <= MAX_PROMPTS; n++) {
       log(`prompt ${n} (${text.length} chars)`);
-      const { text: out } = await lane.prompt(text);
+      let out;
+      try {
+        ({ text: out } = await lane.prompt(text));
+      } catch (e) {
+        if (CREDITS_RE.test(String((e && e.message) || e))) {
+          creditsExit(lane, creditsSnippet((e && e.message) || e));
+          return;
+        }
+        throw e;
+      }
       allText += out + "\n";
       writeState({ prompts: n, lastPromptAt: new Date().toISOString() });
+      if (CREDITS_RE.test(out)) {
+        creditsExit(lane, creditsSnippet(out));
+        return;
+      }
+      if (PROBE && !probeCleared) {
+        // A probe that gets a real answer has proven credits work
+        // again: clear the hold so the keeper resumes normal top-up.
+        probeCleared = true;
+        if (clearCreditsHold()) log("probe answered cleanly — credits hold cleared");
+      }
       if (allText.includes("LANE COMPLETE")) {
         writeState({ status: "complete", endedAt: new Date().toISOString() });
         log("LANE COMPLETE after", n, "prompt(s)");
@@ -247,6 +319,10 @@ async function main() {
     writeState({ status: "ended", endedAt: new Date().toISOString() });
     log("lane ended without LANE COMPLETE (budget exhausted)");
   } catch (e) {
+    if (CREDITS_RE.test(String((e && e.message) || e))) {
+      creditsExit(lane, creditsSnippet((e && e.message) || e));
+      return;
+    }
     writeState({ status: "failed", endedAt: new Date().toISOString(), error: String(e.message || e) });
     log("ERROR", e.message);
     process.exitCode = 1;
