@@ -550,7 +550,7 @@ describe("intake: what the owner says, routed", () => {
     ]);
     const packet = notePacket(REPO, CFG.queue, 557, "do the latency work first", "expedite", NOW);
     expect(w.packets).toEqual([packet]);
-    expect(packet.priority).toBe(10);
+    expect(packet.priority).toBe(15);
     expect(packet.dedupe_key).toBe(`repo-health:v1:triage:${REPO}:issue:557`); // the issue's one task
     expect(packet.title).toBe(`Owner's note on ${REPO}#557: do the latency work first`);
     queueWouldTake(packet);

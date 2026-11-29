@@ -740,10 +740,10 @@ describe("what is in progress and what is next", () => {
       },
     ];
     expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 10 }, writes: update(10) });
-    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
+    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 25 }, writes: update(25) });
     expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 40 }, writes: update(40) });
     expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 70 }, writes: update(70) });
-    // Off-scale values in the store still move to the nearest step in the direction asked.
+    // Band values in the store (25 = next-up) move along the same scale.
     expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
     // Nothing further to move to, a task that is no longer queued, and a bad request: no write.
     expect(await run("sooner", 10)).toEqual({ out: 409, writes: [] });

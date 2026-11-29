@@ -8,13 +8,13 @@ Priority is recorded in four places. The four records do not agree automatically
 
 Queue tasks carry a numeric `priority`. The claimant and the console board take tasks in priority-then-age order: `ORDER BY (priority IS NULL), priority ASC, created_at ASC` (`console/src/work.ts` `board()`).
 
-The band scale is `10 / 20 / 30 / 40 / 50 / 70 / 90`. The 2026-11-12 reprioritisation scheme (`pm-stack/design-reprioritization-2026-11-12.md`) maps programs to bands: P1–P3 at band 20, P4–P6 at band 30, P7–P9 at band 40. The scheme document records the re-banding as applied on 2026-11-12 by the queue lane. An owner prompt submitted from the console takes the top band, 10 (`promptPacket` in `console/src/work.ts`).
+The band scale is the `fleet.queue` v1 profile: `10 / 15 / 20 / 25 / 30 / 40 / 50 / 70 / 90`, where 15 and 25 are Drew's ratified bands — expedite and next-up (#7030) — sitting between the named scale steps. The 2026-11-12 reprioritisation scheme (`pm-stack/design-reprioritization-2026-11-12.md`) maps programs to bands: P1–P3 at band 20, P4–P6 at band 30, P7–P9 at band 40. The scheme document records the re-banding as applied on 2026-11-12 by the queue lane. An owner prompt submitted from the console takes the top band, 10 (`promptPacket` in `console/src/work.ts`).
 
-The console writes this scale directly: `PRIORITY_SCALE = [10, 20, 30, 40, 50, 70, 90]` in `console/src/ops.ts`, and `Ops.setTaskPriority` writes a value from that scale onto a queue task.
+The console writes this scale directly: `PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90]` in `console/src/ops.ts`, and `Ops.setTaskPriority` writes a value from that scale onto a queue task. Band values are exact: 15 and 25 are never snapped to a neighbouring step (#16858).
 
 ## 2. Issue rank labels: the ranked-issues view
 
-The console's ranked-issues view orders open issues by rank label. The ranks are `RANKS = [expedite, priority/critical, now, priority/high, next]`, with `RANK_PRIORITY` mapping each rank to a number (`console/src/ops.ts`). `Ops.priorities()` searches open issues carrying any rank label and sorts by rank, then by issue number.
+The console's ranked-issues view orders open issues by rank label. The ranks are `RANKS = [expedite, priority/critical, now, priority/high, next]`, with `RANK_PRIORITY` mapping each rank to the profile value of its band (`console/src/ops.ts`): expedite 15, priority/critical 10, now 20, priority/high 20, next 25, and an unranked item 40. The rank vocabulary resolves onto the band names one way (#16858): the label stays `next`, and the band it files under is next-up (25); `now` is an Org Project gate, not a band, and files at high (20). `Ops.priorities()` searches open issues carrying any rank label and sorts by rank, then by issue number.
 
 `Ops.setRank()` writes in a fixed order: it adds the new rank label first, then removes the other rank labels. A failure mid-write never leaves an issue rankless.
 
