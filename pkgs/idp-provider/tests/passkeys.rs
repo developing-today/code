@@ -32,7 +32,10 @@ fn service() -> PasskeyService {
 }
 
 fn authenticator() -> WebauthnAuthenticator<SoftPasskey> {
-    WebauthnAuthenticator::new(SoftPasskey::default())
+    // falsify_uv: the provider's ceremonies require user verification,
+    // which the software token cannot perform; the flag lets it assert
+    // UV without a real check, exactly what a test token is for.
+    WebauthnAuthenticator::new(SoftPasskey::new(true))
 }
 
 fn origin() -> Url {
@@ -107,13 +110,8 @@ fn registration_round_trip_then_authentication_succeeds() {
     assert!(after.last_used_at.is_some());
 
     // The history shows the full ceremony trail, in order.
-    let events: Vec<&str> = svc
-        .store()
-        .events()
-        .expect("events")
-        .iter()
-        .map(|e| e.event.as_str())
-        .collect();
+    let history = svc.store().events().expect("events");
+    let events: Vec<&str> = history.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(events, vec!["passkey_register", "passkey_auth"]);
 }
 

@@ -344,7 +344,7 @@ impl PasskeyStore {
         let mut stmt = conn
             .prepare(
                 "SELECT credential_id FROM passkeys WHERE account_id = ?1
-                 ORDER BY created_at ASC, credential_id ASC",
+                 ORDER BY rowid ASC",
             )
             .map_err(|e| format!("passkey list query failed: {e}"))?;
         let ids = stmt
@@ -578,6 +578,27 @@ impl PasskeyStore {
     }
 }
 
+/// The canonical store form of a credential id presented by a
+/// client. The store keys credentials by the base64url encoding of
+/// the raw id bytes (from `Passkey::cred_id()` at registration), but
+/// an assertion's `PublicKeyCredential.id` arrives carrying the
+/// base64url *text* bytes — normalize both shapes to the stored
+/// form: text that round-trips as base64url of a plausible raw id
+/// is already canonical; anything else is raw bytes to encode.
+fn canonical_cred_id(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if let Ok(raw) = base64::Engine::decode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            text,
+        ) {
+            if raw.len() >= 16 && crate::b64url(&raw) == text {
+                return text.to_string();
+            }
+        }
+    }
+    crate::b64url(bytes)
+}
+
 fn check_binding(
     binding: &str,
     bound_provider: Option<&str>,
@@ -738,7 +759,7 @@ impl PasskeyService {
         response: &PublicKeyCredential,
         actor: &str,
     ) -> Result<PasskeyRow, String> {
-        let credential_id = crate::b64url(response.id.as_ref());
+        let credential_id = canonical_cred_id(response.id.as_ref());
         let Some((row, mut passkey)) = self.store.credential(&credential_id)? else {
             return Err(format!("unknown credential {credential_id}"));
         };
@@ -749,10 +770,21 @@ impl PasskeyService {
                 row.status
             ));
         }
-        let result = self
+        let result = match self
             .webauthn
             .finish_passkey_authentication(response, state)
-            .map_err(|e| format!("passkey authentication verification failed: {e}"))?;
+        {
+            Ok(result) => result,
+            Err(e) => {
+                // A failed verification is a denial too: audit it
+                // before returning (denied assertions are audited,
+                // #13973).
+                let _ = self.store.record_auth_denied(&credential_id, actor);
+                return Err(format!(
+                    "passkey authentication verification failed: {e}"
+                ));
+            }
+        };
         let new_counter = result.counter();
         if new_counter != 0 && new_counter <= row.sign_count {
             let _ = self.store.record_auth_denied(&credential_id, actor);

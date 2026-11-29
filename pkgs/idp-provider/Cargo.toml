@@ -34,7 +34,7 @@ uuid = "1"
 
 [dev-dependencies]
 # Software authenticator for passkey ceremony tests (#16731).
-webauthn-authenticator-rs = "0.5"
+webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tower = { version = "0.5", features = ["util"] }
 x509-cert = "0.2"
