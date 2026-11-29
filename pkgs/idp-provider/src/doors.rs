@@ -11,9 +11,10 @@
 //! - `callback` consumes the state handle (single-use), exchanges
 //!   the upstream code, verifies the upstream identity (OIDC: the
 //!   ID token's signature against the upstream JWKS plus iss/aud/
-//!   exp/nonce; GitHub: the numeric user id), then enforces the
-//!   deny-by-default allowlist in the provider — before any link or
-//!   code exists.
+//!   exp/nonce; GitHub: the numeric user id), then resolves the
+//!   identity: a store row's status decides for known identities
+//!   (#16749), and the deny-by-default allowlist gates identities
+//!   the store has never seen — before any link or code exists.
 //! - Linking (#13415) and enrollment (#15249): an allowlisted
 //!   identity the store has never seen enrolls by this login into
 //!   a fresh account of its own holding only `read-only` (design
@@ -442,11 +443,19 @@ pub async fn door_callback(
     };
     let identity_key = format!("{}:{}", door.identity_provider(), subject);
 
+    // Store-first for known identities (#16749): the link state is
+    // read once, up front. When the store already has a row for this
+    // identity, its status alone decides the outcome in the match
+    // below — in particular an operator-approved email-match claim
+    // logs in even though approval never touched the config
+    // allowlist. The email-match claim path and the allowlist gate
+    // below apply only to identities the store has never seen.
+    let link_status = flow.identities.status(&name, &subject);
+
     // A verified email can propose a link to one uniquely matching
     // account, but never grants access. This narrow path is checked
-    // only for identities the store has never seen; active, pending,
-    // and unlinked rows continue through the existing allowlist/state gates.
-    if matches!(flow.identities.status(&name, &subject), Ok(None)) {
+    // only for identities the store has never seen.
+    if matches!(link_status, Ok(None)) {
         if let Some(email) = verified_email.as_deref() {
             let matched_account = match flow.identities.account_id_for_email(email) {
                 Ok(account) => account,
@@ -482,32 +491,36 @@ pub async fn door_callback(
                 );
             }
         }
-    }
 
-    // Deny-by-default gate, enforced in the provider, before any
-    // direct link or code exists. Email-match above creates pending only.
-    if !flow.registry.is_allowlisted(&identity_key) {
-        return denied(
-            flow,
-            &endpoint(&name),
-            "not_allowlisted",
-            &client_id,
-            &identity_key,
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            "identity is not on the allowlist",
-        );
+        // Deny-by-default gate for never-seen identities, enforced
+        // in the provider, before any direct link or code exists.
+        // Email-match above creates pending only; a never-seen
+        // identity with no email match must be allowlisted to
+        // enroll below.
+        if !flow.registry.is_allowlisted(&identity_key) {
+            return denied(
+                flow,
+                &endpoint(&name),
+                "not_allowlisted",
+                &client_id,
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "identity is not on the allowlist",
+            );
+        }
     }
 
     // Link state (#13415/#13972): active proceeds on the account
     // its row names; pending is denied without issuing a code;
     // unlinked is denied (an operator's unlink is never silently
-    // undone); never-seen ENROLLS by this login into a fresh
-    // account of its own holding only `read-only` (#15249, design
-    // #9086 §4.4) — never into the config account, whose declared
-    // identities were seeded at startup — with the event in the
-    // identity history and the audit record.
-    let account_id = match flow.identities.status(&name, &subject) {
+    // undone); never-seen (and allowlisted, per the gate above)
+    // ENROLLS by this login into a fresh account of its own holding
+    // only `read-only` (#15249, design #9086 §4.4) — never into the
+    // config account, whose declared identities were seeded at
+    // startup — with the event in the identity history and the
+    // audit record.
+    let account_id = match link_status {
         Ok(Some(ref s)) if s == "active" => match flow.identities.account_id_for(&name, &subject) {
             Ok(Some(id)) => id,
             _ => {
