@@ -96,29 +96,27 @@ machines:
       # validator requires the earned checks record below).
       source: watchdog
       last_seen: '2026-11-29T18:55:26Z'
-      status: degraded
+      status: unreachable
       checks:
-        reported_at: '2026-11-29T18:55:26Z'
+        reported_at: '2026-11-29T19:30:05Z'
         reachable:
-          state: ok
+          state: failed
           ssh: true
-          opencode_server_http: 200
+          opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 12.94
+          load15: 15.37
           cpu_cores: 16
-          load15_per_core: 0.809
+          load15_per_core: 0.961
         disk_headroom:
-          state: failed
-          volume: worktree (home)
-          total_gb: 3371
-          free_gb: 333
-          free_pct: 9.9
-        sessions:
           state: ok
-          listed: 50
-          active_within_cadence: 50
-          max_sessions: 12
+          volume: worktree (home)
+          total_gb: 250
+          free_gb: 45
+          free_pct: 18.0
+        sessions:
+          state: unknown
+          reason: attach API HTTP None
           source: openchamber attach api
         last_queue_job:
           state: ok
