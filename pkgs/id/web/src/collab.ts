@@ -71,6 +71,12 @@ export function isContentMode(value: unknown): value is ContentMode {
   return typeof value === "string" && (CONTENT_MODES as readonly string[]).includes(value);
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 // MessagePack encoder/decoder configured for array format
 const packr = new Packr({ useRecords: false, structuredClone: true });
 const unpackr = new Unpackr({ useRecords: false, structuredClone: true });
@@ -216,7 +222,7 @@ export function initCollab(
       return;
     }
     if (connected && currentWs && currentWs.readyState === WebSocket.OPEN) {
-      currentWs.send(data);
+      currentWs.send(toArrayBuffer(data));
     } else {
       sendQueue.push(data);
     }
@@ -226,7 +232,7 @@ export function initCollab(
     while (sendQueue.length > 0 && currentWs && currentWs.readyState === WebSocket.OPEN) {
       const data = sendQueue.shift();
       if (data && currentWs) {
-        currentWs.send(data);
+        currentWs.send(toArrayBuffer(data));
       }
     }
   };
@@ -702,7 +708,7 @@ export function initCollab(
       // the URL to avoid leaking in logs/Referer headers over HTTPS.
       if (currentToken) {
         const authData = packr.pack([MSG.AUTH, currentToken]);
-        socket.send(authData);
+        socket.send(toArrayBuffer(authData));
         console.log("[collab] Sent AUTH message");
       }
       flushQueue();
