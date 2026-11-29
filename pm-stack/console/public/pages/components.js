@@ -7,9 +7,10 @@
 // The census below is the list of shared elements in use. ELEMENTS is
 // the machine-readable form the tests hold this page to: every entry
 // is drawn here once, with the class app.css gives it, built with `h`
-// from ../ui.js or the chart kit in ../charts.js. Two entries are the
-// app frame's own (toast, sheet): they are listed so the census is
-// whole, and said to be the frame's rather than drawn out of place.
+// from ../ui.js or the chart kit in ../charts.js. Three entries are
+// the app frame's own (toast, sheet, the copy button): they are
+// listed so the census is whole, and said to be the frame's rather
+// than drawn out of place.
 import { lineChart, stackedColumns, statTiles } from "../charts.js";
 import { h } from "../ui.js";
 
@@ -31,6 +32,7 @@ export const ELEMENTS = [
   { name: "line chart", made: "lineChart()", home: "charts.js" },
   { name: "toast", made: "class .toast", home: "app frame (app.js)" },
   { name: "sheet", made: "dialog element", home: "app frame (app.js)" },
+  { name: "copy button", made: "copyButton()", home: "app frame (app.js)" },
 ];
 
 function view() {
@@ -91,7 +93,7 @@ function view() {
     h(
       "div",
       { class: "card" },
-      h("p", { class: "meta" }, "Toast (class .toast) and sheet (a dialog) belong to the app frame in app.js, not to a screen, so they are listed here and not drawn out of place."),
+      h("p", { class: "meta" }, "Toast (class .toast), sheet (a dialog) and the copy button (copyButton()) belong to the app frame in app.js, not to a screen, so they are listed here and not drawn out of place."),
     ),
   ];
 }
