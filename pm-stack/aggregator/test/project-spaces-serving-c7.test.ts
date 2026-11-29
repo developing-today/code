@@ -68,7 +68,7 @@ beforeAll(async () => {
   await appendReportRecord(recordsFile, record("monthly", "2026-11", "m1"));
   await appendReportRecord(recordsFile, record("weekly", "2026-11-23", "w1"));
   const daily = await appendReportRecord(recordsFile, record("daily", "2026-11-24", "d1"));
-  dailyRecordId = daily.id;
+  dailyRecordId = daily.record.id;
   const stored = await readReportRecords(recordsFile);
   expect(stored.map((r) => r.id)).toContain(dailyRecordId);
 
