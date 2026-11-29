@@ -87,10 +87,13 @@
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
 #   no run record is required of it. With fleetQueueBackup.enable
-#   (code#16990), the fleet-queue Turso -> D1 export is covered via
+#   (code#16990), the fleet-queue backup export is covered via
 #   its timer, its service's last Result, and its own run record
 #   (~/backups/fleet-queue/.last-run.json, written by
-#   infra/fleet-queue-backup's run-export.sh on every exit path).
+#   infra/fleet-queue-backup's export wrapper on every exit path).
+#   The units covered are the live D1 -> D1 leg
+#   (fleet-queue-backup-export-d1; the Turso leg retired with
+#   CF-3, code#14943).
 #   With watchdog.meshEnable (code#13463), it also reads the backup
 #   mesh's restore-verification records: one per leg x store pair
 #   under ~/backups/mesh/restore-verification, each successful and no
@@ -277,17 +280,19 @@ in
       };
     };
 
-    # The fleet-queue Turso -> D1 export is not managed by this
+    # The fleet-queue backup export is not managed by this
     # module: its units are installed from infra/fleet-queue-backup
     # (code#8584). This flag only tells the watchdog the export runs
     # on this host, so its freshness is checked (code#16990); a host
     # without the export leaves it off and is not failed for the
-    # missing record.
+    # missing record. The export as it runs today is the D1 -> D1
+    # leg (fleet-queue-backup-export-d1, since CF-3 code#14943);
+    # the Turso leg is retired.
     fleetQueueBackup = {
       enable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "The fleet-queue Turso -> D1 export (infra/fleet-queue-backup, code#8584) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
+        description = "The fleet-queue backup export (infra/fleet-queue-backup, code#8584; the live D1 -> D1 leg, fleet-queue-backup-export-d1, since CF-3 code#14943) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
       };
     };
 
