@@ -76,7 +76,7 @@ pub fn parse_opencode_db(db_path: &Path) -> Result<Vec<SessionRecord>> {
     let source_path = db_path.to_string_lossy().into_owned();
     let mut records = Vec::new();
 
-    if tables.contains("session_v2") && tables.contains("session_message") {
+    if tables.iter().any(|name| name == "session_v2") && tables.iter().any(|name| name == "session_message") {
         let mut yielded: Vec<String> = Vec::new();
         for (sid, title, created_ms) in
             query_sessions(&conn, "session_v2").map_err(|e| db_error(db_path, e))?
@@ -94,7 +94,7 @@ pub fn parse_opencode_db(db_path: &Path) -> Result<Vec<SessionRecord>> {
                 });
             }
         }
-        if tables.contains("session") {
+        if tables.iter().any(|name| name == "session") {
             for (sid, title, created_ms) in
                 query_sessions(&conn, "session").map_err(|e| db_error(db_path, e))?
             {
