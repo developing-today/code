@@ -13,7 +13,9 @@
 //! is denied and audited; an operator-unlinked identity is denied
 //! while the account stays reachable via the local door, with the
 //! history intact; door state handles are single-use; a door
-//! without its client secret denies at start.
+//! without its client secret denies at start; an approved
+//! email-match claim logs into the matched account even though the
+//! identity was never allowlisted (#16749).
 
 use axum::{
     Json, Router,
@@ -683,6 +685,109 @@ async fn verified_email_match_registers_unallowlisted_identity_pending_without_c
         "identity_pending",
         &format!("google:{CLAIM_SUB}")
     ));
+}
+
+#[tokio::test]
+async fn approved_email_match_claim_logs_in_without_allowlist() {
+    // Oracle: the #16655 acceptance flow (claim -> approve -> login)
+    // for an identity that is NOT on the config allowlist (#16749).
+    const CLAIM_SUB: &str = "approved-claim-sub";
+    let h = harness().await;
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+    *h.mock.email.lock().unwrap() = Some("owner@example.test".to_string());
+    *h.mock.email_verified.lock().unwrap() = true;
+
+    // First login: never-seen and unallowlisted, but the verified
+    // email uniquely matches the owner account -> pending claim.
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("pending")
+    );
+
+    // The operator approves the claim. Approval flips the store row
+    // only; it never touches the config allowlist.
+    assert!(
+        h.identities
+            .approve_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("active")
+    );
+
+    // Second login: store-first resolution honors the approval and
+    // the identity lands in the matched account.
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), 302, "approved claim login redirects to the RP");
+    let claims = exchange_and_verify(&h, &location(&resp)).await;
+    assert_eq!(claims["sub"], "drew", "approved claim lands in the matched account");
+    assert_eq!(
+        claims["preferred_username"],
+        format!("google:{CLAIM_SUB}")
+    );
+}
+
+#[tokio::test]
+async fn unallowlisted_pending_identity_is_still_denied_pending() {
+    // Store-first cuts both ways: a pending row decides the outcome
+    // on its own, so an unallowlisted pending identity hears
+    // identity_pending, not not_allowlisted (#16749).
+    const PENDING_SUB: &str = "unallowlisted-pending-sub";
+    let h = harness().await;
+    assert!(
+        h.identities
+            .register_pending("google", PENDING_SUB, "drew", "email-match")
+            .unwrap()
+    );
+    *h.mock.subject.lock().unwrap() = PENDING_SUB.to_string();
+
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(location(&resp).is_empty(), "pending login must not redirect with a code");
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "identity_pending",
+        &format!("google:{PENDING_SUB}")
+    ));
+}
+
+#[tokio::test]
+async fn rejected_claim_stays_unlinked_without_allowlist() {
+    // A rejected claim transitions to unlinked; the store row keeps
+    // deciding even though the identity was never allowlisted, so a
+    // later login is identity_unlinked, never an enrollment (#16749).
+    const CLAIM_SUB: &str = "rejected-claim-sub";
+    let h = harness().await;
+    assert!(
+        h.identities
+            .register_pending("google", CLAIM_SUB, "drew", "email-match")
+            .unwrap()
+    );
+    assert!(
+        h.identities
+            .reject_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "identity_unlinked",
+        &format!("google:{CLAIM_SUB}")
+    ));
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("unlinked")
+    );
 }
 
 #[tokio::test]

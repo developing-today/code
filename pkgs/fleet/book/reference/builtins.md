@@ -1,17 +1,17 @@
 # Built-in commands
 
-The `fleet` binary has five root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work.
+The `fleet` binary has five root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work. A sixth root built-in, `git-credential`, sits beside them in `main.rs` (see its section at the end of this chapter): it belongs to no domain either, but it is built only with the `gh` feature, and git — not an operator — is its normal caller.
 
-Two rules govern all five, without exception:
+Two rules govern the five, without exception:
 
-- **Built-ins take no arguments.** A trailing argument is a usage error naming it, exit 2 — never silently discarded. The one exception is a lone help flag: `fleet version --help`, `fleet capabilities --help`, and `fleet help --help` each print that built-in's own short usage and exit 0 (#13175) — the same leaf-verb convention as elsewhere in the binary. A help flag followed by anything else is still a usage error.
+- **Built-ins take no arguments.** A trailing argument is a usage error naming it, exit 2 — never silently discarded. The one exception is a lone help flag: `fleet version --help`, `fleet capabilities --help`, and `fleet help --help` each print that built-in's own short usage and exit 0 (#13175) — the same leaf-verb convention as elsewhere in the binary. A help flag followed by anything else is still a usage error. `git-credential` stands outside this rule: the git credential protocol gives it exactly one operation argument (`get`, `store`, or `erase`) plus the shared cache flags, and its query arrives on stdin; a lone `fleet git-credential --help` prints its own usage and exits 0, like the leaf verbs.
 - **Bare `fleet` is an error.** With no subcommand at all, the binary prints a missing-subcommand message and the full help to stderr and exits 2. `fleet --help`, `fleet -h`, and `fleet help` (exactly one word) print the registry help and exit 0. `fleet --version` and `fleet -V` print the short version form (see `version` below).
 
 A domain an invocation cannot use answers with a stub on stderr and exit 69 (`EX_UNAVAILABLE`). There are four stub wordings, one per reason class: the domain is not in this build, the invocation name (`fleet-serve` / `fleet-connect`) narrowed the surface away, the `[domains]` table in fleet config disabled the domain on this host, or the domain is included but not yet implemented. Every stub's second line is `Enabled capabilities: <comma list>` (`none` when empty). Help marks unavailable domains inline — `[not in this build]`, `[narrowed out by this name]`, `[disabled by config]` — but prints the full registry on every variant: every build knows every domain.
 
 Config resolution lives in one place (`fleet-config`): environment overrides (`FLEET_CONFIG`, `FLEET_BROKER_SOCKET`) beat the config file (`$FLEET_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/fleet/fleet.toml`), which beats compiled-in defaults. A missing file is not an error; a malformed file — including unknown sections or keys — is a loud error on every path, never a silent fallback.
 
-Sources: [fleet main.rs](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/main.rs), [fleet-registry](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-registry/src/lib.rs), [fleet-config](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-config/src/lib.rs), [fleet-proxy client](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-proxy/src/client.rs), [session state](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/session_state.rs).
+Sources: [fleet main.rs](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/main.rs), [fleet-registry](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-registry/src/lib.rs), [fleet-config](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-config/src/lib.rs), [fleet-proxy client](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-proxy/src/client.rs), [session state](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/session_state.rs), [git credential helper](https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/gh/git_credential.rs).
 
 ## fleet init
 
@@ -189,8 +189,39 @@ fleet queue — Repo work queue: enqueue, claim, and complete tasks through the 
 
 Usage: fleet queue <command> [args...]
 Aliases (argv0): repo-queue
-Commands: validate, enqueue, list, meta, claim, release, lane, bind, heartbeat, checkpoint, reprioritize, park, wake, block, unblock, dep-recheck, quarantine-recheck, repair, resolution-backfill, cancel, revive, fail, complete, verify-disposition, timeline, history, staleness, needs-user, show, note, link, models, health, signal, fallback, dispatch, session, surfaces, outbox, stack
+Commands: validate, enqueue, list, meta, claim, release, lane, bind, heartbeat, checkpoint, reprioritize, resume-update, manual-only-update, park, wake, block, unblock, dep-recheck, quarantine-recheck, repair, resolution-backfill, cancel, revive, fail, complete, verify-disposition, timeline, history, staleness, needs-user, show, note, link, models, health, signal, fallback, dispatch, session, surfaces, outbox, stack
 Status: included in this build
 ```
+
+## fleet git-credential
+
+```text
+Usage: fleet git-credential [--cache-addr <addr>...] [--no-cache] <get|store|erase>
+```
+
+| Flag / argument   | Argument  | Default              | Meaning                                                                                                                                                                                                 |
+| ----------------- | --------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--cache-addr`    | address   | config (see below)   | Token-cache daemon address for this call; repeatable, `--cache-addr=<addr>` also accepted. Wins over `FLEET_GH_CACHE` and the config file — the same cache-flag grammar the `gh` domain's verbs accept. |
+| `--no-cache`      | —         | off                  | Skip the token cache entirely: resolve every credential in-process.                                                                                                                                     |
+| `<get\|store\|erase>` | operation | —                    | Exactly one operation, after the cache flags. Anything else — a missing operation, a second one, an unknown word — is a usage error, exit 2. A lone `--help` / `-h` prints the usage above and exits 0. |
+
+**Behaviour.** `fleet git-credential` is the git credential helper over the `gh` token rotation (#16577), routed in `main.rs` as a root built-in like `session`, not as a domain — git invokes it directly as the credential helper, and the rotation it walks is the gh domain's own (see [fleet gh](gh.md)). It exists because upstream `gh auth git-credential` offers the single credential gh resolves as active, with no rotation and no repo-visibility check: when that credential cannot see the target repo, plain `git fetch` / `git push` dies with `Repository not found` while `fleet gh` on the same seat works.
+
+Git runs the helper as `fleet git-credential <operation>` with the query on stdin: `key=value` lines (`protocol`, `host`, `path`, or a single `url` that stands in for the components) ended by a blank line or EOF. The operations:
+
+- **`get`** — the only operation that answers. Fleet credentials exist only for `https` + `github.com`: any other protocol or host is declined with an empty answer and exit 0, so git asks the next helper (or prompts) and the helper can sit in a global git config. For a GitHub query, `get` walks the rotation sources in the gh order, resolving each candidate fresh (through the token cache unless `--no-cache`). When the query names a target repo — the first two `path` segments, a trailing `.git` dropped, both segments plain GitHub names — each candidate is checked with `GET /repos/{owner}/{repo}` under its token: a 200 proves the credential can see the repo and it is offered; a 404 proves it cannot (GitHub answers 404 for a repo the token cannot see, exactly the skip condition) and the walk continues to the next candidate; any other outcome — rate limit, 5xx, transport failure — proves nothing, and a credential is **never skipped on a guess**, so it is offered. A query that names no repo cannot be checked, so the first resolvable credential is the answer. If every resolvable candidate provably cannot see the repo, the first resolvable one is offered anyway, so git reports the refusal itself rather than a helper invention. The answer echoes the query's protocol and host, with `username=x-access-token` and the token as the password — the shape GitHub accepts for OAuth and installation tokens alike. No credential value is ever printed, logged, or recorded; `FLEET_GH_TRACE=1` names each attempt's token _source_ (never a value) on stderr, as with `fleet gh`.
+- **`store` / `erase`** — no-ops that drain stdin and exit 0. Fleet keeps no credential store of its own; every `get` resolves fresh from the rotation, so there is nothing to store and nothing to erase.
+
+Seats configure it in place of `gh auth git-credential` (the canonical seat gitconfig in hatch-personal `configs/gitconfig` carries this):
+
+```ini
+[credential "https://github.com"]
+    helper = !fleet git-credential
+    useHttpPath = true
+```
+
+`useHttpPath` is what lets git tell the helper which repo a query is for; without it the helper cannot check visibility and offers the first resolvable credential, as `gh auth git-credential` does.
+
+Exit codes: 0 ok (including a declined non-GitHub query and the `store` / `erase` no-ops) · 2 usage error · 3 no token source could be resolved (the provider errors are named on stderr, value-free — the same unresolved exit shape as the `gh` domain).
 
 Next: the queue domain itself, starting with [fleet queue: core verbs](queue-core.md).

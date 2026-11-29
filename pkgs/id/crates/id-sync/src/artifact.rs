@@ -1165,11 +1165,43 @@ impl ArtifactLog {
 ///
 /// Fails if the file cannot be written or synced.
 pub fn append(path: &Path, artifact: &SignedArtifact) -> Result<()> {
+    append_with_parent_sync(path, artifact, |dir| fs::File::open(dir)?.sync_all())
+}
+
+/// [`append`] with the parent-directory sync step supplied by the
+/// caller, so a test can inject the post-create sync failure that must
+/// be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a
+/// freshly created artifact log is a new directory entry: without a
+/// parent sync after creation, a crash can lose the whole log even
+/// though the append reported success — and [`ArtifactLog::open`]
+/// treats the missing file as an empty log, so the artifact would
+/// disappear. The creation path therefore syncs the parent and
+/// propagates a failure.
+fn append_with_parent_sync(
+    path: &Path,
+    artifact: &SignedArtifact,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
     let mut line = serde_json::to_vec(artifact)?;
     line.push(b'\n');
+    let created = !path.exists();
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(&line)?;
     file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
     Ok(())
 }
 
@@ -2108,6 +2140,57 @@ mod tests {
         reopened.insert(third.clone()).unwrap();
         append(&path, &third).unwrap();
         assert_eq!(ArtifactLog::open(&path).unwrap(), reopened);
+    }
+    // Oracle (#16716): creating the artifact log is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing log does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn append_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let mut log = ArtifactLog::default();
+        let first = log.sign(&key(1), &removal(1, 2, &["r1"])).unwrap();
+        log.insert(first.clone()).unwrap();
+        let second = log.sign(&key(1), &declared(1, 7)).unwrap();
+        log.insert(second.clone()).unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_with_parent_sync(&path, &first, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_with_parent_sync(&path, &second, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        assert_eq!(ArtifactLog::open(&path).unwrap(), log);
+    }
+    // Oracle (#16716): a parent-directory sync failure on first
+    // creation is returned to the caller as an error, not acknowledged
+    // as a durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let log = ArtifactLog::default();
+        let first = log.sign(&key(1), &removal(1, 2, &["r1"])).unwrap();
+        let error = append_with_parent_sync(&path, &first, |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "the caller must see the sync failure: {error:#}"
+        );
     }
     #[test]
     fn blank_lines_in_the_journal_are_skipped() {

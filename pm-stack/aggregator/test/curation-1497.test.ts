@@ -81,6 +81,12 @@ const DECISIONS: Record<string, "primary" | "dropdown"> = {
   // enters at dropdown tier — no curation ruling promotes it, and new
   // pages do not take primary slots without one.
   "needs-user": "dropdown",
+  // Post-#1497 addition (#12351, 2026-11-29): the C7 project-space
+  // landings and the reports timeline enter at dropdown tier — no
+  // curation ruling promotes them, and new pages do not take primary
+  // slots without one.
+  spaces: "dropdown",
+  timeline: "dropdown",
 };
 
 describe("the #1497 decision table is applied to the manifest", () => {

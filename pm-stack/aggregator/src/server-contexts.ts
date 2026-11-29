@@ -244,6 +244,10 @@ export function withSearchTimings(response: Response, timings: SearchTimings): R
 type SearchContextValue = {
   results: ReturnType<typeof searchWork>;
   items: Awaited<ReturnType<Source["items"]>>;
+  // #16785: the stage timings recorded while this value was computed ride
+  // the cache entry, so a hit can still expose every stage in the
+  // Server-Timing header instead of collapsing to a lone `cache` entry.
+  timings: SearchTimings;
 };
 const searchContextCache = createTtlCache<SearchContextValue>({
   ttlMs: searchCacheTtlMs(process.env),
@@ -255,13 +259,16 @@ export async function searchContext(query: string) {
   const value = await searchContextCache.get(searchCacheKey(query), async () => {
     const computed = await computeSearchContext(query);
     missTimings = computed.timings;
-    return { results: computed.results, items: computed.items };
+    // Snapshot the timings into the cache entry: callers mutate the live
+    // object they are handed (render/serialize/total), and those
+    // per-request stages must not leak into the stored entry.
+    return { results: computed.results, items: computed.items, timings: { ...computed.timings } };
   });
   return {
     query,
     results: value.results,
     items: value.items,
-    timings: missTimings ?? { cache: performance.now() - started },
+    timings: missTimings ?? { ...value.timings, cache: performance.now() - started },
   };
 }
 

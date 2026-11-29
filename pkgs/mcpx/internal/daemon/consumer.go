@@ -1583,7 +1583,17 @@ func (s *Server) policyFor(ctx context.Context) ConsumerPolicy {
 // not. "No server has any" rather than "some server has none", as the CLI's
 // ensureAnySchemas does it, so one server that cannot start does not put its
 // start timeout on every request.
+//
+// daemon.warm=false opts out of this too: the setting is the operator's
+// explicit choice that servers stay unread until a namespace is genuinely
+// used (a call awaits that namespace's own read; an explicit refresh reads
+// all). Without the gate the first enumeration request -- `mcpx ls`, which
+// is documented as answered from the cache alone -- warmed every server
+// anyway, and the setting changed nothing observable (#13481).
 func (s *Server) warmIfCold(ctx context.Context) {
+	if s.set != nil && !s.set.Bool("daemon.warm") {
+		return
+	}
 	s.reg.mu.RLock()
 	cold := len(s.reg.pools) > 0
 	for _, p := range s.reg.pools {

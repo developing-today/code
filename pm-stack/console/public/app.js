@@ -1274,27 +1274,59 @@ function questionCard(q) {
   );
 }
 
+/** One discovered question, as the Worker stores it (#13491): its
+ * text, and its ruling when it has one — an open one says what
+ * answering it offers. */
+function discoveredQuestionLine(q) {
+  if (q.resolution) {
+    if (q.resolution.kind === "answered") {
+      const labels = q.resolution.optionLabels?.length
+        ? q.resolution.optionLabels.join(", ")
+        : (q.resolution.optionLabel ?? q.resolution.optionId ?? "");
+      return `${q.question} — answered${labels ? `: ${labels}` : ""}`;
+    }
+    if (q.resolution.kind === "deferred") return `${q.question} — deferred`;
+    return `${q.question} — more information requested`;
+  }
+  const recommended = (q.recommendedOptionIds || [])
+    .map((id) => q.options.find((o) => o.id === id)?.label)
+    .filter(Boolean);
+  return (
+    `${q.question} — open · ${q.options.length} option${q.options.length === 1 ? "" : "s"}` +
+    (recommended.length ? ` · recommended: ${recommended.join(", ")}` : "")
+  );
+}
+
 /** The decision sets the edge discovered at the decision-events
- * Worker itself (#13491): there even while the laptop is away, and
- * said to be discovery only — a set's questions, and answering them,
- * still come with the laptop's report. */
+ * Worker itself (#13491): there even while the laptop is away.
+ * A set whose definitions the Worker holds shows its questions
+ * under its activity line; answering them still comes with the
+ * laptop, and the section's note says so. */
 function questionSetsNodes(doc) {
   const found = doc.questionSets;
   if (!found || !Array.isArray(found.sets) || !found.sets.length) return [];
-  return [
-    card(
-      h("h3", {}, "Decision sets, read at the edge"),
-      h("p", { class: "meta" }, found.note || ""),
-      ...found.sets.map((s) =>
-        h(
-          "p",
-          { class: "meta" },
-          `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
-            (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
-        ),
+  const nodes = [h("h3", {}, "Decision sets, read at the edge"), h("p", { class: "meta" }, found.note || "")];
+  for (const s of found.sets) {
+    nodes.push(
+      h(
+        "p",
+        { class: "meta" },
+        `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
+          (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
       ),
-    ),
-  ];
+    );
+    if (s.definitions) {
+      nodes.push(h("p", {}, s.definitions.title));
+      for (const item of s.definitions.items) {
+        for (const q of item.questions) {
+          nodes.push(h("p", { class: "meta" }, discoveredQuestionLine(q)));
+        }
+      }
+    } else if (s.definitionsError) {
+      nodes.push(h("p", { class: "meta" }, "Its questions could not be read."));
+    }
+  }
+  return [card(...nodes)];
 }
 
 function viewQuestions() {
@@ -3538,6 +3570,14 @@ export function unmetered(connection) {
   return connection.effectiveType === "4g";
 }
 
+/** Whether this browser can send what is kept while the app itself
+ * is closed: Chrome's Background Sync. Without it, what is kept while
+ * there is no connection goes when the app is open and the connection
+ * is back — a closed app sends when it is next opened (#13501). */
+export function sendsWhileClosed(win) {
+  return typeof win?.SyncManager === "function";
+}
+
 /** How long a copy of every screen kept unasked stands before it is
  * kept again unasked. */
 export const KEEP_ALL_EVERY_MS = 12 * 60 * 60_000;
@@ -3663,6 +3703,13 @@ async function viewDevice() {
       offline || failed > 0,
     );
   };
+  // How what is kept gets sent, said as this browser does it: Chrome
+  // sends with the app closed; the others send when the app is open
+  // and the connection is back, a closed app on its next opening
+  // (#13501).
+  const sentSaid = sendsWhileClosed(window)
+    ? "sent by itself when the connection is back, whether or not the app is open"
+    : "sent when the app is open and the connection is back; while the app is closed it waits, and goes when the app is next opened";
   return [
     card(
       h("h3", {}, signedOut ? "Signed out" : offline ? "No connection" : "Connected"),
@@ -3672,8 +3719,8 @@ async function viewDevice() {
         signedOut
           ? "The sign-in has run out. What you see is what this device last saw; what you do is kept here until you sign in again."
           : offline
-            ? "What you see is what this device last saw. What you do is kept here and sent by itself when the connection is back, whether or not the app is open."
-            : "What you do is sent at once. With no connection it is kept here, and sent by itself when the connection is back.",
+            ? `What you see is what this device last saw. What you do is kept here and ${sentSaid}.`
+            : `What you do is sent at once. With no connection it is kept here, and ${sentSaid}.`,
       ),
       !outbox ? h("p", { class: "why" }, "This browser will not let the app keep anything: with no connection, what you do here cannot be kept.") : null,
       signedOut
@@ -3692,6 +3739,11 @@ async function viewDevice() {
         "The app's own files and the last answer to everything it showed, so that it opens and reads with no connection; and what you did that has not been sent. A merge, a deploy, a cancel, an unblock or a service action is sent by itself only within ten minutes of when you did it: after that it waits here for you to look again.",
       ),
       h("p", { class: "meta" }, "What sets the connection up or carries a secret (notifications, phones, sign-in, the Cloudflare switch) is never kept: it needs a connection."),
+      h(
+        "p",
+        { class: "meta" },
+        "What you did that has not been sent is sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The copies of what you saw are kept as the browser keeps them, behind the device's own lock; sealing them is the next step.",
+      ),
       h(
         "div",
         { class: "row end" },

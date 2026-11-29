@@ -1,6 +1,6 @@
 # Design: renaming the sensitivity ladder in code
 
-> **Stages 1–2 shipped.** Stage 1 accepts canonical names as ceiling input; stage 2 dual-reads explicitly rung-typed published labels. Stages 3–4 remain planned. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
+> **Stages 1–3 shipped.** Stage 1 accepts canonical names as ceiling input; stage 2 dual-reads explicitly rung-typed published labels; stage 3 ships the migration tooling (`atlas-stage migrate-labels`) — running it against the production databases remains an operator step. Stage 4 remains planned. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
 
 The sensitivity ladder's canonical names are `public < internal < private < sensitive`. The code still spells the rungs `shareable`, `personal`, `local-only` and `secret-bearing`, and those spellings are not only identifiers: they are stored labels in the corpus and staging databases, values in service and user configuration, CLI arguments, and fields on the wire. A one-step rename of the enum variants and their serde spellings would make every existing database, config and script unreadable. The rename therefore moves through four stages, each safe to ship on its own.
 
@@ -33,9 +33,11 @@ Consumers outside this package that pass a ceiling through (`fleet search --max-
 
 Teach label readers to accept canonical names only in explicitly rung-typed published `chunks.sensitivity` and `session_labels.sensitivity`, and have SQL filters bind both spellings for each admitted rung. This does not change the strict `Tier::parse` path for staging-tier fields: the unversioned tier word `internal` continues to mean the physical internal corpus tier, never the canonical personal ceiling rung. Rust and Python search/classification readers use the dual-read; emitted values remain legacy until stage 4. The chosen two-vocabulary interpretation is recorded in the #13506 decision.
 
-## Stage 3: migrate stored labels
+## Stage 3: migrate stored labels (tooling shipped)
 
 An explicit, reversible migration rewrites published labels from legacy to canonical spellings, verified against a copy of a staging and a publish database before it touches production. Dual-read from stage 2 stays on throughout, so readers never see a half-migrated database fail.
+
+The migration ships as `atlas_core::label_migration`, driven by `atlas-stage migrate-labels --db <published corpus db> [--rollback] [--dry-run]`. It rewrites only the rung-typed published columns (`chunks.sensitivity`, `session_labels.sensitivity`); staging databases are never touched. Before writing, it validates every label in those columns against the two spelling sets and refuses the database outright if a value belongs to neither — a non-rung value there means the column is not purely rung-typed, and a blind rewrite could misclassify rows. A real run rewrites in one transaction, re-scans before committing, and reports per-table rewrite counts as JSON; `--dry-run` opens the file read-only and reports the same counts without writing. `--rollback` applies the exact inverse map. The unit tests run the migration against in-memory copies of a published database, including the refusal and rollback cases. Running it against the production publish databases is an operator step that remains after this stage ships.
 
 ## Stage 4: output cutover
 

@@ -26,8 +26,15 @@ reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls",
   "json",
 ] }
+# Passkey ceremony core (#16731, slice 1 of #13973): maintained
+# WebAuthn library — no hand-rolled attestation/assertion crypto.
+webauthn-rs = "0.5"
+url = "2"
+uuid = "1"
 
 [dev-dependencies]
+# Software authenticator for passkey ceremony tests (#16731).
+webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tower = { version = "0.5", features = ["util"] }
 x509-cert = "0.2"

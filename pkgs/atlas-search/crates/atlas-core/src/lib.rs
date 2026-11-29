@@ -37,19 +37,25 @@
 //! never per-request.
 
 pub mod aggregate;
+pub mod antigravity;
 pub mod attestation;
 pub mod backend;
 pub mod boundary;
 pub mod c8_fingerprint;
+pub mod c8_first_observed;
 pub mod c8_profile;
 pub mod c8_provenance;
 pub mod catalog;
+pub mod chatgpt;
 pub mod classification;
 pub mod classify;
+pub mod claude_code;
 pub mod claude_export;
+pub mod codex;
 pub mod cold;
 pub mod cold_shard;
 pub mod consumer_preset;
+pub mod copilot;
 pub mod detect;
 pub mod disclosure;
 pub mod embed;
@@ -61,15 +67,18 @@ pub mod feedback_normalise;
 pub mod filters;
 pub mod fusion;
 pub mod gate;
+pub mod gemini;
 pub mod github_comments;
 pub mod id_projection;
 pub mod join;
+pub mod label_migration;
 pub mod local;
 pub mod manifest;
 pub mod memory;
 pub mod muse;
 pub mod notes;
 pub mod occurrences;
+pub mod opencode;
 pub mod owner_inventory;
 pub mod remediation;
 pub mod repo_docs;
@@ -101,6 +110,10 @@ pub use c8_fingerprint::{
     FirstObservationKind, InvestigationEdge, InvestigationFindings, RejectedCandidate,
     UnpushedCommitCheck, UnpushedCommitStatus, build_bundle, build_bundle_with_findings,
     first_observation, group_occurrences, normalize_error_string,
+};
+pub use c8_first_observed::{
+    C8_FIRST_OBSERVED_SCHEMA_VERSION, FirstObservedQuery, FirstObservedResult, TelemetryOccurrence,
+    search_first_observed,
 };
 pub use c8_profile::{
     C8Link, C8Page, C8Source, LinkEvidence, LinkKind, PageKind, UrlParts, extract_links,

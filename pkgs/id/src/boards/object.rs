@@ -6,7 +6,7 @@
 use super::*;
 
 impl BoardObject {
-    fn kind_name(&self) -> &'static str {
+    pub(super) fn kind_name(&self) -> &'static str {
         match self {
             Self::Board(_) => "board",
             Self::Rules(_) => "rules",
@@ -32,7 +32,7 @@ impl BoardObject {
         }
     }
 
-    fn board_ref(&self) -> Option<&ArtifactHash> {
+    pub(super) fn board_ref(&self) -> Option<&ArtifactHash> {
         match self {
             Self::Board(_) | Self::BoardFork(_) | Self::Theme(_) => None,
             Self::Rules(value) => Some(&value.board),
@@ -56,7 +56,7 @@ impl BoardObject {
         }
     }
 
-    fn validate_shape(&self) -> Result<()> {
+    pub(super) fn validate_shape(&self) -> Result<()> {
         match self {
             Self::Board(value) => validate_board_id(&value.board_id)?,
             Self::Rules(value) => {

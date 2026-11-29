@@ -29,6 +29,21 @@ fi
 
 serve="$1"
 
+# code#16546: a poisoned live OpenCode config silently kills every
+# scheduled OpenChamber session. On 2026-11-28 a `git stash pop` left
+# unresolved conflict markers in ~/.config/opencode/opencode.jsonc;
+# everything after the markers stopped registering and sessions died in
+# under a second for ~23h while the task runner logged success. Refuse
+# to start against a marked config, mirroring the guard the laptop's
+# live start script and deploy-services' openchamber preflight already
+# carry (darwin-nix#2352). An absent config passes. The config path is
+# overridable via OPENCHAMBER_OPENCODE_CONFIG for tests.
+opencode_config="${OPENCHAMBER_OPENCODE_CONFIG:-$HOME/.config/opencode/opencode.jsonc}"
+if [[ -r "$opencode_config" ]] && grep -Eq '^(<<<<<<<|>>>>>>>|=======$)' "$opencode_config"; then
+  echo "openchamber-start: $opencode_config contains unresolved conflict markers -- refusing to start OpenChamber against a poisoned OpenCode config (code#16546); resolve the markers first" >&2
+  exit 1
+fi
+
 state="$HOME/.local/state/opencode/service-prod.json"
 if [ ! -r "$state" ]; then
   echo "openchamber-start: $state is not readable -- refusing to start OpenChamber without the standing OpenCode server's state (openchamber#766)" >&2

@@ -36,6 +36,7 @@ import {
   endpointMark,
   enrollCommand,
   everyRead,
+  sendsWhileClosed,
   unmetered,
   flushSaid,
   freshSaid,
@@ -1816,6 +1817,16 @@ test("every screen is kept in the background only on a connection that is not me
   // A time that cannot be read, or one ahead of the clock, is taken as never.
   expect(keepAllDue("soon", now)).toBe(true);
   expect(keepAllDue(String(now + 60_000), now)).toBe(true);
+});
+
+test("what is kept is sent with the app closed only where the browser has Background Sync (#13501)", () => {
+  // Chrome: SyncManager is there to register with.
+  expect(sendsWhileClosed({ SyncManager: function SyncManager() {} })).toBe(true);
+  // Safari and Firefox: nothing of the kind, under any other shape.
+  expect(sendsWhileClosed({})).toBe(false);
+  expect(sendsWhileClosed({ SyncManager: {} })).toBe(false);
+  expect(sendsWhileClosed(undefined)).toBe(false);
+  expect(sendsWhileClosed(null)).toBe(false);
 });
 
 // The oracle is the design's §5 (doc/2026-11-25T08-48-36Z_design_pm-owner-settings-at-edge.md):

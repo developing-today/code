@@ -133,12 +133,38 @@ both sides of the transfer on the claimed event. Repeating
 never picks: it combines with neither a single `--task`, `--count`,
 `--from-session`, `--manual-override`, `--handoff`, nor `--bind`.
 
+A by-ID claim of a parked task may carry `--manual-override <reason>`
+(#9178 §2): it claims an under-cap or attempt-capped parked task without
+consuming an attempt, and records the override — claimant, session, time,
+reason, prior status, prior `not_before`/park state, and prior attempt
+count — on the task's `result.manual_override` and the `claimed` event.
+The attempt history is preserved, never reset. The recorded override is
+visible to supervision, so a worker booting under the claim is not
+re-parked for the same unchanged condition; a materially new condition
+may still park it, with that condition recorded. Repeating the claim
+while the same worker/session owns the task is idempotent.
+
 An enqueue may set the task's top-level `manual_only` flag. It defaults to
 false and is persisted on the task row with the enqueue audit event. Automatic
 default and handoff picks always skip flagged tasks, regardless of priority or
 queue depth; an explicit by-ID claim can still take one. The task remains in
 listings with a `(manual-only)` status marker, distinct from parked or blocked
 work. Changes to this flag must be audit logged.
+
+A task may carry a `resume_session_id` hint (#9178 §1), set at enqueue or
+later with `resume-update`. The hint asks the launcher to continue that
+OpenCode session instead of starting a fresh one; it never overrides task
+ownership. A claim of a hinted task records `resume_requested_session_id`,
+`resume_actual_session_id`, and `resume_fallback` on the `claimed` event,
+so a substitution is never silent: when the named session no longer
+exists on the target server, the claimer starts a fresh session in the
+task's worktree and records `resume_fallback=missing_session`; when it
+exists in a different worktree, the claimer records
+`resume_fallback=worktree_mismatch` rather than executing in the wrong
+tree; a session busy under another active task is not stolen — the claim
+follows the normal skip or explicit take-over rules. A task without a
+hint claims exactly as before, with none of the resume keys on its
+events.
 
 ## Leases and heartbeat
 

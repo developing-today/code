@@ -124,6 +124,26 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "spaces",
+    title: "Project spaces",
+    route: "/spaces",
+    api: "/api/spaces.json",
+    blurb:
+      "The four stable project landings — Fleet, PM stack, Atlas, ID — with missing source sections visibly unavailable, never invented (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "timeline",
+    title: "Timeline",
+    route: "/timeline",
+    api: "/api/timeline.json",
+    blurb:
+      "The reports timeline over the stored C7 records: quarter, then month, week, day — the current quarter first and always discoverable (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "board",
     title: "Board",
     route: "/board",

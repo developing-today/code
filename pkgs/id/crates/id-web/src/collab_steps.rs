@@ -79,9 +79,21 @@
 //! declare defaults, so an absent attr is fine — only a present,
 //! wrongly-typed one poisons the step.
 //!
-//! This does not yet prove that a structurally plausible step applies
-//! against the evolving document. Full server-side application is the
-//! later stage of #1618.
+//! The final stage is application against the evolving document
+//! itself ([`check_steps_in_doc`]): the server keeps a token model of
+//! the document — the base document plus every accepted step — and
+//! replays each step against it the way `ProseMirror`'s
+//! `Step.apply` would, refusing whatever a client would refuse: a
+//! slice whose open depths do not line up with the depths of the
+//! positions it joins, nodes that cannot be joined onto each other,
+//! content a rebuilt node may not hold (including marks on children
+//! of a node whose mark set is empty, like the document node itself),
+//! a `structure` replace over content, a `replaceAround` whose gap
+//! is not flat or whose content does not fit the gap, and `attr` /
+//! node-mark steps that name no node, a text node, or an attr value
+//! the node's type cannot hold. A refused step leaves the model —
+//! and so the stored history — untouched, so the document a step is
+//! checked against is always the document every client would have.
 
 use serde_json::{Map, Value};
 
@@ -683,6 +695,1278 @@ fn node_size(schema: StepSchema, node: &Value, depth: usize) -> Result<u64, Stri
 /// length).
 fn utf16_len(text: &str) -> u64 {
     text.encode_utf16().count() as u64
+}
+
+// ---------------------------------------------------------------------
+// Application against the evolving document.
+//
+// The checks above validate a step in isolation. The checks below
+// replay it against the server's model of the document, mirroring
+// `prosemirror-transform`'s `Step.apply` (verified against 1.10.4)
+// and `prosemirror-model`'s replace machinery (1.25.13): the same
+// refusals, in the same places, that every receiving client would
+// produce in `receiveTransaction`. The model is a token stream —
+// the classic open/close/text/leaf tokenization of the document
+// tree — which carries exactly what application needs: positions,
+// depths, ancestor chains, node boundaries, and the marks on every
+// node. It is built permissively from the base document (like
+// [`document_content_size`]) and then evolved only by accepted
+// steps, so it always describes the document clients replay.
+// ---------------------------------------------------------------------
+
+/// One token of the document model. `Open`/`Close` are the two
+/// boundary tokens of a container node (size 1 each), `Leaf` is a
+/// whole leaf node (size 1) and `Text` is a run of text (size = its
+/// UTF-16 length). Marks are carried as sorted mark type names:
+/// application only ever asks which mark types a node carries and
+/// whether its parent admits them, and a mark's attrs were already
+/// validated when the mark entered the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Open { kind: String, marks: Vec<String> },
+    Close,
+    Text { len: u64, marks: Vec<String> },
+    Leaf { kind: String, marks: Vec<String> },
+}
+
+impl Token {
+    fn size(&self) -> u64 {
+        match self {
+            Token::Open { .. } | Token::Close | Token::Leaf { .. } => 1,
+            Token::Text { len, .. } => *len,
+        }
+    }
+
+    fn marks_mut(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Token::Open { marks, .. } | Token::Text { marks, .. } | Token::Leaf { marks, .. } => {
+                Some(marks)
+            }
+            Token::Close => None,
+        }
+    }
+}
+
+/// The sorted mark type names on a JSON node.
+fn mark_types(node: &Map<String, Value>) -> Vec<String> {
+    let mut marks: Vec<String> = node
+        .get("marks")
+        .and_then(Value::as_array)
+        .map(|marks| {
+            marks
+                .iter()
+                .filter_map(|mark| mark.get("type").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    marks.sort();
+    marks.dedup();
+    marks
+}
+
+/// Append a JSON node's tokens to `tokens`, permissively: an
+/// unknown node type counts as an empty non-leaf node and nesting
+/// beyond the depth bound counts as nothing, exactly as
+/// [`permissive_node_size`] sizes it. Used for the base document
+/// (which the server produced itself) and for slice fragments
+/// (which [`node_size`] has already validated strictly).
+fn push_tokens(tokens: &mut Vec<Token>, node: &Value, schema: StepSchema, depth: usize) {
+    if depth > MAX_NODE_DEPTH {
+        return;
+    }
+    let Some(node) = node.as_object() else {
+        return;
+    };
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind == "text" {
+        let len = node.get("text").and_then(Value::as_str).map_or(0, utf16_len);
+        if len > 0 {
+            tokens.push(Token::Text {
+                len,
+                marks: mark_types(node),
+            });
+        }
+        return;
+    }
+    if schema.is_leaf(kind) {
+        tokens.push(Token::Leaf {
+            kind: kind.to_owned(),
+            marks: mark_types(node),
+        });
+        return;
+    }
+    tokens.push(Token::Open {
+        kind: kind.to_owned(),
+        marks: mark_types(node),
+    });
+    if let Some(content) = node.get("content").and_then(Value::as_array) {
+        for child in content {
+            push_tokens(tokens, child, schema, depth + 1);
+        }
+    }
+    tokens.push(Token::Close);
+}
+
+/// The server's model of a document's current state: the base
+/// document with every accepted step applied to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocModel {
+    tokens: Vec<Token>,
+}
+
+impl DocModel {
+    /// Build the model of a base document, permissively (see
+    /// [`push_tokens`]).
+    #[must_use]
+    pub fn from_doc(doc: &Value, mode: ContentMode) -> Self {
+        let schema = StepSchema::for_mode(mode);
+        let leaves: &[&str] = match schema {
+            Some(schema) => schema.leaves,
+            None => &[],
+        };
+        let schema = StepSchema {
+            nodes: &[],
+            leaves,
+            marks: &[],
+        };
+        let mut tokens = Vec::new();
+        if let Some(content) = doc.get("content").and_then(Value::as_array) {
+            for node in content {
+                push_tokens(&mut tokens, node, schema, 0);
+            }
+        }
+        Self { tokens }
+    }
+
+    /// The model's content size (`doc.content.size`).
+    #[must_use]
+    pub fn content_size(&self) -> u64 {
+        self.tokens
+            .iter()
+            .map(Token::size)
+            .fold(0, u64::saturating_add)
+    }
+}
+
+/// A node of the tree a token stream parses into, with the size
+/// `ProseMirror` assigns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SNode {
+    kind: String,
+    marks: Vec<String>,
+    size: u64,
+    children: Vec<SNode>,
+}
+
+/// Parse a token stream into its forest of nodes. Streams the
+/// server builds are balanced; an unbalanced token in a
+/// hand-built stream is ignored rather than panicking on.
+fn parse_forest(tokens: &[Token]) -> Vec<SNode> {
+    fn finish(
+        stack: &mut Vec<(String, Vec<String>, Vec<SNode>)>,
+        roots: &mut Vec<SNode>,
+        kind: String,
+        marks: Vec<String>,
+        children: Vec<SNode>,
+    ) {
+        let size = children
+            .iter()
+            .map(|child| child.size)
+            .fold(2, u64::saturating_add);
+        let node = SNode {
+            kind,
+            marks,
+            size,
+            children,
+        };
+        match stack.last_mut() {
+            Some((_, _, siblings)) => siblings.push(node),
+            None => roots.push(node),
+        }
+    }
+    let mut roots: Vec<SNode> = Vec::new();
+    let mut stack: Vec<(String, Vec<String>, Vec<SNode>)> = Vec::new();
+    for token in tokens {
+        match token {
+            Token::Open { kind, marks } => {
+                stack.push((kind.clone(), marks.clone(), Vec::new()));
+            }
+            Token::Close => {
+                if let Some((kind, marks, children)) = stack.pop() {
+                    finish(&mut stack, &mut roots, kind, marks, children);
+                }
+            }
+            Token::Text { len, marks } => {
+                let node = SNode {
+                    kind: "text".to_owned(),
+                    marks: marks.clone(),
+                    size: *len,
+                    children: Vec::new(),
+                };
+                match stack.last_mut() {
+                    Some((_, _, siblings)) => siblings.push(node),
+                    None => roots.push(node),
+                }
+            }
+            Token::Leaf { kind, marks } => {
+                let node = SNode {
+                    kind: kind.clone(),
+                    marks: marks.clone(),
+                    size: 1,
+                    children: Vec::new(),
+                };
+                match stack.last_mut() {
+                    Some((_, _, siblings)) => siblings.push(node),
+                    None => roots.push(node),
+                }
+            }
+        }
+    }
+    while let Some((kind, marks, children)) = stack.pop() {
+        finish(&mut stack, &mut roots, kind, marks, children);
+    }
+    roots
+}
+
+/// The chain of container nodes enclosing `pos`, outermost first:
+/// `(token index, kind)` per depth level (level 1 is the first
+/// entry). This is `ResolvedPos`'s ancestor chain: a position
+/// inside a text run has the run's parent chain, and a position at
+/// a node's boundary belongs to the node's parent, not the node.
+fn open_stack(tokens: &[Token], pos: u64) -> Vec<(usize, String)> {
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut at = 0u64;
+    for (index, token) in tokens.iter().enumerate() {
+        if at >= pos {
+            break;
+        }
+        let size = token.size();
+        if pos < at + size {
+            break;
+        }
+        match token {
+            Token::Open { kind, .. } => stack.push((index, kind.clone())),
+            Token::Close => {
+                stack.pop();
+            }
+            Token::Text { .. } | Token::Leaf { .. } => {}
+        }
+        at += size;
+    }
+    stack
+}
+
+/// The kind of the ancestor at `level` (1-based) in a stack from
+/// [`open_stack`]; level 0 is the document node itself.
+fn stack_kind(stack: &[(usize, String)], level: usize) -> &str {
+    if level == 0 {
+        return "doc";
+    }
+    stack
+        .get(level - 1)
+        .map_or("doc", |(_, kind)| kind.as_str())
+}
+
+/// The deepest level at which the ancestor chains of two positions
+/// are the same node (`ResolvedPos.sharedDepth`).
+fn shared_depth_of(a: &[(usize, String)], b: &[(usize, String)]) -> usize {
+    a.iter()
+        .zip(b.iter())
+        .take_while(|(x, y)| x.0 == y.0)
+        .count()
+}
+
+/// The node `doc.nodeAt(pos)` returns, if any: a node starting
+/// exactly at `pos`, or the text node whose run covers `pos`. A
+/// position at a node's end boundary, inside an empty node, or at
+/// the end of the document names no node.
+struct NodeSpan {
+    kind: String,
+    is_text: bool,
+    is_leaf: bool,
+    marks: Vec<String>,
+}
+
+fn node_at(tokens: &[Token], pos: u64) -> Option<NodeSpan> {
+    let mut at = 0u64;
+    for token in tokens {
+        let size = token.size();
+        if at == pos {
+            return match token {
+                Token::Open { kind, marks } => Some(NodeSpan {
+                    kind: kind.clone(),
+                    is_text: false,
+                    is_leaf: false,
+                    marks: marks.clone(),
+                }),
+                Token::Leaf { kind, marks } => Some(NodeSpan {
+                    kind: kind.clone(),
+                    is_text: false,
+                    is_leaf: true,
+                    marks: marks.clone(),
+                }),
+                Token::Text { marks, .. } => Some(NodeSpan {
+                    kind: "text".to_owned(),
+                    is_text: true,
+                    is_leaf: false,
+                    marks: marks.clone(),
+                }),
+                Token::Close => None,
+            };
+        }
+        if at < pos && pos < at + size {
+            if let Token::Text { marks, .. } = token {
+                return Some(NodeSpan {
+                    kind: "text".to_owned(),
+                    is_text: true,
+                    is_leaf: false,
+                    marks: marks.clone(),
+                });
+            }
+            return None;
+        }
+        at += size;
+        if at > pos {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether the range `from..to` contains any content, mirroring
+/// `prosemirror-transform`'s `contentBetween`: walking the range's
+/// tokens, the maximal run of close tokens at its head (closing
+/// ancestors the range starts inside) is skipped, and what remains
+/// counts as content if it holds anything but open tokens — a text
+/// run, a leaf, or a node the range opens and closes. A range
+/// spanning only the valley between two siblings (close, then
+/// open) is empty.
+fn content_between(tokens: &[Token], from: u64, to: u64) -> bool {
+    let mut at = 0u64;
+    let mut stripping = true;
+    for token in tokens {
+        let size = token.size();
+        let start = at;
+        at += size;
+        let intersects = match token {
+            Token::Text { .. } => start < to && at > from,
+            Token::Open { .. } | Token::Close | Token::Leaf { .. } => start >= from && start < to,
+        };
+        if !intersects {
+            continue;
+        }
+        match token {
+            Token::Close if stripping => {}
+            Token::Open { .. } => stripping = false,
+            Token::Close | Token::Text { .. } | Token::Leaf { .. } => return true,
+        }
+    }
+    false
+}
+
+/// Split a token stream at `pos`, cutting a text run in two when
+/// `pos` falls inside it, as `ProseMirror`'s replace cuts text
+/// nodes at the replacement's boundaries.
+fn split_at(tokens: &[Token], pos: u64) -> (Vec<Token>, Vec<Token>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut at = 0u64;
+    for token in tokens {
+        let size = token.size();
+        if at + size <= pos {
+            left.push(token.clone());
+        } else if at >= pos {
+            right.push(token.clone());
+        } else if let Token::Text { len, marks } = token {
+            let cut = pos - at;
+            if cut > 0 {
+                left.push(Token::Text {
+                    len: cut,
+                    marks: marks.clone(),
+                });
+            }
+            if len > cut {
+                right.push(Token::Text {
+                    len: len - cut,
+                    marks: marks.clone(),
+                });
+            }
+        } else {
+            // A unit token cannot straddle a position; unreachable.
+            right.push(token.clone());
+        }
+        at += size;
+    }
+    (left, right)
+}
+
+/// The tokens of the range `from..to` of a token stream.
+fn token_range(tokens: &[Token], from: u64, to: u64) -> Vec<Token> {
+    let (_, rest) = split_at(tokens, from);
+    let (range, _) = split_at(&rest, to - from);
+    range
+}
+
+/// Replace the range `from..to` of a token stream with `middle`.
+fn splice(tokens: &[Token], from: u64, to: u64, middle: &[Token]) -> Vec<Token> {
+    let (mut out, rest) = split_at(tokens, from);
+    let (_, right) = split_at(&rest, to - from);
+    out.extend(middle.iter().cloned());
+    out.extend(right);
+    out
+}
+
+/// A term of a content expression: a set of admissible child types
+/// with a minimum and an optional maximum count, as `editor.ts`
+/// declares them (`block+`, `inline*`, `paragraph block*`, …).
+#[derive(Debug, Clone, Copy)]
+enum TermSet {
+    Types(&'static [&'static str]),
+    Block,
+    Inline,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ExprTerm {
+    set: TermSet,
+    min: u32,
+    max: Option<u32>,
+}
+
+impl TermSet {
+    fn contains(&self, kind: &str) -> bool {
+        match self {
+            TermSet::Types(types) => types.contains(&kind),
+            TermSet::Block => BLOCK_NODES.contains(&kind),
+            TermSet::Inline => INLINE_NODES.contains(&kind),
+        }
+    }
+
+    fn expand(&self, out: &mut Vec<String>) {
+        match self {
+            TermSet::Types(types) => out.extend(types.iter().map(|kind| (*kind).to_owned())),
+            TermSet::Block => out.extend(BLOCK_NODES.iter().map(|kind| (*kind).to_owned())),
+            TermSet::Inline => out.extend(INLINE_NODES.iter().map(|kind| (*kind).to_owned())),
+        }
+    }
+}
+
+/// The full content expression of a node type in the editor
+/// schemas — with the minimum counts and ordering that
+/// [`check_content_expression`] deliberately does not enforce on
+/// slice-internal nodes, because here the expression is matched
+/// against the complete child sequence of a node a replace rebuilt
+/// in the document, where `prosemirror-model`'s `validContent`
+/// requires a full match. `None` for a node type outside the
+/// schemas (only reachable through a permissive base document):
+/// its content is not second-guessed.
+fn content_expr(schema: StepSchema, kind: &str) -> Option<Vec<ExprTerm>> {
+    fn term(set: TermSet, min: u32, max: Option<u32>) -> ExprTerm {
+        ExprTerm { set, min, max }
+    }
+    let plus = |set: TermSet| vec![term(set, 1, None)];
+    let star = |set: TermSet| vec![term(set, 0, None)];
+    Some(match kind {
+        "doc" => {
+            if schema.has_node("paragraph") {
+                plus(TermSet::Block)
+            } else {
+                plus(TermSet::Types(&["code_block"]))
+            }
+        }
+        "paragraph" | "heading" => star(TermSet::Inline),
+        "code_block" => star(TermSet::Types(&["text"])),
+        "blockquote" | "footnote_definition" => plus(TermSet::Block),
+        "ordered_list" | "bullet_list" => plus(TermSet::Types(&["list_item"])),
+        "task_list" => plus(TermSet::Types(&["task_list_item"])),
+        "list_item" | "task_list_item" => vec![
+            term(TermSet::Types(&["paragraph"]), 1, Some(1)),
+            term(TermSet::Block, 0, None),
+        ],
+        "table" => plus(TermSet::Types(&["table_row"])),
+        "table_row" => plus(TermSet::Types(&["table_cell", "table_header"])),
+        "table_cell" | "table_header" => plus(TermSet::Types(&["paragraph"])),
+        "text" => Vec::new(),
+        _ if schema.is_leaf(kind) => Vec::new(),
+        _ => return None,
+    })
+}
+
+/// Whether a node's children may carry marks at all.
+/// `prosemirror-model` computes a node type's mark set from its
+/// spec: a declared `marks: ""` admits none, and a type whose
+/// content is not inline admits none either (its children are
+/// blocks, and marks live on inline nodes); the remaining types —
+/// here `paragraph` and `heading`, whose content is `inline*` —
+/// admit the schema's full mark set. The document node admits no
+/// marks on its children, which is why a mark step naming a
+/// top-level block fails on every client.
+fn parent_allows_marks(kind: &str) -> bool {
+    matches!(kind, "paragraph" | "heading")
+}
+
+/// An NFA state for content-expression matching: the current term
+/// and how many children it has consumed, with unbounded counts
+/// capped at the term's minimum (past the minimum, an unbounded
+/// term's future behaviour no longer depends on the exact count).
+type NfaState = (usize, u32);
+
+fn nfa_closure(terms: &[ExprTerm], states: &mut std::collections::BTreeSet<NfaState>) {
+    loop {
+        let mut added = false;
+        let snapshot: Vec<NfaState> = states.iter().copied().collect();
+        for (index, count) in snapshot {
+            if index < terms.len()
+                && count >= terms[index].min
+                && states.insert((index + 1, 0))
+            {
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+}
+
+fn nfa_start(terms: &[ExprTerm]) -> std::collections::BTreeSet<NfaState> {
+    let mut states = std::collections::BTreeSet::new();
+    states.insert((0, 0));
+    nfa_closure(terms, &mut states);
+    states
+}
+
+fn nfa_feed(
+    terms: &[ExprTerm],
+    states: &std::collections::BTreeSet<NfaState>,
+    kind: &str,
+) -> std::collections::BTreeSet<NfaState> {
+    let mut next = std::collections::BTreeSet::new();
+    for &(index, count) in states {
+        let Some(term) = terms.get(index) else {
+            continue;
+        };
+        if !term.set.contains(kind) {
+            continue;
+        }
+        let bounded_out = term.max.is_some_and(|max| count >= max);
+        if bounded_out {
+            continue;
+        }
+        let next_count = if term.max.is_none() && count >= term.min {
+            count
+        } else {
+            count + 1
+        };
+        next.insert((index, next_count));
+    }
+    nfa_closure(terms, &mut next);
+    next
+}
+
+fn nfa_accepts(terms: &[ExprTerm], states: &std::collections::BTreeSet<NfaState>) -> bool {
+    states.contains(&(terms.len(), 0))
+}
+
+/// Full content-expression match over a child type sequence
+/// (`ContentMatch` matching a whole fragment, minimum counts and
+/// ordering included).
+fn expr_matches(terms: &[ExprTerm], kinds: &[&str]) -> bool {
+    let states = kinds
+        .iter()
+        .fold(nfa_start(terms), |states, kind| nfa_feed(terms, &states, kind));
+    nfa_accepts(terms, &states)
+}
+
+/// The node types a content expression can start with: the types
+/// of every term reachable before the first term with a non-zero
+/// minimum. This is the set `ContentMatch.compatible` intersects.
+fn expr_initial(schema: StepSchema, kind: &str) -> Vec<String> {
+    let Some(terms) = content_expr(schema, kind) else {
+        return vec![kind.to_owned()];
+    };
+    let mut initial = Vec::new();
+    for term in &terms {
+        term.set.expand(&mut initial);
+        if term.min > 0 {
+            break;
+        }
+    }
+    initial
+}
+
+/// Whether two node types can be joined by a replace: the same
+/// type, or content expressions whose initial type sets intersect
+/// (`NodeType.compatibleContent`, via `ContentMatch.compatible`).
+fn compatible(schema: StepSchema, a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let initial_a = expr_initial(schema, a);
+    expr_initial(schema, b)
+        .iter()
+        .any(|kind| initial_a.contains(kind))
+}
+
+/// Check a rebuilt node's complete child sequence, as
+/// `prosemirror-model`'s `validContent` does when `Node.replace`
+/// closes a node a step touched: the children must match the
+/// node's content expression in full, and no child may carry a
+/// mark the node's mark set does not admit.
+fn check_valid_content(schema: StepSchema, kind: &str, children: &[SNode]) -> Result<(), String> {
+    if let Some(terms) = content_expr(schema, kind) {
+        let kinds: Vec<&str> = children.iter().map(|child| child.kind.as_str()).collect();
+        if !expr_matches(&terms, &kinds) {
+            return Err(format!("Invalid content for node {kind}"));
+        }
+    }
+    if !parent_allows_marks(kind) {
+        for child in children {
+            if !child.marks.is_empty() {
+                return Err(format!("Invalid content for node {kind}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The ancestor paths of `pos` in a parsed forest, outermost
+/// first; the empty path is the document node itself. A node is an
+/// ancestor of `pos` when `pos` lies strictly inside it, which is
+/// where `ResolvedPos` puts a position at a node's content
+/// boundary: inside the node, never inside its boundary tokens.
+fn ancestor_paths(forest: &[SNode], pos: u64) -> Vec<Vec<usize>> {
+    fn walk(
+        nodes: &[SNode],
+        pos: u64,
+        base: u64,
+        path: &mut Vec<usize>,
+        out: &mut Vec<Vec<usize>>,
+    ) {
+        let mut at = base;
+        for (index, node) in nodes.iter().enumerate() {
+            let end = at + node.size;
+            if at < pos && pos < end && node.size > 1 {
+                path.push(index);
+                out.push(path.clone());
+                if !node.children.is_empty() {
+                    walk(&node.children, pos, at + 1, path, out);
+                }
+                path.pop();
+                return;
+            }
+            at = end;
+        }
+    }
+    let mut paths = vec![Vec::new()];
+    let mut path = Vec::new();
+    walk(forest, pos, 0, &mut path, &mut paths);
+    paths
+}
+
+/// The node at `path` in a parsed forest (`None` path elements
+/// are the document node, whose children are the forest).
+fn path_node<'a>(forest: &'a [SNode], path: &[usize]) -> (&'a str, &'a [SNode]) {
+    let mut kind = "doc";
+    let mut children = forest;
+    for &index in path {
+        let Some(node) = children.get(index) else {
+            return (kind, &[]);
+        };
+        kind = node.kind.as_str();
+        children = &node.children;
+    }
+    (kind, children)
+}
+
+/// `Fragment.findIndex`: the child index a fragment position falls
+/// in and that child's start offset. A position at a child's end
+/// boundary indexes the *next* child; a position inside a child
+/// indexes the child itself.
+fn find_index(children: &[SNode], pos: u64) -> (usize, u64) {
+    if pos == 0 {
+        return (0, 0);
+    }
+    let total = children
+        .iter()
+        .map(|child| child.size)
+        .fold(0, u64::saturating_add);
+    if pos == total {
+        return (children.len(), total);
+    }
+    let mut at = 0u64;
+    for (index, child) in children.iter().enumerate() {
+        let end = at + child.size;
+        if end >= pos {
+            if end == pos {
+                return (index + 1, end);
+            }
+            return (index, at);
+        }
+        at = end;
+    }
+    (children.len(), total)
+}
+
+/// `Node.canReplace`: whether `parent`'s content, with the `gap`
+/// nodes spliced in at child `index`, still matches its content
+/// expression in full, and whether every gap node's marks are
+/// admitted by the parent's mark set.
+fn can_replace(
+    schema: StepSchema,
+    parent_kind: &str,
+    children: &[SNode],
+    index: usize,
+    gap: &[SNode],
+) -> bool {
+    if let Some(terms) = content_expr(schema, parent_kind) {
+        let mut states = nfa_start(&terms);
+        for child in children.iter().take(index) {
+            states = nfa_feed(&terms, &states, &child.kind);
+        }
+        for node in gap {
+            states = nfa_feed(&terms, &states, &node.kind);
+        }
+        for child in children.iter().skip(index) {
+            states = nfa_feed(&terms, &states, &child.kind);
+        }
+        if !nfa_accepts(&terms, &states) {
+            return false;
+        }
+    }
+    gap.iter()
+        .all(|node| node.marks.is_empty() || parent_allows_marks(parent_kind))
+}
+
+/// Whether a `replaceAround` step's gap content fits into its
+/// slice at the insertion point: `Slice.insertAt`, which descends
+/// the slice the way `prosemirror-model`'s `insertInto` does and,
+/// at the flat landing point (with both open depths exhausted),
+/// asks the landing node's `canReplace`. Open depths are threaded
+/// exactly as the client threads them: one is spent per level
+/// descended along the fragment's first/last-child edge.
+fn insert_into(
+    schema: StepSchema,
+    children: &[SNode],
+    dist: u64,
+    gap: &[SNode],
+    open_start: i64,
+    open_end: i64,
+    parent: Option<&str>,
+) -> bool {
+    let (index, offset) = find_index(children, dist);
+    let child = children.get(index);
+    let flat = offset == dist || child.is_some_and(|child| child.kind == "text");
+    if flat {
+        if let Some(parent_kind) = parent
+            && open_start <= 0
+            && open_end <= 0
+            && !can_replace(schema, parent_kind, children, index, gap)
+        {
+            return false;
+        }
+        return true;
+    }
+    let Some(child) = child else {
+        return false;
+    };
+    let inner_start = if index == 0 { open_start - 1 } else { 0 };
+    let inner_end = if index + 1 == children.len() {
+        open_end - 1
+    } else {
+        0
+    };
+    insert_into(
+        schema,
+        &child.children,
+        dist - offset - 1,
+        gap,
+        inner_start,
+        inner_end,
+        Some(child.kind.as_str()),
+    )
+}
+
+/// The node kinds down a fragment's first-child (`start`) or
+/// last-child chain, at most `count` of them.
+fn chain_kinds(forest: &[SNode], count: usize, start: bool) -> Vec<String> {
+    let mut kinds = Vec::new();
+    let mut current = if start { forest.first() } else { forest.last() };
+    while kinds.len() < count {
+        let Some(node) = current else {
+            break;
+        };
+        kinds.push(node.kind.clone());
+        current = if start {
+            node.children.first()
+        } else {
+            node.children.last()
+        };
+    }
+    kinds
+}
+
+/// Apply a replace of `from..to` by a slice (its fragment forest
+/// and tokens, with the given open depths) to a token model,
+/// mirroring `Node.replace` via `StepResult.fromReplace`:
+/// the open-depth equation, the join-compatibility checks where
+/// the slice's open chains meet the document's nodes, and the
+/// `validContent` checks on every node the replace rebuilds.
+/// Returns the new token stream, or the refusal a client would
+/// produce. `prosemirror-model` performs these checks in its
+/// recursive replace (`replaceThreeWay`/`replaceTwoWay`): nodes
+/// are rebuilt — and so checked — from the deeper of the join
+/// depth and the two positions' shared depth down, on both sides.
+fn apply_replace(
+    schema: StepSchema,
+    tokens: &[Token],
+    from: u64,
+    to: u64,
+    forest: &[SNode],
+    frag_tokens: &[Token],
+    open_start: u64,
+    open_end: u64,
+) -> Result<Vec<Token>, String> {
+    let from_stack = open_stack(tokens, from);
+    let to_stack = open_stack(tokens, to);
+    let depth_from = from_stack.len() as u64;
+    let depth_to = to_stack.len() as u64;
+    if open_start > depth_from {
+        return Err("inserted content is deeper than the insertion position".to_owned());
+    }
+    let join_depth = depth_from - open_start;
+    if open_end > depth_to || depth_to - open_end != join_depth {
+        return Err("the slice's open depths are inconsistent with the replaced range".to_owned());
+    }
+    let shared = shared_depth_of(&from_stack, &to_stack) as u64;
+
+    // The slice's open chains must be joinable onto the document
+    // nodes they merge with: at each joined level, the chain node's
+    // type must be content-compatible with the document node's.
+    let start_chain = chain_kinds(forest, open_start as usize, true);
+    let end_chain = chain_kinds(forest, open_end as usize, false);
+    if start_chain.len() < open_start as usize || end_chain.len() < open_end as usize {
+        return Err("the slice's open depths are inconsistent with the replaced range".to_owned());
+    }
+    for (offset, chain_kind) in start_chain.iter().enumerate() {
+        let doc_kind = stack_kind(&from_stack, join_depth as usize + 1 + offset);
+        if !compatible(schema, doc_kind, chain_kind) {
+            return Err(format!("cannot join {chain_kind} onto {doc_kind}"));
+        }
+    }
+    // Where the two positions have already diverged above the join
+    // depth, the prepared slice joins the `to` side through copies
+    // of the `from` side's ancestors, so those ancestors must be
+    // joinable onto the `to` side's own ancestors directly.
+    if shared < join_depth {
+        for level in (shared as usize + 1)..=(join_depth as usize) {
+            let from_kind = stack_kind(&from_stack, level);
+            let to_kind = stack_kind(&to_stack, level);
+            if !compatible(schema, from_kind, to_kind) {
+                return Err(format!("cannot join {to_kind} onto {from_kind}"));
+            }
+        }
+    }
+    for (offset, chain_kind) in end_chain.iter().enumerate() {
+        let doc_kind = stack_kind(&to_stack, join_depth as usize + 1 + offset);
+        if !compatible(schema, doc_kind, chain_kind) {
+            return Err(format!("cannot join {chain_kind} onto {doc_kind}"));
+        }
+    }
+
+    // The replacement itself: the slice's fragment minus the
+    // boundary tokens its open depths cut through, spliced in.
+    let Some(middle) = frag_tokens
+        .get(open_start as usize..frag_tokens.len().saturating_sub(open_end as usize))
+    else {
+        return Err("the slice's open depths are inconsistent with the replaced range".to_owned());
+    };
+    let opens_ok = frag_tokens
+        .iter()
+        .take(open_start as usize)
+        .all(|token| matches!(token, Token::Open { .. }))
+        && frag_tokens
+            .iter()
+            .skip(frag_tokens.len().saturating_sub(open_end as usize))
+            .all(|token| matches!(token, Token::Close));
+    if !opens_ok {
+        return Err("the slice's open depths are inconsistent with the replaced range".to_owned());
+    }
+    let result = splice(tokens, from, to, middle);
+
+    // Every node the replace rebuilds must hold its new content:
+    // the ancestors of the replaced range's two ends in the result,
+    // from the shallower of the join depth and the shared depth
+    // down. (Shallower ancestors keep the child they had, whose own
+    // check below covers the change.)
+    let inserted = middle
+        .iter()
+        .map(Token::size)
+        .fold(0, u64::saturating_add);
+    let forest = parse_forest(&result);
+    let shallowest = shared.min(join_depth) as usize;
+    let mut paths = ancestor_paths(&forest, from);
+    paths.extend(ancestor_paths(&forest, from + inserted));
+    paths.sort();
+    paths.dedup();
+    for path in paths {
+        if path.len() < shallowest {
+            continue;
+        }
+        let (kind, children) = path_node(&forest, &path);
+        check_valid_content(schema, kind, children)?;
+    }
+    Ok(result)
+}
+
+/// A step's slice, parsed once for application: its fragment as a
+/// node forest and as tokens, with its open depths. The slice was
+/// already validated by [`slice_size`]; malformed shapes are
+/// refused again here rather than trusted.
+struct SliceParts {
+    forest: Vec<SNode>,
+    tokens: Vec<Token>,
+    open_start: u64,
+    open_end: u64,
+}
+
+fn slice_parts(schema: StepSchema, step: &Map<String, Value>) -> Result<SliceParts, String> {
+    let empty = SliceParts {
+        forest: Vec::new(),
+        tokens: Vec::new(),
+        open_start: 0,
+        open_end: 0,
+    };
+    let slice = match step.get("slice") {
+        None | Some(Value::Null) => return Ok(empty),
+        Some(Value::Object(slice)) => slice,
+        Some(_) => return Err("`slice` must be a JSON object".to_owned()),
+    };
+    let nodes: &[Value] = match slice.get("content") {
+        None | Some(Value::Null) => &[],
+        Some(Value::Array(nodes)) => nodes,
+        Some(_) => return Err("slice `content` must be an array".to_owned()),
+    };
+    let mut tokens = Vec::new();
+    for node in nodes {
+        push_tokens(&mut tokens, node, schema, 0);
+    }
+    let forest = parse_forest(&tokens);
+    Ok(SliceParts {
+        forest,
+        tokens,
+        open_start: optional_depth(slice, "openStart")?,
+        open_end: optional_depth(slice, "openEnd")?,
+    })
+}
+
+/// Whether a step field is present and truthy, as
+/// `Step.fromJSON`'s `!!json.structure` reads it.
+fn truthy(step: &Map<String, Value>, field: &str) -> bool {
+    !matches!(
+        step.get(field),
+        None | Some(Value::Null) | Some(Value::Bool(false))
+    )
+}
+
+fn strip_mark(token: &mut Token, mark: &str) {
+    if let Some(marks) = token.marks_mut() {
+        marks.retain(|existing| existing != mark);
+    }
+}
+
+/// Apply an `addMark` step to the model: `AddMarkStep.apply` maps
+/// the marked range's slice, adding the mark to every atom (text
+/// run or leaf) whose parent admits the mark type, and the result
+/// replaces the range. Only the atoms' marks change.
+fn apply_add_mark(model: &DocModel, from: u64, to: u64, mark: &str) -> DocModel {
+    let (mut out, rest) = split_at(&model.tokens, from);
+    let (middle, tail) = split_at(&rest, to - from);
+    let mut stack: Vec<String> = open_stack(&model.tokens, from)
+        .into_iter()
+        .map(|(_, kind)| kind)
+        .collect();
+    let mut middle: Vec<Token> = middle
+        .into_iter()
+        .map(|mut token| {
+            match &mut token {
+                Token::Open { kind, .. } => stack.push(kind.clone()),
+                Token::Close => {
+                    stack.pop();
+                }
+                Token::Text { marks, .. } | Token::Leaf { marks, .. } => {
+                    let parent = stack.last().map_or("doc", String::as_str);
+                    if parent_allows_marks(parent) && !marks.iter().any(|m| m == mark) {
+                        marks.push(mark.to_owned());
+                        marks.sort();
+                    }
+                }
+            }
+            token
+        })
+        .collect();
+    out.append(&mut middle);
+    out.extend(tail);
+    DocModel { tokens: out }
+}
+
+/// Apply a `removeMark` step to the model: `RemoveMarkStep.apply`
+/// strips the mark from every node in the marked range's slice —
+/// every node the range covers, plus the copies of the `from`
+/// side's ancestors below the two positions' shared depth, which
+/// the slice carries as its open chain.
+fn apply_remove_mark(model: &DocModel, from: u64, to: u64, mark: &str) -> DocModel {
+    let from_stack = open_stack(&model.tokens, from);
+    let shared = shared_depth_of(&from_stack, &open_stack(&model.tokens, to));
+    let mut tokens = model.tokens.clone();
+    for (index, _) in from_stack.iter().skip(shared) {
+        if let Some(token) = tokens.get_mut(*index) {
+            strip_mark(token, mark);
+        }
+    }
+    let (mut out, rest) = split_at(&tokens, from);
+    let (middle, tail) = split_at(&rest, to - from);
+    let mut middle: Vec<Token> = middle
+        .into_iter()
+        .map(|mut token| {
+            strip_mark(&mut token, mark);
+            token
+        })
+        .collect();
+    out.append(&mut middle);
+    out.extend(tail);
+    DocModel { tokens: out }
+}
+
+/// Apply one step to the model, after [`check_step`] has validated
+/// its fields and slice in isolation. Returns the model after the
+/// step, or the refusal `ProseMirror`'s application produces.
+fn apply_step_in_doc(
+    schema: StepSchema,
+    model: &DocModel,
+    step: &Value,
+) -> Result<DocModel, String> {
+    let Some(step) = step.as_object() else {
+        return Err("step is not a JSON object".to_owned());
+    };
+    let Some(step_type) = step.get("stepType").and_then(Value::as_str) else {
+        return Err("step has no string `stepType`".to_owned());
+    };
+    match step_type {
+        "replace" => {
+            let from = position(step, "from")?;
+            let to = position(step, "to")?;
+            let slice = slice_parts(schema, step)?;
+            if truthy(step, "structure") && content_between(&model.tokens, from, to) {
+                return Err("structure replace would overwrite content".to_owned());
+            }
+            let tokens = apply_replace(
+                schema,
+                &model.tokens,
+                from,
+                to,
+                &slice.forest,
+                &slice.tokens,
+                slice.open_start,
+                slice.open_end,
+            )?;
+            Ok(DocModel { tokens })
+        }
+        "replaceAround" => {
+            let from = position(step, "from")?;
+            let gap_from = position(step, "gapFrom")?;
+            let gap_to = position(step, "gapTo")?;
+            let to = position(step, "to")?;
+            let insert = position(step, "insert")?;
+            let slice = slice_parts(schema, step)?;
+            if truthy(step, "structure")
+                && (content_between(&model.tokens, from, gap_from)
+                    || content_between(&model.tokens, gap_from, gap_to)
+                    || content_between(&model.tokens, gap_to, to))
+            {
+                return Err("structure gap-replace would overwrite content".to_owned());
+            }
+            // The gap must be a flat range: both ends at the same
+            // depth, their shared depth, so the gap's slice has no
+            // open ends (`ReplaceAroundStep.apply`).
+            let gap_from_stack = open_stack(&model.tokens, gap_from);
+            let gap_to_stack = open_stack(&model.tokens, gap_to);
+            let gap_shared = shared_depth_of(&gap_from_stack, &gap_to_stack);
+            if gap_from_stack.len() != gap_shared || gap_to_stack.len() != gap_shared {
+                return Err("gap is not a flat range".to_owned());
+            }
+            let gap_tokens = token_range(&model.tokens, gap_from, gap_to);
+            let gap_forest = parse_forest(&gap_tokens);
+            let dist = insert.saturating_add(slice.open_start);
+            if !insert_into(
+                schema,
+                &slice.forest,
+                dist,
+                &gap_forest,
+                slice.open_start as i64 + 1,
+                slice.open_end as i64 + 1,
+                None,
+            ) {
+                return Err("content does not fit in gap".to_owned());
+            }
+            let composite = splice(&slice.tokens, dist, dist, &gap_tokens);
+            let composite_forest = parse_forest(&composite);
+            let tokens = apply_replace(
+                schema,
+                &model.tokens,
+                from,
+                to,
+                &composite_forest,
+                &composite,
+                slice.open_start,
+                slice.open_end,
+            )?;
+            Ok(DocModel { tokens })
+        }
+        "addMark" | "removeMark" => {
+            let from = position(step, "from")?;
+            let to = position(step, "to")?;
+            let Some(mark) = step
+                .get("mark")
+                .and_then(Value::as_object)
+                .and_then(|mark| mark.get("type"))
+                .and_then(Value::as_str)
+            else {
+                return Err("`mark` must be a JSON object".to_owned());
+            };
+            Ok(if step_type == "addMark" {
+                apply_add_mark(model, from, to, mark)
+            } else {
+                apply_remove_mark(model, from, to, mark)
+            })
+        }
+        "addNodeMark" | "removeNodeMark" => {
+            let pos = position(step, "pos")?;
+            let Some(mark) = step
+                .get("mark")
+                .and_then(Value::as_object)
+                .and_then(|mark| mark.get("type"))
+                .and_then(Value::as_str)
+            else {
+                return Err("`mark` must be a JSON object".to_owned());
+            };
+            // `AddNodeMarkStep.apply` / `RemoveNodeMarkStep.apply`:
+            // the step names the node at `pos`, rebuilds it with
+            // the mark added or removed, and replaces just its open
+            // token with the rebuilt node's — which is a replace
+            // with the node as an open-ended slice, so the join and
+            // content checks above decide it.
+            let Some(span) = node_at(&model.tokens, pos) else {
+                return Err("no node at the mark step's position".to_owned());
+            };
+            if span.is_text {
+                return Err("a node-mark step cannot target a text node".to_owned());
+            }
+            let mut marks = span.marks.clone();
+            if step_type == "addNodeMark" {
+                if !marks.iter().any(|existing| existing == mark) {
+                    marks.push(mark.to_owned());
+                    marks.sort();
+                }
+            } else {
+                marks.retain(|existing| existing != mark);
+            }
+            // The rebuilt node is created with no content
+            // (`type.create(attrs, null, marks)`), so the slice is
+            // just its two boundary tokens — or the leaf itself.
+            let frag_tokens = if span.is_leaf {
+                vec![Token::Leaf {
+                    kind: span.kind.clone(),
+                    marks,
+                }]
+            } else {
+                vec![
+                    Token::Open {
+                        kind: span.kind.clone(),
+                        marks,
+                    },
+                    Token::Close,
+                ]
+            };
+            let frag_forest = parse_forest(&frag_tokens);
+            let open_end = if span.is_leaf { 0 } else { 1 };
+            let tokens = apply_replace(
+                schema,
+                &model.tokens,
+                pos,
+                pos + 1,
+                &frag_forest,
+                &frag_tokens,
+                0,
+                open_end,
+            )?;
+            Ok(DocModel { tokens })
+        }
+        "attr" => {
+            let pos = position(step, "pos")?;
+            // `AttrStep.apply`: the step names the node at `pos`
+            // and rebuilds it with one attr set, which type-checks
+            // the value the way `Node.fromJSON` does. An attr the
+            // node's type does not declare is dropped by the
+            // rebuild, so only declared, typed attrs can refuse.
+            let Some(span) = node_at(&model.tokens, pos) else {
+                return Err("no node at the attribute step's position".to_owned());
+            };
+            if span.is_text {
+                return Err("an attribute step cannot target a text node".to_owned());
+            }
+            let attr = step.get("attr").and_then(Value::as_str).unwrap_or("");
+            let value = step.get("value");
+            match (span.kind.as_str(), attr) {
+                ("heading", "level") | ("ordered_list", "order") => {
+                    if let Some(value) = value
+                        && !value.is_number()
+                    {
+                        return Err(format!(
+                            "attribute step sets a non-numeric `{attr}` on a `{}` node",
+                            span.kind
+                        ));
+                    }
+                }
+                ("image", "src") => {
+                    if !value.is_some_and(Value::is_string) {
+                        return Err(
+                            "attribute step sets a non-string `src` on an `image` node"
+                                .to_owned(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+            Ok(model.clone())
+        }
+        "docAttr" => Ok(model.clone()),
+        other => Err(format!("unknown step type `{other}`")),
+    }
+}
+
+/// Check a batch of steps against the document model, applying
+/// each step to the model before checking the next, so a batch is
+/// accepted or refused as a whole — the semantics
+/// [`check_steps`] documents, with application now part of the
+/// check. Returns the model after the whole batch.
+///
+/// # Errors
+///
+/// Returns the first refused step's index and reason.
+pub fn check_steps_in_doc(
+    schema: StepSchema,
+    model: &DocModel,
+    steps: &[Value],
+) -> Result<DocModel, StepRefusal> {
+    let mut model = model.clone();
+    for (index, step) in steps.iter().enumerate() {
+        check_step(schema, model.content_size(), step)
+            .map_err(|reason| StepRefusal { index, reason })?;
+        model = apply_step_in_doc(schema, &model, step)
+            .map_err(|reason| StepRefusal { index, reason })?;
+    }
+    Ok(model)
 }
 
 #[cfg(test)]
@@ -1321,5 +2605,364 @@ mod tests {
         ] {
             assert!(valid(node.clone()), "refused valid {node}");
         }
+    }
+
+    /// The model of a base document under the rich schema.
+    fn model(doc: &Value) -> DocModel {
+        DocModel::from_doc(doc, ContentMode::Markdown)
+    }
+
+    /// `<p>a</p><p>b</p>`: content size 6; the paragraphs span
+    /// 0..3 and 3..6, their text runs 1..2 and 4..5.
+    fn two_para_doc() -> Value {
+        json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "a"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "b"}]},
+        ]})
+    }
+
+    /// `<blockquote><p>x</p></blockquote>`: content size 5; the
+    /// paragraph spans 1..4, its text run 2..3.
+    fn bq_doc() -> Value {
+        json!({"type": "doc", "content": [
+            {"type": "blockquote", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]},
+        ]})
+    }
+
+    fn refused_in_doc(doc: &Value, step: Value) -> String {
+        check_steps_in_doc(rich(), &model(doc), &[step])
+            .unwrap_err()
+            .reason
+    }
+
+    fn accepted_in_doc(doc: &Value, step: Value) -> DocModel {
+        check_steps_in_doc(rich(), &model(doc), &[step]).unwrap()
+    }
+
+    #[test]
+    fn applied_replace_respects_the_positions_depths() {
+        // Oracle: `StepResult.fromReplace` refuses a slice whose
+        // openStart exceeds the depth of the position it is
+        // inserted at ("Inserted content deeper than insertion
+        // position", prosemirror-model 1.25.13, verified against
+        // the live libraries) and one whose open depths do not
+        // agree on a join depth ("Inconsistent open depths").
+        let doc = two_para_doc();
+        // At the document level (depth 0) nothing can join.
+        let step = json!({"stepType": "replace", "from": 0, "to": 0,
+                          "slice": {"content": [{"type": "paragraph"}],
+                                    "openStart": 1, "openEnd": 1}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("deeper"), "{reason}");
+        // Inside a paragraph (depth 1) an openStart of 1 joins at
+        // the document level, but an openEnd of 0 joins at depth 1:
+        // the two sides disagree.
+        let step = json!({"stepType": "replace", "from": 1, "to": 4,
+                          "slice": {"content": [{"type": "paragraph"}],
+                                    "openStart": 1, "openEnd": 0}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("inconsistent"), "{reason}");
+        // Controls: the same slice with agreeing depths applies,
+        // both as a pure insertion and replacing a text run.
+        let step = json!({"stepType": "replace", "from": 1, "to": 1,
+                          "slice": {"content": [{"type": "paragraph"}],
+                                    "openStart": 1, "openEnd": 1}});
+        accepted_in_doc(&doc, step);
+        let step = json!({"stepType": "replace", "from": 1, "to": 2,
+                          "slice": {"content": [{"type": "paragraph"}],
+                                    "openStart": 1, "openEnd": 1}});
+        accepted_in_doc(&doc, step);
+    }
+
+    #[test]
+    fn applied_replace_checks_join_compatibility() {
+        // Oracle: where a slice's open chain joins a document node,
+        // `replaceThreeWay` calls `checkJoin`, which refuses when
+        // the two node types' content expressions cannot start with
+        // a common node type ("Cannot join blockquote onto
+        // paragraph"). Types sharing an initial type — a heading
+        // onto a paragraph, both `inline*` — join fine.
+        let doc = hello_doc();
+        let step = json!({"stepType": "replace", "from": 1, "to": 12,
+                          "slice": {"content": [{"type": "blockquote", "content": [
+                              {"type": "paragraph"}]}],
+                                    "openStart": 1, "openEnd": 1}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("join"), "{reason}");
+        assert!(reason.contains("blockquote"), "{reason}");
+        // Controls: a paragraph joins onto a paragraph, and a
+        // heading joins onto a paragraph.
+        for kind in ["paragraph", "heading"] {
+            let step = json!({"stepType": "replace", "from": 1, "to": 12,
+                              "slice": {"content": [{"type": kind}],
+                                        "openStart": 1, "openEnd": 1}});
+            accepted_in_doc(&doc, step);
+        }
+        // The cross-depth case: joining out of a blockquote into a
+        // top-level paragraph at paragraph depth makes the prepared
+        // slice join the `to` side through the `from` side's
+        // blockquote, which cannot join onto the paragraph.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "blockquote", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "ab"}]}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "cd"}]},
+        ]});
+        let step = json!({"stepType": "replace", "from": 3, "to": 8,
+                          "slice": {"content": [
+                              {"type": "paragraph", "content": [
+                                  {"type": "text", "text": "z"}]}],
+                                    "openStart": 1, "openEnd": 0}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("join"), "{reason}");
+        assert!(reason.contains("blockquote"), "{reason}");
+    }
+
+    #[test]
+    fn applied_replace_checks_rebuilt_nodes_content() {
+        // Oracle: `Node.replace` closes every rebuilt node with
+        // `validContent`: the node's full child sequence must match
+        // its content expression, and no child may carry a mark the
+        // node's mark set does not admit ("Invalid content for
+        // node X"). The document node's mark set is empty, and so
+        // is `code_block`'s (`marks: ""`).
+        let doc = two_para_doc();
+        // A mark step in disguise: replacing a paragraph's open
+        // token with a marked paragraph's.
+        let step = json!({"stepType": "replace", "from": 0, "to": 1,
+                          "slice": {"content": [
+                              {"type": "paragraph", "marks": [{"type": "strong"}]}],
+                                    "openStart": 0, "openEnd": 1}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("Invalid content for node doc"), "{reason}");
+        // Control: the same replacement unmarked.
+        let step = json!({"stepType": "replace", "from": 0, "to": 1,
+                          "slice": {"content": [{"type": "paragraph"}],
+                                    "openStart": 0, "openEnd": 1}});
+        accepted_in_doc(&doc, step);
+        // Marked text inserted into a code block.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "code_block", "content": [{"type": "text", "text": "ab"}]}]});
+        let step = json!({"stepType": "replace", "from": 1, "to": 1,
+                          "slice": {"content": [
+                              {"type": "text", "text": "x",
+                               "marks": [{"type": "strong"}]}]}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("Invalid content for node code_block"), "{reason}");
+        // A list item rebuilt without its leading paragraph:
+        // `paragraph block*` is a full match, counts included.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "ordered_list", "content": [
+                {"type": "list_item", "content": [{"type": "paragraph"}]}]}]});
+        let step = json!({"stepType": "replace", "from": 2, "to": 4,
+                          "slice": {"content": [{"type": "blockquote"}]}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("Invalid content for node list_item"), "{reason}");
+        // Emptying a table cell: `paragraph+` admits no empty cell.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "table", "content": [
+                {"type": "table_row", "content": [
+                    {"type": "table_cell", "content": [
+                        {"type": "paragraph", "content": [
+                            {"type": "text", "text": "x"}]}]}]}]}]});
+        let step = json!({"stepType": "replace", "from": 3, "to": 6, "slice": {}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("Invalid content for node table_cell"), "{reason}");
+    }
+
+    #[test]
+    fn structure_replace_refuses_to_overwrite_content() {
+        // Oracle: `ReplaceStep.apply` with `structure: true`
+        // refuses when the replaced range contains content
+        // (`contentBetween`), where a range spanning only the
+        // valley between two siblings — a close token, then an
+        // open token — contains none.
+        let doc = hello_doc();
+        let step = json!({"stepType": "replace", "from": 1, "to": 12,
+                          "structure": true, "slice": {}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("overwrite"), "{reason}");
+        // Controls: an empty range, and the valley between the two
+        // paragraphs of `two_para_doc` (position 2 closes the
+        // first paragraph; position 3 opens the second).
+        let step = json!({"stepType": "replace", "from": 6, "to": 6,
+                          "structure": true, "slice": {}});
+        accepted_in_doc(&doc, step);
+        let step = json!({"stepType": "replace", "from": 2, "to": 3,
+                          "structure": true, "slice": {}});
+        accepted_in_doc(&two_para_doc(), step);
+        let step = json!({"stepType": "replace", "from": 0, "to": 3,
+                          "structure": true, "slice": {}});
+        let reason = refused_in_doc(&two_para_doc(), step);
+        assert!(reason.contains("overwrite"), "{reason}");
+    }
+
+    #[test]
+    fn replace_around_checks_its_gap() {
+        // Oracle: `ReplaceAroundStep.apply` refuses a gap that is
+        // not a flat range (its ends at different depths, or
+        // diverging below their shared depth) and a gap whose
+        // content does not fit where `insert` lands it in the
+        // slice (`Slice.insertAt` returning null).
+        let doc = bq_doc();
+        // From inside the blockquote's text (depth 2) to the end
+        // of the document (depth 0): not flat.
+        let step = json!({"stepType": "replaceAround", "from": 0,
+                          "gapFrom": 2, "gapTo": 5, "to": 5, "insert": 0,
+                          "slice": {"content": [{"type": "paragraph"}]}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("flat"), "{reason}");
+        // A paragraph does not fit inside a paragraph's text:
+        // the gap (a whole paragraph) lands in an `inline*` parent.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "blockquote", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "y"}]},
+        ]});
+        let step = json!({"stepType": "replaceAround", "from": 0,
+                          "gapFrom": 1, "gapTo": 4, "to": 8, "insert": 2,
+                          "slice": {"content": [
+                              {"type": "paragraph", "content": [
+                                  {"type": "text", "text": "q"}]}]}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("fit"), "{reason}");
+        // Controls: the same gap into a blockquote fits, and
+        // wrapping a paragraph's own text in a fresh paragraph is
+        // the identity on the model.
+        let step = json!({"stepType": "replaceAround", "from": 0,
+                          "gapFrom": 1, "gapTo": 4, "to": 8, "insert": 1,
+                          "slice": {"content": [{"type": "blockquote"}]}});
+        accepted_in_doc(&doc, step);
+        let doc = hello_doc();
+        let step = json!({"stepType": "replaceAround", "from": 0,
+                          "gapFrom": 1, "gapTo": 12, "to": 13, "insert": 1,
+                          "slice": {"content": [{"type": "paragraph"}]}});
+        let after = accepted_in_doc(&doc, step);
+        assert_eq!(after, model(&doc));
+    }
+
+    #[test]
+    fn node_steps_need_a_node_they_can_rebuild() {
+        // Oracle: `AttrStep.apply` and the node-mark steps fail
+        // when `doc.nodeAt(pos)` finds no node ("No node at …
+        // step's position") and throw when it finds a text node
+        // (`NodeType.create` cannot construct text nodes); an
+        // attr value is then type-checked against the node's
+        // declared attrs, as in `Node.fromJSON`.
+        let doc = hello_doc();
+        // Position 12 is the paragraph's end boundary: no node.
+        let step = json!({"stepType": "attr", "pos": 12, "attr": "level", "value": 2});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("no node"), "{reason}");
+        // Position 1 is inside the text run: the text node itself.
+        let step = json!({"stepType": "attr", "pos": 1, "attr": "level", "value": 2});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("text node"), "{reason}");
+        let step = json!({"stepType": "addNodeMark", "pos": 12, "mark": {"type": "strong"}});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("no node"), "{reason}");
+        // An attr the paragraph does not declare is dropped by the
+        // rebuild: the step applies.
+        let step = json!({"stepType": "attr", "pos": 0, "attr": "level", "value": 2});
+        accepted_in_doc(&doc, step);
+        // Heading `level` is `validate: "number"`: a string and a
+        // null refuse, a number — and an absent value, which takes
+        // the default — apply.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "heading", "content": [{"type": "text", "text": "hi"}]}]});
+        for value in [json!("2"), json!(null)] {
+            let step = json!({"stepType": "attr", "pos": 0, "attr": "level", "value": value});
+            let reason = refused_in_doc(&doc, step);
+            assert!(reason.contains("level"), "{reason}");
+        }
+        let step = json!({"stepType": "attr", "pos": 0, "attr": "level", "value": 3});
+        accepted_in_doc(&doc, step);
+        let step = json!({"stepType": "attr", "pos": 0, "attr": "level"});
+        accepted_in_doc(&doc, step);
+        // Image `src` has no default: a missing or non-string
+        // value refuses.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [
+                {"type": "image", "attrs": {"src": "x.png"}}]}]});
+        let step = json!({"stepType": "attr", "pos": 1, "attr": "src"});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("src"), "{reason}");
+        let step = json!({"stepType": "attr", "pos": 1, "attr": "src", "value": 42});
+        let reason = refused_in_doc(&doc, step);
+        assert!(reason.contains("src"), "{reason}");
+        let step = json!({"stepType": "attr", "pos": 1, "attr": "src", "value": "y.png"});
+        accepted_in_doc(&doc, step);
+        // Node marks go through the same rebuild as a replace: a
+        // mark on the top-level paragraph is refused by the
+        // document node's empty mark set, a mark on the image
+        // (whose parent is a paragraph) applies, and removing a
+        // mark the paragraph does not have applies too.
+        let step = json!({"stepType": "addNodeMark", "pos": 0, "mark": {"type": "strong"}});
+        let reason = refused_in_doc(&hello_doc(), step);
+        assert!(reason.contains("Invalid content for node doc"), "{reason}");
+        let step = json!({"stepType": "addNodeMark", "pos": 1, "mark": {"type": "strong"}});
+        accepted_in_doc(&doc, step);
+        let step = json!({"stepType": "removeNodeMark", "pos": 0, "mark": {"type": "strong"}});
+        accepted_in_doc(&hello_doc(), step);
+    }
+
+    #[test]
+    fn mark_steps_update_the_model() {
+        // Oracle: `AddMarkStep.apply` adds the mark to the atoms
+        // of the range whose parent admits the mark type — so a
+        // code block's text stays unmarked — and
+        // `RemoveMarkStep.apply` strips it from every node in the
+        // range. The model afterwards equals the model of the
+        // correspondingly edited document.
+        let doc = hello_doc();
+        let step = json!({"stepType": "addMark", "from": 1, "to": 6,
+                          "mark": {"type": "strong"}});
+        let after = accepted_in_doc(&doc, step);
+        let marked = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "hello", "marks": [{"type": "strong"}]},
+                {"type": "text", "text": " world"}]}]});
+        assert_eq!(after, model(&marked));
+        // Into a code block the step applies but marks nothing.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "code_block", "content": [{"type": "text", "text": "ab"}]}]});
+        let step = json!({"stepType": "addMark", "from": 1, "to": 3,
+                          "mark": {"type": "strong"}});
+        let after = accepted_in_doc(&doc, step);
+        assert_eq!(after, model(&doc));
+        // Removing the mark restores the unmarked model.
+        let step = json!({"stepType": "removeMark", "from": 1, "to": 6,
+                          "mark": {"type": "strong"}});
+        let after = check_steps_in_doc(rich(), &model(&marked), &[step]).unwrap();
+        assert_eq!(after, model(&hello_doc()));
+    }
+
+    #[test]
+    fn batches_apply_step_by_step() {
+        // A batch is checked against the document each step leaves
+        // behind: a step may edit what an earlier step created, and
+        // a step past the end of what remains is refused at its
+        // own index.
+        let doc = two_para_doc();
+        let steps = vec![
+            json!({"stepType": "replace", "from": 6, "to": 6,
+                   "slice": {"content": [{"type": "paragraph"}]}}),
+            json!({"stepType": "replace", "from": 7, "to": 7,
+                   "slice": {"content": [{"type": "text", "text": "z"}]}}),
+        ];
+        let after = check_steps_in_doc(rich(), &model(&doc), &steps).unwrap();
+        assert_eq!(after.content_size(), 9);
+        assert_eq!(
+            check_steps(rich(), 6, &steps).unwrap(),
+            after.content_size(),
+            "the size bookkeeping and the model agree"
+        );
+        let steps = vec![
+            json!({"stepType": "replace", "from": 0, "to": 3, "slice": {}}),
+            json!({"stepType": "replace", "from": 5, "to": 5,
+                   "slice": {"content": [{"type": "text", "text": "z"}]}}),
+        ];
+        let refusal = check_steps_in_doc(rich(), &model(&doc), &steps).unwrap_err();
+        assert_eq!(refusal.index, 1, "{refusal}");
     }
 }

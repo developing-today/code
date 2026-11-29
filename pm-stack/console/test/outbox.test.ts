@@ -60,6 +60,9 @@ const O = (globalThis as unknown as { PMOutbox: Record<string, unknown> }).PMOut
     now?: () => number,
   ): Promise<Answer>;
   sendBody(entry: Entry, now: number): Record<string, unknown>;
+  seal(entry: Entry, key: CryptoKey): Promise<{ id: string; sealed: number }>;
+  unseal(record: unknown, key: CryptoKey | null): Promise<Entry | null>;
+  sealedStore(records: Store, keyOf: () => Promise<CryptoKey | null>): Store;
   TIMELY: string[];
   STALE_NOTE: string;
   memoryStore(): Store;
@@ -1025,4 +1028,66 @@ test("the store that lives with the page keeps copies, not the caller's own obje
   await store.remove(entry.id);
   await store.remove("not there");
   expect(await store.all()).toEqual([]);
+});
+
+// Sealing (#13501). Oracle: WebCrypto itself — an entry sealed under
+// one key opens under that key alone; what is stored carries none of
+// the entry's words; a record kept before sealing reads as it stands.
+const deviceKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+
+test("a sealed entry opens under its own key and no other", async () => {
+  const key = await deviceKey();
+  const other = await deviceKey();
+  const entry = O.make("ask.send", { text: "a thing not to be read off the disk" }, T0);
+  const record = await O.seal(entry, key);
+  expect(record.id).toBe(entry.id);
+  expect(record.sealed).toBe(1);
+  // Nothing of the entry is in the record but its name.
+  expect(JSON.stringify(record)).not.toContain("a thing not to be read");
+  expect((record as unknown as Entry).kind).toBeUndefined();
+  expect(await O.unseal(record, key)).toEqual(entry);
+  expect(await O.unseal(record, other)).toBeNull();
+  expect(await O.unseal(record, null)).toBeNull();
+  // A record tampered with, or not a record at all, opens as nothing.
+  const tampered = { ...(record as object), data: new Uint8Array([1, 2, 3]).buffer };
+  expect(await O.unseal(tampered, key)).toBeNull();
+  expect(await O.unseal(null, key)).toBeNull();
+  expect(await O.unseal("kept", key)).toBeNull();
+});
+
+test("a record kept before sealing reads as the entry it is", async () => {
+  const key = await deviceKey();
+  const entry = O.make("task.move", { task: "T-1", to: "first" }, T0);
+  expect(await O.unseal(entry, key)).toEqual(entry);
+  // And a thing that is not an entry does not pass for one.
+  expect(await O.unseal({ id: "x" }, key)).toBeNull();
+});
+
+test("the sealed store keeps entries sealed and reads them back whole", async () => {
+  const key = await deviceKey();
+  const records = O.memoryStore() as unknown as Store;
+  const store = O.sealedStore(records, async () => key);
+  const entry = O.make("ask.send", { text: "sealed words" }, T0);
+  await store.put(entry);
+  // At rest: a sealed record under the entry's name, nothing plainer.
+  const raw = (await records.all()) as unknown as { sealed?: number; kind?: string }[];
+  expect(raw).toHaveLength(1);
+  expect(raw[0].sealed).toBe(1);
+  expect(raw[0].kind).toBeUndefined();
+  // Read back: the entry, whole.
+  expect(await store.all()).toEqual([entry]);
+  // An entry kept before sealing, in the same store, still reads.
+  const legacy = O.make("task.move", { task: "T-2", to: "first" }, T0);
+  await records.put(legacy as unknown as Entry);
+  expect((await store.all()).map((e) => e.id).sort()).toEqual([entry.id, legacy.id].sort());
+  await store.remove(entry.id);
+  expect((await store.all()).map((e) => e.id)).toEqual([legacy.id]);
+});
+
+test("the sealed store with no key keeps entries as they are", async () => {
+  const records = O.memoryStore() as unknown as Store;
+  const store = O.sealedStore(records, async () => null);
+  const entry = O.make("ask.send", { text: "no key on this browser" }, T0);
+  await store.put(entry);
+  expect(await store.all()).toEqual([entry]);
 });

@@ -183,3 +183,7 @@ $ fleet gh closures
 ```
 
 Prints the full `fleet-closure/v1` closure log, one JSON record per line.
+
+## fleet git-credential (root built-in)
+
+Not a `gh` subcommand: `fleet git-credential <get|store|erase>` is a root built-in (routed in `main.rs` beside `session`, built with the `gh` feature) that implements the git credential protocol over this domain's rotation, so plain git gets the same skip-and-try-next failover as `fleet gh` — a candidate that provably cannot see the target repo (the repos API answers 404 for it) is skipped, and a credential is never skipped on an inconclusive check. Seats configure it as git's credential helper for github.com in place of `gh auth git-credential`. Full contract: [Built-in commands](builtins.md#fleet-git-credential).
