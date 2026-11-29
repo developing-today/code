@@ -1468,6 +1468,85 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
     Ok(rec)
 }
 
+/// Session states that never change again; reconciliation skips them.
+const TERMINAL_SESSION_STATES: [&str; 4] = ["succeeded", "failed", "cancelled", "expired"];
+
+/// How long a session may sit non-terminal WITHOUT a run before it
+/// is expired (#16824): placement either produces a run within
+/// minutes or the attempt never landed. The registry froze with
+/// records 4–6 days old still claiming queued/running because
+/// nothing ever reconciled them.
+const SESSION_NO_RUN_EXPIRY_SECS: i64 = 24 * 3600;
+
+/// Reconcile every non-terminal session record in the store
+/// against reality (#16824 fix-list item 3):
+/// - a record WITH a run is refreshed from the Actions run state
+///   (the same refresh `session status` performs for one handle);
+/// - a record WITHOUT a run whose placement never happened within
+///   SESSION_NO_RUN_EXPIRY_SECS is marked `expired` — except
+///   coordinator-claimed records (a `claim_handle` is present):
+///   those are the coordinator's to settle, never expired here.
+/// Returns how many records changed state. Best-effort per record:
+/// a refresh error leaves that record untouched.
+fn reconcile_sessions(store: &mut Value, registry: &Value, gh: &dyn Gh, now: i64) -> usize {
+    let handles: Vec<String> = store
+        .get("sessions")
+        .and_then(|s| s.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut changed = 0;
+    for handle in handles {
+        let (state, has_run, has_claim, created) = match store
+            .get("sessions")
+            .and_then(|s| s.get(&handle))
+        {
+            Some(rec) => (
+                rec.get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                rec.get("run_id").and_then(Value::as_i64).is_some(),
+                rec.get("claim_handle").and_then(Value::as_str).is_some(),
+                rec.get("created_at")
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso),
+            ),
+            None => continue,
+        };
+        if TERMINAL_SESSION_STATES.contains(&state.as_str()) {
+            continue;
+        }
+        if has_run {
+            if let Ok(rec) = refresh_session(store, &handle, registry, gh) {
+                if rec.get("state").and_then(Value::as_str).unwrap_or("") != state {
+                    changed += 1;
+                }
+            }
+            continue;
+        }
+        if has_claim {
+            continue;
+        }
+        if let Some(created) = created {
+            if now - created > SESSION_NO_RUN_EXPIRY_SECS {
+                if let Some(rec) = store
+                    .get_mut("sessions")
+                    .and_then(|s| s.as_object_mut())
+                    .and_then(|m| m.get_mut(&handle))
+                {
+                    rec["state"] = json!("expired");
+                    rec["updated_at"] = json!(iso_from_epoch(now));
+                    rec["expiry_note"] = json!(
+                        "no run recorded within 24h of placement; expired by reconciliation (#16824)"
+                    );
+                    changed += 1;
+                }
+            }
+        }
+    }
+    changed
+}
+
 // --------------------------------------------------------------------- CLI
 
 struct Cli {
@@ -2257,7 +2336,7 @@ fn run_session(args: &[String]) -> R<i32> {
                     )
                 });
             } else {
-                let terminal = ["succeeded", "failed", "cancelled"]
+                let terminal = TERMINAL_SESSION_STATES
                     .contains(&rec.get("state").and_then(|s| s.as_str()).unwrap_or(""));
                 let mut out = rec.as_object().cloned().unwrap_or_default();
                 out.insert("terminal".into(), json!(terminal));
@@ -2281,7 +2360,18 @@ fn run_session(args: &[String]) -> R<i32> {
         }
         "list" => {
             let mine = rest.iter().any(|a| a == "--mine");
-            let store = load_store();
+            // #16824: listing used to print stored states verbatim,
+            // so records whose runs finished days ago — or whose
+            // placement never produced a run — showed queued/running
+            // forever. Reconcile the local store first (under the
+            // store lock, persisted), then list as before.
+            let registry = registry_value(&cli)?;
+            let store = with_store_lock(|| {
+                let mut store = load_store();
+                let _ = reconcile_sessions(&mut store, &registry, &gh, now_epoch());
+                save_store(&store)?;
+                Ok(store)
+            })?;
             let me = submitted_by();
             let local_sessions: Vec<Value> = store
                 .get("sessions")
@@ -3395,6 +3485,57 @@ mod tests {
         assert_eq!(rec["state"], json!("succeeded"));
         assert_eq!(store["blacksmith_dispatches"][0]["minutes"], json!(30.0));
         assert_eq!(store["blacksmith_dispatches"][0]["reconciled"], json!(true));
+    }
+
+    #[test]
+    fn reconcile_sessions_expires_stale_runless_records() {
+        // Oracle: #16824 fix-list item 3 — a non-terminal record
+        // whose placement never produced a run within the bounded
+        // window is expired; a fresh runless record and a
+        // coordinator-claimed record are left alone.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_old": { "handle": "fp_old", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-01T00:00:00Z" },
+                "fp_fresh": { "handle": "fp_fresh", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-03T23:00:00Z" },
+                "fp_claimed": { "handle": "fp_claimed", "surface": "fleet-personal", "state": "queued", "claim_handle": "cq_1", "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh::default();
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_old"]["state"], json!("expired"));
+        assert_eq!(store["sessions"]["fp_fresh"]["state"], json!("queued"));
+        assert_eq!(store["sessions"]["fp_claimed"]["state"], json!("queued"));
+    }
+
+    #[test]
+    fn reconcile_sessions_refreshes_run_backed_records() {
+        // Oracle: #16824 fix-list item 3 — a queued record whose
+        // Actions run completed reconciles to the run's terminal
+        // state; an already-terminal record is never touched.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_run": { "handle": "fp_run", "surface": "fleet-personal", "state": "queued", "run_id": 4242, "created_at": "2026-01-01T00:00:00Z" },
+                "fp_done": { "handle": "fp_done", "surface": "fleet-personal", "state": "succeeded", "run_id": 9999, "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh {
+            runs_by_id: Map2::from([(
+                4242,
+                json!({ "status": "completed", "conclusion": "failure" }),
+            )]),
+            ..Default::default()
+        };
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_run"]["state"], json!("failed"));
+        assert_eq!(store["sessions"]["fp_done"]["state"], json!("succeeded"));
     }
 
     #[test]
