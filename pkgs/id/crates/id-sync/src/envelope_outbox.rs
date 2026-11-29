@@ -338,14 +338,7 @@ impl Outbox {
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
-        let mut line = serde_json::to_string(&record)?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_data()?;
+        commit_with_parent_sync(&self.path, &record, sync_parent_dir)?;
         self.apply(record)?;
         Ok(())
     }
@@ -684,6 +677,60 @@ pub fn check_target(target: &str) -> Result<EndpointAddr> {
         .parse::<EndpointId>()
         .map(EndpointAddr::from)
         .map_err(|error| anyhow!("{target} is neither an endpoint ticket nor a node ID: {error}"))
+}
+
+/// [`Outbox::commit`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing journal are durable once the file data is synced, but a
+/// freshly created journal is a new directory entry: without a parent
+/// sync after creation, a crash can lose the whole journal even though
+/// the commit reported success — and [`Outbox::open`] treats a missing
+/// file as an empty log, so the first queued envelope would disappear.
+/// The creation path therefore syncs the parent and propagates a
+/// failure, and `commit` applies the record only after this returns.
+fn commit_with_parent_sync(
+    path: &Path,
+    record: &Record,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_string(record)?;
+    line.push('\n');
+    let created = !path.exists();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(line.as_bytes())?;
+    file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Syncs a directory so a new entry inside it is durable. Directory
+/// handles are a unixism here; elsewhere the file sync is all the
+/// platform offers (the compaction path makes the same split).
+#[cfg(unix)]
+fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// No-op counterpart of the unix parent sync on other platforms.
+#[cfg(not(unix))]
+fn sync_parent_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn backoff_ms(attempts: u32) -> u64 {
@@ -1217,5 +1264,56 @@ mod tests {
         assert!(check_target(&target()).is_ok());
         assert!(check_target("https://bo.example/envelope").is_err());
         assert!(check_target("not a node").is_err());
+    }
+
+    // Oracle (#16719): creating the outbox journal is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing journal does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn commit_syncs_the_parent_only_when_it_creates_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        commit_with_parent_sync(&journal, &queued_record("e1"), |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(journal.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        commit_with_parent_sync(&journal, &queued_record("e2"), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
+
+        let reopened = Outbox::open(journal).unwrap();
+        assert_eq!(reopened.entries().count(), 2);
+    }
+
+    // Oracle (#16719): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let error = commit_with_parent_sync(&journal, &queued_record("e1"), |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }
