@@ -3681,6 +3681,18 @@ const LIST_RICH_KEYS: (keyof TaskRow)[] = [
   "blocked_deps",
   "dep_next_recheck_at",
   "dep_blocked_until",
+  // #16667: the rich projection is the read model behind `queue
+  // show --json` and the scoped exact-status list, whose field
+  // list reads the manual-only flag and the park wait fields from
+  // the row (the native rich projection carries them since
+  // #14317). Omitting them here dropped a parked task's stored
+  // ready_condition from every hosted rich read-back and made
+  // manual-only tasks indistinguishable, so the projection must
+  // carry every field the show field list reads from the row.
+  "manual_only",
+  "park_kind",
+  "wait_kind",
+  "ready_condition",
 ];
 
 async function verbList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
