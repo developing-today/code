@@ -92,7 +92,7 @@ pub(crate) fn parse_cred_query(bytes: &[u8]) -> CredQuery {
 
 impl CredQuery {
     /// Fleet credentials exist only for github.com over HTTPS.
-    fn is_github(&self) -> bool {
+    pub(crate) fn is_github(&self) -> bool {
         self.protocol
             .as_deref()
             .is_some_and(|p| p.eq_ignore_ascii_case("https"))
