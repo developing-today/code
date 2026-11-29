@@ -200,9 +200,7 @@ impl ProviderTable {
         // Replacement removes exactly the announcer's indexed hashes rather
         // than scanning every hash in the world (Bolt, #16659).
         if !ann.truncated {
-            if let Some(previous) =
-                guard.by_holder.remove(&(ann.world.clone(), ann.node_id))
-            {
+            if let Some(previous) = guard.by_holder.remove(&(ann.world.clone(), ann.node_id)) {
                 let world_map = guard.worlds.entry(ann.world.clone()).or_default();
                 // Drop only the hash maps this removal emptied — a
                 // retain over the whole world would keep the pass
