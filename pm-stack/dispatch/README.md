@@ -83,10 +83,14 @@ supervision) — the OpenChamber dispatcher half of #4986 acceptance item 2
 (#16612). The steward hard-stop registry can be wired with
 `PM_DISPATCH_PLACEMENT_HARD_STOPS`, the same source the queue-claim path
 consumes (#15851): a stopped pool refuses pre-commit exactly like a
-monthly-guard refusal. Requests with no
-model hint or a provider outside the account-specific Go/Zen and ClinePass
-mappings are not covered by this slice; the remaining model-to-pool map is
-still needed for full rollout.
+monthly-guard refusal. A request with no model hint is resolved against
+the dispatcher's own default route before the guard runs when
+`PM_DISPATCH_PLACEMENT_DEFAULT_MODEL` ("provider/model") is configured:
+the guard records that route and the session is seated on it, so the
+record names the pool the launch actually draws on. With no default
+configured, no-model requests stay unrecorded (a countable
+`placement-guard: skipped` line in the journal), as do providers whose
+pool is credential-split or otherwise unmapped.
 
 If both fresh quota reads fail but a valid last-known monthly measurement
 exists, `placement-record` records B4 reliance, writes that fallback to the

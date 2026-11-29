@@ -294,8 +294,12 @@ async function launchSession(
   // session. A refusal is a pre-commit launch failure: the caller's
   // existing compensation path cancels the enqueued task and records the
   // reason on its tracking issue.
+  // The guard resolves a no-model launch against the dispatcher's
+  // configured default route (#16612), so the active-account lookup
+  // keys off the same effective model the guard will see.
+  const effectiveModel = req.model ?? cfg.placementDefaultModel;
   const needsActiveGoAccount =
-    cfg.placementGuardEnabled && (req.model?.providerID === "opencode-go" || req.model?.providerID === "opencode");
+    cfg.placementGuardEnabled && (effectiveModel?.providerID === "opencode-go" || effectiveModel?.providerID === "opencode");
   const activeGoAccountLabel = needsActiveGoAccount
     ? await opencode.activeIntegrationCredentialLabel("opencode", directory)
     : undefined;
@@ -306,6 +310,7 @@ async function launchSession(
       policyFile: cfg.placementPolicyFile,
       hardStopsFile: cfg.placementHardStopsFile,
       quotaCurrentFile: cfg.quotaCurrentFile,
+      defaultModel: cfg.placementDefaultModel,
     },
     { taskId: task.id, repo: req.repo, model: req.model, activeGoAccountLabel },
   );
