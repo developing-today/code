@@ -159,6 +159,28 @@ pub fn guard_rows(limit: i64) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
+/// #14716 (1c): the broker's live overlay selection view for one
+/// host — the offers fresh at the broker's clock, parsed back into
+/// the overlay's own shape. Best-effort by design, on the bounded
+/// roundtrip (#13146): any failure — no route, a non-ok envelope,
+/// a malformed entry — is `None`, and the caller falls back to
+/// deciding without the overlay rather than failing its own verb.
+/// Library-shaped: never prints, never exits.
+pub fn overlay_view(
+    host_id: &str,
+    budget: Duration,
+) -> Option<Vec<crate::live_overlay::OfferLiveness>> {
+    let resp = broker_roundtrip_bounded("/overlay", &json!({"host": host_id}), budget).ok()?;
+    if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return None;
+    }
+    let offers = resp.get("offers")?.as_array()?;
+    offers
+        .iter()
+        .map(|entry| crate::live_overlay::OfferLiveness::from_wire(entry).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
