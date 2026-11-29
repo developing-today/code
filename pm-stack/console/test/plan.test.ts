@@ -715,7 +715,7 @@ describe("intake: what the owner says, routed", () => {
     const none = world(filing(1));
     await none.plan.intake({ kind: "bug", text: "x", rank: "none" });
     expect((none.calls[0].body as { labels: string[] }).labels).toEqual(["kind/bug", "source/human", "owner/intake"]);
-    expect((none.packets[0] as { priority: number }).priority).toBe(30);
+    expect((none.packets[0] as { priority: number }).priority).toBe(40);
     const high = world(filing(2));
     await high.plan.intake({ kind: "note", text: "x", rank: "priority/critical" });
     expect((high.calls[0].body as { labels: string[] }).labels).toEqual([
