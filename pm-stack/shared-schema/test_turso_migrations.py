@@ -356,6 +356,38 @@ class ConstraintTests(unittest.TestCase):
         self.ok(insert, ("ra-2", "outcome", AUTHOR))
         self.refused(insert, ("ra-3", "memo", AUTHOR))
 
+    def test_view_name_unique_per_owner_case_insensitive(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, 'drew:drew', '{\"repo\":\"developing-today/code\"}', 0,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("vw-1", "Alpha"))
+        self.refused(insert, ("vw-2", "alpha"))
+        self.ok(insert, ("vw-3", "Beta"))
+
+    def test_view_one_default_per_owner(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, 'drew:drew', '{\"repo\":\"developing-today/code\"}', ?,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("vw-1", "Alpha", 1))
+        self.refused(insert, ("vw-2", "Beta", 1))
+        self.ok(insert, ("vw-3", "Beta", 0))
+
+    def test_view_filters_must_be_a_non_empty_object(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES ('vw-1', 'Alpha', 'drew:drew', ?, 0,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.refused(insert, ("{}",))
+        self.refused(insert, ("[]",))
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"
