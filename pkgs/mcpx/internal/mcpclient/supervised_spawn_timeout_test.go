@@ -74,3 +74,30 @@ func TestNewSupervisedStillFailsWhenNoSupervisorComesUp(t *testing.T) {
 		t.Fatalf("the failure should land near the configured 3s timeout, took %s", elapsed)
 	}
 }
+
+// #16797/#16832: a supervisor that dies before it listens leaves its
+// only account of itself in its log file (sock + ".log"). Oracle: the
+// spawn-attach timeout error carries that log's content, so the
+// failure names the cause instead of a bare "no such file or
+// directory" from the last dial.
+func TestNewSupervisedAttachTimeoutCarriesTheSupervisorLog(t *testing.T) {
+	opts := SupervisedOptions{
+		Name:         "diesearly",
+		StateDir:     t.TempDir(),
+		Command:      "whatever",
+		SpawnTimeout: 600 * time.Millisecond,
+	}
+	dyingSpawn := func(sock string, o SupervisedOptions) error {
+		return os.WriteFile(sock+".log", []byte("supervise: listen: boom-marker\n"), 0o600)
+	}
+	_, err := newSupervised(opts, dyingSpawn)
+	if err == nil {
+		t.Fatal("a supervisor that never listens must fail the spawn")
+	}
+	if !strings.Contains(err.Error(), "did not attach within") {
+		t.Fatalf("the failure should name the attach wait, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "boom-marker") {
+		t.Fatalf("the failure should carry the supervisor log tail, got: %v", err)
+	}
+}
