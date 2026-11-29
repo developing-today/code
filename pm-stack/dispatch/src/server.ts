@@ -120,16 +120,35 @@ function json(status: number, body: unknown): Response {
  * records its elapsed ms as it completes; `done` emits the completion
  * line (method, path, status, total ms, leg split, task/session ids).
  * Observation only: logging never throws into the request path.
+ *
+ * The legs must bound every distinct upstream call in the launch path:
+ * a window covered by no leg boundary is time the journal cannot
+ * attribute. That gap is what hid the #6992 failure for weeks — the
+ * 2026-11-27 attribution could only say the request died somewhere
+ * between the `session` leg and the (never logged) `claim` leg, an
+ * 18–33s window holding two different upstreams (the OpenCode prompt
+ * POST and the queue broker's claim-flow). `fail` closes the other
+ * half of the gap: the completion line itself names the error, so the
+ * journal alone says which hop refused, not just that a 502 came back.
  */
 export class LaunchLog {
   private readonly startedAt = performance.now();
   private legStartedAt = this.startedAt;
   private readonly legs: string[] = [];
+  private failure: string | null = null;
 
   leg(name: string): void {
     const now = performance.now();
     this.legs.push(`${name}=${Math.round(now - this.legStartedAt)}ms`);
     this.legStartedAt = now;
+  }
+
+  /** Record the error a failed request is answering with, so `done`
+   * can carry it on the completion line. One line, length-capped:
+   * the journal line is a summary, not a stack trace. */
+  fail(e: unknown): void {
+    const msg = e instanceof Error ? e.message : String(e);
+    this.failure = msg.replace(/\s+/g, " ").trim().slice(0, 200);
   }
 
   done(method: string, path: string, status: number, taskId?: number | null, sessionId?: string | null): void {
@@ -138,7 +157,8 @@ export class LaunchLog {
     console.info(
       `[dispatch-request] ${method} ${path} status=${status} total=${total}ms` +
         (this.legs.length ? ` legs: ${this.legs.join(" ")}` : "") +
-        (ids.length ? ` ${ids.join(" ")}` : ""),
+        (ids.length ? ` ${ids.join(" ")}` : "") +
+        (this.failure ? ` error="${this.failure}"` : ""),
     );
   }
 }
@@ -345,6 +365,11 @@ async function launchSession(
   const prefix = `[dispatch] Queue task #${task.id} · Issue ${issue ? issue.url : "none"} · Repo ${req.repo}${notice}`;
   await withCreatedSession(session.id, failureContext, async () => {
     await opencode.sendPrompt(session.id, `${prefix}\n\n${req.prompt}`);
+    // The prompt POST and the claim-flow below are two different
+    // upstreams (OpenCode server, queue broker); without this leg
+    // boundary their time merges into one unattributable window —
+    // the exact gap the #6992 attribution stopped at.
+    log.leg("prompt");
 
     // Assign immediately: a broker claim-flow naming the exact row
     // the enqueue created (claim-by-id + lane ledger + session bind
@@ -434,6 +459,7 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
     task = await requireQueue().enqueue(packet, body.repo);
   } catch (e) {
     log.leg("enqueue");
+    log.fail(e);
     // #4917: same compensation on the enqueue failure path — this is
     // the exact shape that produced the 66 orphan tracking issues.
     const msg = await compensateOrphanedIssue(github, body.repo, issue?.number ?? null, "enqueue", e);
@@ -456,6 +482,7 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
         const launchedId = await launchSession(caller, body, task, issue, directory, warnings, failureContext, log);
         log.done("POST", "/v1/sessions", 201, task.id, launchedId);
       } catch (e) {
+        log.fail(e);
         log.done("POST", "/v1/sessions", 502, task.id);
         // Mirror the wait:true failure path exactly (#2901): cancel the
         // task and note the failure on the issue — never leave a queued
@@ -505,6 +532,7 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
     // A lost claim race is a conflict, not an upstream failure: the
     // task is running under the worker that claimed it (#10737).
     const status = e instanceof ClaimLostError ? 409 : 502;
+    log.fail(e);
     log.done("POST", "/v1/sessions", status, task.id);
     return json(status, { task_id: task.id, error: msg, ...(warnings.length ? { warnings } : {}) });
   }
