@@ -13,6 +13,12 @@
 //!   leaf and its on-host key. The client validates only when
 //!   `REPO_QUEUE_TLS_TRUST_STORE` names a BT-2 trust store.
 //!   With neither set, both sides behave exactly as Phase 0.
+//!   The secrets broker's leg carries the same posture under
+//!   its own knobs (`SECRETS_BROKER_TLS_TRUST_STORE`,
+//!   `SECRETS_BROKER_TLS_BREAK_GLASS=secrets-broker`): the
+//!   queue broker's secrets client (`DirectSecrets`, #14400)
+//!   validates and presents its bundle version the same way,
+//!   so the secrets broker's health surface can record it.
 //! - **M2 — the Phase 0 accept path stays.** A TLS-configured
 //!   broker dual-accepts on the same port: a first byte of 0x16
 //!   (a TLS handshake record) takes the TLS path; anything else
@@ -39,7 +45,7 @@ impl<T: Read + Write + Send> IoStream for T {}
 pub type BoxedStream = Box<dyn IoStream>;
 
 #[cfg(feature = "client")]
-pub use client::BrokerTlsClient;
+pub use client::{BrokerTlsClient, BrokerTlsLeg};
 #[cfg(any(feature = "queue-broker", feature = "secrets-broker"))]
 pub use server::{BrokerStream, BrokerTlsServer};
 
@@ -264,6 +270,43 @@ mod client {
     use std::path::Path;
     use std::sync::Arc;
 
+    /// One broker leg a client can validate against a BT-2
+    /// trust store. Each leg has its own environment knobs and
+    /// its own named break-glass value, so configuring one
+    /// broker's leg never silently changes another's (the BT-3
+    /// queue-broker knobs predate the secrets-broker leg and
+    /// keep their historical names).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum BrokerTlsLeg {
+        QueueBroker,
+        SecretsBroker,
+    }
+
+    impl BrokerTlsLeg {
+        /// The leg's name: the break-glass value an operator
+        /// must set, and the display name in errors and logs.
+        pub fn display(self) -> &'static str {
+            match self {
+                Self::QueueBroker => "queue-broker",
+                Self::SecretsBroker => "secrets-broker",
+            }
+        }
+
+        fn break_glass_var(self) -> &'static str {
+            match self {
+                Self::QueueBroker => "REPO_QUEUE_TLS_BREAK_GLASS",
+                Self::SecretsBroker => "SECRETS_BROKER_TLS_BREAK_GLASS",
+            }
+        }
+
+        fn trust_store_var(self) -> &'static str {
+            match self {
+                Self::QueueBroker => "REPO_QUEUE_TLS_TRUST_STORE",
+                Self::SecretsBroker => "SECRETS_BROKER_TLS_TRUST_STORE",
+            }
+        }
+    }
+
     /// The client's Phase 1 posture for one direct TCP leg,
     /// resolved from the environment per connection (the trust
     /// store re-verifies on every read, so a rollover lands
@@ -276,10 +319,14 @@ mod client {
         Validate {
             config: Arc<ClientConfig>,
             bundle: VersionRef,
+            leg: BrokerTlsLeg,
         },
         /// The named break-glass override: TLS with validation
         /// skipped, logged on every connection.
-        BreakGlass { config: Arc<ClientConfig> },
+        BreakGlass {
+            config: Arc<ClientConfig>,
+            leg: BrokerTlsLeg,
+        },
     }
 
     /// Accepts any server certificate. Only reachable through
@@ -327,31 +374,46 @@ mod client {
     }
 
     impl BrokerTlsClient {
-        /// Resolve the posture from the environment:
-        /// `REPO_QUEUE_TLS_BREAK_GLASS=queue-broker` (the named
-        /// override; any other non-empty value is a config
-        /// error, so a typo never silently disables or enables
-        /// it) wins over `REPO_QUEUE_TLS_TRUST_STORE`, which
-        /// wins over the Phase 0 default.
+        /// Resolve the queue-broker leg's posture from the
+        /// environment (see [`BrokerTlsClient::from_env_for`]).
         pub fn from_env() -> Result<Self, String> {
-            if let Ok(v) = std::env::var("REPO_QUEUE_TLS_BREAK_GLASS") {
+            Self::from_env_for(BrokerTlsLeg::QueueBroker)
+        }
+
+        /// Resolve one leg's posture from the environment:
+        /// the leg's break-glass variable, set to the leg's own
+        /// name (the named override; any other non-empty value
+        /// is a config error, so a typo never silently disables
+        /// or enables it), wins over the leg's trust-store
+        /// variable, which wins over the Phase 0 default.
+        pub fn from_env_for(leg: BrokerTlsLeg) -> Result<Self, String> {
+            if let Ok(v) = std::env::var(leg.break_glass_var()) {
                 let v = v.trim();
-                if v == "queue-broker" {
-                    return Ok(Self::break_glass());
+                if v == leg.display() {
+                    return Ok(Self::break_glass_for(leg));
                 }
                 if !v.is_empty() {
                     return Err(format!(
-                        "REPO_QUEUE_TLS_BREAK_GLASS={v:?} is not the named break-glass override; \
-                         set it to \"queue-broker\" to skip broker TLS validation"
+                        "{}={v:?} is not the named break-glass override; \
+                         set it to {:?} to skip broker TLS validation",
+                        leg.break_glass_var(),
+                        leg.display()
                     ));
                 }
             }
-            if let Ok(store) = std::env::var("REPO_QUEUE_TLS_TRUST_STORE") {
+            if let Ok(store) = std::env::var(leg.trust_store_var()) {
                 if !store.trim().is_empty() {
-                    return Self::validate_from_store(Path::new(store.trim()));
+                    return Self::validate_from_store_for(Path::new(store.trim()), leg);
                 }
             }
             Ok(Self::Plain)
+        }
+
+        /// Validate against the active anchors of the BT-2
+        /// trust store at `store`, for the queue-broker leg
+        /// (see [`BrokerTlsClient::validate_from_store_for`]).
+        pub fn validate_from_store(store: &Path) -> Result<Self, String> {
+            Self::validate_from_store_for(store, BrokerTlsLeg::QueueBroker)
         }
 
         /// Validate against the active anchors of the BT-2
@@ -359,27 +421,32 @@ mod client {
         /// `active_anchors` re-verifies the installed bundle
         /// against its recorded content hash on every read and
         /// fails closed on drift).
-        pub fn validate_from_store(store: &Path) -> Result<Self, String> {
-            let (bundle, anchors_pem) = active_anchors(store, TrustSelection::Classical)
-                .map_err(|e| format!("queue-broker TLS trust store {}: {e}", store.display()))?;
+        pub fn validate_from_store_for(store: &Path, leg: BrokerTlsLeg) -> Result<Self, String> {
+            let (bundle, anchors_pem) =
+                active_anchors(store, TrustSelection::Classical).map_err(|e| {
+                    format!("{} TLS trust store {}: {e}", leg.display(), store.display())
+                })?;
             let mut roots = rustls::RootCertStore::empty();
             for cert in CertificateDer::pem_slice_iter(&anchors_pem) {
                 let cert = cert.map_err(|e| {
                     format!(
-                        "queue-broker TLS trust store {}: cannot parse anchor PEM: {e}",
+                        "{} TLS trust store {}: cannot parse anchor PEM: {e}",
+                        leg.display(),
                         store.display()
                     )
                 })?;
                 roots.add(cert).map_err(|e| {
                     format!(
-                        "queue-broker TLS trust store {}: anchor is not a usable trust root: {e}",
+                        "{} TLS trust store {}: anchor is not a usable trust root: {e}",
+                        leg.display(),
                         store.display()
                     )
                 })?;
             }
             if roots.is_empty() {
                 return Err(format!(
-                    "queue-broker TLS trust store {}: the active bundle holds no classical anchors",
+                    "{} TLS trust store {}: the active bundle holds no classical anchors",
+                    leg.display(),
                     store.display()
                 ));
             }
@@ -392,11 +459,19 @@ mod client {
             Ok(Self::Validate {
                 config: Arc::new(config),
                 bundle,
+                leg,
             })
         }
 
-        /// The break-glass posture: encrypt, validate nothing.
+        /// The break-glass posture for the queue-broker leg:
+        /// encrypt, validate nothing.
         pub fn break_glass() -> Self {
+            Self::break_glass_for(BrokerTlsLeg::QueueBroker)
+        }
+
+        /// The break-glass posture for one leg: encrypt,
+        /// validate nothing.
+        pub fn break_glass_for(leg: BrokerTlsLeg) -> Self {
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let config = ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
@@ -406,6 +481,7 @@ mod client {
                 .with_no_client_auth();
             Self::BreakGlass {
                 config: Arc::new(config),
+                leg,
             }
         }
 
@@ -427,34 +503,46 @@ mod client {
         /// at connect time with a named error — never discovered
         /// mid-request, never fallen back from.
         pub fn wrap(&self, stream: TcpStream, host: &str) -> Result<BoxedStream, String> {
-            let config = match self {
+            let (config, leg) = match self {
                 Self::Plain => return Ok(Box::new(stream)),
-                Self::Validate { config, .. } => config,
-                Self::BreakGlass { config } => {
+                Self::Validate { config, leg, .. } => (config, *leg),
+                Self::BreakGlass { config, leg } => {
                     crate::log::info(
-                        "queue-broker",
-                        "BREAK-GLASS: REPO_QUEUE_TLS_BREAK_GLASS=queue-broker — connecting \
-                         WITHOUT validating the broker certificate",
+                        leg.display(),
+                        &format!(
+                            "BREAK-GLASS: {}={} — connecting \
+                             WITHOUT validating the broker certificate",
+                            leg.break_glass_var(),
+                            leg.display()
+                        ),
                     );
-                    config
+                    (config, *leg)
                 }
             };
             let name = ServerName::try_from(host.to_string()).map_err(|e| {
-                format!("queue-broker TLS: {host:?} is not a usable server name: {e}")
+                format!(
+                    "{} TLS: {host:?} is not a usable server name: {e}",
+                    leg.display()
+                )
             })?;
-            let conn = ClientConnection::new(Arc::clone(config), name)
-                .map_err(|e| format!("queue-broker TLS: cannot start client connection: {e}"))?;
+            let conn = ClientConnection::new(Arc::clone(config), name).map_err(|e| {
+                format!("{} TLS: cannot start client connection: {e}", leg.display())
+            })?;
             let mut tls = StreamOwned::new(conn, stream);
             if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
                 return Err(match self {
                     Self::Validate { bundle, .. } => format!(
-                        "queue-broker TLS validation failed for {host} against trust bundle \
+                        "{} TLS validation failed for {host} against trust bundle \
                          version {} (content {}): {e} — connection refused, fail closed; \
                          if the broker leaf was re-issued, roll the trust bundle forward, \
-                         or use the named break-glass REPO_QUEUE_TLS_BREAK_GLASS=queue-broker",
-                        bundle.version, bundle.content_sha256
+                         or use the named break-glass {}={}",
+                        leg.display(),
+                        bundle.version,
+                        bundle.content_sha256,
+                        leg.break_glass_var(),
+                        leg.display()
                     ),
-                    _ => format!("queue-broker TLS handshake with {host} failed: {e}"),
+                    _ => format!("{} TLS handshake with {host} failed: {e}", leg.display()),
                 });
             }
             Ok(Box::new(tls))
