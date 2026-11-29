@@ -10,7 +10,9 @@
 # six groups — step 3 covers the three serve-side commands (start the
 # host, read its node id, wait until it answers):
 #   1. git clone --depth 1 <repo> <dir>/repo
-#   2. cargo build --release --no-default-features -p id   (in <dir>/repo/pkgs/id)
+#   2. cargo build --release -p id   (in <dir>/repo/pkgs/id; default features =
+#      the lib variant — --no-default-features would strip the `world`
+#      feature step 3 serves with, and serve would exit at startup)
 #   3. id serve --world --world-name <world> --data-dir <dir>/host
 #        --iroh-port <port> --no-relay --no-gossip --no-mdns   (background)
 #      id --data-dir <dir>/host id
@@ -227,7 +229,7 @@ if [ "$dry_run" -eq 1 ]; then
     else
       printf '  1. git clone --depth 1 %s %s/repo\n' "$repo" "$display_dir"
     fi
-    printf '  2. cargo build --release --no-default-features -p id --manifest-path %s/repo/pkgs/id/Cargo.toml\n' "$display_dir"
+    printf '  2. cargo build --release -p id --manifest-path %s/repo/pkgs/id/Cargo.toml\n' "$display_dir"
   else
     printf '  1. clone: skipped (--id-bin)\n'
     printf '  2. build: skipped (--id-bin)\n'
@@ -303,8 +305,8 @@ else
   step_end clone
 
   step_begin
-  printf 'step 2/6: build id (release, library-only)\n'
-  cargo build --release --no-default-features -p id \
+  printf 'step 2/6: build id (release, lib variant)\n'
+  cargo build --release -p id \
     --manifest-path "$repo_dir/pkgs/id/Cargo.toml" ||
     die "cargo build failed"
   [ -x "$id_path" ] || die "build finished but no binary at $id_path"
