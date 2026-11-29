@@ -33,6 +33,12 @@
 //! and approves or rejects them; the surface and session
 //! establishment are rate-limited per account / per identity.
 //!
+//! The passkey store + WebAuthn ceremony core (#16731, slice 1
+//! of #13973) lives in `passkeys`: credentials stored against the
+//! account with their binding (sign-in path or standalone) and an
+//! append-only event history, verified by webauthn-rs. Its HTTP
+//! surface arrives with slice 2 of #13973.
+//!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
 
@@ -41,6 +47,7 @@ pub mod audit;
 pub mod doors;
 pub mod flow;
 pub mod identities;
+pub mod passkeys;
 pub mod ratelimit;
 pub mod registry;
 pub mod session;
