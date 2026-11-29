@@ -1190,7 +1190,38 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 		lastErr = err
 		time.Sleep(50 * time.Millisecond)
 	}
+	if tail := supervisorLogTail(sock); tail != "" {
+		return nil, fmt.Errorf("supervised transport for %s: supervisor did not attach within %s: %v (supervisor log: %s)", opts.Name, opts.SpawnTimeout, lastErr, tail)
+	}
 	return nil, fmt.Errorf("supervised transport for %s: supervisor did not attach within %s: %v", opts.Name, opts.SpawnTimeout, lastErr)
+}
+
+// supervisorLogTail returns the tail of the supervisor's log file —
+// sock + ".log", where spawnSupervisorProcess sends the supervisor's
+// stdout and stderr. A supervisor that dies before it listens (a
+// listen error, a child it cannot spawn) leaves its only account of
+// itself there; the spawn-attach timeout error carries it so the
+// failure names a cause instead of a bare missing socket (#16797,
+// #16832: the nix-build failures surfaced only "no such file or
+// directory" while the log that explained them was discarded with
+// the build tree).
+func supervisorLogTail(sock string) string {
+	f, err := os.Open(sock + ".log")
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	const maxTail = 2048
+	if _, err := f.Seek(-maxTail, io.SeekEnd); err != nil {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func attachSupervisor(sock string, opts SupervisedOptions, action string) (*SupervisedTransport, error) {
