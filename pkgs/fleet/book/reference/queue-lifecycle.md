@@ -511,3 +511,36 @@ inventory, so `fleet queue --help` shows it.
 
 Exit codes: 0 success · 2 usage (including a missing or unresolvable
 priority).
+
+## fleet queue resume-update
+
+```text
+usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag               | Argument  | Default                           | Meaning                                                                                                                                          |
+| ------------------ | --------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<task-id>`        | task id   | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                             |
+| `--session`        | session id | unset                            | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                |
+| `--clear`          | —         | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                  |
+| `--worker`         | worker id | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session`  | session id | unset                            | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.  |
+| `--operator`       | —         | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                              |
+| `--reason`         | text      | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                |
+
+**Behaviour.** Calls the broker's `POST /resume-update` (#9178 §1
+criterion 2, update half; the enqueue half landed with the storage
+and claim-wire slices). The broker authorizes the caller as the
+task creator (the actor on the task's `enqueued` event), the
+currently bound worker or session, or a reasoned operator action,
+and refuses everyone else — the refusal is itself recorded as a
+`resume_update_refused` event. A successful change updates the
+row's `resume_session_id` under a compare-and-swap guard and
+records a `resume_updated` event carrying actor, prior value, new
+value, reason, and the authorizing path. Setting the value the row
+already carries is a no-op (`changed: false`, no event). Prints
+the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including a blank/non-string
+`--session`, `--session` with `--clear`, a terminal task, an
+unauthorized caller, or a concurrent change to retry).
