@@ -569,6 +569,80 @@ class ConstraintTests(unittest.TestCase):
             " WHERE ref = 'developing-today/code#1744'"
         )
 
+    def insert_quota_entry(self, **overrides):
+        row = {
+            "service_id": "claude",
+            "provider_id": "claude-code",
+            "provider_name": "Claude",
+            "state": "ok",
+            "measured_at": "2026-11-29T00:00:00Z",
+            "source": "gatherer",
+            "generated_at": "2026-11-29T00:00:00Z",
+        }
+        row.update(overrides)
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self.db.execute(
+            f"INSERT INTO agg_quota_current_entries ({cols}) VALUES ({marks})",
+            tuple(row.values()),
+        )
+        self.db.commit()
+        return row
+
+    def test_quota_entry_round_trip_and_defaults(self):
+        self.insert_quota_entry()
+        row = self.db.execute(
+            "SELECT credential_watch, credential_source, error"
+            " FROM agg_quota_current_entries"
+            " WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+        ).fetchone()
+        self.assertEqual(tuple(row), (0, None, None))
+
+    def test_quota_entry_state_and_credential_source_contract(self):
+        insert = (
+            "INSERT INTO agg_quota_current_entries (service_id,"
+            " provider_id, provider_name, state, measured_at, source,"
+            " credential_source, generated_at) VALUES ('svc', 'p1', 'P',"
+            " ?, '2026-01-01T00:00:00Z', 'g', ?, '2026-01-01T00:00:00Z')"
+        )
+        self.ok(insert, ("unconfigured", "opencode"))
+        self.refused(insert, ("fresh", "opencode"))
+        self.refused(insert, ("ok", "vault"))
+
+    def test_quota_window_contract(self):
+        self.insert_quota_entry()
+        insert = (
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, value, pct_of_limit, window_seconds,"
+            " measured_at, source, state) VALUES ('claude',"
+            " 'claude-code', ?, ?, ?, ?, '2026-11-29T00:00:00Z', 'g', ?)"
+        )
+        self.ok(insert, ("weekly", 42.0, 0.5, 604800.0, "ok"))
+        self.ok(insert, ("daily", None, None, None, "lapsed"))
+        self.refused(insert, ("bad-value", -1.0, None, None, "ok"))
+        self.refused(insert, ("bad-state", 1.0, None, None, "unconfigured"))
+        self.refused(insert, ("weekly", 1.0, None, None, "error"))
+
+    def test_quota_window_needs_a_known_entry(self):
+        self.refused(
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, measured_at, source, state) VALUES"
+            " ('nope', 'nope', 'weekly', '2026-11-29T00:00:00Z', 'g', 'ok')"
+        )
+
+    def test_quota_entry_with_windows_cannot_be_deleted(self):
+        self.insert_quota_entry()
+        self.ok(
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, measured_at, source, state) VALUES"
+            " ('claude', 'claude-code', 'weekly',"
+            " '2026-11-29T00:00:00Z', 'g', 'ok')"
+        )
+        self.refused(
+            "DELETE FROM agg_quota_current_entries"
+            " WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+        )
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"
