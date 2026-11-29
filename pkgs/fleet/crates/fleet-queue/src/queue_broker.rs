@@ -150,15 +150,35 @@ impl HostedQueueDoor {
 /// up the envelope.
 const SHADOW_DIFF_SAMPLE: usize = 25;
 
+/// The stable base-projection fields the shadow comparison checks
+/// for content drift on rows both planes carry (#14987 CF-2b):
+/// exactly the shared `/list` base projection (LIST_BASE_KEYS in
+/// the hosted worker, mirrored by the native rich projection since
+/// #14317), minus the `id` the rows are matched on. Volatile rich
+/// fields (lease_until, claimed_at, progress, …) move under live
+/// traffic by design and are never compared; a field one side does
+/// not carry is a projection gap, not row drift, so only fields
+/// present on both rows are compared.
+const SHADOW_CONTENT_KEYS: [&str; 8] = [
+    "queue",
+    "title",
+    "priority",
+    "status",
+    "dedupe_key",
+    "created_at",
+    "not_before",
+    "platform",
+];
+
 /// Compare the two `/list` envelopes a shadow read returns —
-/// local Turso plane first, hosted door second — by task id
-/// (#14987 CF-2b shadow window). Reports the counts each plane
-/// answered, the ids present on exactly one side, and whether the
-/// planes diverge; `complete` is false when either window is
-/// truncated or a row carries no numeric id, so a partial read
-/// can never certify equality. Rows are compared by id only: a
-/// status/payload drift inside the same id set is migration
-/// follow-up, not a cutover blocker at this layer.
+/// local Turso plane first, hosted door second — by task id and,
+/// for ids both planes carry, by row content (#14987 CF-2b shadow
+/// window). Reports the counts each plane answered, the ids
+/// present on exactly one side, the shared rows whose stable
+/// base-projection content drifted (with per-field counts), and
+/// whether the planes diverge; `complete` is false when either
+/// window is truncated or a row carries no numeric id, so a
+/// partial read can never certify equality.
 fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
     let local_rows =
         crate::client::list_rows(local).map_err(|e| format!("local /list unreadable: {e}"))?;
@@ -178,6 +198,39 @@ fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
     let mut only_in_door: Vec<i64> = door_ids.difference(&local_ids).copied().collect();
     only_in_turso.truncate(SHADOW_DIFF_SAMPLE);
     only_in_door.truncate(SHADOW_DIFF_SAMPLE);
+    // Content layer: for ids both planes carry, compare the stable
+    // base-projection fields both rows carry. The CF-2 evidence
+    // baseline was rows agreeing, not just ids present — an id-set
+    // match with a drifted status would otherwise certify parity
+    // the planes do not have.
+    let by_id = |rows: &[Value]| -> BTreeMap<i64, &Value> {
+        rows.iter()
+            .filter_map(|row| row.get("id")?.as_i64().map(|id| (id, row)))
+            .collect()
+    };
+    let local_by_id = by_id(&local_rows);
+    let door_by_id = by_id(&door_rows);
+    let mut drifted: Vec<i64> = Vec::new();
+    let mut drift_fields: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in local_ids.intersection(&door_ids) {
+        let (Some(local_row), Some(door_row)) = (local_by_id.get(id), door_by_id.get(id)) else {
+            continue;
+        };
+        let mut row_drifted = false;
+        for key in SHADOW_CONTENT_KEYS {
+            if let (Some(a), Some(b)) = (local_row.get(key), door_row.get(key)) {
+                if a != b {
+                    row_drifted = true;
+                    *drift_fields.entry(key).or_insert(0) += 1;
+                }
+            }
+        }
+        if row_drifted {
+            drifted.push(*id);
+        }
+    }
+    let drifted_rows = drifted.len();
+    drifted.truncate(SHADOW_DIFF_SAMPLE);
     let truncated = |resp: &Value| {
         resp.get("truncated")
             .and_then(Value::as_bool)
@@ -186,10 +239,13 @@ fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
     let complete = !truncated(local) && !truncated(door) && unkeyed_local == 0 && unkeyed_door == 0;
     // Unkeyed rows cannot be matched across planes, so they count
     // as divergence: the evidence is insufficient to cut over on.
+    // A shared row whose content drifted is divergence of the same
+    // kind: the planes do not agree on the row.
     let divergent = !only_in_turso.is_empty()
         || !only_in_door.is_empty()
         || unkeyed_local > 0
-        || unkeyed_door > 0;
+        || unkeyed_door > 0
+        || drifted_rows > 0;
     Ok(json!({
         "divergent": divergent,
         "complete": complete,
@@ -201,6 +257,9 @@ fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
         "only_in_door": only_in_door,
         "unkeyed_turso_rows": unkeyed_local,
         "unkeyed_door_rows": unkeyed_door,
+        "drifted_rows": drifted_rows,
+        "drifted": drifted,
+        "drift_fields": drift_fields,
     }))
 }
 
