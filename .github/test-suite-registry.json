@@ -1381,6 +1381,20 @@
       "reason": "Wired by #14195 slice 1: the gate script and its contract tests run in the dedicated nix-dep-gate workflow (nightly + workflow_dispatch)."
     },
     {
+      "id": "scripts.nix-dep-refresh",
+      "paths": ["scripts/tests/test_refresh_nix_dep_pins.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_refresh_nix_dep_pins.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/nix-dep-gate.yml",
+        "job_step": "Run refresh contract tests (#14195)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [14195],
+      "reason": "Wired by #14195 bullet 2: the pin-refresh script's contract tests run beside the gate's in the nix-dep-gate workflow, and again in the nix-dep-refresh workflow before any refresh is pushed."
+    },
+    {
       "id": "scripts.fleet-binary-keeper",
       "paths": ["scripts/tests/test_fleet_binary_keeper.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_fleet_binary_keeper.py' -v",
