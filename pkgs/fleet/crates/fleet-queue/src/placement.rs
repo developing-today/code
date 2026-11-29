@@ -571,13 +571,13 @@ fn find_surface<'a>(registry: &'a Value, id: &str) -> Option<&'a Value> {
 // ------------------------------------------------------------ session store
 
 mod store;
-pub(crate) use store::{
-    commit_new_session, failed_session_record, load_store, new_handle, save_store,
-    submitted_by, with_store_lock,
-};
 pub(crate) use store::rand_source;
-pub(crate) use store::state_file;
 pub use store::registry_without_surfaces;
+pub(crate) use store::state_file;
+pub(crate) use store::{
+    commit_new_session, failed_session_record, load_store, new_handle, save_store, submitted_by,
+    with_store_lock,
+};
 
 // ---------------------------------------------------------------- adapters
 
@@ -1874,276 +1874,274 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut tried_surfaces: Vec<String> = Vec::new();
     let mut dispatch_attempts: Vec<Value> = Vec::new();
     loop {
-    // #13765 claim-before-dispatch: a chosen surface is claimed from the
-    // coordinator first. A refused claim (budget spent) re-decides once
-    // with Blacksmith removed and claims the replacement.
-    while let Some(ad) = chosen.as_ref() {
-        let sid = surf_str(ad.surface(), "id").to_string();
-        let answer = coord.claim(
-            &handle,
-            &sid,
-            &seat,
-            coordinator::CLAIM_ESTIMATE_MINUTES,
-            job.allow_paid_blacksmith,
-        );
-        let (decision, claim_answer, err) = coordinator::classify_claim(answer);
-        if err.is_some() {
-            claim_error = err;
-        }
-        if decision == coordinator::ClaimDecision::Refused && !refused_once {
-            refused_once = true;
-            reasoning.push(format!(
-                "coordinator refused {sid} (budget spent); re-decided without Blacksmith"
-            ));
-            let reg2 = coordinator::registry_without_blacksmith(&registry);
-            let ctx2 = build_ctx(
-                &reg2,
-                &store,
-                laptop_busy_flag,
-                &assume_owner_load,
-                assume_blacksmith_used,
-                &gh,
-            );
-            let (next, mut reasoning2) = decide(&reg2, &job, &ctx2, &gh)?;
-            reasoning.append(&mut reasoning2);
-            chosen = next;
-            continue;
-        }
-        claim = Some((decision, claim_answer));
-        break;
-    }
-    let placement_path = match &claim {
-        Some((decision, _)) => coordinator::placement_path(decision),
-        None => coord_path,
-    };
-    let mut rec = Map::new();
-    rec.insert("handle".into(), json!(handle));
-    rec.insert("job".into(), job.to_json());
-    rec.insert("placement_path".into(), json!(placement_path));
-    if let Some(err) = &claim_error {
-        rec.insert("coord_error".into(), json!(err));
-    }
-    rec.insert("decision_reasoning".into(), json!(reasoning));
-    rec.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
-    rec.insert("submitted_by".into(), json!(submitted_by()));
-    rec.insert(
-        "actor".into(),
-        json!(dispatch_actor(chosen.as_ref().map(|ad| ad.surface()))),
-    );
-    rec.insert("created_at".into(), json!(now_iso()));
-    rec.insert("updated_at".into(), json!(now_iso()));
-    match (chosen, claim) {
-        (Some(ad), Some((coordinator::ClaimDecision::Queued, claim_answer))) => {
+        // #13765 claim-before-dispatch: a chosen surface is claimed from the
+        // coordinator first. A refused claim (budget spent) re-decides once
+        // with Blacksmith removed and claims the replacement.
+        while let Some(ad) = chosen.as_ref() {
             let sid = surf_str(ad.surface(), "id").to_string();
-            let position = claim_answer
-                .as_ref()
-                .and_then(|v| v.get("position"))
-                .and_then(|p| p.as_i64());
-            let mut queued = coordinator::queued_session_record(
+            let answer = coord.claim(
                 &handle,
-                job.to_json(),
                 &sid,
-                &handle,
-                &reasoning,
-                owner_load_coverage_json(&ctx),
-                &submitted_by(),
-                dispatch_actor(Some(ad.surface())),
-                &now_iso(),
+                &seat,
+                coordinator::CLAIM_ESTIMATE_MINUTES,
+                job.allow_paid_blacksmith,
             );
-            if let Some(obj) = queued.as_object_mut() {
-                if let Some(err) = &claim_error {
-                    obj.insert("coord_error".into(), json!(err));
-                }
-                if !dispatch_attempts.is_empty() {
-                    obj.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
-                }
+            let (decision, claim_answer, err) = coordinator::classify_claim(answer);
+            if err.is_some() {
+                claim_error = err;
             }
-            commit_new_session(&queued, None, &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("state".into(), json!("queued"));
-            out.insert("placement_path".into(), json!(placement_path));
-            if let Some(pos) = position {
-                out.insert("queue_position".into(), json!(pos));
+            if decision == coordinator::ClaimDecision::Refused && !refused_once {
+                refused_once = true;
+                reasoning.push(format!(
+                    "coordinator refused {sid} (budget spent); re-decided without Blacksmith"
+                ));
+                let reg2 = coordinator::registry_without_blacksmith(&registry);
+                let ctx2 = build_ctx(
+                    &reg2,
+                    &store,
+                    laptop_busy_flag,
+                    &assume_owner_load,
+                    assume_blacksmith_used,
+                    &gh,
+                );
+                let (next, mut reasoning2) = decide(&reg2, &job, &ctx2, &gh)?;
+                reasoning.append(&mut reasoning2);
+                chosen = next;
+                continue;
             }
+            claim = Some((decision, claim_answer));
             break;
         }
-        (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
-            let granted = decision == coordinator::ClaimDecision::Granted;
-            let result = match ad.dispatch(&job, &gh) {
-                Ok(r) => r,
-                Err(e) => {
-                    if granted {
-                        let _ = coord.release(&handle, None);
-                    }
-                    // #16824 item 1: record the failed attempt and
-                    // fall through to the next eligible surface
-                    // instead of failing the whole dispatch with no
-                    // session record (the fleet-forks 403 left zero
-                    // sessions and no decision reasoning). A pinned
-                    // surface is explicit operator intent — no
-                    // fall-through — but its failed attempt is still
-                    // recorded before the error surfaces.
-                    let failed_sid = surf_str(ad.surface(), "id").to_string();
-                    let error_text = e.0.clone();
-                    dispatch_attempts.push(json!({
-                        "surface": failed_sid,
-                        "error": error_text,
-                    }));
-                    reasoning.push(format!(
-                        "dispatch to {failed_sid} failed: {error_text}"
-                    ));
-                    tried_surfaces.push(failed_sid.clone());
-                    let next = if job.surface_pin.is_none() {
-                        let reg2 = registry_without_surfaces(&registry, &tried_surfaces);
-                        let ctx2 = build_ctx(
-                            &reg2,
-                            &store,
-                            laptop_busy_flag,
-                            &assume_owner_load,
-                            assume_blacksmith_used,
-                            &gh,
-                        );
-                        match decide(&reg2, &job, &ctx2, &gh) {
-                            Ok((next, mut reasoning2)) => {
-                                reasoning.append(&mut reasoning2);
-                                next
-                            }
-                            Err(_) => None,
-                        }
-                    } else {
-                        None
-                    };
-                    match next {
-                        Some(next_ad) => {
-                            reasoning.push(format!(
-                                "falling through to {} after the {failed_sid} dispatch failure",
-                                surf_str(next_ad.surface(), "id")
-                            ));
-                            chosen = Some(next_ad);
-                            claim = None;
-                            continue;
-                        }
-                        None => {
-                            let failed = failed_session_record(
-                                rec,
-                                &failed_sid,
-                                &dispatch_attempts,
-                                &reasoning,
-                            );
-                            commit_new_session(&failed, None, &*remote)?;
-                            return Err(e);
-                        }
-                    }
-                }
-            };
-            let surface = ad.surface().clone();
-            let sid = surf_str(&surface, "id").to_string();
-            let kind = surf_str(&surface, "kind").to_string();
-            let runner_repo = surf_str(&surface, "repo").to_string();
-            rec.insert("surface".into(), json!(sid));
-            rec.insert("surface_kind".into(), json!(kind));
-            if !runner_repo.is_empty() {
-                rec.insert("runner_repo".into(), json!(runner_repo.clone()));
-            }
-            if let Some(run_id) = result.run_id {
-                rec.insert(
-                    "portable_id".into(),
-                    json!(format!("{runner_repo}#{run_id}")),
+        let placement_path = match &claim {
+            Some((decision, _)) => coordinator::placement_path(decision),
+            None => coord_path,
+        };
+        let mut rec = Map::new();
+        rec.insert("handle".into(), json!(handle));
+        rec.insert("job".into(), job.to_json());
+        rec.insert("placement_path".into(), json!(placement_path));
+        if let Some(err) = &claim_error {
+            rec.insert("coord_error".into(), json!(err));
+        }
+        rec.insert("decision_reasoning".into(), json!(reasoning));
+        rec.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
+        rec.insert("submitted_by".into(), json!(submitted_by()));
+        rec.insert(
+            "actor".into(),
+            json!(dispatch_actor(chosen.as_ref().map(|ad| ad.surface()))),
+        );
+        rec.insert("created_at".into(), json!(now_iso()));
+        rec.insert("updated_at".into(), json!(now_iso()));
+        match (chosen, claim) {
+            (Some(ad), Some((coordinator::ClaimDecision::Queued, claim_answer))) => {
+                let sid = surf_str(ad.surface(), "id").to_string();
+                let position = claim_answer
+                    .as_ref()
+                    .and_then(|v| v.get("position"))
+                    .and_then(|p| p.as_i64());
+                let mut queued = coordinator::queued_session_record(
+                    &handle,
+                    job.to_json(),
+                    &sid,
+                    &handle,
+                    &reasoning,
+                    owner_load_coverage_json(&ctx),
+                    &submitted_by(),
+                    dispatch_actor(Some(ad.surface())),
+                    &now_iso(),
                 );
+                if let Some(obj) = queued.as_object_mut() {
+                    if let Some(err) = &claim_error {
+                        obj.insert("coord_error".into(), json!(err));
+                    }
+                    if !dispatch_attempts.is_empty() {
+                        obj.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                    }
+                }
+                commit_new_session(&queued, None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(pos) = position {
+                    out.insert("queue_position".into(), json!(pos));
+                }
+                break;
             }
-            if granted {
-                rec.insert("claim_handle".into(), json!(handle));
-            }
-            rec.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "run_url".into(),
-                result
-                    .run_url
-                    .clone()
-                    .map(Value::from)
-                    .unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "state".into(),
-                json!(match &result.terminal_state {
-                    Some(s) => s.clone(),
-                    None => {
-                        if result.run_id.is_some() {
-                            "queued".to_string()
+            (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
+                let granted = decision == coordinator::ClaimDecision::Granted;
+                let result = match ad.dispatch(&job, &gh) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if granted {
+                            let _ = coord.release(&handle, None);
+                        }
+                        // #16824 item 1: record the failed attempt and
+                        // fall through to the next eligible surface
+                        // instead of failing the whole dispatch with no
+                        // session record (the fleet-forks 403 left zero
+                        // sessions and no decision reasoning). A pinned
+                        // surface is explicit operator intent — no
+                        // fall-through — but its failed attempt is still
+                        // recorded before the error surfaces.
+                        let failed_sid = surf_str(ad.surface(), "id").to_string();
+                        let error_text = e.0.clone();
+                        dispatch_attempts.push(json!({
+                            "surface": failed_sid,
+                            "error": error_text,
+                        }));
+                        reasoning.push(format!("dispatch to {failed_sid} failed: {error_text}"));
+                        tried_surfaces.push(failed_sid.clone());
+                        let next = if job.surface_pin.is_none() {
+                            let reg2 = registry_without_surfaces(&registry, &tried_surfaces);
+                            let ctx2 = build_ctx(
+                                &reg2,
+                                &store,
+                                laptop_busy_flag,
+                                &assume_owner_load,
+                                assume_blacksmith_used,
+                                &gh,
+                            );
+                            match decide(&reg2, &job, &ctx2, &gh) {
+                                Ok((next, mut reasoning2)) => {
+                                    reasoning.append(&mut reasoning2);
+                                    next
+                                }
+                                Err(_) => None,
+                            }
                         } else {
-                            "dispatched".to_string()
+                            None
+                        };
+                        match next {
+                            Some(next_ad) => {
+                                reasoning.push(format!(
+                                    "falling through to {} after the {failed_sid} dispatch failure",
+                                    surf_str(next_ad.surface(), "id")
+                                ));
+                                chosen = Some(next_ad);
+                                claim = None;
+                                continue;
+                            }
+                            None => {
+                                let failed = failed_session_record(
+                                    rec,
+                                    &failed_sid,
+                                    &dispatch_attempts,
+                                    &reasoning,
+                                );
+                                commit_new_session(&failed, None, &*remote)?;
+                                return Err(e);
+                            }
                         }
                     }
-                }),
-            );
-            if granted {
-                if let Err(e) = coord.confirm(&handle, result.run_id) {
-                    rec.insert("confirm_error".into(), json!(e));
-                }
-            }
-            if let Some(note) = &result.note {
-                rec.insert("note".into(), json!(note));
-            }
-            if let Some(cs) = &result.codespace {
-                rec.insert("codespace".into(), json!(cs));
-            }
-            if !dispatch_attempts.is_empty() {
-                // #16824 item 1: earlier surfaces failed before this
-                // one dispatched — the attempts stay on the record.
-                rec.insert("dispatch_attempts".into(), json!(dispatch_attempts));
-            }
-            let blacksmith_entry = if kind == "blacksmith" {
-                Some(json!({
-                    "handle": handle,
-                    "month": current_month(),
-                    "minutes": 0.0,
-                    "run_id": result.run_id,
-                    "note": "minutes reconciled from the run's duration on later invocations",
-                    "reconciled": false,
-                }))
-            } else {
-                None
-            };
-            commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref(), &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("placement_path".into(), json!(placement_path));
-            if let Some(run_id) = result.run_id {
+                };
+                let surface = ad.surface().clone();
+                let sid = surf_str(&surface, "id").to_string();
+                let kind = surf_str(&surface, "kind").to_string();
+                let runner_repo = surf_str(&surface, "repo").to_string();
+                rec.insert("surface".into(), json!(sid));
+                rec.insert("surface_kind".into(), json!(kind));
                 if !runner_repo.is_empty() {
-                    out.insert("runner_repo".into(), json!(runner_repo));
-                    out.insert(
+                    rec.insert("runner_repo".into(), json!(runner_repo.clone()));
+                }
+                if let Some(run_id) = result.run_id {
+                    rec.insert(
                         "portable_id".into(),
                         json!(format!("{runner_repo}#{run_id}")),
                     );
                 }
+                if granted {
+                    rec.insert("claim_handle".into(), json!(handle));
+                }
+                rec.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "run_url".into(),
+                    result
+                        .run_url
+                        .clone()
+                        .map(Value::from)
+                        .unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "state".into(),
+                    json!(match &result.terminal_state {
+                        Some(s) => s.clone(),
+                        None => {
+                            if result.run_id.is_some() {
+                                "queued".to_string()
+                            } else {
+                                "dispatched".to_string()
+                            }
+                        }
+                    }),
+                );
+                if granted {
+                    if let Err(e) = coord.confirm(&handle, result.run_id) {
+                        rec.insert("confirm_error".into(), json!(e));
+                    }
+                }
+                if let Some(note) = &result.note {
+                    rec.insert("note".into(), json!(note));
+                }
+                if let Some(cs) = &result.codespace {
+                    rec.insert("codespace".into(), json!(cs));
+                }
+                if !dispatch_attempts.is_empty() {
+                    // #16824 item 1: earlier surfaces failed before this
+                    // one dispatched — the attempts stay on the record.
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts));
+                }
+                let blacksmith_entry = if kind == "blacksmith" {
+                    Some(json!({
+                        "handle": handle,
+                        "month": current_month(),
+                        "minutes": 0.0,
+                        "run_id": result.run_id,
+                        "note": "minutes reconciled from the run's duration on later invocations",
+                        "reconciled": false,
+                    }))
+                } else {
+                    None
+                };
+                commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref(), &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(run_id) = result.run_id {
+                    if !runner_repo.is_empty() {
+                        out.insert("runner_repo".into(), json!(runner_repo));
+                        out.insert(
+                            "portable_id".into(),
+                            json!(format!("{runner_repo}#{run_id}")),
+                        );
+                    }
+                }
+                out.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                out.insert(
+                    "run_url".into(),
+                    result.run_url.map(Value::from).unwrap_or(Value::Null),
+                );
+                break;
             }
-            out.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            out.insert(
-                "run_url".into(),
-                result.run_url.map(Value::from).unwrap_or(Value::Null),
-            );
-            break;
-        }
-        _ => {
-            rec.insert("surface".into(), Value::Null);
-            rec.insert("run_id".into(), Value::Null);
-            rec.insert("run_url".into(), Value::Null);
-            rec.insert("state".into(), json!("queued"));
-            if !dispatch_attempts.is_empty() {
-                rec.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+            _ => {
+                rec.insert("surface".into(), Value::Null);
+                rec.insert("run_id".into(), Value::Null);
+                rec.insert("run_url".into(), Value::Null);
+                rec.insert("state".into(), json!("queued"));
+                if !dispatch_attempts.is_empty() {
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                }
+                commit_new_session(&Value::Object(rec), None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                break;
             }
-            commit_new_session(&Value::Object(rec), None, &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("state".into(), json!("queued"));
-            out.insert("placement_path".into(), json!(placement_path));
-            break;
         }
-    }
     }
     // #13146: opportunistic migration — push any local records the
     // backend still lacks (insert-or-ignore there; idempotent).
@@ -2407,7 +2405,10 @@ mod tests {
             ],
         );
         assert!(ids(&none).is_empty());
-        assert_eq!(registry_without_surfaces(&json!({}), &["x".to_string()]), json!({}));
+        assert_eq!(
+            registry_without_surfaces(&json!({}), &["x".to_string()]),
+            json!({})
+        );
     }
 
     /// #16824 item 1: a dispatch whose surfaces all failed still
@@ -2429,8 +2430,10 @@ mod tests {
                     "error": "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"}),
         ];
         let reasoning = vec![
-            "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration".to_string(),
-            "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration".to_string(),
+            "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
+            "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
         ];
         let rec = failed_session_record(base, "fleet-org", &attempts, &reasoning);
         assert_eq!(rec["handle"], "fp_test");

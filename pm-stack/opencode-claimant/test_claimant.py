@@ -2216,8 +2216,12 @@ class PrimaryCloneStartupTests(unittest.TestCase):
     def test_primary_clone_refuses_before_mode_or_task_code_load(self):
         with (
             patch.object(Path, "cwd", return_value=claimant.PRIMARY_CLONE),
-            patch.object(claimant, "read_mode", side_effect=AssertionError("read mode")),
-            patch.object(claimant, "_load_poll_module", side_effect=AssertionError("load poll")) as load_poll,
+            patch.object(
+                claimant, "read_mode", side_effect=AssertionError("read mode")
+            ),
+            patch.object(
+                claimant, "_load_poll_module", side_effect=AssertionError("load poll")
+            ) as load_poll,
         ):
             self.assertEqual(claimant.main(), 2)
             load_poll.assert_not_called()
@@ -2231,7 +2235,9 @@ class PrimaryCloneStartupTests(unittest.TestCase):
             patch.object(Path, "cwd", return_value=Path("/tmp/clean-task-worktree")),
             patch.object(claimant, "read_mode", return_value="shadow"),
             patch.object(claimant, "acquire_fire_lock", return_value=Lock()),
-            patch.object(claimant, "_load_poll_module", side_effect=AssertionError("load poll")) as load_poll,
+            patch.object(
+                claimant, "_load_poll_module", side_effect=AssertionError("load poll")
+            ) as load_poll,
             patch.object(claimant, "_fire", return_value=0) as fire,
         ):
             self.assertEqual(claimant.main(), 0)
@@ -2267,9 +2273,7 @@ class TestSendPromptReadBack(unittest.TestCase):
                 return 200, {"data": outcome}
             raise AssertionError(f"unexpected request {method} {path}")
 
-        with patch.object(
-            claimant, "_server_request", side_effect=server_request
-        ):
+        with patch.object(claimant, "_server_request", side_effect=server_request):
             verdict = claimant._send_prompt("ses_1", "do the thing")
         return verdict, len(posts)
 

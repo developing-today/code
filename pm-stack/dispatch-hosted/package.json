@@ -1,1 +1,18 @@
-{"description":"Hosted pm-dispatch control plane, slice 1 (#16886): health + read-only jobs API over the D1 fleet-dispatch-jobs store through the d1-gateway, fail-closed caller auth, cron heartbeat only — no scheduling, no launches.","devDependencies":{"@cloudflare/workers-types":"5.20261125.1","typescript":"^7.0.2","wrangler":"4.168.0"},"name":"pm-dispatch-hosted","private":true,"scripts":{"deploy":"echo 'release through the cf-worker versions release workflow instead of wrangler deploy' >&2; exit 1","dev":"wrangler dev","test":"bun test","typecheck":"tsc --noEmit"},"type":"module","version":"0.1.0"}
+{
+  "description": "Hosted pm-dispatch control plane, slice 1 (#16886): health + read-only jobs API over the D1 fleet-dispatch-jobs store through the d1-gateway, fail-closed caller auth, cron heartbeat only — no scheduling, no launches.",
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261125.1",
+    "typescript": "^7.0.2",
+    "wrangler": "4.168.0"
+  },
+  "name": "pm-dispatch-hosted",
+  "private": true,
+  "scripts": {
+    "deploy": "echo 'release through the cf-worker versions release workflow instead of wrangler deploy' >&2; exit 1",
+    "dev": "wrangler dev",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

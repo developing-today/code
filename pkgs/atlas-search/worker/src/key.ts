@@ -19,14 +19,7 @@
  * a wider scope can never be served to a caller scoped narrower.
  * Same orphaning rule as v3.
  */
-import {
-  isCeiling,
-  MODEL_REV,
-  normalizeCorpora,
-  VEC_TABLE,
-  type Ceiling,
-  type DisclosureContext,
-} from "./space";
+import { isCeiling, MODEL_REV, normalizeCorpora, VEC_TABLE, type Ceiling, type DisclosureContext } from "./space";
 
 export const KEY_SCHEMA = 4;
 

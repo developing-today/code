@@ -1218,7 +1218,10 @@ fn corpus_scope_limits_fanout_to_scoped_shards() {
     );
     assert!(!scoped.hits.is_empty());
     for h in &scoped.hits {
-        assert!(agent_chunks.contains(&h.chunk_id), "hit from out-of-scope shard");
+        assert!(
+            agent_chunks.contains(&h.chunk_id),
+            "hit from out-of-scope shard"
+        );
         assert_eq!(h.corpus.as_deref(), Some("agent-memory"));
     }
 

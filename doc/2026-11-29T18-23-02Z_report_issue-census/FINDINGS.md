@@ -7,16 +7,16 @@
 
 ## Totals per repo
 
-| Repo | Enumerated | Audited | Edited | Verified complete | Closed since enumeration | Not edited (reason) |
-|---|---|---|---|---|---|---|
-| developing-today/code | 799 | 800 assignments¹ | 568 | 216 | 16 | 0 |
-| developing-today-forks/opencode | 23 | 23 | 1² | 16 | 1 | 0 |
-| developing-today-forks/openchamber | 15 | 15 | 11 | 4 | 0 | 0 |
-| dezren39/darwin-nix | 25 | 25 | 7² | 17 | 1 | 0 |
-| dezren39/hatch-personal | 25 | 25 | 24 | 1 | 0 | 0 |
-| dezren39/fleet | 10 | 10 | 9 | 0 | 0 | 1 (#133, Renovate dashboard — see below) |
-| dezren39/hatch | 9 | 9 | 1 | 8 | 0 | 0 |
-| **Total** | **906** | **907 assignments covering all 906** | **621** | **262** | **18** | **1** |
+| Repo                               | Enumerated | Audited                              | Edited  | Verified complete | Closed since enumeration | Not edited (reason)                      |
+| ---------------------------------- | ---------- | ------------------------------------ | ------- | ----------------- | ------------------------ | ---------------------------------------- |
+| developing-today/code              | 799        | 800 assignments¹                     | 568     | 216               | 16                       | 0                                        |
+| developing-today-forks/opencode    | 23         | 23                                   | 1²      | 16                | 1                        | 0                                        |
+| developing-today-forks/openchamber | 15         | 15                                   | 11      | 4                 | 0                        | 0                                        |
+| dezren39/darwin-nix                | 25         | 25                                   | 7²      | 17                | 1                        | 0                                        |
+| dezren39/hatch-personal            | 25         | 25                                   | 24      | 1                 | 0                        | 0                                        |
+| dezren39/fleet                     | 10         | 10                                   | 9       | 0                 | 0                        | 1 (#133, Renovate dashboard — see below) |
+| dezren39/hatch                     | 9          | 9                                    | 1       | 8                 | 0                        | 0                                        |
+| **Total**                          | **906**    | **907 assignments covering all 906** | **621** | **262**           | **18**                   | **1**                                    |
 
 ¹ The group files as executed assigned 800 code issues against 799 enumerated — a one-issue boundary overlap in the group files; the duplicated assignment was audited twice and no enumerated issue was missed. (Two group files also corrected their own counts on live execution: code-10032-10974 enumerates 62 issues, not 63; code-09460-09990 enumerates 62, not 60.)
 ² For opencode and darwin-nix, most label fixes were applied by the same day's parallel census lanes and verified live by the census's own wave-2 pass; the "Edited" column counts only edits made by the census's own workers. Every opencode and darwin-nix issue was independently re-verified live (state, body, labels, comments) before its record was written. Wave 1's six audited opencode issues (#374, #1651, #1677, #1680, #1708, #1876) have their planned fixes recorded in the group record; #1651's blocker is a Drew item (below).
@@ -28,7 +28,7 @@ The 18 issues closed since enumeration (by their owning lanes' normal work, neve
 ## Fix counts by kind
 
 - **Labels added: ~907** by the census's own workers (797 in code, 50 in hatch-personal, 29 in fleet, 22 in openchamber, 7 in darwin-nix, 1 in hatch, 1 in opencode), plus the same-day parallel lanes' fixes that wave 2 verified. **~72 labels removed**, almost all conflict cleanups (dual priority bands, dual statuses, non-taxonomy labels).
-- **Label sets created:** dezren39/fleet had **no** priority/*, status/*, effort/* families at all — 19 taxonomy labels were created there before its issues could be stamped. dezren39/hatch-personal was missing most families — 9 labels coined per the taxonomy (kind/bug, kind/docs, priority/high, priority/low, status/blocked, status/in-progress, status/parked, effort/m, effort/l). One label coined in code: `area/typescript`.
+- **Label sets created:** dezren39/fleet had **no** priority/_, status/_, effort/* families at all — 19 taxonomy labels were created there before its issues could be stamped. dezren39/hatch-personal was missing most families — 9 labels coined per the taxonomy (kind/bug, kind/docs, priority/high, priority/low, status/blocked, status/in-progress, status/parked, effort/m, effort/l). One label coined in code: `area/typescript`.
 - **Acceptance criteria appended: 339** (306 code, 24 hatch-personal, 8 fleet, 1 hatch), always with the original body preserved verbatim above the new section. Where acceptance substance already existed under another heading (`## Acceptance and negative cases`, Deliverables, Proof bar, Wanted/Scope), it was recorded as present, not duplicated.
 - **Blockers recorded: 231** (218 code, 7 openchamber, 4 hatch-personal, 2 fleet) — as `## Blockers` body sections, census-comment records, or native blocked-by edges.
 - **Census comments:** one `Issue census — 2026-11-29` comment per open issue (verdict, gaps, strengths, exact actions), plus short wave-2 residual notes where a parallel lane's note already stood.
@@ -48,10 +48,10 @@ One-band moves include: hatch-personal #50 and #87 (normal → high); code #1620
 
 ## Most common gap patterns
 
-1. **Missing `## Acceptance criteria` heading** — the dominant gap by far: 339 issues needed one appended, and one whole group (code-08575-09100, 62 issues) had zero. The acceptance *substance* was often present under other headings; the heading itself was missing.
+1. **Missing `## Acceptance criteria` heading** — the dominant gap by far: 339 issues needed one appended, and one whole group (code-08575-09100, 62 issues) had zero. The acceptance _substance_ was often present under other headings; the heading itself was missing.
 2. **Missing lifecycle/effort labels** — status/* and effort/* absent on large clusters: design-register "shipped — tracking home" issues, the ruleset-verification series (#12291–#12365 lacked kind/status/effort and often priority), and epics carrying only app/* + epic labels.
 3. **Conflicting or non-taxonomy labels** — dual priority bands, dual statuses (needs-triage beside blocked), and labels outside the taxonomy: `priority/medium`, `priority/very-high`, colon forms `status:in-review` / `status:to-do`, and the bare GitHub-default `enhancement` duplicating kind/* (19 removed in one group alone).
-4. **Blockers real but unrecorded** — waits stated only in prose, or nowhere: 231 blockers were recorded during the census. A few issues carry a blocked *state* with no named blocker anywhere (#1810, #2841, #3016) — flagged in their census comments for their owning lanes rather than filled in by guess.
+4. **Blockers real but unrecorded** — waits stated only in prose, or nowhere: 231 blockers were recorded during the census. A few issues carry a blocked _state_ with no named blocker anywhere (#1810, #2841, #3016) — flagged in their census comments for their owning lanes rather than filled in by guess.
 5. **Repos outside the taxonomy entirely** — dezren39/fleet had no priority/status/effort families (19 labels created); dezren39/hatch and dezren39/hatch-personal had only partial sets. Fleet's issues were effectively untriaged: #128 was completely unlabelled, #88 lacked kind/ci.
 6. **Missing priority/\* entirely** on scattered issues (e.g. #9462, #9464, #12677, and 17 issues in the code-09460 group) — initial sets applied.
 7. **Thin or empty bodies** — rare but real: code#13504 ("PM platform on Cloudflare: what is left") has a completely empty body; its scope exists only in the title. Acceptance criteria were appended and the gap flagged for the owning lane.
@@ -67,6 +67,7 @@ One-band moves include: hatch-personal #50 and #87 (normal → high); code #1620
 ## Needs Drew personally
 
 ### developing-today/code
+
 - **#9851** — Porkbun SSL re-issue for www.security.cab (HTTPS broken since 2026-11-01; registrar-side action only Drew can take).
 - **#9551** — hands check in the OpenClaw Android app model picker, outstanding since 2026-11-22.
 - **#9521** — Nix content-store programme waits on Drew's sequencing decision.
@@ -103,6 +104,7 @@ One-band moves include: hatch-personal #50 and #87 (normal → high); code #1620
 - **#10665** — Drew's answers to the v4 outline §5 Q2/Q3.
 
 ### developing-today-forks/opencode
+
 - **#1651** — Cloudflare AI Gateway credential repair is an account-holder action (blocks Clef classifications).
 - **#2785** — GitHub Support case for the Actions-disabled 422; account-holder only, gates fork CI fleet-wide.
 - **#2295** — park/abandon/supersede call on the tracking home.
@@ -112,10 +114,12 @@ One-band moves include: hatch-personal #50 and #87 (normal → high); code #1620
 - **#2490** — deployment remainder incl. credential binding, owned by code#5060.
 
 ### developing-today-forks/openchamber
+
 - **#25** — release version choice, go-ahead to publish, and unsigned-local-build-on-his-Mac vs Apple signing secrets.
 - **#2498** — product decision (item 1): whether "Try the next pool model" should retry with the member once and keep the session on the pool, or keep current behaviour.
 
 ### dezren39/darwin-nix
+
 - **#372** — attended Datadog OAuth.
 - **#373** — 24h Mac disk re-measurement (attended).
 - **#656** — attended `just switch` on the Mac.
@@ -123,13 +127,16 @@ One-band moves include: hatch-personal #50 and #87 (normal → high); code #1620
 - **#2013 / #2047 / #2082** — Vertex source-delivery decision (SSO-approved CI fetch path / sanitized mirror / remove-or-optionalize the package).
 
 ### dezren39/hatch-personal
+
 - **#87** — one decision blocks the fix: per-seat state files (state/<seat>.json) vs moving the shared state out of git.
 
 ### dezren39/hatch
+
 - **#13** — content-throttle enforce-flip decision at the warn-week review, due ~2026-11-30.
 - **#30** — platform-level answer on the standing-file guard.
 
 ### dezren39/fleet
+
 - **#87** — App-install decision for the ~100 new org forks (already tracked on developing-today/code#6645; not urgent — forks stay current via the central push).
 
 ## Process findings

@@ -64,13 +64,13 @@ primary_worktree="$(pwd -P)"
 worktree_path=""
 while IFS= read -r line; do
   case "$line" in
-    "worktree "*) worktree_path="${line#worktree }" ;;
-    "branch refs/heads/main")
-      if [ "$worktree_path" != "$primary_worktree" ]; then
-        echo "pm-git-sync: ALERT (#8170) registered worktree holds main: $worktree_path"
-      fi
-      ;;
-    "") worktree_path="" ;;
+  "worktree "*) worktree_path="${line#worktree }" ;;
+  "branch refs/heads/main")
+    if [ "$worktree_path" != "$primary_worktree" ]; then
+      echo "pm-git-sync: ALERT (#8170) registered worktree holds main: $worktree_path"
+    fi
+    ;;
+  "") worktree_path="" ;;
   esac
 done < <(git worktree list --porcelain)
 branch="$(git branch --show-current)"

@@ -1414,10 +1414,7 @@ fn profile_stamp_path() -> Option<std::path::PathBuf> {
         );
     }
     let home = crate::home::from_env().ok()?;
-    Some(
-        std::path::PathBuf::from(home)
-            .join(".config/fleet/agent.json"),
-    )
+    Some(std::path::PathBuf::from(home).join(".config/fleet/agent.json"))
 }
 
 /// #16904: the claim stamp of last resort — the enrolled agent

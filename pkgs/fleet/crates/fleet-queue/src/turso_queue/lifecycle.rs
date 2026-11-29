@@ -810,8 +810,7 @@ pub(crate) fn claim_pick_once(
     // NULLs the ledger's session column, and the assigned write
     // must not be cleared by the claim that produced it.
     let assigned_session = if claim_session.is_none() {
-        let (progress, assigned) =
-            bind_assigned_session(t, &worker, id, &row, &progress, "claim")?;
+        let (progress, assigned) = bind_assigned_session(t, &worker, id, &row, &progress, "claim")?;
         if let Some(obj) = row.as_object_mut() {
             obj.insert("progress".to_string(), progress);
         }
@@ -2528,7 +2527,10 @@ mod reprioritize_tests {
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"].as_str().unwrap_or("").contains("fleet.queue v1 profile"),
+                out["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("fleet.queue v1 profile"),
                 "{bad}: {out}"
             );
         }

@@ -35,8 +35,7 @@
 use super::*;
 use crate::work::activity::OperationMapping;
 
-const ORIGINATION_COLS: &str =
-    "openclaw_context_id, opencode_session_id, started_at, worker";
+const ORIGINATION_COLS: &str = "openclaw_context_id, opencode_session_id, started_at, worker";
 
 /// One required, non-empty request field, trimmed. Mirrors the
 /// notes module's author contract: a blank identity is a typed
@@ -74,9 +73,7 @@ fn get_origination(
 /// module docs. A row with a blank identity cannot project:
 /// `OperationMapping::new` rejects it, and that rejection is the
 /// error surface here too.
-pub(crate) fn origination_to_operation_mapping(
-    row: &Value,
-) -> Result<OperationMapping, String> {
+pub(crate) fn origination_to_operation_mapping(row: &Value) -> Result<OperationMapping, String> {
     let context_id = row
         .get("openclaw_context_id")
         .and_then(Value::as_str)
@@ -85,13 +82,8 @@ pub(crate) fn origination_to_operation_mapping(
         .get("opencode_session_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    OperationMapping::new(
-        context_id,
-        session_id,
-        None,
-        vec![context_id.to_string()],
-    )
-    .map_err(|e| format!("origination mapping does not project: {e}"))
+    OperationMapping::new(context_id, session_id, None, vec![context_id.to_string()])
+        .map_err(|e| format!("origination mapping does not project: {e}"))
 }
 
 /// The `/origination-list` row shape: the stored record plus its
@@ -207,7 +199,7 @@ pub(crate) fn verb_origination_list(t: &TursoBackend, req: &Value) -> Value {
                 2,
                 "origination-list: exactly one of opencode_session_id or \
                  openclaw_context_id is required",
-            )
+            );
         }
     };
     let work = t.query_objs(

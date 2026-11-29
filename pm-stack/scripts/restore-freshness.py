@@ -102,9 +102,7 @@ def evaluate(record, now: datetime):
     when within). Raises ValueError, with the gate's reason, when the
     generation is not a verified restore point.
     """
-    finished_iso = _gate()["check_record_data"](
-        record, VERIFY_ONLY_MAX_AGE_HOURS, now
-    )
+    finished_iso = _gate()["check_record_data"](record, VERIFY_ONLY_MAX_AGE_HOURS, now)
     finished = parse_now(finished_iso)
     age = now - finished
     verdicts = []

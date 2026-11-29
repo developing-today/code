@@ -25,16 +25,16 @@ restored and the change recorded as a restoration. Every change carries a
 
 ## Results by group
 
-| Group | Examined | Confirmed | Up | Down | Duals resolved | Legacy normalized | Effort added |
-|---|---|---|---|---|---|---|---|
-| VAL-1 (CODE-1) | 134 | 121 | 0 | 8 | 5 | 2 | 3 |
-| VAL-2 (CODE-2) | 134 | 112 of 130 open | 1 | 11 | 5 | 0 | 47 (+1 fixed) |
-| VAL-3 (CODE-3) | 134 | 96 | 4 | 21 | 7 | 0 | 17 |
-| VAL-4R (CODE-4) | 134 | 121 | 8 | 2 | 0 (8 census duals overturned) | 3 | 0 |
-| VAL-5 (CODE-5) | 134 (130 open) | 118 | 0 | 3 | 1 | 0 | 0 |
-| VAL-6 (CODE-6) | 129 | 125 | 0 | 2 | 0 (6 census duals spot-checked, all stand) | 0 | 0 |
-| VAL-S (small repos) | 97 | 91 | 0 | 1 | 2 | 0 | 2 |
-| **Total** | **896** | **~784** | **13** | **48** | **20** | **5** | **69** |
+| Group               | Examined       | Confirmed       | Up     | Down   | Duals resolved                             | Legacy normalized | Effort added  |
+| ------------------- | -------------- | --------------- | ------ | ------ | ------------------------------------------ | ----------------- | ------------- |
+| VAL-1 (CODE-1)      | 134            | 121             | 0      | 8      | 5                                          | 2                 | 3             |
+| VAL-2 (CODE-2)      | 134            | 112 of 130 open | 1      | 11     | 5                                          | 0                 | 47 (+1 fixed) |
+| VAL-3 (CODE-3)      | 134            | 96              | 4      | 21     | 7                                          | 0                 | 17            |
+| VAL-4R (CODE-4)     | 134            | 121             | 8      | 2      | 0 (8 census duals overturned)              | 3                 | 0             |
+| VAL-5 (CODE-5)      | 134 (130 open) | 118             | 0      | 3      | 1                                          | 0                 | 0             |
+| VAL-6 (CODE-6)      | 129            | 125             | 0      | 2      | 0 (6 census duals spot-checked, all stand) | 0                 | 0             |
+| VAL-S (small repos) | 97             | 91              | 0      | 1      | 2                                          | 0                 | 2             |
+| **Total**           | **896**        | **~784**        | **13** | **48** | **20**                                     | **5**             | **69**        |
 
 Final live check (VAL-S): every open issue in the five small repos carries
 exactly one priority band, zero exceptions.

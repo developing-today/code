@@ -135,7 +135,9 @@ export async function runStatements(
     if (r.response.type === "execute") results.push(r.response.result);
   }
   if (results.length !== statements.length) {
-    throw new Error(`d1-gateway pipeline returned ${results.length} execute results for ${statements.length} statements`);
+    throw new Error(
+      `d1-gateway pipeline returned ${results.length} execute results for ${statements.length} statements`,
+    );
   }
   return results;
 }
@@ -177,17 +179,21 @@ export class GatewayJobsStore implements JobsStore {
     const cols = JOB_COLUMNS.join(", ");
     const stmt =
       opts.status !== undefined
-        ? { sql: `SELECT ${cols} FROM jobs WHERE status = ? ORDER BY created_at DESC LIMIT ?`, args: [opts.status, opts.limit] as Array<string | number | null> }
-        : { sql: `SELECT ${cols} FROM jobs ORDER BY created_at DESC LIMIT ?`, args: [opts.limit] as Array<string | number | null> };
+        ? {
+            sql: `SELECT ${cols} FROM jobs WHERE status = ? ORDER BY created_at DESC LIMIT ?`,
+            args: [opts.status, opts.limit] as Array<string | number | null>,
+          }
+        : {
+            sql: `SELECT ${cols} FROM jobs ORDER BY created_at DESC LIMIT ?`,
+            args: [opts.limit] as Array<string | number | null>,
+          };
     const [r] = await runStatements(this.gateway, [stmt]);
     return rowsToJobs(r);
   }
 
   async getJob(id: string): Promise<Job | null> {
     const cols = JOB_COLUMNS.join(", ");
-    const [r] = await runStatements(this.gateway, [
-      { sql: `SELECT ${cols} FROM jobs WHERE id = ?`, args: [id] },
-    ]);
+    const [r] = await runStatements(this.gateway, [{ sql: `SELECT ${cols} FROM jobs WHERE id = ?`, args: [id] }]);
     const jobs = rowsToJobs(r);
     return jobs.length > 0 ? jobs[0] : null;
   }

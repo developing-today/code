@@ -654,9 +654,7 @@ def launch(queue_name, task_id):
     # #9178 §1 prohibits; recorded fallbacks (missing, wrong
     # worktree) create fresh below and carry their reason onto the
     # launch record.
-    resume_sid, requested_sid, resume_fallback = _resume_session_for(
-        row, directory
-    )
+    resume_sid, requested_sid, resume_fallback = _resume_session_for(row, directory)
     if resume_fallback in (
         "session_state_unknown",
         "session_activity_unknown",
@@ -732,7 +730,12 @@ def launch(queue_name, task_id):
             log(rec)
             return {"task": task_id, "queue": queue_name, **rec}
         journal(
-            {"task": task_id, "queue": queue_name, "session_id": sid, "phase": "created"}
+            {
+                "task": task_id,
+                "queue": queue_name,
+                "session_id": sid,
+                "phase": "created",
+            }
         )
 
         # VERIFY LOCATION before binding.
@@ -899,10 +902,7 @@ def launch(queue_name, task_id):
     )
     if not prompt_ok:
         if not prompt_send_ok:
-            reason = (
-                "prompt_failed: binding stands; "
-                "supervision owns the bound session"
-            )
+            reason = "prompt_failed: binding stands; supervision owns the bound session"
         else:
             reason = (
                 "prompt_unverified: the send reported ok but the "

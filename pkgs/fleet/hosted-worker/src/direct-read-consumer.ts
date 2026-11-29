@@ -79,7 +79,10 @@ function hranaArg(value: string | number): HranaValue {
 }
 
 interface PipelineResult {
-  results: { type: string; response?: { type: string; result?: { rows?: HranaValue[][] }; error?: { message?: string } } }[];
+  results: {
+    type: string;
+    response?: { type: string; result?: { rows?: HranaValue[][] }; error?: { message?: string } };
+  }[];
 }
 
 /**
@@ -203,10 +206,9 @@ export class DirectReadMetadataStore implements MetadataStore {
         "a direct-read consumer can only list its own tenancy's rows (design §3.3 rule 2)",
       );
     }
-    const rows = await this.execute(
-      "SELECT record_json FROM fleet_metadata WHERE binding_id = ? ORDER BY rowid",
-      [bindingId],
-    );
+    const rows = await this.execute("SELECT record_json FROM fleet_metadata WHERE binding_id = ? ORDER BY rowid", [
+      bindingId,
+    ]);
     const out: MetadataRecord[] = [];
     for (const row of rows) {
       const record = this.ownRow(row);

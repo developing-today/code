@@ -24,19 +24,19 @@ pad RPO: age 20h29m vs target 24h00m — WITHIN (margin 3h30m)
 VERDICT: NOT FRESH — 2 of 4 stores past RPO target
 ```
 
-The four verdicts match the drill's table (aggregator MISS, Kaneo MISS, Grist met, Pad met). The drill's RPO figures (20h47m / 20h40m / 20h29m) are measured to each store's newest restored record; the reporter's number is the generation age — the figure an operator can know *before* a restore, which is the number restore planning needs. Where they differ, the verdicts agree on the drill's own timestamps, and the test suite pins exactly that agreement plus the boundary rule (within ⟺ age ≤ target, swept deterministically) and the fail-closed cases (failed generation, missing archive identity, an unverified copy leg, missing/naive/future finish time).
+The four verdicts match the drill's table (aggregator MISS, Kaneo MISS, Grist met, Pad met). The drill's RPO figures (20h47m / 20h40m / 20h29m) are measured to each store's newest restored record; the reporter's number is the generation age — the figure an operator can know _before_ a restore, which is the number restore planning needs. Where they differ, the verdicts agree on the drill's own timestamps, and the test suite pins exactly that agreement plus the boundary rule (within ⟺ age ≤ target, swept deterministically) and the fail-closed cases (failed generation, missing archive identity, an unverified copy leg, missing/naive/future finish time).
 
 ## Acceptance state (checked against `origin/main`, not the issue's checkboxes)
 
-| Criterion | State | Effect of this slice |
-| --- | --- | --- |
-| 1. Deployment target + ownership map | Partial | Unchanged (see the C6 doc). |
-| 2. Runtime/data usable laptop-off | Unchecked | Unchanged — owned by #15008 (blocked; live cutover). |
-| 3. Route move keeps Access hostname; old writer fenced | Unchecked | Unchanged — fencing checker landed earlier; the promotion itself is #15008. |
-| 4. Cold restore from off-machine verified backup per store + laptop-off drill | Partial | The restore point an operator would select is now identified and freshness-verified by one command instead of by hand from the run record; the drill itself remains as recorded 2026-11-23, with true new-host provisioning still unmeasured. |
-| 5. Measured RTO/RPO recorded, met or explicitly revised | Partial | The per-store RPO half of the measurement is now reproducible on demand for the current restore point (the drill's misses — aggregator and Kaneo against the daily cadence — reproduce exactly); RTO and the cadence question (#1514 / #1258) are unchanged. |
-| 6. Backup visibility in health/watchdog | Checked | Unchanged (C6). |
-| 7. Dev/test path; rollback without two writers | Unchecked | Not evaluated by this slice. |
+| Criterion                                                                     | State     | Effect of this slice                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Deployment target + ownership map                                          | Partial   | Unchanged (see the C6 doc).                                                                                                                                                                                                                                  |
+| 2. Runtime/data usable laptop-off                                             | Unchecked | Unchanged — owned by #15008 (blocked; live cutover).                                                                                                                                                                                                         |
+| 3. Route move keeps Access hostname; old writer fenced                        | Unchecked | Unchanged — fencing checker landed earlier; the promotion itself is #15008.                                                                                                                                                                                  |
+| 4. Cold restore from off-machine verified backup per store + laptop-off drill | Partial   | The restore point an operator would select is now identified and freshness-verified by one command instead of by hand from the run record; the drill itself remains as recorded 2026-11-23, with true new-host provisioning still unmeasured.                |
+| 5. Measured RTO/RPO recorded, met or explicitly revised                       | Partial   | The per-store RPO half of the measurement is now reproducible on demand for the current restore point (the drill's misses — aggregator and Kaneo against the daily cadence — reproduce exactly); RTO and the cadence question (#1514 / #1258) are unchanged. |
+| 6. Backup visibility in health/watchdog                                       | Checked   | Unchanged (C6).                                                                                                                                                                                                                                              |
+| 7. Dev/test path; rollback without two writers                                | Unchecked | Not evaluated by this slice.                                                                                                                                                                                                                                 |
 
 ## Explicitly not claimed
 

@@ -111,7 +111,12 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       // unconfigured deployment is a 503 (the coordinator has not
       // provisioned callers yet), a bad credential is a 401.
       if (auth.reason === "unconfigured" || auth.reason === "malformed-config") {
-        return json({ error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed` }, 503);
+        return json(
+          {
+            error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed`,
+          },
+          503,
+        );
       }
       return json({ error: "unauthorized" }, 401);
     }

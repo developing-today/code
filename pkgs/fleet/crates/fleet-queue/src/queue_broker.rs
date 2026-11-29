@@ -1286,9 +1286,10 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
             .flatten()
             .filter_map(|l| l.get("name").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        for old in names.iter().filter(|n| {
-            crate::validate::BAND_LABELS.contains(&n.as_str()) && n.as_str() != label
-        }) {
+        for old in names
+            .iter()
+            .filter(|n| crate::validate::BAND_LABELS.contains(&n.as_str()) && n.as_str() != label)
+        {
             let url = format!("{base}/labels/{}", old.replace('/', "%2F"));
             st.agent
                 .delete(&url)

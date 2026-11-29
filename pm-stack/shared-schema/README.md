@@ -129,33 +129,33 @@ adds, after those:
 `migrations/20261129_0001_roadmap_annotations.up.sql` (#1744, Move 1 step 2)
 adds, after those:
 
-| Table                                   | Holds                                                                                         |
-| --------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `public.agg_roadmap_annotations`        | roadmap annotations (the RoadmapAnnotation record), append-only                               |
-| `public.agg_roadmap_annotation_aliases` | the annotation store's alias map: a reshuffled source-row ref to the canonical stable ref     |
+| Table                                   | Holds                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `public.agg_roadmap_annotations`        | roadmap annotations (the RoadmapAnnotation record), append-only                           |
+| `public.agg_roadmap_annotation_aliases` | the annotation store's alias map: a reshuffled source-row ref to the canonical stable ref |
 
 `migrations/20261129_0002_agg_views.up.sql` (#1744, Move 1 step 2)
 adds, after those:
 
-| Table             | Holds                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
+| Table              | Holds                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
 | `public.agg_views` | saved dashboard views (the SavedView record), unique name per owner, at most one default per owner |
 
 `migrations/20261129_0003_agg_alerts.up.sql` (#1744, Move 1 step 2)
 adds, after those:
 
-| Table                                  | Holds                                                                                              |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `public.agg_alerts_incidents`          | alert incidents (the Incident record), at most one non-closed incident per (source, incident_key)  |
+| Table                                  | Holds                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `public.agg_alerts_incidents`          | alert incidents (the Incident record), at most one non-closed incident per (source, incident_key)                 |
 | `public.agg_alerts_incident_events`    | the incident lifecycle ledger (opened / duplicate_suppressed / delivered / escalated / acked / closed / reopened) |
-| `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition) |
+| `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition)                |
 
 `migrations/20261129_0004_shared_items_links.up.sql` (#1744, Move 2 P1)
 adds, after those:
 
-| Table                 | Holds                                                                                                    |
-| --------------------- | -------------------------------------------------------------------------------------------------------- |
-| `public.shared_items` | GitHub items (issues and PRs) in the projector's common fields, keyed by the repo-qualified ref          |
+| Table                 | Holds                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `public.shared_items` | GitHub items (issues and PRs) in the projector's common fields, keyed by the repo-qualified ref                |
 | `public.shared_links` | the link registry (the `pmp_links` record): (subject, ref, relation) rows, ref foreign-keyed to `shared_items` |
 
 That migration also records the projector's P1 location decision:
@@ -170,18 +170,18 @@ the rollback target.
 `migrations/20261129_0005_agg_quota_current.up.sql` (#1744, Move 1 step 3)
 adds, after those:
 
-| Table                               | Holds                                                                                          |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `public.agg_quota_current_entries`  | the quota gatherer's latest measured state per (service, provider), with the snapshot stamp  |
-| `public.agg_quota_current_windows`  | per-entry named quota windows, with the reader's ingest gates (state list, non-negative value) as checks |
+| Table                              | Holds                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `public.agg_quota_current_entries` | the quota gatherer's latest measured state per (service, provider), with the snapshot stamp              |
+| `public.agg_quota_current_windows` | per-entry named quota windows, with the reader's ingest gates (state list, non-negative value) as checks |
 
 `migrations/20261129_0006_agg_coverage.up.sql` (#1744, Move 1 step 3)
 adds, after those:
 
-| Table                        | Holds                                                                                                |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Table                         | Holds                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `public.agg_coverage_reports` | coverage snapshot reports, one row per file slot (baseline, current, weekly) with the rotation anchor |
-| `public.agg_coverage_repos`   | per-repo coverage census rows: counts non-negative, or null when that count's query failed           |
+| `public.agg_coverage_repos`   | per-repo coverage census rows: counts non-negative, or null when that count's query failed            |
 
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is

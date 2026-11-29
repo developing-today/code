@@ -85,11 +85,11 @@ class FreshnessBoundaryTest(unittest.TestCase):
         # deterministically across and around each boundary.
         now = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
         rng = random.Random(3989)
-        ages = [timedelta(seconds=s) for s in (-1, 0, 1, 899, 900, 901,
-                                              3599, 3600, 3601,
-                                              86399, 86400, 86401)]
-        ages += [timedelta(seconds=rng.randrange(0, 200000))
-                 for _ in range(200)]
+        ages = [
+            timedelta(seconds=s)
+            for s in (-1, 0, 1, 899, 900, 901, 3599, 3600, 3601, 86399, 86400, 86401)
+        ]
+        ages += [timedelta(seconds=rng.randrange(0, 200000)) for _ in range(200)]
         for age in ages:
             if age < timedelta(0):
                 continue  # future finish times are refused separately
@@ -167,9 +167,7 @@ class MainTest(unittest.TestCase):
 
     def test_fresh_generation_exits_zero(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = self.write_record(
-                directory, verified_record("2026-11-29T11:55:00Z")
-            )
+            path = self.write_record(directory, verified_record("2026-11-29T11:55:00Z"))
             code, out, _err = self.run_main(
                 ["--record", path, "--now", "2026-11-29T12:00:00Z"]
             )
@@ -231,9 +229,7 @@ class UsageContractTest(unittest.TestCase):
         self.assert_usage_error([])
 
     def test_naive_now(self):
-        self.assert_usage_error(
-            ["--record", "x.json", "--now", "2026-11-29T12:00:00"]
-        )
+        self.assert_usage_error(["--record", "x.json", "--now", "2026-11-29T12:00:00"])
 
     def test_malformed_now(self):
         self.assert_usage_error(["--record", "x.json", "--now", "tomorrow"])

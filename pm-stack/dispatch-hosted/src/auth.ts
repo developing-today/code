@@ -27,12 +27,12 @@ export type CallerTable = Map<string, CallerRecord>;
 
 export type AuthResult =
   | { ok: true; label: string | null }
-  | { ok: false; reason: "unconfigured" | "malformed-config" | "no-token" | "unknown-token" | "inactive" | "route-not-granted" };
+  | {
+      ok: false;
+      reason: "unconfigured" | "malformed-config" | "no-token" | "unknown-token" | "inactive" | "route-not-granted";
+    };
 
-export type CallerTableState =
-  | { kind: "ready"; table: CallerTable }
-  | { kind: "unconfigured" }
-  | { kind: "malformed" };
+export type CallerTableState = { kind: "ready"; table: CallerTable } | { kind: "unconfigured" } | { kind: "malformed" };
 
 /** Classify the CALLER_TOKEN_SHA256 var (object or JSON string). */
 export function callerTableState(raw: unknown): CallerTableState {
@@ -80,12 +80,9 @@ export function timingSafeEqual(a: string, b: string): boolean {
  * configuration under which a request with no matching, active,
  * route-scoped record is authorized.
  */
-export async function authorizeCaller(
-  state: CallerTableState,
-  headers: Headers,
-  route: string,
-): Promise<AuthResult> {
-  if (state.kind !== "ready") return { ok: false, reason: state.kind === "malformed" ? "malformed-config" : "unconfigured" };
+export async function authorizeCaller(state: CallerTableState, headers: Headers, route: string): Promise<AuthResult> {
+  if (state.kind !== "ready")
+    return { ok: false, reason: state.kind === "malformed" ? "malformed-config" : "unconfigured" };
   const table = state.table;
   const auth = headers.get("Authorization");
   const m = auth ? /^Bearer\s+(.+)$/i.exec(auth) : null;

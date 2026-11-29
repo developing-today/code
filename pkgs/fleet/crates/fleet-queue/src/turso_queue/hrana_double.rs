@@ -538,7 +538,10 @@ fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
         match p["session_id"].as_str() {
             Some(s) if s == asg => {
                 bound += 1;
-                assert_eq!(p["session_id_source"], "assigned", "provenance is marked: {p}");
+                assert_eq!(
+                    p["session_id_source"], "assigned",
+                    "provenance is marked: {p}"
+                );
                 assert_eq!(
                     ledger_session(&d, *id).as_deref(),
                     Some(asg.as_str()),
@@ -549,7 +552,10 @@ fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
             None => {}
         }
     }
-    assert_eq!(bound, 2, "both of the worker's claims reuse the one assignment");
+    assert_eq!(
+        bound, 2,
+        "both of the worker's claims reuse the one assignment"
+    );
     // A different session-less worker gets a different identity.
     let out = verb_claim(
         &b,
@@ -584,7 +590,11 @@ fn native_session_claim_mints_no_assignment_16909() {
         p.get("session_id_source").is_none(),
         "a native bind carries no assigned provenance: {p}"
     );
-    assert_eq!(assignment_count(&d), 0, "no assignment is minted for a native claim");
+    assert_eq!(
+        assignment_count(&d),
+        0,
+        "no assignment is minted for a native claim"
+    );
 }
 
 #[test]
@@ -642,7 +652,10 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
         &b,
         &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_other16909"}),
     );
-    assert_eq!(refused["ok"], false, "a native-vs-native conflict still refuses: {refused}");
+    assert_eq!(
+        refused["ok"], false,
+        "a native-vs-native conflict still refuses: {refused}"
+    );
 }
 
 fn origination_count(d: &Double) -> i64 {
@@ -705,7 +718,12 @@ fn origination_record_readback_16909() {
         )
         .expect("stored origination row");
     assert_eq!(
-        (ctx.as_str(), ses.as_str(), started.as_str(), worker.as_str()),
+        (
+            ctx.as_str(),
+            ses.as_str(),
+            started.as_str(),
+            worker.as_str()
+        ),
         (
             "ocx_ctx_16909",
             "ses_orig16909",
@@ -804,9 +822,15 @@ fn origination_record_duplicate_is_idempotent_16909() {
             "started_at": "2026-11-29T21:11:00Z",
         }),
     );
-    assert_eq!(again["ok"], true, "a duplicate record is not an error: {again}");
+    assert_eq!(
+        again["ok"], true,
+        "a duplicate record is not an error: {again}"
+    );
     assert_eq!(again["created"], false, "{again}");
-    assert_eq!(again["row"]["worker"], "openclaw-host", "the first write wins");
+    assert_eq!(
+        again["row"]["worker"], "openclaw-host",
+        "the first write wins"
+    );
     assert_eq!(again["row"]["started_at"], "2026-11-29T21:10:00Z");
     assert_eq!(origination_count(&d), 1, "one record for the pair");
 

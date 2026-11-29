@@ -15,6 +15,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 ## Per-issue records
 
 ### developing-today/scoop-developing-today#9 — font-patcher
+
 - Verdict: edited
 - Live state: OPEN, created 2024-01-02, updated 2024-01-02. Labels before: []
 - Strengths: package ask identifiable from title + Nerd Fonts link in body; comments add the related developing-today/cli issue link and the FontForge Windows download (font-patcher's key dependency).
@@ -23,6 +24,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [kind/enhancement, kind/chore, priority/low, status/needs-triage, effort/s, effort/m]; labels added [kind/enhancement, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes; census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#8 — charm skate
+
 - Verdict: edited
 - Live state: OPEN, created 2024-01-02, updated 2024-01-02. Labels before: []
 - Strengths: body is a complete plan in one paragraph — charm ships its own bucket, this bucket kept only `skate`, end state named: copy skate here, archive the old bucket, remove the old bucket from cli.
@@ -31,6 +33,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/enhancement, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes; census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#7 — grafana
+
 - Verdict: edited
 - Live state: OPEN, created 2024-01-02, updated 2024-01-02. Labels before: []
 - Strengths: package/platform unambiguous (Grafana Windows download linked); comments narrow it to the OSS edition and raise the right question — also ship grafana-enterprise, following how the main bucket handles dual editions.
@@ -39,6 +42,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/enhancement, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes; census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#6 — hash check
+
 - Verdict: edited
 - Live state: OPEN, created 2023-11-11, updated 2023-11-11. Labels before: []
 - Strengths: body names the mechanism (use the regular json / goreleaser hash file; autoupdate updates that version occurrence too); comment links the authoritative Scoop wiki page on adding hashes to autoupdate.
@@ -47,6 +51,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/enhancement, priority/low, status/needs-triage, effort/m]; labels removed []; acceptance criteria appended yes (original body, including its CRLF line endings, preserved verbatim); census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#5 — copied files
+
 - Verdict: edited
 - Live state: OPEN, created 2023-11-11, updated 2023-11-11. Labels before: []
 - Strengths: body states both the suspicion (only autoupdate is used; other copied files probably deletable) and the correct caution (they might be used by Scoop client-side — confirm first).
@@ -55,6 +60,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/chore, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes; census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#4 — allow github homepage
+
 - Verdict: edited
 - Live state: OPEN, created 2023-11-11, updated 2023-11-11. Labels before: []
 - Strengths: body gives both manifest patterns that must work with real examples — GitHub homepage with `"checkver": "github"` (nvm-windows) and non-GitHub homepage with an explicit github checkver object (cmder) — and states the expected outcome ("both of these should work").
@@ -63,6 +69,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/enhancement, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes (original body preserved verbatim); census comment posted yes (verified latest).
 
 ### developing-today/scoop-developing-today#2 — Dependency Dashboard
+
 - Verdict: not-edited (bot-maintained Renovate tracker — body/label edits do not fit by design; census comment posted with the reasoning, matching the precedent set for the fleet repo's Dependency Dashboard in the main census)
 - Live state: OPEN, created 2023-11-08, updated 2026-11-24 (Renovate keeps it current). Labels before: [] (still [] after, deliberately)
 - Strengths: standard Renovate dashboard — config-migration prompt, "no open or pending branches", detected dependencies (GitHub Actions across the bucket's workflows), all maintained by the bot itself.
@@ -71,6 +78,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above — created for the repo's other issues]; labels added []; labels removed []; acceptance criteria appended no (not applicable); census comment posted yes (verified latest).
 
 ### developing-today/MastodonFriendCheck#11 — replicants notes
+
 - Verdict: edited
 - Live state: OPEN, created 2023-02-23, updated 2023-02-23. Labels before: []
 - Strengths: the one concrete artefact — the replicants.cafe notes link — is preserved as the body; exactly one external source to review.
@@ -79,6 +87,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [kind/feature, kind/bug, kind/question, priority/low, priority/normal, status/needs-triage, effort/xs, effort/s, effort/m]; labels added [kind/question, priority/low, status/needs-triage, effort/xs]; labels removed []; acceptance criteria appended yes; census comment posted yes (verified latest).
 
 ### developing-today/MastodonFriendCheck#10 — resolve lingering issues with double remote
+
 - Verdict: edited
 - Live state: OPEN, created 2023-02-10, updated 2023-02-10. Labels before: []
 - Strengths: title names the problem area (lingering issues with a "double remote").
@@ -87,6 +96,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/bug, priority/normal, status/needs-triage, effort/m]; labels removed []; acceptance criteria appended yes (body was empty; the criteria section is now the whole body); census comment posted yes (verified latest).
 
 ### developing-today/MastodonFriendCheck#9 — secondary hotkeys
+
 - Verdict: edited
 - Live state: OPEN, created 2023-02-10, updated 2023-02-10. Labels before: []
 - Strengths: title is a clear, small feature ask.
@@ -95,6 +105,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - Actions: labels created in repo [see repo list above]; labels added [kind/feature, priority/low, status/needs-triage, effort/s]; labels removed []; acceptance criteria appended yes (body was empty; criteria section is now the whole body); census comment posted yes (verified latest).
 
 ### developing-today/MastodonFriendCheck#8 — copy-prompt autojump
+
 - Verdict: edited
 - Live state: OPEN, created 2023-02-10, updated 2023-02-10. Labels before: []
 - Strengths: title is a clear, small feature ask (autojump after copy-prompt).
@@ -111,7 +122,7 @@ developing-today/MastodonFriendCheck (9): kind/feature, kind/bug, kind/question,
 - not-edited: 1 — scoop #2 Dependency Dashboard (Renovate bot tracker; census comment only, by design)
 - closed-since-enumeration: 0 (all 11 verified OPEN immediately before editing)
 - labels created: scoop-developing-today 6, MastodonFriendCheck 9 (15 total)
-- labels applied: 40 (10 issues × exactly one kind/*, one priority/*, one status/*, one effort/*); labels removed: 0 (no issue carried any label before)
+- labels applied: 40 (10 issues × exactly one kind/_, one priority/_, one status/_, one effort/_); labels removed: 0 (no issue carried any label before)
 - acceptance criteria appended: 10 (all except the Renovate dashboard)
 - blockers recorded: 0 — no issue in this group names a concrete wait on a person, decision, external service, or another issue/PR; none was invented
 - duplicate pairings: none found in the scoop repo (all seven asks distinct)

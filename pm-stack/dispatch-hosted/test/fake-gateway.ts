@@ -25,9 +25,7 @@ export class FakeGateway implements GatewayBinding {
       baton: null,
       base_url: null,
       results: [
-        ...results.map(
-          (result) => ({ type: "ok" as const, response: { type: "execute" as const, result } }),
-        ),
+        ...results.map((result) => ({ type: "ok" as const, response: { type: "execute" as const, result } })),
         { type: "ok" as const, response: { type: "close" as const } },
       ],
     };
@@ -45,17 +43,16 @@ export class FakeGateway implements GatewayBinding {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   argsOf(callIndex: number): any[][] {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (this.calls[callIndex].body.requests as Array<any>)
-      .filter((r) => r.type === "execute")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .map((r) => r.stmt.args as any[]);
+    return (
+      (this.calls[callIndex].body.requests as Array<any>)
+        .filter((r) => r.type === "execute")
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .map((r) => r.stmt.args as any[])
+    );
   }
 }
 
-export function executeResult(
-  cols: string[],
-  rows: Array<Array<string | number | null>>,
-): HranaExecuteResult {
+export function executeResult(cols: string[], rows: Array<Array<string | number | null>>): HranaExecuteResult {
   return {
     cols: cols.map((name) => ({ name, decltype: null })),
     rows: rows.map((r) => r.map(encodeValue)),

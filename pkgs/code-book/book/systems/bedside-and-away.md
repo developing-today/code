@@ -62,16 +62,16 @@ of the other.
 The spec decomposes into eight workstreams, each one issue, each scoped to
 a slice of the requirement ledger:
 
-| Key    | Issue                                                                          | Scope                  | State on 2026-11-29                                        |
-| ------ | ------------------------------------------------------------------------------ | ---------------------- | ---------------------------------------------------------- |
-| BA-W01 | [#9365](https://github.com/developing-today/code/issues/9365) identity, store membership and granular authorisation | BA-003, BA-043–046, BA-078–089 | Open; design/build acceptance pending                      |
-| BA-W02 | [#9366](https://github.com/developing-today/code/issues/9366) canonical item graph, variants, ordering and annotations | BA-014–042             | Open; design/build acceptance pending                      |
-| BA-W03 | [#9367](https://github.com/developing-today/code/issues/9367) versioned commands, durable history and safe replay | BA-017–018, BA-035–036, BA-047–051, BA-100 | Open; design/build acceptance pending                      |
-| BA-W04 | [#9368](https://github.com/developing-today/code/issues/9368) defaults, research jobs, evidence and scoped refresh | BA-059–075             | Open; triaged; design/build acceptance pending             |
-| BA-W05 | [#9369](https://github.com/developing-today/code/issues/9369) decision UX, inventory, receipt staging and reports | BA-048, BA-052–058, BA-092 | Open; blocked on BA-W01 to BA-W04 (all four open, so the blocked state is accurate) |
-| BA-W06 | [#9370](https://github.com/developing-today/code/issues/9370) general and contextual steering with verified orchestration | BA-097–100             | Open; design/build acceptance pending                      |
-| BA-W07 | [#9371](https://github.com/developing-today/code/issues/9371) backend integration, private release and operational evidence | BA-076–077, BA-090–091, BA-093–096, BA-101–102 | Open; tested implementation landed (PR #14289); production promotion gated, below |
-| BA-W08 | [#9372](https://github.com/developing-today/code/issues/9372) source-list recovery and product-research acceptance gates | BA-001–013             | Open; triaged; design/build acceptance pending             |
+| Key    | Issue                                                                                                                       | Scope                                          | State on 2026-11-29                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+| BA-W01 | [#9365](https://github.com/developing-today/code/issues/9365) identity, store membership and granular authorisation         | BA-003, BA-043–046, BA-078–089                 | Open; design/build acceptance pending                                               |
+| BA-W02 | [#9366](https://github.com/developing-today/code/issues/9366) canonical item graph, variants, ordering and annotations      | BA-014–042                                     | Open; design/build acceptance pending                                               |
+| BA-W03 | [#9367](https://github.com/developing-today/code/issues/9367) versioned commands, durable history and safe replay           | BA-017–018, BA-035–036, BA-047–051, BA-100     | Open; design/build acceptance pending                                               |
+| BA-W04 | [#9368](https://github.com/developing-today/code/issues/9368) defaults, research jobs, evidence and scoped refresh          | BA-059–075                                     | Open; triaged; design/build acceptance pending                                      |
+| BA-W05 | [#9369](https://github.com/developing-today/code/issues/9369) decision UX, inventory, receipt staging and reports           | BA-048, BA-052–058, BA-092                     | Open; blocked on BA-W01 to BA-W04 (all four open, so the blocked state is accurate) |
+| BA-W06 | [#9370](https://github.com/developing-today/code/issues/9370) general and contextual steering with verified orchestration   | BA-097–100                                     | Open; design/build acceptance pending                                               |
+| BA-W07 | [#9371](https://github.com/developing-today/code/issues/9371) backend integration, private release and operational evidence | BA-076–077, BA-090–091, BA-093–096, BA-101–102 | Open; tested implementation landed (PR #14289); production promotion gated, below   |
+| BA-W08 | [#9372](https://github.com/developing-today/code/issues/9372) source-list recovery and product-research acceptance gates    | BA-001–013                                     | Open; triaged; design/build acceptance pending                                      |
 
 ## The dependency graph
 
@@ -83,16 +83,16 @@ graph agrees exactly with the dependency column of
 `pkgs/bedside-and-away/WORK-GRAPH.md` and with each issue's own
 Dependencies section:
 
-| Workstream | Blocked by                                                                 |
-| ---------- | -------------------------------------------------------------------------- |
-| BA-W01 [#9365](https://github.com/developing-today/code/issues/9365) | — (foundation)                                                             |
-| BA-W02 [#9366](https://github.com/developing-today/code/issues/9366) | BA-W01, BA-W03                                                             |
-| BA-W03 [#9367](https://github.com/developing-today/code/issues/9367) | — (foundation)                                                             |
-| BA-W04 [#9368](https://github.com/developing-today/code/issues/9368) | BA-W01, BA-W02, BA-W03                                                     |
-| BA-W05 [#9369](https://github.com/developing-today/code/issues/9369) | BA-W01, BA-W02, BA-W03, BA-W04                                             |
-| BA-W06 [#9370](https://github.com/developing-today/code/issues/9370) | BA-W01, BA-W02, BA-W03, BA-W04                                             |
-| BA-W07 [#9371](https://github.com/developing-today/code/issues/9371) | BA-W01, BA-W02, BA-W03, BA-W04, BA-W05, BA-W06, BA-W08                     |
-| BA-W08 [#9372](https://github.com/developing-today/code/issues/9372) | BA-W02, BA-W04                                                             |
+| Workstream                                                           | Blocked by                                             |
+| -------------------------------------------------------------------- | ------------------------------------------------------ |
+| BA-W01 [#9365](https://github.com/developing-today/code/issues/9365) | — (foundation)                                         |
+| BA-W02 [#9366](https://github.com/developing-today/code/issues/9366) | BA-W01, BA-W03                                         |
+| BA-W03 [#9367](https://github.com/developing-today/code/issues/9367) | — (foundation)                                         |
+| BA-W04 [#9368](https://github.com/developing-today/code/issues/9368) | BA-W01, BA-W02, BA-W03                                 |
+| BA-W05 [#9369](https://github.com/developing-today/code/issues/9369) | BA-W01, BA-W02, BA-W03, BA-W04                         |
+| BA-W06 [#9370](https://github.com/developing-today/code/issues/9370) | BA-W01, BA-W02, BA-W03, BA-W04                         |
+| BA-W07 [#9371](https://github.com/developing-today/code/issues/9371) | BA-W01, BA-W02, BA-W03, BA-W04, BA-W05, BA-W06, BA-W08 |
+| BA-W08 [#9372](https://github.com/developing-today/code/issues/9372) | BA-W02, BA-W04                                         |
 
 In layers — identity and commands are the foundation, the item graph
 builds on both, and the release workstream fans in from everything:

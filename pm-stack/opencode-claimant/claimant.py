@@ -2312,7 +2312,10 @@ def main():
         working_directory = Path.cwd().resolve()
         primary_clone = PRIMARY_CLONE.resolve()
     except OSError as exc:
-        print(f"CLAIMANT-STARTUP-REFUSED (#8170): cannot resolve working directory: {exc}", file=sys.stderr)
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): cannot resolve working directory: {exc}",
+            file=sys.stderr,
+        )
         return 2
     if working_directory == primary_clone:
         print(

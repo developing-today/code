@@ -119,7 +119,10 @@ function fakeTransport(rows: string[], refuseWith?: number) {
   return { calls, fetchImpl };
 }
 
-async function makeStore(rows: string[], overrides?: { bindingId?: string; tokenBinding?: string; ttlSeconds?: number; now?: number }) {
+async function makeStore(
+  rows: string[],
+  overrides?: { bindingId?: string; tokenBinding?: string; ttlSeconds?: number; now?: number },
+) {
   const config = await makeConfig();
   const token = await mintDirectReadToken(config, {
     bindingId: overrides?.tokenBinding ?? BINDING_A,

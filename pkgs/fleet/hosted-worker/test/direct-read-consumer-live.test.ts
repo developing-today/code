@@ -156,7 +156,12 @@ function seedRecord(bindingId: string, number: number, kind: "issue" | "pr", dir
   };
 }
 
-async function seed(server: Server, namespace: string, operatorToken: string, records: MetadataRecord[]): Promise<void> {
+async function seed(
+  server: Server,
+  namespace: string,
+  operatorToken: string,
+  records: MetadataRecord[],
+): Promise<void> {
   for (const ddl of [METADATA_TABLE_DDL, METADATA_BINDING_INDEX_DDL]) {
     const res = await execute(server, namespace, operatorToken, ddl);
     assert.equal(res.status, 200, `seed DDL on ${namespace}: ${await res.text()}`);
@@ -216,7 +221,9 @@ test("live consumer: the collector's query load runs direct under a minted token
       const now = Math.floor(Date.now() / 1000);
       const head = b64url(enc.encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "metadata-key" })));
       const body = b64url(enc.encode(JSON.stringify({ a: "rw", id: namespace, iat: now, exp: now + 3600 })));
-      const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, enc.encode(`${head}.${body}`)));
+      const sig = new Uint8Array(
+        await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, enc.encode(`${head}.${body}`)),
+      );
       return `${head}.${body}.${b64url(sig)}`;
     };
 
@@ -239,7 +246,9 @@ test("live consumer: the collector's query load runs direct under a minted token
       seedRecord(BINDING_A, 103, "pr", parentRef),
       seedRecord(BINDING_B, 200, "issue", parentRef),
     ]);
-    await seed(server, "tenant-b-db", await signOperator("tenant-b-db"), [seedRecord(BINDING_B, 200, "issue", parentRef)]);
+    await seed(server, "tenant-b-db", await signOperator("tenant-b-db"), [
+      seedRecord(BINDING_B, 200, "issue", parentRef),
+    ]);
 
     // --- The consumer run: the collector's engine over the direct
     // path, under a token minted for tenancy A.

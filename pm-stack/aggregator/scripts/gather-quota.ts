@@ -782,7 +782,6 @@ async function collectRuns(
   const asked = parseSubcommandResults(askStdout, "explicit ask");
   const askMs = Date.now() - askT0;
 
-
   // Per-provider group choice, the pre-rewire discipline generalized:
   // a listing group with an ok row wins (the ask is not consulted for
   // it); otherwise a fresher ask group with an ok row replaces it;

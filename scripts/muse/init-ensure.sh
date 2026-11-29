@@ -223,8 +223,8 @@ except Exception:
   # cache-status answer proves the daemon serves. The local line
   # must read UP.
   _gc_up=0
-  if [ -n "$FLEET_BIN_OK" ] && timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null \
-      | grep -Eq '^127\.0\.0\.1:4802[[:space:]]+UP'; then
+  if [ -n "$FLEET_BIN_OK" ] && timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
+    grep -Eq '^127\.0\.0\.1:4802[[:space:]]+UP'; then
     _gc_up=1
   fi
   if [ "$_gc_up" != 1 ]; then

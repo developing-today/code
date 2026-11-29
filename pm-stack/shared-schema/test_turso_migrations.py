@@ -398,8 +398,7 @@ class ConstraintTests(unittest.TestCase):
         self.ok(insert, ("inc-3", "k3", "info"))
         self.refused(insert, ("inc-4", "k4", "fatal"))
         row = self.db.execute(
-            "SELECT status, occurrences FROM agg_alerts_incidents"
-            " WHERE id = 'inc-1'"
+            "SELECT status, occurrences FROM agg_alerts_incidents WHERE id = 'inc-1'"
         ).fetchone()
         self.assertEqual(tuple(row), ("open", 1))
 
@@ -414,10 +413,7 @@ class ConstraintTests(unittest.TestCase):
             "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
             " severity, title) VALUES ('inc-3', 'svc-a', 'k2', 'info', 't')"
         )
-        self.ok(
-            "UPDATE agg_alerts_incidents SET status = 'closed'"
-            " WHERE id = 'inc-1'"
-        )
+        self.ok("UPDATE agg_alerts_incidents SET status = 'closed' WHERE id = 'inc-1'")
         self.ok(insert, ("inc-4",))
 
     def test_incident_event_kind_contract(self):
@@ -565,8 +561,7 @@ class ConstraintTests(unittest.TestCase):
             " 'developing-today/code#1744', '2026-11-29T00:00:00Z')"
         )
         self.refused(
-            "DELETE FROM shared_items"
-            " WHERE ref = 'developing-today/code#1744'"
+            "DELETE FROM shared_items WHERE ref = 'developing-today/code#1744'"
         )
 
     def insert_quota_entry(self, **overrides):
@@ -661,9 +656,7 @@ class ConstraintTests(unittest.TestCase):
         )
         self.ok(insert_repo, (1200, 3, 9, 400, 55, 2, 1))
         self.ok(
-            insert_repo.replace(
-                "'developing-today/code'", "'developing-today/fleet'"
-            ),
+            insert_repo.replace("'developing-today/code'", "'developing-today/fleet'"),
             (None, None, None, None, None, None, None),
         )
         self.refused(insert_repo, (-1, 0, 0, 0, 0, 0, 0))
@@ -683,9 +676,7 @@ class ConstraintTests(unittest.TestCase):
             "INSERT INTO agg_coverage_repos (slot, repo) VALUES"
             " ('weekly', 'developing-today/code')"
         )
-        self.refused(
-            "DELETE FROM agg_coverage_reports WHERE slot = 'weekly'"
-        )
+        self.refused("DELETE FROM agg_coverage_reports WHERE slot = 'weekly'")
 
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(

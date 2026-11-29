@@ -16,15 +16,15 @@ schedule registry still lists the job enabled.
 Read from the job's own run history (cron runs for `stale-pr-warden`,
 daily 10:12 America/Chicago) on 2026-11-29:
 
-| Run | Result | Shepherd tasks filed |
-| --- | --- | --- |
-| 2026-11-23 | succeeded | merge tasks 21359, 21360 + triage 21361–21364 (cap-limited) |
-| 2026-11-24 | succeeded | 7 tasks enqueued (23578–23584), all read back |
-| 2026-11-25 | failed | 0 — every queue broker call failed (tunnel EPERM/EAGAIN); 9 packets saved for the next run |
-| 2026-11-26 | succeeded | 6 pr_shepherd tasks (24284–24289), read back queued |
-| 2026-11-27 | succeeded | 10 pr_shepherd tasks (26250–26259), read back queued; 43 unowned merge-ready PRs deferred past the 10-action cap |
-| 2026-11-28 | failed | 0 — broker unreachable by every route tried; dedupe unreadable, so no filing (fail-closed by design) |
-| 2026-11-29 | failed | issue + PR comment filed; both packets built but validate+enqueue failed — "fleet queue broker unreachable (proxy closed during CONNECT)" |
+| Run        | Result    | Shepherd tasks filed                                                                                                                      |
+| ---------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-23 | succeeded | merge tasks 21359, 21360 + triage 21361–21364 (cap-limited)                                                                               |
+| 2026-11-24 | succeeded | 7 tasks enqueued (23578–23584), all read back                                                                                             |
+| 2026-11-25 | failed    | 0 — every queue broker call failed (tunnel EPERM/EAGAIN); 9 packets saved for the next run                                                |
+| 2026-11-26 | succeeded | 6 pr_shepherd tasks (24284–24289), read back queued                                                                                       |
+| 2026-11-27 | succeeded | 10 pr_shepherd tasks (26250–26259), read back queued; 43 unowned merge-ready PRs deferred past the 10-action cap                          |
+| 2026-11-28 | failed    | 0 — broker unreachable by every route tried; dedupe unreadable, so no filing (fail-closed by design)                                      |
+| 2026-11-29 | failed    | issue + PR comment filed; both packets built but validate+enqueue failed — "fleet queue broker unreachable (proxy closed during CONNECT)" |
 
 Three distinct causes, in order of weight:
 
@@ -43,7 +43,7 @@ Three distinct causes, in order of weight:
 3. **The issue's "none since 2026-11-17" premise is stale.** It was
    true of the store the 2026-11-22 flow review checked; filing
    resumed 2026-11-23 and continued whenever the broker answered. The
-   tracker stayed open because the *symptom* (ready PRs sitting
+   tracker stayed open because the _symptom_ (ready PRs sitting
    unmerged) persisted — driven by causes 1 and 2, not by a dead job.
 
 ## The fallback (item 3) is landed and verified

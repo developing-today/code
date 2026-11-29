@@ -1,21 +1,23 @@
 # Issue census 2026-11-29 — group hatch (dezren39/hatch)
 
-Repo label-set note: live label list (verified 2026-11-29 via `fleet gh label list`) contains ONLY the GitHub default labels (bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix) plus `design` and `epic/*` (epic/design-register, epic/fleet-orchestration, epic/opencode-platform, epic/storage). The fleet taxonomy families kind/*, priority/*, status/*, effort/*, queue/*, work/*, app/*, area/*, source/*, roadmap/*, meta/*, review/*, user/* do NOT exist in this repo. Per task instruction, those families are noted as differing rather than forced/coin-created wholesale; audits below assess labelling against the labels this repo actually uses (bug/documentation/enhancement/question/design/epic/*), and priority is assessed in prose in the census comment where no priority/* label exists to change.
-
+Repo label-set note: live label list (verified 2026-11-29 via `fleet gh label list`) contains ONLY the GitHub default labels (bug, documentation, duplicate, enhancement, good first issue, help wanted, invalid, question, wontfix) plus `design` and `epic/*` (epic/design-register, epic/fleet-orchestration, epic/opencode-platform, epic/storage). The fleet taxonomy families kind/_, priority/_, status/_, effort/_, queue/_, work/_, app/_, area/_, source/_, roadmap/_, meta/_, review/_, user/* do NOT exist in this repo. Per task instruction, those families are noted as differing rather than forced/coin-created wholesale; audits below assess labelling against the labels this repo actually uses (bug/documentation/enhancement/question/design/epic/_), and priority is assessed in prose in the census comment where no priority/_ label exists to change.
 
 ## #1 — Repo hygiene: history & tip cleanup notes (low priority, measured 2026-10-31)
+
 - Verdict: not-edited (concrete reason: edit attempt failed and its outcome could not be verified — see Actions)
 - State: OPEN (verified live 2026-11-29 via `fleet gh issue view 1`)
-- Gaps: no labels at all; no `## Acceptance criteria` section; no comments. Fleet taxonomy families (kind/*/priority/*/status/*/effort/*) do not exist in this repo (see repo note above), so labelling was assessed against the repo's actual label set.
+- Gaps: no labels at all; no `## Acceptance criteria` section; no comments. Fleet taxonomy families (kind/_/priority/_/status/_/effort/_) do not exist in this repo (see repo note above), so labelling was assessed against the repo's actual label set.
 - Strengths: body is a complete, self-contained record — measured snapshot (181 commits, ~105.4 MB pack / 100 MB tip, 1.5 GB local clone with 1.13 GiB loose objects), explicit verdict (no history rewrite) with reasoning, standing forward-hygiene rules, and a named re-run trigger (quarterly, or main pack >~250 MB). Priority is unambiguous in prose: low priority, documentation only, no action needed — that matches priority/low in substance; no priority/* label exists in this repo to apply.
 - Blockers: none in fact. The optional local `git gc` (~1.3 GB reclaimable) is deferred by Drew's choice (2026-10-31), recorded in the body — a deferral, not a blocker.
 - Actions attempted: prepared full body (original verbatim + appended `## Acceptance criteria` with 4 checkable criteria derived from the issue's own ask) at /tmp/census-hatch/body1.md and ran `fleet gh issue edit 1 --add-label documentation --body-file ...`. The edit returned `Post "https://api.github.com/graphql": context deadline exceeded` (exit 1). A follow-up verification read (`fleet gh issue view 1 --json labels,body`) produced no output and was killed (SIGTERM) after ~250 s. Therefore: labels added — UNVERIFIED (documentation was requested, application unknown); AC appended — UNVERIFIED; priority change — none (no priority/* family in this repo); title change — none; census comment — NOT posted (fleet gh failing; see stopping point below).
 
 ## Issues #8, #9, #10, #11, #13, #27, #30, #33
+
 - Verdict (each): not-edited (concrete reason: not audited — census stopped early on repeated `fleet gh` failures before these issues could be fetched live; snapshot data in the group file was not treated as a substitute for the required live re-verification)
 - No edits, no comments were made on any of these.
 
 ## TOTALS
+
 - assigned: 9 (#1, #8, #9, #10, #11, #13, #27, #30, #33)
 - audited: 1 (#1, fully fetched live + comments skimmed — comments list was empty)
 - edited: 0 confirmed (1 edit attempted on #1, outcome unverified due to `fleet gh` timeouts)
@@ -38,6 +40,7 @@ Repo label-set update since wave 1: the live label list now ALSO contains `acces
 Parallel-lane coverage found on arrival: every issue in the group already carried at least one 2026-11-29 census note (Xaltha seat + Felix on #1/#8/#9/#10/#11/#13/#27/#30; Felix only on #33). Per instructions, wave 2 did NOT duplicate those verdicts — it re-verified live state (state, body, labels, comments) firsthand for all 9 and applied only residual fixes.
 
 ## #1 — Repo hygiene: history & tip cleanup notes
+
 - Wave 1 edit resolution: **PARTIALLY landed.** Live re-read (wave 2, before any edit): labels = `documentation`, `priority/low` — the `documentation` label LANDED. Body = original text verbatim with NO `## Acceptance criteria` section — the AC append did NOT land.
 - Gaps (residual): missing AC section only.
 - Strengths: as wave 1 recorded — complete measured record, explicit no-rewrite verdict, standing hygiene rules, low priority correct in prose and now also as `priority/low` label.
@@ -46,6 +49,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority change: none.
 
 ## #8 — Nix persistence design (shipped — tracking home)
+
 - State: OPEN. Labels: design, epic/design-register, epic/storage, priority/low — sane, complete.
 - Gaps: no literal `## Acceptance criteria` heading; in-substance equivalent present (Status: shipped/completed 2026-09-29 + verification narrative + living-doc pointer). No residual fix applied — both parallel lanes left the body untouched and wave 2 concurs for a completed tracking-home record.
 - Strengths: complete design record (constraints, disproven bind-mount, proven tarball restore, final symlink+shim design), register pointer (code design register entry X1).
@@ -54,6 +58,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: low — correct, unchanged.
 
 ## #9 — Sol's six-point nix simplification plan (shipped — tracking home)
+
 - State: OPEN. Labels: design, epic/design-register, epic/storage, priority/low — sane.
 - Gaps: no literal AC heading; in-substance equivalent present (implementation COMPLETE same day, verified, commit 9729491, documented reversal on point 1). No residual fix.
 - Strengths: complete record incl. Drew's approval quote, verification results, register entry X2.
@@ -62,6 +67,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: low — correct, unchanged.
 
 ## #10 — Comprehensive environment knowledge base (shipped — tracking home)
+
 - State: OPEN. Labels: design, epic/design-register, priority/low — sane. (Noted: siblings #8/#9 also carry epic/storage; #10 is a knowledge-base build-out, not storage work — absence assessed as correct, not a gap.)
 - Gaps: no literal AC heading; in-substance equivalent present (delivered same morning, 7 docs, commit 57efbb6). No residual fix.
 - Strengths: complete record, register entry X4; cleanup candidates (`.nix-portable/` 887M, `tools/nix-portable/` 65M) explicitly recorded as NOT deleted pending Drew's word.
@@ -70,6 +76,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: low — correct, unchanged.
 
 ## #11 — OpenCode server on the sandbox (shipped — tracking home)
+
 - State: OPEN. Labels: design, epic/design-register, epic/opencode-platform, priority/low — sane.
 - Gaps: no literal AC heading; in-substance equivalent present (shipped-then-superseded status, end-to-end verification, supersession pointer to register F3.2). No residual fix.
 - Strengths: complete record; build-time loose end (only 3 Cloudflare providers credentialed) recorded and noted moot after consolidation.
@@ -78,6 +85,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: low — correct, unchanged.
 
 ## #13 — Fleet content-creation throttle: remaining phases
+
 - State: OPEN. Labels: enhancement, epic/fleet-orchestration, priority/high — sane.
 - Gaps: none material. Acceptance present in substance as `### Acceptance (carried from code#2227)` with testable criteria. Sequencing dependency on phase 1 (hatch#3) is stated in body + Links.
 - Strengths: full spec values carried intact from code#2227 (budgets, breaker rules, rollout order), design/PR links, merged implementation PR #18 documented in thread.
@@ -86,6 +94,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: high — correct, unchanged. Needs-Drew: the enforce-flip decision at the warn-week review (~2026-11-30).
 
 ## #27 — seat exec file-content writes denied (EPERM) after boot 3d2f824a recycle
+
 - State: OPEN. Labels: bug, priority/normal — sane.
 - Gaps: no AC section; acceptable for an incident record whose ask (platform-side diagnosis of the boot-profile change) is stated plainly in the body. No residual fix.
 - Strengths: precise incident record (boot id, timestamps, symptom matrix, workarounds); recovery comment (2026-11-25) records the symptom self-resolved ~40 min after onset with no deliberate fix.
@@ -94,6 +103,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: normal — correct, unchanged.
 
 ## #30 — hatch primary cannot merge origin/main: platform guard refuses rename/unlink of TOOLS.md
+
 - State: OPEN. Labels: bug, priority/high — sane.
 - Gaps: no AC section; resolution paths are named concretely in the body (supervised merge window with guard lifted, or accepted in-place content merge) — acceptance in substance. No residual fix.
 - Strengths: exemplary bug report (exact error, filesystem-level root cause, hazard handling documented); thread carries same-day clone-cleaning evidence updates (divergence growing 55 → 65 behind) and Felix scoping note proving the blockage is seat-specific.
@@ -102,6 +112,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: high — correct, unchanged. Needs-Drew/platform: a platform-level answer (guard-lift window or accepted in-place merge) — already surfaced repeatedly by clone-cleaning passes.
 
 ## #33 — Dependency Dashboard (Renovate)
+
 - State: OPEN. Labels: documentation, priority/low — sane for a bot dashboard.
 - Gaps: no AC — not applicable: the body is Renovate-bot-maintained and self-updating; editing it would be overwritten and is not a census fix. No residual fix.
 - Strengths: dashboard is current ("no open or pending branches") and lists detected dependencies by ecosystem (cargo, github-actions, npm).
@@ -110,6 +121,7 @@ Parallel-lane coverage found on arrival: every issue in the group already carrie
 - Priority: low — correct, unchanged.
 
 ## WAVE 2 TOTALS
+
 - assigned: 9 (#1, #8, #9, #10, #11, #13, #27, #30, #33)
 - audited: 9 (all re-verified live firsthand: state, body, labels, comments)
 - edited: 1 (#1 — AC section appended; wave 1's `documentation` label confirmed landed and NOT re-applied)

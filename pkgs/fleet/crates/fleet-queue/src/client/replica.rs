@@ -406,7 +406,9 @@ pub(super) fn sync_up_via_broker(
 ) -> Result<ReconcileReport, ReplicaError> {
     let mut report = ReconcileReport::default();
     for claim in replica.local_claims()? {
-        let holder = broker.broker_row(claim.task_id).and_then(|row| row_holder(&row));
+        let holder = broker
+            .broker_row(claim.task_id)
+            .and_then(|row| row_holder(&row));
         match holder {
             Some((w, l)) if w == claim.worker && l == claim.lane => {
                 report.synced_claims.push(claim.task_id);
@@ -423,7 +425,10 @@ pub(super) fn sync_up_via_broker(
             None => match broker.claim_by_id(&claim) {
                 Ok(()) => report.synced_claims.push(claim.task_id),
                 Err(_) => {
-                    match broker.broker_row(claim.task_id).and_then(|row| row_holder(&row)) {
+                    match broker
+                        .broker_row(claim.task_id)
+                        .and_then(|row| row_holder(&row))
+                    {
                         Some((w, l)) if w == claim.worker && l == claim.lane => {
                             report.synced_claims.push(claim.task_id);
                         }
@@ -452,11 +457,8 @@ struct TransportBroker;
 
 impl BrokerClaims for TransportBroker {
     fn broker_row(&self, task_id: i64) -> Option<Value> {
-        let resp = call_result(
-            "/list",
-            &json!({"rich": true, "task": task_id, "limit": 1}),
-        )
-        .ok()?;
+        let resp =
+            call_result("/list", &json!({"rich": true, "task": task_id, "limit": 1})).ok()?;
         if resp.get("ok").and_then(Value::as_bool) != Some(true) {
             return None;
         }
@@ -571,7 +573,10 @@ mod tests {
             replica_path_from(Some("/tmp/r.sqlite3"), Some("off"), Some("/home/x")),
             None
         );
-        assert_eq!(replica_path_from(None, Some(" OFF "), Some("/home/x")), None);
+        assert_eq!(
+            replica_path_from(None, Some(" OFF "), Some("/home/x")),
+            None
+        );
         // No home and no explicit path: the client holds no replica.
         assert_eq!(replica_path_from(None, None, None), None);
         assert_eq!(replica_path_from(None, None, Some("")), None);
@@ -743,7 +748,11 @@ mod tests {
         // honestly reports db-degraded / local-replica.
         let (_tmp, mut replica) = seeded_replica(
             "serve-pick",
-            &[task(1, Some(5), 900), task(2, Some(5), 800), task(3, Some(1), 950)],
+            &[
+                task(1, Some(5), 900),
+                task(2, Some(5), 800),
+                task(3, Some(1), 950),
+            ],
         );
         let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
         let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
@@ -764,9 +773,12 @@ mod tests {
         // would choose another; a second by-id claim on the held
         // task is the broker path's no-claim outcome, not a serve
         // of something else.
-        let (_tmp, mut replica) =
-            seeded_replica("serve-by-id", &[task(1, Some(1), 100), task(2, Some(9), 900)]);
-        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 2});
+        let (_tmp, mut replica) = seeded_replica(
+            "serve-by-id",
+            &[task(1, Some(1), 100), task(2, Some(9), 900)],
+        );
+        let body =
+            json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 2});
         let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
         assert_eq!((out["id"].as_i64(), code), (Some(2), 0));
         let (out, code) = serve_claim_with(&mut replica, &body).expect("refusal is still a serve");
@@ -823,7 +835,8 @@ mod tests {
             json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 7});
         assert!(serve_claim_with(&mut replica, &claim_body).is_some());
 
-        let hb = json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "extend_seconds": 600});
+        let hb =
+            json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "extend_seconds": 600});
         let (out, code) = serve_heartbeat_with(&mut replica, &hb).expect("heartbeat serves");
         assert_eq!(code, 0);
         assert_eq!(out["mode_line"]["route"], json!("local-replica"));
@@ -841,8 +854,8 @@ mod tests {
         assert_eq!(out["stage"], json!("build"));
 
         let cp_foreign = json!({"task_id": 7, "worker": "worker-b", "lane": "lane-x", "stage": "build", "progress": {}});
-        let (_, code) = serve_checkpoint_with(&mut replica, &cp_foreign)
-            .expect("refusal is still a serve");
+        let (_, code) =
+            serve_checkpoint_with(&mut replica, &cp_foreign).expect("refusal is still a serve");
         assert_eq!(code, NOT_HELD_EXIT);
     }
 
@@ -1116,7 +1129,10 @@ mod tests {
         let printed = reconcile_report_json(&report_b);
         assert_eq!(printed["zero_lost"], json!(true));
         assert_eq!(printed["double_claims"][0]["task_id"], json!(101));
-        assert_eq!(printed["double_claims"][0]["local_worker"], json!("worker-beta"));
+        assert_eq!(
+            printed["double_claims"][0]["local_worker"],
+            json!("worker-beta")
+        );
         let accounted: std::collections::HashSet<i64> = report_a
             .synced_claims
             .iter()

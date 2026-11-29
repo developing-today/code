@@ -38,10 +38,10 @@ namespaced-table decision or the #3142 storage choice.
   `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
   pattern), and the views group followed the same way
   (`migrations/20261129_0002_agg_views`: `agg_views`), and the alerts
-group followed the same way (`migrations/20261129_0003_agg_alerts`:
-`agg_alerts_incidents` + `agg_alerts_incident_events` +
-`agg_alerts_notification_sends`; the push-subscription registry stays
-out of the shared schema — it holds Web Push key material). The
+  group followed the same way (`migrations/20261129_0003_agg_alerts`:
+  `agg_alerts_incidents` + `agg_alerts_incident_events` +
+  `agg_alerts_notification_sends`; the push-subscription registry stays
+  out of the shared schema — it holds Web Push key material). The
   projector's shared side followed the same way
   (`migrations/20261129_0004_shared_items_links`: `shared_items` +
   `shared_links`), and that slice records the projector `pmp_*`

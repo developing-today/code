@@ -14,9 +14,7 @@ const TOKEN = "caller-token-for-tests";
 function jobsResponder(rows: Array<Array<string | number | null>>) {
   return (sqls: string[]) =>
     sqls.map((sql) =>
-      sql.includes("FROM jobs")
-        ? executeResult([...JOB_COLUMNS], rows)
-        : executeResult(["one"], [[1]]),
+      sql.includes("FROM jobs") ? executeResult([...JOB_COLUMNS], rows) : executeResult(["one"], [[1]]),
     );
 }
 
@@ -162,6 +160,9 @@ describe("scheduled (Cron Trigger)", () => {
     const env = await authedEnv(gw);
     const res = await worker.fetch(req("/version"), env);
     expect(res.status).toBe(200);
-    await worker.scheduled({ cron: "*/15 * * * *" }, { D1GW: new FakeGateway(() => [executeResult([], []), executeResult([], [])]) });
+    await worker.scheduled(
+      { cron: "*/15 * * * *" },
+      { D1GW: new FakeGateway(() => [executeResult([], []), executeResult([], [])]) },
+    );
   });
 });

@@ -5,13 +5,7 @@
 // execute results positionally by column name; a gateway error step
 // is a thrown failure, never data.
 import { describe, expect, test } from "bun:test";
-import {
-  GatewayJobsStore,
-  JOB_COLUMNS,
-  pipelineBody,
-  runStatements,
-  type HranaExecuteResult,
-} from "../src/jobs.ts";
+import { GatewayJobsStore, JOB_COLUMNS, pipelineBody, runStatements, type HranaExecuteResult } from "../src/jobs.ts";
 import { FakeGateway, JOB_ROW, executeResult } from "./fake-gateway.ts";
 
 function jobsGateway(rows: Array<Array<string | number | null>>) {
@@ -65,10 +59,7 @@ describe("GatewayJobsStore.getJob", () => {
 
 describe("GatewayJobsStore.heartbeat", () => {
   test("writes only its own meta table: create + upsert in one pipeline", async () => {
-    const gw = new FakeGateway(() => [
-      executeResult([], []),
-      executeResult([], []),
-    ]);
+    const gw = new FakeGateway(() => [executeResult([], []), executeResult([], [])]);
     const store = new GatewayJobsStore(gw);
     await store.heartbeat("2026-11-29T21:45:00.000Z", "*/15 * * * *");
 
@@ -126,9 +117,7 @@ describe("execute result typing", () => {
     const row: HranaExecuteResult = {
       cols: JOB_COLUMNS.map((name) => ({ name, decltype: null })),
       rows: [
-        JOB_COLUMNS.map((c) =>
-          c === "exit_code" ? { type: "text" as const, value: "7" } : { type: "null" as const },
-        ),
+        JOB_COLUMNS.map((c) => (c === "exit_code" ? { type: "text" as const, value: "7" } : { type: "null" as const })),
       ],
       affected_row_count: 0,
       last_insert_rowid: null,

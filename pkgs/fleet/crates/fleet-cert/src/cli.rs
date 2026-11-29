@@ -208,7 +208,10 @@ pub(crate) fn emit(json_out: bool, text: String, value: Value) -> i32 {
 }
 
 /// The shared validity flags (§5.4/§6.3).
-pub(crate) fn validity(p: &Parsed, default_lifetime: CalendarDuration) -> Result<(Rfc3339, Rfc3339)> {
+pub(crate) fn validity(
+    p: &Parsed,
+    default_lifetime: CalendarDuration,
+) -> Result<(Rfc3339, Rfc3339)> {
     let nb = p.get("not-before").map(Rfc3339::parse).transpose()?;
     let vf = p
         .get("valid-for")

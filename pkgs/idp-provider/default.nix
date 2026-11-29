@@ -2,14 +2,23 @@
 # #13409). Follows the repo's small-Rust-package pattern
 # (rustPlatform.buildRustPackage with cargoLock, as in the
 # fleet-brokers package in pkgs/fleet and the atlas-search monolith).
-{ lib, rustPlatform, pkg-config, libclang, xmlsec }:
+{
+  lib,
+  rustPlatform,
+  pkg-config,
+  libclang,
+  xmlsec,
+}:
 
 rustPlatform.buildRustPackage {
   pname = "idp-provider";
   version = "0.1.0";
   src = ./.;
   cargoLock.lockFile = ./Cargo.lock;
-  nativeBuildInputs = [ pkg-config libclang ];
+  nativeBuildInputs = [
+    pkg-config
+    libclang
+  ];
   buildInputs = [ xmlsec ];
   LIBCLANG_PATH = "${libclang.lib}/lib";
 

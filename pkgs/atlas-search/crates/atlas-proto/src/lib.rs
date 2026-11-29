@@ -1105,7 +1105,8 @@ mod tests {
         // narrower one — and the scope is a set: order and
         // repetition do not change the key.
         let p = SearchParametersV1::default();
-        let key = |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, 0, false, false);
+        let key =
+            |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, 0, false, false);
         let a = vec!["agent-memory".to_string()];
         let ab = vec!["agent-memory".to_string(), "fleet-memory".to_string()];
         let ba = vec!["fleet-memory".to_string(), "agent-memory".to_string()];
@@ -1114,7 +1115,11 @@ mod tests {
         assert_eq!(key(&ab), key(&ba), "scope is a set: order is not material");
         assert_eq!(
             key(&ab),
-            key(&["agent-memory".into(), "agent-memory".into(), "fleet-memory".into()]),
+            key(&[
+                "agent-memory".into(),
+                "agent-memory".into(),
+                "fleet-memory".into()
+            ]),
             "scope is a set: repetition is not material"
         );
         assert_eq!(

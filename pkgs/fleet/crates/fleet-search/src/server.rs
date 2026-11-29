@@ -693,7 +693,9 @@ fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), Serve
     // shape the stage registry accepts. A malformed scope is a
     // bad request, never a silently widened or narrowed search.
     if req.corpora.len() > 64 {
-        return Err(ServerError::bad_request("corpora must name at most 64 corpora"));
+        return Err(ServerError::bad_request(
+            "corpora must name at most 64 corpora",
+        ));
     }
     for corpus in &req.corpora {
         if corpus.is_empty()
