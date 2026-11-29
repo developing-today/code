@@ -140,6 +140,19 @@ def _table_rows_and_hash(conn, table):
     return len(serials), digest.hexdigest()
 
 
+def _tables_manifest(sqlite_path):
+    """Per-table row counts and content hashes for the manifest."""
+    tables = []
+    conn = sqlite3.connect("file:%s?mode=ro" % sqlite_path, uri=True)
+    try:
+        for table in _table_names(conn):
+            rows, content = _table_rows_and_hash(conn, table)
+            tables.append({"name": table, "rows": rows, "sha256": content})
+    finally:
+        conn.close()
+    return tables
+
+
 def build_manifest(database, sqlite_path, dump_bytes, exported_at):
     """Build the export manifest for one database snapshot.
 
@@ -148,20 +161,36 @@ def build_manifest(database, sqlite_path, dump_bytes, exported_at):
     Returns a JSON-serializable dict with the database name, the
     timestamp, the dump sha256, and the per-table entries.
     """
-    manifest = {
+    return {
         "database": database,
         "exported_at": exported_at,
         "dump_sha256": hashlib.sha256(dump_bytes).hexdigest(),
-        "tables": [],
+        "tables": _tables_manifest(sqlite_path),
     }
-    conn = sqlite3.connect("file:%s?mode=ro" % sqlite_path, uri=True)
-    try:
-        for table in _table_names(conn):
-            rows, content = _table_rows_and_hash(conn, table)
-            manifest["tables"].append({"name": table, "rows": rows, "sha256": content})
-    finally:
-        conn.close()
-    return manifest
+
+
+def dump_sha256_streaming(dump_path, chunk_size=1024 * 1024):
+    """SHA-256 of a dump file, read in bounded chunks (never whole)."""
+    digest = hashlib.sha256()
+    with open(dump_path, "rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_manifest_from_dump_file(database, sqlite_path, dump_path, exported_at):
+    """``build_manifest`` for a dump still on disk: the dump hash is
+    computed incrementally, so production-sized exports never load
+    whole into memory."""
+    return {
+        "database": database,
+        "exported_at": exported_at,
+        "dump_sha256": dump_sha256_streaming(dump_path),
+        "tables": _tables_manifest(sqlite_path),
+    }
 
 
 def _cmd_plan(args):
@@ -171,9 +200,9 @@ def _cmd_plan(args):
 
 
 def _cmd_manifest(args):
-    with open(args.dump, "rb") as fh:
-        dump_bytes = fh.read()
-    manifest = build_manifest(args.db, args.sqlite, dump_bytes, args.exported_at)
+    manifest = build_manifest_from_dump_file(
+        args.db, args.sqlite, args.dump, args.exported_at
+    )
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:

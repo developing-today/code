@@ -54,6 +54,7 @@ class RunnerFixture(unittest.TestCase):
             "log = os.environ['FAKE_RESTIC_LOG']\n"
             "args = sys.argv[1:]\n"
             "entry = {'argv': args}\n"
+            "entry['restic_password'] = os.environ.get('RESTIC_PASSWORD')\n"
             "if 'backup' in args:\n"
             "    stage = Path(args[args.index('backup') + 1])\n"
             "    entry['staged'] = sorted(p.name for p in stage.iterdir())\n"
@@ -75,11 +76,18 @@ class RunnerFixture(unittest.TestCase):
             "db, dump, sqlite = sys.argv[1], sys.argv[2], sys.argv[3]\n"
             "if db == os.environ.get('FAKE_EXPORT_FAIL', ''):\n"
             "    sys.exit(3)\n"
+            "if os.environ.get('FAKE_EXPORT_BIG'):\n"
+            "    line = \"INSERT INTO t VALUES (1, 'a');\\n\"\n"
+            "    with open(dump, 'w') as fh:\n"
+            "        fh.write('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);\\n')\n"
+            "        for _ in range(90000):\n"
+            "            fh.write(line)\n"
             "conn = sqlite3.connect(sqlite)\n"
             "conn.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)')\n"
             "conn.executemany('INSERT INTO t VALUES (?, ?)', [(1, 'a'), (2, 'b')])\n"
             "conn.commit(); conn.close()\n"
-            "Path(dump).write_text(\"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);\\nINSERT INTO t VALUES (1, 'a');\\nINSERT INTO t VALUES (2, 'b');\\nCOMMIT;\\n\")\n"
+            "if not os.environ.get('FAKE_EXPORT_BIG'):\n"
+            "    Path(dump).write_text(\"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);\\nINSERT INTO t VALUES (1, 'a');\\nINSERT INTO t VALUES (2, 'b');\\nCOMMIT;\\n\")\n"
         )
         self.exporter.chmod(0o755)
         self.work = root / "work"
@@ -90,11 +98,15 @@ class RunnerFixture(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_runner(self, extra_env=None):
+    def run_runner(self, extra_env=None, password_env="RESTIC_PASSWORD",
+                   drop_env=()):
         env = dict(self.env)
         if extra_env:
             env.update(extra_env)
+        for name in drop_env:
+            env.pop(name, None)
         old = dict(os.environ)
+        os.environ.clear()
         os.environ.update(env)
         try:
             return mod.run(
@@ -104,6 +116,7 @@ class RunnerFixture(unittest.TestCase):
                 str(self.work),
                 restic_bin=str(self.restic),
                 compress_cmd="cat",
+                password_env=password_env,
                 exported_at="2026-11-24T00:00:00Z",
             )
         finally:
@@ -144,6 +157,37 @@ class RunnerAcceptance(RunnerFixture):
                             ("--keep-monthly", "12")):
             self.assertEqual(argv[argv.index(flag) + 1], value)
         self.assertIn("--prune", argv)
+
+    def test_custom_password_env_reaches_restic_as_restic_password(self):
+        # Review finding 1: a custom --password-env NAME must reach the
+        # restic child as RESTIC_PASSWORD, the interface restic reads.
+        report = self.run_runner(
+            extra_env={"CUSTOM_MESH_PW": "fixture-custom-secret"},
+            password_env="CUSTOM_MESH_PW",
+            drop_env=("RESTIC_PASSWORD",),
+        )
+        self.assertEqual(report, {db: "ok" for db in mod.CLASS_A_DATABASES})
+        entries = self.entries()
+        self.assertTrue(entries)
+        for e in entries:
+            self.assertEqual(e["restic_password"], "fixture-custom-secret")
+
+    def test_large_dump_manifest_hashes_streaming_content(self):
+        # Review finding 2: a multi-MiB dump (spanning the 1 MiB hash
+        # chunks) manifests with the sha256 of its full content without
+        # the runner loading it whole.
+        import hashlib
+        report = self.run_runner(extra_env={"FAKE_EXPORT_BIG": "1"})
+        self.assertEqual(report, {db: "ok" for db in mod.CLASS_A_DATABASES})
+        backups = [e for e in self.entries() if "backup" in e["argv"]]
+        self.assertEqual(len(backups), 3)
+        for e in backups:
+            content = e["dump_zst"].encode()
+            self.assertGreater(len(content), 2 * 1024 * 1024)
+            self.assertEqual(
+                e["manifest"]["dump_sha256"],
+                hashlib.sha256(content).hexdigest(),
+            )
 
     def test_one_db_failure_does_not_block_others(self):
         report = self.run_runner(extra_env={"FAKE_EXPORT_FAIL": "atlas"})

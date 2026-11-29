@@ -37,10 +37,12 @@ After all databases, retention runs once for the class-A tag set:
 
 Failure isolation: one database's failure is reported on its own
 line, never blocks the others, and makes the run exit non-zero at the
-end. The restic password is referenced by environment-variable NAME
-only (``--password-env``, default ``RESTIC_PASSWORD``); the runner
-never reads, stores, or prints a credential value, and the repository
-URL is configuration, never hard-coded beyond the documented default
+end. The restic password arrives by environment-variable NAME
+(``--password-env``, default ``RESTIC_PASSWORD``); the runner passes
+the named variable's value to restic through the child process
+environment (``RESTIC_PASSWORD``, the interface restic consumes) and
+never stores, prints, or logs the value. The repository URL is
+configuration, never hard-coded beyond the documented default
 repository name.
 
 Usage:
@@ -152,7 +154,13 @@ def run(databases, repo, export_cmd, work_dir, restic_bin="restic",
             file=sys.stderr,
         )
     env = dict(os.environ)
-    env["RESTIC_PASSWORD_ENV"] = password_env
+    if password_env in os.environ:
+        # Restic consumes the password from RESTIC_PASSWORD (or a
+        # password file); it does not resolve an arbitrary variable
+        # name by itself. Pass the named variable's value through the
+        # child environment under the name restic reads. The value is
+        # never printed, stored, or logged by this runner.
+        env["RESTIC_PASSWORD"] = os.environ[password_env]
     exported_at = exported_at or datetime.now(timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
@@ -164,9 +172,9 @@ def run(databases, repo, export_cmd, work_dir, restic_bin="restic",
         stage.mkdir(parents=True, exist_ok=True)
         try:
             dump, sqlite = export_one(db, stage, export_cmd)
-            with open(dump, "rb") as fh:
-                dump_bytes = fh.read()
-            manifest = CLASS_A.build_manifest(db, str(sqlite), dump_bytes, exported_at)
+            manifest = CLASS_A.build_manifest_from_dump_file(
+                db, str(sqlite), str(dump), exported_at
+            )
             (stage / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
