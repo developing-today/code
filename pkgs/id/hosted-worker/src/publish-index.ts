@@ -57,15 +57,17 @@
  * `participant_kind` or `backend`. A hosted, native or self-hosted
  * tenant publishes by exactly these rules.
  *
- * Deliberately NOT in this slice (the remaining #12800 criteria,
- * follow-on slices): the public DB read token (§7/E4 already mints
- * scoped tokens; wiring the public audience is its own slice),
- * retraction (the `retracted_at` marker exists in the schema and
- * `lookupPublish` already honours it), F's tier-policy hook, and
- * the Worker route / `PublishIndexDO` wiring — this module is the
- * service those land on, in the shape the other tenancy services
- * (credentials.ts, identity-link.ts) established: a pure function
- * over the DO SqlStorage seam, domain refusals returned
+ * Slice 2 (#16889) adds `retract` below: the owning tenant's
+ * publisher retracts its own live publish — `retracted_at` set,
+ * index entry removed, record row kept. Deliberately NOT in these
+ * slices (the remaining #12800 criteria, follow-ons): the public
+ * DB read token (§7/E4 already mints scoped tokens; wiring the
+ * public audience is its own slice), moderation takedown by
+ * another party (F's tier policy, #6007), F's tier-policy hook,
+ * and the Worker route / `PublishIndexDO` wiring — this module is
+ * the service those land on, in the shape the other tenancy
+ * services (credentials.ts, identity-link.ts) established: pure
+ * functions over the DO SqlStorage seam, domain refusals returned
  * `{ ok: false, reason }`, never thrown, never partially applied.
  */
 
@@ -345,6 +347,63 @@ export async function publish(
     );
   });
   return { ok: true, publishId: artifact.envelopeId, contentHash: input.contentHash, publishedAt: nowIso };
+}
+
+export interface RetractInput {
+  /** The publish to retract (its publish_record.publish_id). */
+  publishId: string;
+  /** The binding presenting the retraction; it must hold the
+   *  publisher role for the tenant that owns the record. */
+  publisherBindingId: string;
+}
+
+export type RetractResult =
+  | { ok: true; publishId: string; retractedAt: string }
+  | { ok: false; reason: "not_found" | "already_retracted" | "not_publisher" };
+
+/**
+ * Retract one publish (E5 slice 2, #16889; design §6: "the
+ * append-only publish log plus the `publish_record.retracted_at`
+ * marker" is the takedown substrate).
+ *
+ * Only the owning tenant's publisher retracts in this slice:
+ * moderation takedown by another party is F's tier policy (#6007),
+ * not a tenancy-plane operation. The record row stays — retraction
+ * removes readability of the public address, it does not delete
+ * the publisher's history — while the index entry is removed, so
+ * the public plane stops serving the content at once. Both writes
+ * commit in one transaction; every refusal writes nothing.
+ */
+export function retract(
+  sql: PublishIndexSql,
+  input: RetractInput,
+  deps: PublishIndexDeps = {},
+): RetractResult {
+  const record = one(
+    sql,
+    "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?",
+    input.publishId,
+  );
+  if (!record) return { ok: false, reason: "not_found" };
+  if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
+  const grant = one(
+    sql,
+    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*')",
+    input.publisherBindingId,
+    record.tenant_id as string,
+  );
+  if (!grant) return { ok: false, reason: "not_publisher" };
+
+  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
+  atomically(sql, () => {
+    sql.exec(
+      "UPDATE publish_record SET retracted_at = ? WHERE publish_id = ? AND retracted_at IS NULL",
+      nowIso,
+      input.publishId,
+    );
+    sql.exec("DELETE FROM publish_index_entry WHERE publish_id = ?", input.publishId);
+  });
+  return { ok: true, publishId: input.publishId, retractedAt: nowIso };
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   lookupPublish,
   publish,
   publishPreimage,
+  retract,
   type PublishIndexSql,
   type PublishInput,
 } from "../src/publish-index.ts";
@@ -236,4 +237,63 @@ test("re-publishing live content under a new envelope is refused as a replay", a
   const again = await signedInput(s, { artifact: { envelopeId: "env-2" } });
   assert.deepEqual(await publish(s.sql, again, deps), { ok: false, reason: "replay" });
   assert.deepEqual(counts(s.db), { records: 1, entries: 1 });
+});
+
+// ---- retraction (E5 slice 2, #16889) ----
+
+test("the owning publisher retracts: record kept with retracted_at, index entry removed, lookup goes dark", async () => {
+  const s = await setup();
+  assert.equal((await publish(s.sql, await signedInput(s), deps)).ok, true);
+  const result = retract(s.sql, { publishId: "env-1", publisherBindingId: BINDING }, deps);
+  assert.deepEqual(result, { ok: true, publishId: "env-1", retractedAt: AT.toISOString() });
+  // The append-only record remains, marked; the index entry is gone.
+  assert.deepEqual(counts(s.db), { records: 1, entries: 0 });
+  const row = s.db.prepare("SELECT retracted_at FROM publish_record WHERE publish_id = 'env-1'").get() as {
+    retracted_at: string;
+  };
+  assert.equal(row.retracted_at, AT.toISOString());
+  assert.equal(lookupPublish(s.sql, CONTENT_HASH), null);
+});
+
+test("retracting an unknown publish is refused and writes nothing", async () => {
+  const s = await setup();
+  assert.equal((await publish(s.sql, await signedInput(s), deps)).ok, true);
+  assert.deepEqual(retract(s.sql, { publishId: "env-nope", publisherBindingId: BINDING }, deps), {
+    ok: false,
+    reason: "not_found",
+  });
+  assert.deepEqual(counts(s.db), { records: 1, entries: 1 });
+});
+
+test("a binding without the owning tenant's publisher grant cannot retract", async () => {
+  const s = await setup();
+  assert.equal((await publish(s.sql, await signedInput(s), deps)).ok, true);
+  const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  assert.deepEqual(retract(s.sql, { publishId: "env-1", publisherBindingId: other }, deps), {
+    ok: false,
+    reason: "not_publisher",
+  });
+  assert.deepEqual(counts(s.db), { records: 1, entries: 1 });
+  assert.equal(lookupPublish(s.sql, CONTENT_HASH)?.publishId, "env-1");
+});
+
+test("a second retraction is refused as already retracted", async () => {
+  const s = await setup();
+  assert.equal((await publish(s.sql, await signedInput(s), deps)).ok, true);
+  assert.equal(retract(s.sql, { publishId: "env-1", publisherBindingId: BINDING }, deps).ok, true);
+  assert.deepEqual(retract(s.sql, { publishId: "env-1", publisherBindingId: BINDING }, deps), {
+    ok: false,
+    reason: "already_retracted",
+  });
+  assert.deepEqual(counts(s.db), { records: 1, entries: 0 });
+});
+
+test("retracted content can be published again under a new envelope", async () => {
+  const s = await setup();
+  assert.equal((await publish(s.sql, await signedInput(s), deps)).ok, true);
+  assert.equal(retract(s.sql, { publishId: "env-1", publisherBindingId: BINDING }, deps).ok, true);
+  const again = await signedInput(s, { artifact: { envelopeId: "env-2" } });
+  assert.equal((await publish(s.sql, again, deps)).ok, true);
+  assert.deepEqual(counts(s.db), { records: 2, entries: 1 });
+  assert.equal(lookupPublish(s.sql, CONTENT_HASH)?.publishId, "env-2");
 });
