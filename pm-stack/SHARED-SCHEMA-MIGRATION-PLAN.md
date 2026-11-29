@@ -37,12 +37,10 @@ namespaced-table decision or the #3142 storage choice.
   has its contract too (`migrations/20261129_0001_roadmap_annotations`:
   `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
   pattern), and the views group followed the same way
-  (`migrations/20261129_0002_agg_views`: `agg_views`), and the alerts
-group followed the same way (`migrations/20261129_0003_agg_alerts`:
-`agg_alerts_incidents` + `agg_alerts_incident_events` +
-`agg_alerts_notification_sends`; the push-subscription registry stays
-out of the shared schema — it holds Web Push key material). P1 remains open
-  for the other
+  (`migrations/20261129_0002_agg_views`: `agg_views`), as did the
+  alerts group (`migrations/20261129_0003_agg_alerts`:
+  `agg_incidents` + `agg_notification_sends`; `incident_events`
+  maps to `shared_events`). P1 remains open for the other
   `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
   (recorded in the move-2 slice).
 
