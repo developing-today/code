@@ -441,6 +441,12 @@ mod tests {
         let signing_bytes = PlcOperation::signing_bytes(&op).unwrap();
         let digest: [u8; 32] = Sha256::digest(&signing_bytes).into();
         let sig: p256::ecdsa::Signature = signer.sk.sign_prehash(&digest).unwrap();
+        // Real PLC operations carry low-S signatures (atproto requires
+        // them, and `AtprotoKey::verify` enforces it); normalize so the
+        // fixture signs the way a real client would — a raw high-S
+        // signature is rejected at the signer's own entry, before the
+        // chain property under test is ever reached.
+        let sig = sig.normalize_s().unwrap_or(sig);
         op["sig"] = Json::String(data_encoding::BASE64URL_NOPAD.encode(&sig.to_bytes()));
         op
     }
