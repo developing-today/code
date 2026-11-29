@@ -279,7 +279,7 @@ toml = "1"
 # n0-mainline 0.7, and the test passes its DhtBuilder into that crate, so a
 # direct 0.8 dependency puts two n0-mainline versions in the graph and the
 # test fails with E0308. Unify on 0.7 until the lookup crate moves to 0.8.
-n0-mainline = "0.8"
+n0-mainline = "0.7"
 # The lookup under test in tests/dht_testnet.rs (P7.3); the root package
 # only names it for that test, so it is a dev-dependency.
 iroh-mainline-address-lookup = "0.6"
