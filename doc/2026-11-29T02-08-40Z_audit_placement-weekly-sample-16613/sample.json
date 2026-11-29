@@ -4,15 +4,116 @@
   "source": "fleet queue broker claim stamps, read firsthand via `fleet queue show <task>` on 2026-11-29 by lane 1952-C",
   "policy": "doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml (version 1.1)",
   "records": [
-    {"task": 25375, "claimed_at": "2026-11-27T00:42:32Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "claiming_lane_family": null, "record_emitted": false, "exception_id": null, "note": "issue #3402 implementation (lane 1837-D); any-* lane is skipped by placement_emit lane_option()"},
-    {"task": 25671, "claimed_at": "2026-11-27T01:27:58Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "kind": "triage", "issue": 8833, "claiming_lane_family": null, "record_emitted": false, "exception_id": null},
-    {"task": 25673, "claimed_at": "2026-11-27T01:28:02Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "kind": "triage", "issue": 8829, "claiming_lane_family": null, "record_emitted": false, "exception_id": null},
-    {"task": 25700, "claimed_at": "2026-11-27T01:34:30Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "issue": 8837, "claiming_lane_family": null, "record_emitted": false, "exception_id": null},
-    {"task": 26198, "claimed_at": "2026-11-27T21:11:28Z", "worker": null, "lane_id": "oc-code-06", "issue": 16088, "claiming_lane_family": "oc-*", "option": "opencode-session", "rule": "exception", "record_emitted": true, "exception_id": "E1-2026-11-27-8187"},
-    {"task": 26056, "claimed_at": "2026-11-28T01:11:39Z", "worker": null, "lane_id": "any-xalthakfnckkeelmbdblpaknikafidpebfbipf", "progress_lane": "oc-code-03", "issue": 15689, "claiming_lane_family": "oc-*", "option": "opencode-session", "rule": "exception", "record_emitted": true, "exception_id": "E1-2026-11-28-8187", "note": "sampled claim was a triage start per task progress (oc-code-03 triage start)"},
-    {"task": 26220, "claimed_at": "2026-11-28T08:00:46Z", "worker": null, "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "issue": 16152, "claiming_lane_family": null, "record_emitted": false, "exception_id": null},
-    {"task": 26316, "claimed_at": "2026-11-28T17:59:40Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "issue": 16561, "claiming_lane_family": null, "record_emitted": false, "exception_id": null, "note": "second claim 2026-11-28T18:21:52Z, same stamp shape"},
-    {"task": 26341, "claimed_at": "2026-11-28T23:28:41Z", "worker": "archer", "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh", "kind": "triage", "issue": 4986, "claiming_lane_family": null, "record_emitted": false, "exception_id": null},
-    {"task": 26349, "claimed_at": "2026-11-28T23:25:12Z", "worker": null, "lane_id": "any-xalthakfnckkeelmbdblpaknikafidpebfbipf", "issue": 16561, "claiming_lane_family": null, "record_emitted": false, "exception_id": null, "note": "second claim 2026-11-29T00:38:43Z, same stamp shape"}
+    {
+      "task": 25375,
+      "claimed_at": "2026-11-27T00:42:32Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null,
+      "note": "issue #3402 implementation (lane 1837-D); any-* lane is skipped by placement_emit lane_option()"
+    },
+    {
+      "task": 25671,
+      "claimed_at": "2026-11-27T01:27:58Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "kind": "triage",
+      "issue": 8833,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null
+    },
+    {
+      "task": 25673,
+      "claimed_at": "2026-11-27T01:28:02Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "kind": "triage",
+      "issue": 8829,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null
+    },
+    {
+      "task": 25700,
+      "claimed_at": "2026-11-27T01:34:30Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "issue": 8837,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null
+    },
+    {
+      "task": 26198,
+      "claimed_at": "2026-11-27T21:11:28Z",
+      "worker": null,
+      "lane_id": "oc-code-06",
+      "issue": 16088,
+      "claiming_lane_family": "oc-*",
+      "option": "opencode-session",
+      "rule": "exception",
+      "record_emitted": true,
+      "exception_id": "E1-2026-11-27-8187"
+    },
+    {
+      "task": 26056,
+      "claimed_at": "2026-11-28T01:11:39Z",
+      "worker": null,
+      "lane_id": "any-xalthakfnckkeelmbdblpaknikafidpebfbipf",
+      "progress_lane": "oc-code-03",
+      "issue": 15689,
+      "claiming_lane_family": "oc-*",
+      "option": "opencode-session",
+      "rule": "exception",
+      "record_emitted": true,
+      "exception_id": "E1-2026-11-28-8187",
+      "note": "sampled claim was a triage start per task progress (oc-code-03 triage start)"
+    },
+    {
+      "task": 26220,
+      "claimed_at": "2026-11-28T08:00:46Z",
+      "worker": null,
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "issue": 16152,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null
+    },
+    {
+      "task": 26316,
+      "claimed_at": "2026-11-28T17:59:40Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "issue": 16561,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null,
+      "note": "second claim 2026-11-28T18:21:52Z, same stamp shape"
+    },
+    {
+      "task": 26341,
+      "claimed_at": "2026-11-28T23:28:41Z",
+      "worker": "archer",
+      "lane_id": "any-archeroccgdagpdpihlipdphdkfbfcblamhenh",
+      "kind": "triage",
+      "issue": 4986,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null
+    },
+    {
+      "task": 26349,
+      "claimed_at": "2026-11-28T23:25:12Z",
+      "worker": null,
+      "lane_id": "any-xalthakfnckkeelmbdblpaknikafidpebfbipf",
+      "issue": 16561,
+      "claiming_lane_family": null,
+      "record_emitted": false,
+      "exception_id": null,
+      "note": "second claim 2026-11-29T00:38:43Z, same stamp shape"
+    }
   ]
 }

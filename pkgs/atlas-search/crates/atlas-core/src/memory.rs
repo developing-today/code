@@ -584,8 +584,8 @@ pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
         Ok(Some(values))
     };
 
-    let id =
-        str_column("id")?.ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
+    let id = str_column("id")?
+        .ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
     let text = str_column("text")?
         .ok_or_else(|| Error::fatal("memory connector: store has no `text` column"))?;
     let agent = str_column("agentId")?;
@@ -602,10 +602,12 @@ pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
 
     let mut out = Vec::with_capacity(batch.num_rows());
     for i in 0..batch.num_rows() {
-        let row_id = id[i].clone()
+        let row_id = id[i]
+            .clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {i} has no `id`")))?;
-        let row_text = text[i].clone()
+        let row_text = text[i]
+            .clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {row_id} has no `text`")))?;
         out.push(MemoryEntry {
