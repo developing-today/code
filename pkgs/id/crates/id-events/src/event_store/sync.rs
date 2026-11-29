@@ -19,7 +19,11 @@
 //!    only skips. The dialer opens the stream and sends the full range's fingerprint.
 //! 2. **Data.** Each side knows the symmetric difference, so it knows what the peer lacks and
 //!    what it holds that the peer lacks. Each side sends its events in key order: a count
-//!    frame, then one frame per event. Both sides send at once.
+//!    frame, then one frame per event. Both sides send at once. The one exception to key
+//!    order is a note's policy events (`note.set_access`, #16789): they are sent before
+//!    everything else, so a peer applying the delivered events in delivery order never
+//!    folds a scoped note's revision under the default public policy, and a resumed
+//!    session re-states a note's governing policy before any new revision of it.
 //! 3. **Apply.** The receiver verifies each event, checks it was expected, and decides the
 //!    events in batches, in one write transaction per batch, as the store's ingest does.
 //! 4. **Completion.** Each side, once it has applied what it received, sends one completion
@@ -52,6 +56,7 @@ use super::range::{
 use super::{EventStore, Ingest, StoreError, corrupt, decode_stored, position_key};
 use crate::pull_policy::{PullGate, PullRefused};
 use id_store::chain::{self, Event};
+use id_store::notes::NoteOp;
 use id_store::store_traits::SharedEventStore;
 
 /// The shared handle over this crate's [`EventStore`](super::EventStore):
@@ -649,6 +654,61 @@ fn apply_batch<S: RangeStore>(
     Ok(())
 }
 
+/// The order one session delivers its offers in (#16789, design #16717 §4).
+///
+/// Key order is author-major, so a note's `note.set_access` policy events can sit
+/// behind that note's revisions in the log — another author's revisions, or the same
+/// author's later chain positions — and a peer syncing the range would receive and
+/// fold the revisions first, reading a scoped note as public until the policy
+/// arrived. The offers are therefore stably re-partitioned: every note policy event
+/// before everything else, each class keeping its key order. A policy event for a
+/// note then lands in the same or an earlier receiver batch than the first revision
+/// of that note, in both directions (both sides run this session code), and a
+/// resumed session whose peer already holds revisions but not their policy
+/// re-states the policy ahead of any new revision, because the policy events it
+/// lacks are offers like any other.
+///
+/// The reorder is safe for the receiver: ingest is arrival-order independent, so a
+/// policy event delivered ahead of its own chain predecessors waits in the waiting
+/// pool and is released when they land, in the same batch flow. What the order
+/// changes is only what a delivered prefix can contain — never a revision whose
+/// governing policy has not been delivered.
+///
+/// # Errors
+///
+/// Returns an error if an offered event's bytes cannot be read from the store.
+fn delivery_order<S: RangeStore>(store: &S, offers: Vec<Id>) -> Result<Vec<Id>> {
+    let mut policy: Vec<Id> = Vec::new();
+    let mut rest: Vec<Id> = Vec::new();
+    for id in offers {
+        if is_note_policy_event(store, &id)? {
+            policy.push(id);
+        } else {
+            rest.push(id);
+        }
+    }
+    policy.extend(rest);
+    Ok(policy)
+}
+
+/// Whether the stored event names a note operation that sets an access policy: a
+/// `note.set_access` event, the events design #16717 puts in the log so a note's
+/// policy replicates with the note. An event whose bytes are gone or do not decode
+/// is not one — ingest refuses it on the far side either way, so its place in the
+/// order does not matter.
+fn is_note_policy_event<S: RangeStore>(store: &S, id: &Id) -> Result<bool> {
+    let Some(bytes) = store.sync_bytes(id)? else {
+        return Ok(false);
+    };
+    let Ok(event) = chain::decode(&bytes) else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        event.header.extensions.note,
+        Some(NoteOp::SetAccess { .. })
+    ))
+}
+
 async fn run<S: RangeStore>(
     store: &mut S,
     conn: &Connection,
@@ -744,6 +804,7 @@ async fn run_session<S: RangeStore>(
         .filter(|id| learned.contains(*id))
         .copied()
         .collect();
+    let offers = delivery_order(store, offers)?;
     out.learned = learned;
     let store = Mutex::new(store);
 
@@ -921,8 +982,13 @@ mod tests {
     use crate::groups::event::encode as encode_group_event;
     use crate::groups::{Body as GroupBody, DeviceOp, Event as GroupEvent, Role as GroupRole};
     use crate::pull_policy::{PullPolicy, PullRefused, testing};
-    use id_core::waiting::WaitingLimits;
+    use id_core::waiting::{AuthorKey, WaitingLimits};
     use id_store::chain::ChainExt;
+    use id_store::documents::DocumentRef;
+    use id_store::notes::{
+        AppliedNote, CREATE_KIND, NoteAccess, NoteGrant, NotePrincipal, NoteRole, REVISE_KIND,
+        SET_ACCESS_KIND, fold_notes,
+    };
     use p2panda_core::{Hash, SigningKey};
     use redb::{ReadableDatabase, ReadableTable};
     use std::sync::Arc;
@@ -1817,6 +1883,419 @@ mod tests {
         );
         assert_eq!(second_b.duplicates + second_a.duplicates, 0, "no duplicate");
         assert_eq!(second_a.accepted, 0);
+    }
+
+    /// One author's note events for #16789: a create, a revision on it, and a
+    /// `note.set_access` scoping the note to `reader` (write) — signed as one chain,
+    /// so the store log's key order is create, revision, policy: the policy event
+    /// sits behind the revision it governs, the order the fix must correct.
+    fn scoped_note_events(author: &SigningKey, reader: AuthorKey) -> (Event, Event, Event) {
+        fn ext(kind: &str, note: NoteOp) -> ChainExt {
+            ChainExt {
+                kind: kind.to_owned(),
+                group: None,
+                after: Vec::new(),
+                tag: None,
+                document: None,
+                removes: None,
+                note: Some(note),
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            }
+        }
+        let create = chain::sign(
+            author,
+            0,
+            None,
+            None,
+            ext(
+                CREATE_KIND,
+                NoteOp::Create {
+                    content: DocumentRef::for_bytes("text/plain", b"first").unwrap(),
+                },
+            ),
+        )
+        .unwrap();
+        let note = create.id;
+        let revise = chain::sign(
+            author,
+            1,
+            Some(create.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: DocumentRef::for_bytes("text/plain", b"second").unwrap(),
+                    parents: vec![create.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let policy = chain::sign(
+            author,
+            2,
+            Some(revise.id),
+            None,
+            ext(
+                SET_ACCESS_KIND,
+                NoteOp::SetAccess {
+                    note,
+                    access: NoteAccess::Scoped(vec![NoteGrant {
+                        principal: NotePrincipal::User(reader),
+                        role: NoteRole::Write,
+                    }]),
+                    parents: Vec::new(),
+                },
+            ),
+        )
+        .unwrap();
+        (create, revise, policy)
+    }
+
+    /// #16789 (design #16717 §4): the delivered order itself is the oracle. A's log
+    /// holds a scoped note's create, revision and policy events in that key order.
+    /// The session is cut after the sender has written two records and the receiver
+    /// has committed one solo batch, so the receiver's state after the cut is
+    /// exactly the first delivered event, decided: it must be the policy event —
+    /// held waiting for its chain, not stored — and the revision must not have
+    /// been delivered at all. Before the fix the first delivered event was the
+    /// create and the receiver committed the revision in the second batch.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_range_sync_delivers_a_notes_policy_before_its_revisions_16789() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        let author = signer(41);
+        let reader = *signer(42).verifying_key().as_bytes();
+        let (create, revise, policy) = scoped_note_events(&author, reader);
+        fill(&mut a, &[create.clone(), revise.clone(), policy.clone()]);
+        // The premise, checked against the store log: key order is create,
+        // revision, policy.
+        let log: Vec<Id> = a
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .collect();
+        assert_eq!(
+            log,
+            vec![
+                *create.id.as_bytes(),
+                *revise.id.as_bytes(),
+                *policy.id.as_bytes()
+            ],
+            "the fixture's log order is create, revision, policy"
+        );
+        // A batch bound under one record: every event is decided alone, so the
+        // receiver's commits mark the delivered sequence one event at a time.
+        let bound = [create.bytes.len(), revise.bytes.len(), policy.bytes.len()]
+            .into_iter()
+            .min()
+            .unwrap()
+            - 1;
+        let (first_a, first_b) = loopback_gated_bounded(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::AfterRecordsWhenCommitted {
+                records: 2,
+                signal: CommitSignal::default(),
+                committed: 1,
+            },
+            &testing::open_gate(),
+            testing::key(0xd9),
+            bound,
+        )
+        .await
+        .unwrap();
+        assert!(first_a.is_err(), "the cut ends the dialer's session");
+        assert!(first_b.is_err(), "the acceptor sees the connection close");
+        assert!(
+            b.is_waiting(&policy.id),
+            "the first delivered event is the policy event, held for its chain"
+        );
+        assert!(
+            !ids(&b).contains(policy.id.as_bytes()),
+            "a waiting policy event is held, not stored"
+        );
+        assert!(
+            !ids(&b).contains(revise.id.as_bytes()) && !b.is_waiting(&revise.id),
+            "no revision of the note was delivered before the cut"
+        );
+
+        // The session then completes: the receiver ends with the whole note, and
+        // its fold reads the scoped policy the delivery carried first.
+        let (done_a, done_b) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        done_a.unwrap();
+        done_b.unwrap();
+        assert_eq!(ids(&b), ids(&a), "the restart completes the store");
+        let records = folded_notes(&b);
+        let record = records
+            .iter()
+            .find(|record| record.id == create.id)
+            .expect("the note folded on the receiver");
+        assert_eq!(
+            record.policy,
+            Some(NoteAccess::Scoped(vec![NoteGrant {
+                principal: NotePrincipal::User(reader),
+                role: NoteRole::Write,
+            }])),
+            "the receiver folds the note under its scoped policy"
+        );
+    }
+
+    /// The note events a store holds, folded: the receiver-side read the delivery
+    /// order protects (#16789). Built from the store's own entries and bytes, so
+    /// the fold runs over what sync actually delivered.
+    fn folded_notes(store: &EventStore) -> Vec<id_store::notes::NoteRecord> {
+        let applied: Vec<AppliedNote> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, id)| {
+                let bytes = store.sync_bytes(&id).unwrap()?;
+                let event = chain::decode(&bytes).ok()?;
+                let op = event.header.extensions.note.clone()?;
+                Some(AppliedNote {
+                    id: event.id,
+                    author: *event.header.verifying_key.as_bytes(),
+                    op,
+                })
+            })
+            .collect();
+        fold_notes(&applied).unwrap()
+    }
+
+    /// #16789: `delivery_order` is a stable partition of the offers — every note
+    /// policy event ahead of everything else, key order kept within each class —
+    /// checked against the positions the events hold in the store log.
+    #[test]
+    fn test_delivery_order_puts_note_policy_events_first_16789() {
+        let (_dir, mut store) = open();
+        let author = signer(43);
+        let reader = *signer(44).verifying_key().as_bytes();
+        let (create, revise, policy) = scoped_note_events(&author, reader);
+        let mut other = chain_of(9, 2, b"body");
+        let mut events = vec![create.clone(), revise.clone(), policy.clone()];
+        events.append(&mut other);
+        fill(&mut store, &events);
+        // Offers in the order the session computes them: the sync set's key order.
+        let offers: Vec<Id> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .collect();
+        let ordered = delivery_order(&store, offers.clone()).unwrap();
+        let policy_at = ordered
+            .iter()
+            .position(|id| id == policy.id.as_bytes())
+            .unwrap();
+        let revise_at = ordered
+            .iter()
+            .position(|id| id == revise.id.as_bytes())
+            .unwrap();
+        assert!(
+            policy_at < revise_at,
+            "the policy event is delivered before the revision it governs"
+        );
+        assert_eq!(policy_at, 0, "the policy event leads the delivery");
+        let mut sorted = ordered.clone();
+        sorted.sort_unstable();
+        let mut input = offers;
+        input.sort_unstable();
+        assert_eq!(sorted, input, "the delivery is a permutation of the offers");
+        let rest: Vec<Id> = ordered
+            .into_iter()
+            .filter(|id| id != policy.id.as_bytes())
+            .collect();
+        let expected_rest: Vec<Id> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .filter(|id| id != policy.id.as_bytes())
+            .collect();
+        assert_eq!(rest, expected_rest, "key order is kept behind the policy");
+    }
+
+    /// #16789, the resumed range: B already holds a note's create and first
+    /// revision — the state an interrupted sync under the old order leaves,
+    /// revisions folded under the default public policy — while A has since
+    /// scoped the note and added a second revision. The resumed session's offers
+    /// are the policy event and the new revision; checked against A's store log,
+    /// the reviser's key sorts ahead of the owner's, so key order alone would
+    /// deliver the new revision first. The session must still deliver the policy
+    /// first, and B's fold must end scoped, with every revision present.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_range_sync_restates_policy_before_new_revisions_on_resume_16789() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        // The reviser's key must sort ahead of the owner's, or key order already
+        // puts the owner's policy event first and the test proves nothing.
+        let (reviser, owner) = {
+            let one = signer(51);
+            let two = signer(52);
+            if one.verifying_key().as_bytes() < two.verifying_key().as_bytes() {
+                (one, two)
+            } else {
+                (two, one)
+            }
+        };
+        let reviser_key: AuthorKey = *reviser.verifying_key().as_bytes();
+        let content = |text: &[u8]| DocumentRef::for_bytes("text/plain", text).unwrap();
+        let ext = |kind: &str, note: NoteOp| ChainExt {
+            kind: kind.to_owned(),
+            group: None,
+            after: Vec::new(),
+            tag: None,
+            document: None,
+            removes: None,
+            note: Some(note),
+            link: None,
+            checkpoint: None,
+            rotation: None,
+            chat: None,
+            anchor: None,
+            thread: None,
+        };
+        let create = chain::sign(
+            &owner,
+            0,
+            None,
+            None,
+            ext(
+                CREATE_KIND,
+                NoteOp::Create {
+                    content: content(b"first"),
+                },
+            ),
+        )
+        .unwrap();
+        let note = create.id;
+        let revise1 = chain::sign(
+            &reviser,
+            0,
+            None,
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"second"),
+                    parents: vec![create.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let revise2 = chain::sign(
+            &reviser,
+            1,
+            Some(revise1.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"third"),
+                    parents: vec![revise1.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let access = NoteAccess::Scoped(vec![NoteGrant {
+            principal: NotePrincipal::User(reviser_key),
+            role: NoteRole::Write,
+        }]);
+        let policy = chain::sign(
+            &owner,
+            1,
+            Some(create.id),
+            None,
+            ext(
+                SET_ACCESS_KIND,
+                NoteOp::SetAccess {
+                    note,
+                    access: access.clone(),
+                    parents: Vec::new(),
+                },
+            ),
+        )
+        .unwrap();
+        // B's pre-state: the create and the first revision, no policy — folded
+        // public.
+        fill(&mut b, &[create.clone(), revise1.clone()]);
+        let before = folded_notes(&b);
+        assert_eq!(
+            before
+                .iter()
+                .find(|record| record.id == note)
+                .map(|record| record.policy.clone()),
+            Some(None),
+            "before the resume, B folds the note with no recorded policy"
+        );
+        fill(
+            &mut a,
+            &[
+                create.clone(),
+                revise1.clone(),
+                revise2.clone(),
+                policy.clone(),
+            ],
+        );
+        // The premise, checked against A's store log: the new revision and the
+        // policy are A's only offers to B, and key order puts the revision first.
+        let log: Vec<Id> = a
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .filter(|id| !ids(&b).contains(id))
+            .collect();
+        assert_eq!(
+            log,
+            vec![*revise2.id.as_bytes(), *policy.id.as_bytes()],
+            "key order alone would deliver the revision before the policy"
+        );
+        let (done_a, done_b) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        let done_b = done_b.unwrap();
+        done_a.unwrap();
+        assert_eq!(done_b.sent, 0, "B had nothing A lacked");
+        assert_eq!(ids(&b), ids(&a), "the resume completes the store");
+        let after = folded_notes(&b);
+        let record = after
+            .iter()
+            .find(|record| record.id == note)
+            .expect("the note still folds on the receiver");
+        assert_eq!(
+            record.policy,
+            Some(access),
+            "after the resume, B folds the note under its scoped policy"
+        );
     }
 
     /// #180: the data phase decides batches bounded by bytes as well as by count.
