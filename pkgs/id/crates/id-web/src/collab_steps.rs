@@ -1049,7 +1049,10 @@ fn content_between(tokens: &[Token], from: u64, to: u64) -> bool {
         let start = at;
         at += size;
         let intersects = match token {
-            Token::Text { .. } => start < to && at > from,
+            // A text run counts only where the range covers a
+            // positive length of it: an empty range contains
+            // nothing, not even inside a text run.
+            Token::Text { .. } => start.max(from) < at.min(to),
             Token::Open { .. } | Token::Close | Token::Leaf { .. } => start >= from && start < to,
         };
         if !intersects {
@@ -1749,10 +1752,48 @@ fn apply_remove_mark(model: &DocModel, from: u64, to: u64, mark: &str) -> DocMod
     DocModel { tokens: out }
 }
 
+/// Merge adjacent text runs that carry equal marks into one run.
+/// A `ProseMirror` fragment never holds two such runs side by side
+/// (`Fragment.fromArray` joins them, and step application produces
+/// real documents), so a model produced by applying a step is
+/// normalized the same way: mark steps cut runs at the range
+/// boundaries and strip or add marks, and a replace can splice a
+/// run against a like-marked neighbour.
+fn coalesce_text_runs(tokens: Vec<Token>) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if let Token::Text { len, marks } = token {
+            match out.last_mut() {
+                Some(Token::Text {
+                    len: prev_len,
+                    marks: prev_marks,
+                }) if *prev_marks == marks => {
+                    *prev_len += len;
+                }
+                _ => out.push(Token::Text { len, marks }),
+            }
+        } else {
+            out.push(token);
+        }
+    }
+    out
+}
+
 /// Apply one step to the model, after [`check_step`] has validated
 /// its fields and slice in isolation. Returns the model after the
 /// step, or the refusal `ProseMirror`'s application produces.
 fn apply_step_in_doc(
+    schema: StepSchema,
+    model: &DocModel,
+    step: &Value,
+) -> Result<DocModel, String> {
+    let model = apply_step_in_doc_inner(schema, model, step)?;
+    Ok(DocModel {
+        tokens: coalesce_text_runs(model.tokens),
+    })
+}
+
+fn apply_step_in_doc_inner(
     schema: StepSchema,
     model: &DocModel,
     step: &Value,
