@@ -1172,10 +1172,23 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
 
     // The same key under another principal is a second operation:
     // keying by the bare key was the defect this ledger replaced.
+    // The second operation carries its own operation_id — §3.4
+    // makes the id unique across all scopes, so re-presenting the
+    // golden envelope verbatim would be an operation-id collision,
+    // not a scope probe. (The digest excludes the id, so the patch
+    // changes nothing else about the intent.)
     let other = principal_from(&cases["other_principal"]);
+    let other_command = Command::from_json(
+        &patched(
+            &cases["envelope"],
+            &serde_json::json!({"patch": {"operation_id": "op_conformance_2"}}),
+        )
+        .to_string(),
+    )
+    .unwrap();
     let second = present(
         &mut ledger,
-        &command,
+        &other_command,
         &other,
         cap,
         KeySource::WebhookForwarder,
@@ -1189,11 +1202,13 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     );
     assert_eq!(ledger.len(), 2);
 
-    // The same principal under another key is a third.
+    // The same principal under another key is a third (again with
+    // its own operation_id, per §3.4).
     let principal = principal_from(&cases["principal"]);
+    let mut third_patch = cases["other_key_patch"].clone();
+    third_patch["patch"]["operation_id"] = Value::String("op_conformance_3".to_string());
     let other_key =
-        Command::from_json(&patched(&cases["envelope"], &cases["other_key_patch"]).to_string())
-            .unwrap();
+        Command::from_json(&patched(&cases["envelope"], &third_patch).to_string()).unwrap();
     let third = present(
         &mut ledger,
         &other_key,
