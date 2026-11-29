@@ -297,10 +297,21 @@ fn door_shadow(st: &State, req: &Value) -> Value {
 /// established one — GET /secret/<name> with the X-Agent-Token
 /// header — and the error strings preserve the standalone broker's
 /// wording inside the platform crate's error shape.
-struct DirectSecrets {
-    url: String,
-    token: String,
-    agent: ureq::Agent,
+///
+/// BT-2 (#14400): the TCP leg carries the same TLS posture as the
+/// queue leg, under the secrets leg's own knobs
+/// (`SECRETS_BROKER_TLS_TRUST_STORE`,
+/// `SECRETS_BROKER_TLS_BREAK_GLASS=secrets-broker`). With a trust
+/// store configured the exchange runs over a validated TLS stream
+/// — fail closed, no plaintext fallback — and presents the active
+/// bundle version, so the secrets broker's health surface records
+/// the client in its trust-bundle inventory (design §6). With
+/// neither knob set the leg is the Phase 0 ureq exchange,
+/// byte-for-byte as before.
+pub(crate) struct DirectSecrets {
+    pub(crate) url: String,
+    pub(crate) token: String,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl SecretSource for DirectSecrets {
@@ -309,25 +320,141 @@ impl SecretSource for DirectSecrets {
     }
 
     fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        if let Some(socket) = self.url.strip_prefix("unix://") {
+            return self.resolve_uds(name, socket);
+        }
+        // The posture resolves per connection, exactly like the
+        // queue leg: a trust rollover lands without a restart.
+        let posture = crate::broker_tls::BrokerTlsClient::from_env_for(
+            crate::broker_tls::BrokerTlsLeg::SecretsBroker,
+        )
+        .map_err(|detail| SecretError::Unavailable {
+            source: "secrets-broker",
+            name: name.to_string(),
+            detail,
+        })?;
+        self.resolve_tcp(name, &posture)
+    }
+}
+
+impl DirectSecrets {
+    /// The TCP leg under an already-resolved posture. `Plain`
+    /// keeps the established ureq exchange; any configured
+    /// posture runs the exchange over the wrapped stream.
+    pub(crate) fn resolve_tcp(
+        &self,
+        name: &str,
+        posture: &crate::broker_tls::BrokerTlsClient,
+    ) -> Result<SecretValue, SecretError> {
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
             name: name.to_string(),
             detail,
         };
-        if let Some(socket) = self.url.strip_prefix("unix://") {
-            return self.resolve_uds(name, socket);
+        if matches!(posture, crate::broker_tls::BrokerTlsClient::Plain) {
+            let url = format!("{}/secret/{}", self.url, name);
+            let mut resp = self
+                .agent
+                .get(&url)
+                .header("X-Agent-Token", &self.token)
+                .call()
+                .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+            let status = resp.status().as_u16();
+            let text = resp.body_mut().read_to_string().unwrap_or_default();
+            return secret_from_response(name, status, &text);
         }
-        let url = format!("{}/secret/{}", self.url, name);
-        let mut resp = self
-            .agent
-            .get(&url)
-            .header("X-Agent-Token", &self.token)
-            .call()
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let status = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().unwrap_or_default();
-        secret_from_response(name, status, &text)
+        let rest = self.url.strip_prefix("http://").ok_or_else(|| {
+            unavailable(format!(
+                "secrets broker TLS posture requires an http:// broker URL, got {:?}",
+                self.url
+            ))
+        })?;
+        let hostport = rest.trim_end_matches('/');
+        if hostport.is_empty() || hostport.contains('/') {
+            return Err(unavailable(format!(
+                "bad secrets broker URL {:?}",
+                self.url
+            )));
+        }
+        let host = hostport
+            .rsplit_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(hostport);
+        let host = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        use std::net::ToSocketAddrs as _;
+        let addr = hostport
+            .to_socket_addrs()
+            .map_err(|e| unavailable(format!("cannot resolve secrets broker at {hostport}: {e}")))?
+            .next()
+            .ok_or_else(|| unavailable(format!("cannot resolve secrets broker at {hostport}")))?;
+        let stream =
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(30))
+                .map_err(|e| {
+                    unavailable(format!(
+                        "cannot connect to secrets broker at {hostport}: {e}"
+                    ))
+                })?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(90)))
+            .ok();
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(60)))
+            .ok();
+        let mut stream = posture.wrap(stream, host).map_err(|e| unavailable(e))?;
+        exchange_over_stream(
+            &mut stream,
+            name,
+            hostport,
+            &self.token,
+            posture.bundle_version(),
+        )
     }
+}
+
+/// One GET /secret/<name> exchange over an already-connected
+/// stream — the UDS leg and the BT-2 TLS TCP leg share it, so
+/// the wire shape cannot drift between transports. `version`
+/// is the acknowledged trust-bundle version to present; only a
+/// validated TLS leg presents one, so the broker records no
+/// trust observation for UDS or plaintext exchanges (design §6).
+fn exchange_over_stream(
+    stream: &mut (impl std::io::Read + std::io::Write),
+    name: &str,
+    host: &str,
+    token: &str,
+    version: Option<u32>,
+) -> Result<SecretValue, SecretError> {
+    let unavailable = |detail: String| SecretError::Unavailable {
+        source: "secrets-broker",
+        name: name.to_string(),
+        detail,
+    };
+    let version = version
+        .map(|v| format!("X-Fleet-Trust-Bundle-Version: {v}\r\n"))
+        .unwrap_or_default();
+    let req = format!(
+        "GET /secret/{name} HTTP/1.1\r\nHost: {host}\r\nX-Agent-Token: {token}\r\n{version}Connection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+    let text_raw = String::from_utf8_lossy(&raw).into_owned();
+    let mut parts = text_raw.splitn(2, "\r\n\r\n");
+    let head = parts.next().unwrap_or("");
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let text = parts.next().unwrap_or("").to_string();
+    secret_from_response(name, status, &text)
 }
 
 impl DirectSecrets {
@@ -337,12 +464,6 @@ impl DirectSecrets {
     /// identical. A connect failure falls back to the TCP endpoint
     /// within the same resolve (the #6218 stale-socket rule).
     fn resolve_uds(&self, name: &str, socket: &str) -> Result<SecretValue, SecretError> {
-        use std::io::{Read, Write};
-        let unavailable = |detail: String| SecretError::Unavailable {
-            source: "secrets-broker",
-            name: name.to_string(),
-            detail,
-        };
         let mut stream = match std::os::unix::net::UnixStream::connect(socket) {
             Ok(stream) => stream,
             Err(_) => {
@@ -355,27 +476,10 @@ impl DirectSecrets {
             }
         };
         stream.set_read_timeout(Some(Duration::from_secs(90))).ok();
-        let req = format!(
-            "GET /secret/{name} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\nConnection: close\r\n\r\n",
-            self.token
-        );
-        stream
-            .write_all(req.as_bytes())
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let text_raw = String::from_utf8_lossy(&raw).into_owned();
-        let mut parts = text_raw.splitn(2, "\r\n\r\n");
-        let head = parts.next().unwrap_or("");
-        let status: u16 = head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|c| c.parse().ok())
-            .unwrap_or(0);
-        let text = parts.next().unwrap_or("").to_string();
-        secret_from_response(name, status, &text)
+        // The shared stream exchange with no version presented:
+        // UDS legs never take TLS and record no trust
+        // observation (design §6).
+        exchange_over_stream(&mut stream, name, "localhost", &self.token, None)
     }
 }
 
@@ -3528,6 +3632,345 @@ mod reprioritize_sync_tests {
         );
         // The retry runs ahead of serving, from the latest task row.
         assert!(SRC.contains("retry_reprioritize_sync(st, turso)"));
+    }
+}
+
+#[cfg(test)]
+/// BT-2 (#14400) secrets-leg tests: a synthetic estate —
+/// a fleet-cert root set → Base issuer → `broker-server`
+/// leaf → trust bundle staged, acknowledged and activated —
+/// then the real `DirectSecrets` client exchange over the
+/// real `tcp_http::serve_tls` broker leg.
+mod bt2_secrets_tls {
+    use crate::broker_tls::{BrokerTlsClient, BrokerTlsLeg, BrokerTlsServer};
+    use fleet_cert::algorithm::AlgorithmId;
+    use fleet_cert::bundle::{load_bundle, read_artifact};
+    use fleet_cert::engine;
+    use fleet_cert::graph::CrossSigningMode;
+    use fleet_cert::model::{
+        IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, RootCreateRequest, SignerSource,
+    };
+    use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+    use fleet_cert::trust::{
+        TrustExportRequest, acknowledge, activate, export_trust_bundle, stage_bundle,
+    };
+    use fleet_secrets::SecretError;
+    use std::net::TcpListener;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    const NB: &str = "2026-01-01T00:00:00Z";
+    const LEAF_NB: &str = "2026-11-01T00:00:00Z";
+    const AT: &str = "2026-11-20T00:00:00Z";
+    const TOKEN: &str = "tok";
+
+    fn ts(s: &str) -> Rfc3339 {
+        Rfc3339::parse(s).unwrap()
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "fleet-queue-bt2-secrets-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct Estate {
+        /// Trust store with the estate's v1 bundle activated.
+        store: PathBuf,
+        /// The estate's root set (for later bundle exports).
+        root_dir: PathBuf,
+        /// Leaf chain PEM (leaf + issuer) for the broker.
+        chain_pem: Vec<u8>,
+        /// The broker host's PKCS#8 key PEM.
+        key_pem: String,
+    }
+
+    fn build_estate(tmp: &TempDir, tag: &str, org: &str) -> Estate {
+        let root_dir = tmp.path().join(format!("{tag}-roots"));
+        engine::create_root_set(
+            &RootCreateRequest {
+                organization: org.into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts(NB),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.path().join(format!("{tag}-issuer"));
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts(NB),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+
+        // The broker host's own key + CSR (design §4: the key
+        // is generated on the host that runs the broker and
+        // never moves; the issuer only ever sees the CSR).
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let csr = csr_params.serialize_request(&host_key).unwrap();
+        let csr_path = tmp.path().join(format!("{tag}-broker.csr.pem"));
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+
+        let leaf_dir = tmp.path().join(format!("{tag}-leaf"));
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                ip_addresses: vec!["127.0.0.1".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts(LEAF_NB),
+                not_after: CalendarDuration::days(90).add_to(ts(LEAF_NB)).unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+
+        // The chain the broker presents: its leaf, then the
+        // issuing Base cert.
+        let leaf_bundle = load_bundle(&leaf_dir).unwrap();
+        let leaf_record = leaf_bundle
+            .manifest
+            .certificates
+            .iter()
+            .find(|r| r.role == "leaf")
+            .unwrap();
+        let mut chain_pem = read_artifact(&leaf_bundle, &leaf_record.cert_path).unwrap();
+        let issuer_bundle = load_bundle(&issuer_dir).unwrap();
+        for record in &issuer_bundle.manifest.certificates {
+            if record.role == "issuer" {
+                chain_pem.extend(read_artifact(&issuer_bundle, &record.cert_path).unwrap());
+            }
+        }
+
+        // BT-2: export the trust bundle from the root set and
+        // run the two-phase rollover into a client store.
+        let store = tmp.path().join(format!("{tag}-store"));
+        activate_bundle_version(&root_dir, &store, 1, tmp, tag);
+
+        Estate {
+            store,
+            root_dir,
+            chain_pem,
+            key_pem: host_key.serialize_pem(),
+        }
+    }
+
+    /// Export bundle `version` from the root set and run the
+    /// two-phase rollover (stage → acknowledge → activate)
+    /// into `store`.
+    fn activate_bundle_version(
+        root_dir: &Path,
+        store: &Path,
+        version: u32,
+        tmp: &TempDir,
+        tag: &str,
+    ) {
+        let bundle_dir = tmp.path().join(format!("{tag}-trust-bundle-v{version}"));
+        export_trust_bundle(
+            &TrustExportRequest {
+                root_bundles: vec![root_dir.to_path_buf()],
+                version,
+                name: "Fleet Trust Bundle".into(),
+                at: ts(AT),
+            },
+            &bundle_dir,
+        )
+        .unwrap();
+        stage_bundle(store, &bundle_dir).unwrap();
+        acknowledge(store, None, ts(AT)).unwrap();
+        activate(store, None).unwrap();
+    }
+
+    /// Serve a secrets-shaped handler on a loopback port,
+    /// recording the trust-bundle version each request
+    /// presented (or None) in `seen`.
+    fn serve_recording(
+        estate: &Estate,
+        tls: bool,
+        seen: Arc<Mutex<Vec<Option<String>>>>,
+    ) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let precheck = |req: &crate::uds_http::HttpRequest| {
+            if req.header("X-Agent-Token") == Some(TOKEN) {
+                None
+            } else {
+                Some((401, br#"{"error":"bad token"}"#.to_vec()))
+            }
+        };
+        let handler = move |req: &crate::uds_http::HttpRequest| {
+            seen.lock().unwrap().push(
+                req.header("X-Fleet-Trust-Bundle-Version")
+                    .map(str::to_string),
+            );
+            if req.target == "/secret/alpha" {
+                (200, br#"{"value":"v-alpha"}"#.to_vec())
+            } else {
+                (404, br#"{"error":"not found"}"#.to_vec())
+            }
+        };
+        if tls {
+            let server = Arc::new(
+                BrokerTlsServer::from_pem(&estate.chain_pem, estate.key_pem.as_bytes()).unwrap(),
+            );
+            std::thread::spawn(move || {
+                crate::tcp_http::serve_tls(listener, server, precheck, handler);
+            });
+        } else {
+            std::thread::spawn(move || {
+                crate::tcp_http::serve(listener, precheck, handler);
+            });
+        }
+        addr
+    }
+
+    fn client(addr: std::net::SocketAddr) -> super::DirectSecrets {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        super::DirectSecrets {
+            url: format!("http://{addr}"),
+            token: TOKEN.into(),
+            agent,
+        }
+    }
+
+    #[test]
+    fn secrets_client_validates_presents_and_rolls_over() {
+        // Oracle (BT-2 acceptance, design §6): a client whose
+        // trust store holds the estate's bundle resolves over
+        // validated TLS and presents the active bundle
+        // version; after the two-phase rollover activates v2
+        // in the same store, the next resolve — no client
+        // restart, the posture re-reads the store per
+        // connection — presents v2, so a broker sees stale
+        // and current clients side by side.
+        let tmp = TempDir::new("rollover");
+        let estate = build_estate(&tmp, "a", "Test Org A LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate, true, Arc::clone(&seen));
+        let client = client(addr);
+
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        assert_eq!(posture.bundle_version(), Some(1));
+        let value = client.resolve_tcp("alpha", &posture).unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(seen.lock().unwrap().clone(), vec![Some("1".to_string())]);
+
+        activate_bundle_version(&estate.root_dir, &estate.store, 2, &tmp, "a");
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        assert_eq!(posture.bundle_version(), Some(2));
+        let value = client.resolve_tcp("alpha", &posture).unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![Some("1".to_string()), Some("2".to_string())]
+        );
+    }
+
+    #[test]
+    fn secrets_client_fails_closed_on_an_untrusted_leaf() {
+        // Oracle: with a trust store whose anchors come from
+        // a different estate, the resolve is refused at the
+        // TLS handshake — the request never reaches the
+        // broker, and there is no plaintext fallback even
+        // though the broker dual-accepts plaintext on the
+        // same port.
+        let tmp = TempDir::new("failclosed");
+        let estate_a = build_estate(&tmp, "a", "Test Org A LLC");
+        let estate_b = build_estate(&tmp, "b", "Test Org B LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate_b, true, Arc::clone(&seen));
+        let client = client(addr);
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate_a.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        let err = client.resolve_tcp("alpha", &posture).unwrap_err();
+        match err {
+            SecretError::Unavailable { detail, .. } => {
+                assert!(detail.contains("TLS validation failed"), "{detail}");
+                assert!(detail.contains("fail closed"), "{detail}");
+                assert!(detail.contains("secrets-broker"), "{detail}");
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn secrets_client_plain_posture_stays_phase0() {
+        // Oracle: with no trust store configured the leg is
+        // the Phase 0 plaintext exchange and presents no
+        // bundle version, so the broker records no trust
+        // observation for it (design §6).
+        let tmp = TempDir::new("plain");
+        let estate = build_estate(&tmp, "a", "Test Org A LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate, false, Arc::clone(&seen));
+        let client = client(addr);
+        let value = client
+            .resolve_tcp("alpha", &BrokerTlsClient::Plain)
+            .unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(seen.lock().unwrap().clone(), vec![None]);
     }
 }
 
