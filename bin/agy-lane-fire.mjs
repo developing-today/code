@@ -32,6 +32,13 @@ const STATE_DIR = join(HOME, ".local/state/fleet/agy-lanes");
 const LOG_FILE = join(HOME, ".local/state/fleet/agy-lane-fire.log");
 const SLOT_MAX_AGE_MS = 12 * 3600 * 1000;
 
+// Lane model pinning, matching the direct-ACP lane configuration:
+// slots 0-4 run the medium tier, slots 5-7 the low tier. `agentapi
+// new-conversation` accepts a named model id via --model=<model_id>;
+// without it the conversation falls back to the default tier.
+const modelForSlot = (slot) =>
+  slot <= 4 ? "gemini-4-hydrogen-medium" : "gemini-4-hydrogen-low";
+
 function log(...a) {
   const line = new Date().toISOString() + " [agy-lane-fire] " + a.join(" ");
   console.log(line);
@@ -133,7 +140,7 @@ async function main() {
   writeClaim(slot, claim);
   log(`slot ${slot} claimed by ${key}; launching conversation`);
 
-  const child = spawn("agentapi", ["new-conversation", "--", prompt], {
+  const child = spawn("agentapi", ["new-conversation", `--model=${modelForSlot(slot)}`, "--", prompt], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
