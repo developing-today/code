@@ -1,0 +1,132 @@
+# VAL-2 verdicts (running)
+- 13973 KEEP priority/high (Drew policy workstream, blocks #13974, in flight) | +effort/l (3-slice WebAuthn feature, multi-day)
+- 13962 KEEP priority/normal (live doc-conflict register for active PM book programme) | effort skip (ongoing register, ambiguous)
+- 13952 KEEP priority/low (explicit future-work to-do, deferred by design) | +effort/l (command+worker+audit system)
+- 13950 KEEP priority/low (parked future-work to-do, blocked by #13948) | +effort/l (two vendor client embeddings)
+- 13938 KEEP priority/high (exactly-one-writer safety invariant remainder, body+census concur) | +effort/l (triage-sized l, 4 items remain)
+- 13929 KEEP priority/normal (head design record; children carry work) | effort skip (design record)
+- 13926 KEEP priority/normal (long-term programme epic) | effort skip (epic)
+- 13920 KEEP priority/normal (lab infra; blocked on hands check; blocked keeps band; no time pressure in record) | effort skip
+- 13919 DUAL normal+low -> KEEP normal, REMOVE low + comment (guards ~200 worktrees of unjudged local-only state; real stakes, not do-when-convenient) | effort skip (tracker)
+- 13910 KEEP priority/low (lab inventory chore gated on Drew access grant) | effort skip (gated, future)
+- 13894 CHANGE priority/high -> priority/normal + comment (causes 1&3 answered/largely resolved; queue medians down ~3-7x since filing; remainder is a bounded root-caused fix owned by task 25054 — the high's moment has passed) | effort skip
+- 13880 KEEP priority/high (epic takes programme band: ID app layer is the flagship programme's active frontier; build child #14037 in flight) | effort skip (epic)
+- 13879 DUAL normal+low -> KEEP normal, REMOVE low + comment (audit tracker with one batch left, actively queued; files real gap/bug issues — ordinary work, not nice-to-have) | effort skip (tracker)
+- 13871 KEEP priority/normal (AUDIT-7 umbrella; programme closing phase; closes on lane trackers) | effort skip
+- 13872 KEEP priority/normal (tracker takes programme band per doctrine; sweep done, closes under umbrella) | effort skip
+- 13843 KEEP priority/high (main-broken nightly tracker; scheduled main still red 2026-11-26; not a repo-wide outage so not critical) | effort skip
+- 13844 KEEP priority/normal (migration programme audit record; slices carry their own bands; cutovers supervised by design) | effort skip
+- 13874 KEEP priority/low (AUDIT-7 lane 7 work complete 2026-11-27; only report/close-out bookkeeping remains — do-when-convenient) | effort skip
+- 13816 KEEP priority/normal (feature follow-up; items 1/3/4 done, item 2 waits on nonexistent board surfaces) | effort skip (gated remainder)
+- 13798 KEEP priority/normal (implementation merged; remainder is live-provider acceptance proof, environment-gated) | effort skip
+- 13796 KEEP priority/normal (later-parity SAML slice, blocked by S1; blocked keeps band) | +effort/m (triage-sized medium)
+- 13833 CHANGE priority/high -> priority/normal + comment (incident fixed in service 2026-11-24; criterion-3 code merged today via PR #16804; remainder is deploy + one live observation) | effort skip
+- 13795 KEEP priority/normal (SAML S3, doubly gated: S2 + unnamed consumer decision) | +effort/m (triage sizing)
+- 13794 KEEP priority/normal (SAML S2 conformance, blocked by S1) | +effort/m (triage sizing)
+- 13793 KEEP priority/normal (SAML S1 head; blocks only normal-band slices, no high/critical dependents) | FIX effort/m -> effort/l (three recorded sizings call the remainder effort/l, 240+ min)
+- 13787 KEEP priority/normal (consider-item turned scoped build, in flight today) | effort/m left (research sizing straddles M-L, ambiguous)
+- 13643 ADD priority/normal + comment (was missing live despite census claim; operator-drawn Tanmatsu hardware slice, fully specced, hardware-gated) | effort/l already present
+- 13710 DUAL high+normal -> KEEP high, REMOVE normal + comment (keyless-custody login = identity core of id programme; actively landing; custody variants compose on it) | effort/l present
+- 13685 DUAL normal+low -> KEEP low, REMOVE normal + comment (Drew's ruling: long-term plan line, not a Phase 1 blocker, gates nothing; BT children carry own bands) | effort/l present
+- 13677 DUAL high+normal -> KEEP normal, REMOVE high + comment (Drew's wiring order substantially executed; remainder = one quota-gated probe + 4 surfaced owner decisions) | effort/m present
+- 13748 KEEP priority/low (Q4 last packet of hosted-worlds v2 sequence; allow-list landed; sequenced behind Q2) | effort/l present
+- 13744 KEEP priority/low (Q2 drills; core one-shot drill landed, remainder cadence/alarm polish; family banded low) | effort/m present
+- 13765 CHANGE priority/normal -> priority/high + comment (implementation home of the placement coordinator; its live-proof remainder is a named resume condition of critical incident #16824 while the fleet bypasses placement) | effort/l present
+- 13752 KEEP priority/normal (design home; record landed, slices on own tracks) | effort/l present
+- 13724 KEEP priority/normal (cert dns verbs; offline legs delivered, apply production-gated) | effort/s present
+- 13669 KEEP priority/low (parked mcpx-to-Rust pilot research story) | effort/m present
+- 13723 KEEP priority/normal (cert publish verbs; read-only+staging landed, live apply gated) | effort/m present
+- 13726 KEEP priority/normal (cert key ceremony; most verbs landed, remainder needs escrow-format design) | effort/m present
+- 13647 KEEP priority/low (knob presenter slice; operator-held, hardware-gated, deliberately not enqueued) | effort/l present
+- 13657 CHANGE priority/normal -> priority/low + comment (front door built and live since 2026-11-23; remainder is Drew's connector click + small follow-ups) | effort/s present
+- 13659 KEEP priority/normal (mcpx daemon auth; slices landing steadily, daemon loopback-only behind gated door) | effort/m present
+- 13658 KEEP priority/high (IdP story tracker; programme in active progress, remaining work owned by named children, doors depend on it) | effort/l present
+- 13646 KEEP priority/low (e-paper presenter slice; operator-held, hardware-gated) | effort/l present
+- 13632 CHANGE priority/normal -> priority/low + comment (slice 1 is hardware-gated + operator-held exactly like sibling slices 13646/13647 at low; no time pressure recorded) | effort/l present
+- 13658 KEEP priority/high (already recorded above; confirmed)
+- 13591 KEEP priority/low (quota S7 timer verification; time-gated, wakes 2026-11-30) | + effort/s
+- 13602 KEEP priority/low (claim-contention measurement; first pass + acceptance 1 done, remainder separately-authorized) | + effort/m (per triage sizing on the thread)
+- 13583 CHANGE priority/normal -> priority/low + comment (all four acceptance boxes fixture-pinned via PRs 13781/15585/16373; open only for the closing review) | effort/m present
+- 13525 KEEP priority/normal (Notion importer slice 5; deps closed, first cuts landed, section-8 harness claimed today) | effort/l present
+- 13507 KEEP priority/normal (person-name identifier rename; multi-slice migration ~half landed, no owner decision pending) | + effort/l
+- 13506 KEEP priority/normal (sensitivity ladder rename; stage 1 of 4 landed, stored-label migration remains) | + effort/l
+- 13504 KEEP priority/normal (PM-on-Cloudflare umbrella tracker; 13 children open, each individually banded, several resolved in substance) | tracker, no effort
+- 13501 KEEP priority/normal (pm-console offline hardening; in flight today, PR 16773 open) | + effort/m
+- 13503 KEEP priority/normal (PM console fold; alert fold complete, one decision-events disposition slice remains) | + effort/m
+- 13457 KEEP priority/normal (backup mesh replication; blocked on 14250 first light, verifier slice merged) | + effort/l
+- 13948 KEEP priority/high (secrets plane design; S1-S5b landed, S5c/S6 remain; governing design for critical estate infrastructure) | + effort/l
+- 13496 KEEP priority/normal (Stores/Turso parent; children mostly closed, remainder blocked on TURSO_PLATFORM_API_TOKEN for 14257) | parent, no effort
+- 13494 KEEP priority/normal (edge Worker checks; criterion 1 complete 19/19, step 3 remains) | + effort/m
+- 13492 KEEP priority/normal (Machines second-machine enrolment; 2 of 3 slices landed) | + effort/l
+- 13491 KEEP priority/normal (Questions/sessions at edge; actively progressing today) | + effort/l
+- 13490 CHANGE priority/normal -> priority/low + comment (implemented; both slices merged PRs 14641/15806; open only for close-out confirmation) | no effort add
+- 13489 KEEP priority/low (edge GitHub allowance; implementation complete+verified, survives as decision record) | no effort
+- 13463 KEEP priority/normal (mesh restore-verification rotation; watchdog surface landed, rotation blocked on first-light chain) | + effort/l
+- 13461 KEEP priority/normal (mesh embedding coverage; inventory done, restore-proof blocked on first snapshot) | + effort/m
+- 13459 CHANGE priority/normal -> priority/low + comment (all acceptance done per census consolidation: inventory, Turso homes+imports via closed 13474, restore verification recorded) | no effort
+- 13458 CHANGE priority/high -> priority/normal + comment (one mesh leg like its normal-band siblings 13455/13456/13457; code complete, remainder is a provisioning step; blocked keeps intrinsic band) | no effort
+- 13456 KEEP priority/normal (class-B Turso mesh leg; slices 1-2 merged, live pass parked on disposable target) | + effort/l
+- 13455 KEEP priority/normal (class-A pilot mesh leg; runner merged today, first-light gate clearing via 14250; family band normal) | + effort/l
+- 13416 KEEP priority/normal (SSO first consumer; buildable half landed, close-out waits on door/linking hands items) | + effort/m
+- 13415 KEEP priority/normal (account linking policy tracker; baseline merged, children in flight) | + effort/l
+- 13414 KEEP priority/normal + FLAG user/escalated (Microsoft door; machinery landed, remainder is Drewry's interactive Azure sign-in; band not changed, flagged per doctrine) | + effort/m
+- 13411 KEEP priority/normal (GitHub door; machinery landed, remainder is Drewry's OAuth app registration) | + effort/m
+- 13404 CHANGE priority/normal -> priority/low + comment (endpoint built and live; remainder is the workers.dev account-side disable, a single dashboard hands item the API refuses) | no effort
+- 13318 KEEP priority/normal (fleet kv phase 3; blocked on phase 2 13316 closing) | effort/l present
+- 13316 KEEP priority/high (fleet kv phase 2; all slices merged, gates phase 3, central CAS store is the programme's heart) | effort/l present
+- 13272 KEEP priority/low (fleet programme tracking home; standing programme-home pattern) | tracker
+- 13264 KEEP priority/low (mcpx programme tracking home; same pattern) | tracker
+- 13262 KEEP priority/normal (C4.6 downtime demonstration; dependency landed, slice routed) | + effort/s
+- 13261 KEEP priority/normal (C4.5 forecast push alerts; slices landing) | + effort/m
+- 13260 KEEP priority/normal (C4.4 arrival predictions; contract landed, remainder substantively unblocked) | + effort/m
+- 13259 KEEP priority/normal (C4.3 day-type adjustments; criteria 1-2 done, accuracy comparison remains) | + effort/m
+- 13258 KEEP priority/normal (C4.2 reset-duration ranges; criterion 3 completed today by lane 0640-AJ, PR 16847 closes it) | no effort add (completing)
+- 13241 KEEP priority/low (Atlas programme tracking home) | tracker
+- 13240 KEEP priority/low (ID programme tracking home) | tracker
+- 13126 CHANGE priority/normal -> priority/low + comment (2026-11-23 merge-stop incident fixed and verified same morning; issue survives only for two follow-ons parked behind 1657's gate) | no effort
+- 13107 KEEP priority/normal (D1 hot-cache measurement report; report merged, tuning round waits on the tier being enabled) | + effort/m
+- 13105 KEEP priority/normal (D1 hot-cache read-path integration; slices merged+verified, chain reconciled) | + effort/m
+- 13096 KEEP priority/normal (id board view builder; design landed, slices in flight) | + effort/l
+- 13088 KEEP priority/normal (100x feasibility run; run executed, walls recorded, follow-ups filed) | + effort/m
+- 12951 KEEP priority/low (P2 decisions design-family tracking home) | tracker
+- 12821 KEEP priority/normal (shells v2 slice 5 conformance extension; blocked on 12818, TUI entry landed PR 15691) | + effort/m
+- 12819 KEEP priority/normal (shells v2 slice 3 GA packaging; blockers discharged, Linux leg landed PR 15322) | + effort/l
+- 12818 KEEP priority/normal (shells v2 slice 2 TUI completion; capability statement + projection + behavioural tests landed; blocks 12821) | + effort/l
+- 12808 KEEP priority/normal (component F conformance tests; R2 leg green, re-verified seven times) | effort/m present
+- 12800 KEEP priority/normal (E5 public plane; unblocked, slice 1 claimed today by lane 0640-AO) | + effort/l
+- 12768 KEEP priority/normal (deploy target registration landed PRs 12944/12984; activation cutovers remain as real work) | + effort/m
+- 12752 KEEP priority/normal (seat nix-persist rollback bug; ACL keeper leg landed, root-cause parked on external evidence) | + effort/m
+- 12738 EXAMINED-CLOSED (closed today by lane 0640-AK verify-close; both asks discharged)
+- 12699 CHANGE priority/normal -> priority/low + comment (detectors landed in substance via PR 12754, acceptance verified met per four triage verdicts; open only for the reviewing workflow close)
+- 12698 KEEP priority/normal (quota S4 forecast admission; implementation merged, live-trial legs time-gated to 2026-11-30) | + effort/m
+- 12694 KEEP priority/high (Stage-3 quota epic; P0/P1 children, S7 timer installed, final acceptance phase this week; quota plane feeds all lane placement) | epic, no effort
+- 12640 KEEP priority/normal (id feature-object attachment; registry core + dispatch seam merged, migration slice in PR) | + effort/l
+- 12592 KEEP priority/normal (direct-Turso metadata read path; harness landed, wire grammar ratified by Drew 2026-11-27, server-side enforcement leg unproven) | + effort/m
+- 12589 KEEP priority/normal (hosted queue front door; door + production store + parity tests landed, remaining slices open) | + effort/l
+- 12538 KEEP priority/normal (fleet unification dispatch tracker; 8584 closed, 8581/8583 acceptance incomplete) | tracker
+- 12520 KEEP priority/normal (rebuild flake.lock divergence; outcome 2 done via 12719, keeper PR-path outcome remains with agreed shape) | + effort/m
+- 12518 KEEP priority/high + FLAG user/escalated (pm-console edge autonomy parent; band not changed per doctrine, flagged) | effort/l present
+- 12498 KEEP priority/high (fleet binary test-exec resolution; fix landed then regressed in source, found today by lane 0640-U; failure silently kills seat brokers/gh) | + effort/m
+- 12462 KEEP priority/low (ID maintenance epic; standing container, open by design) | tracker
+- 12461 KEEP priority/low (lab-cluster maintenance epic; standing container) | tracker
+- 12460 KEEP priority/low (fleet maintenance epic; standing container) | tracker
+- 12459 KEEP priority/low (mcpx maintenance epic; standing container) | tracker
+- 12458 KEEP priority/low (pm-stack maintenance epic; standing container) | tracker
+- 12457 KEEP priority/low (Atlas maintenance epic; standing container) | tracker
+- 12448 KEEP priority/normal (mirror of darwin-nix#2047 main-broken build; waiting-on-upstream, owned at source) | mirror, no effort
+- 12406 KEEP priority/high + FLAG (atlas secret-bearing chunk remediation for 8479: confirmed secret-tier data in internal searchable copies; purge gated on ingestion closure; purge-vs-reclassify decision is Drewry's on 8479) | + effort/l
+- 12365 KEEP priority/low (ruleset exception: user-owned repo, rulesets API-impossible 422; Drew decided 2026-11-24 to leave personal repos unprotected) | decided exception
+- 12363 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12361 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12359 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12358 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12357 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12356 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12355 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12354 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12347 KEEP priority/low (ruleset exception, same family decision) | decided exception
+- 12950 KEEP priority/low (F4 fleet orchestration design-family tracking home) | tracker
+- 12921 KEEP priority/normal (id capability-change notices; most slices landed, remainder owned by 14050 + parked task) | + effort/l
+- 12832 KEEP priority/normal (component A slice 7 identity wiring; unimplemented feature slice, routed) | + effort/l
+- 12831 KEEP priority/normal (component A slice 6 ReconcileDO + lease; held on 9079 ratification of design section 5) | + effort/l
+- 12829 KEEP priority/normal (component A slice 4 dashboard surfaces; first slice merged PR 15205, parity verification remains) | + effort/l
