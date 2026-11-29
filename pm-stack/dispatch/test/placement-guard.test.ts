@@ -394,9 +394,58 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
     ]);
   });
 
-  test("antigravity providers stay skipped: their pools are per-model splits (oracle = antigravityPoolForModel in quota-gather-map.ts)", () => {
-    expect(placementForModel({ providerID: "antigravity", id: "gemini-3-pro" })).toBeNull();
-    expect(placementForModel({ providerID: "_antigravity", id: "gemini-3-pro" })).toBeNull();
-    expect(placementForModel({ providerID: "_antigravity", id: "claude-sonnet" })).toBeNull();
+  test("canonical _antigravity maps gemini models to the gemini pool (oracle = antigravityPoolForModel in quota-gather-map.ts: _antigravity + gemini* -> _antigravity.gemini)", () => {
+    expect(placementForModel({ providerID: "_antigravity", id: "gemini-3-pro" })).toEqual({
+      poolId: "_antigravity.gemini",
+      sessionModel: { providerID: "_antigravity", id: "gemini-3-pro" },
+    });
+  });
+
+  test("canonical _antigravity maps non-gemini models to the claude-gpt pool (oracle = antigravityPoolForModel: _antigravity + non-gemini -> _antigravity.claude-gpt)", () => {
+    expect(placementForModel({ providerID: "_antigravity", id: "claude-sonnet" })).toEqual({
+      poolId: "_antigravity.claude-gpt",
+      sessionModel: { providerID: "_antigravity", id: "claude-sonnet" },
+    });
+    expect(placementForModel({ providerID: "_antigravity", id: "gpt-5.6-luna" })).toEqual({
+      poolId: "_antigravity.claude-gpt",
+      sessionModel: { providerID: "_antigravity", id: "gpt-5.6-luna" },
+    });
+  });
+
+  test("legacy antigravity maps to the antigravity-direct split pools (oracle = antigravityPoolForModel legacy branch in quota-gather-map.ts)", () => {
+    expect(placementForModel({ providerID: "antigravity", id: "gemini-3-pro" })).toEqual({
+      poolId: "antigravity-direct.gemini",
+      sessionModel: { providerID: "antigravity", id: "gemini-3-pro" },
+    });
+    expect(placementForModel({ providerID: "antigravity", id: "claude-sonnet" })).toEqual({
+      poolId: "antigravity-direct.claude-gpt",
+      sessionModel: { providerID: "antigravity", id: "claude-sonnet" },
+    });
+  });
+
+  test("a mapped antigravity launch passes its split pool to the helper (oracle = placement-record argv)", () => {
+    const calls: PlacementCommand[] = [];
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        logError: () => {},
+      },
+      { taskId: 33, repo: "developing-today/code", model: { providerID: "_antigravity", id: "gemini-3-pro" } },
+      (command) => {
+        calls.push(command);
+        return {
+          status: 0,
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
+      },
+    );
+    expect(result?.poolId).toBe("_antigravity.gemini");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.at(-1)).toBe("_antigravity.gemini");
   });
 });
