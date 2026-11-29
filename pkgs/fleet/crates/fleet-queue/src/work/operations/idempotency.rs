@@ -587,13 +587,18 @@ impl OperationLedger {
                 record: record.clone(),
             });
         }
+        // §4's order: the dry-run branch (step 5) reports the lookup
+        // only — an absent scope is would_accept. The operation_id
+        // uniqueness rule (§3.4) guards a first acceptance, so it
+        // sits below the dry-run branch: a dry run never fails it,
+        // and the ledger stays byte-identical either way.
+        if command.dry_run {
+            return Ok(Acceptance::DryRun(DryRunVerdict::WouldAccept));
+        }
         if self.operation_index.contains_key(&command.operation_id) {
             return Err(AcceptError::OperationIdReused {
                 operation_id: command.operation_id.clone(),
             });
-        }
-        if command.dry_run {
-            return Ok(Acceptance::DryRun(DryRunVerdict::WouldAccept));
         }
 
         self.next_sequence += 1;
@@ -1064,6 +1069,38 @@ mod tests {
         );
         assert_eq!(ledger, before);
         assert_eq!(ledger.handed_off().len(), 1);
+    }
+
+    #[test]
+    fn pmo_rel_dry_run_reports_lookup_despite_operation_id_collision() {
+        // §4 step 5 before §3.4: a dry run over an absent scope
+        // reports would_accept even when its operation_id already
+        // names a stored operation; the same presentation for real
+        // is the collision conflict.
+        let mut ledger = OperationLedger::new();
+        let alice = principal("alice");
+        accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+        let before = ledger.clone();
+
+        let mut probe = command("op-1", "key-2", "backlog");
+        probe.dry_run = true;
+        reseal(&mut probe);
+        assert_eq!(
+            ledger.accept(present(&probe, &alice)).unwrap(),
+            Acceptance::DryRun(DryRunVerdict::WouldAccept)
+        );
+        assert_eq!(ledger, before);
+
+        let error = ledger
+            .accept(present(&command("op-1", "key-2", "backlog"), &alice))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            AcceptError::OperationIdReused {
+                operation_id: "op-1".to_string()
+            }
+        );
+        assert_eq!(ledger, before);
     }
 
     #[test]
