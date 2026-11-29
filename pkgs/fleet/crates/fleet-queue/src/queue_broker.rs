@@ -3591,10 +3591,10 @@ mod startup_retry_tests {
 #[cfg(test)]
 mod reprioritize_sync_tests {
     /// T3/T4 contract pins (#14100): the GitHub sync leg runs after
-    /// the queue commit, touches only priority/* labels, sets
-    /// lineage.priority only inside an existing pm-metadata block,
-    /// and records failures as pending + outbox without rolling
-    /// back the queue change.
+    /// the queue commit, touches only the band labels (BAND_LABELS,
+    /// #16857), sets lineage.priority only inside an existing
+    /// pm-metadata block, and records failures as pending + outbox
+    /// without rolling back the queue change.
     const SRC: &str = include_str!("queue_broker.rs");
 
     fn sync_fn() -> &'static str {
@@ -3611,11 +3611,26 @@ mod reprioritize_sync_tests {
     #[test]
     fn sync_touches_only_priority_labels() {
         let f = sync_fn();
-        // Removal is scoped to priority/* labels, add is the mapped one.
-        assert!(f.contains("starts_with(\"priority/\")"), "{f}");
-        // expedite/next-up are never in the sync write set.
-        assert!(!f.contains("expedite"), "must not touch expedite");
-        assert!(!f.contains("next-up"), "must not touch next-up");
+        // Removal is scoped to the band-label table (BAND_LABELS: the
+        // four priority/* categories plus expedite / next-up), and
+        // the label naming the current band is never removed (#16857).
+        assert!(f.contains("BAND_LABELS.contains("), "{f}");
+        assert!(f.contains("!= label"), "current band label kept: {f}");
+        // The added label is the stored value's band projection, so
+        // 15/25 project to expedite / next-up instead of being
+        // rewritten to a priority/* category (#16857, #7030).
+        assert!(f.contains("band_label_for_priority"), "{f}");
+        assert!(
+            !f.contains("validate::label_for_priority"),
+            "must not project through the category-only mapping: {f}"
+        );
+        // The superseded #14100-era prefix filter could never match
+        // expedite / next-up for removal; pin its absence so the
+        // #16857 write-back regression cannot return silently.
+        assert!(
+            !f.contains("starts_with(\"priority/\")"),
+            "prefix filter superseded by BAND_LABELS (#16857)"
+        );
     }
 
     #[test]
