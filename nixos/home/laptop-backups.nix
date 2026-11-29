@@ -86,7 +86,11 @@
 #   repo-archive-backup is covered via its timer's
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
-#   no run record is required of it.
+#   no run record is required of it. With fleetQueueBackup.enable
+#   (code#16990), the fleet-queue Turso -> D1 export is covered via
+#   its timer, its service's last Result, and its own run record
+#   (~/backups/fleet-queue/.last-run.json, written by
+#   infra/fleet-queue-backup's run-export.sh on every exit path).
 #   With watchdog.meshEnable (code#13463), it also reads the backup
 #   mesh's restore-verification records: one per leg x store pair
 #   under ~/backups/mesh/restore-verification, each successful and no
@@ -134,6 +138,7 @@ let
     ++ (lib.optional cfg.state.enable "state")
     ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
     ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
+    ++ (lib.optional cfg.fleetQueueBackup.enable "fleet-queue")
     ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
@@ -269,6 +274,20 @@ in
         type = lib.types.str;
         default = "${home}/tools/cold-store-drill.sh";
         description = "Path of the cold-store drill wrapper script to run.";
+      };
+    };
+
+    # The fleet-queue Turso -> D1 export is not managed by this
+    # module: its units are installed from infra/fleet-queue-backup
+    # (code#8584). This flag only tells the watchdog the export runs
+    # on this host, so its freshness is checked (code#16990); a host
+    # without the export leaves it off and is not failed for the
+    # missing record.
+    fleetQueueBackup = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The fleet-queue Turso -> D1 export (infra/fleet-queue-backup, code#8584) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
       };
     };
 

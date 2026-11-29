@@ -44,13 +44,21 @@
 # failure shape (code#9093): the timer fired and the service started,
 # but the 30-minute start timeout killed the every-DB Turso export
 # mid-flight, filing almost nothing.
+# fleet-queue-backup-export is covered the same way (h, code#16990):
+# its timer's last trigger (via (b)), its service's last Result, and
+# its own run record ($HOME/backups/fleet-queue/.last-run.json,
+# written by infra/fleet-queue-backup's run-export.sh on every exit
+# path) saying result=complete within the threshold. A trigger alone
+# cannot see a mid-flight or silently stale export: the 2026-11-25
+# backup-paths audit found this export's D1 metadata stale since
+# 2026-11-23 with nothing naming it.
 #
 # Usage: laptop-backups-watchdog [max-age-hours] [jobs]
 #   max-age-hours   (default 26, a little over one daily period; the
 #                   module option services.laptop-backups.watchdog
 #                   .maxAgeHours feeds this argument).
 #   jobs            comma-separated subset of
-#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh
+#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh,fleet-queue
 #                   (default dashboard,repo-archive). The module passes only the jobs
 #                   whose enable flag is on: a disabled job has no
 #                   record and no timer, so requiring them would fail
@@ -136,6 +144,7 @@ want_job repo-archive && timers+=(repo-archive-backup.timer)
 want_job state && timers+=(laptop-state-backup.timer)
 want_job opencode-db && timers+=(opencode-db-backup.timer)
 want_job cold-store && timers+=(cold-store-nightly.timer)
+want_job fleet-queue && timers+=(fleet-queue-backup-export.timer)
 for timer in "${timers[@]}"; do
   job="${timer%.timer}"
   raw="$(systemctl --user show -p LastTriggerUSec --value "$timer" 2>/dev/null || true)"
@@ -361,6 +370,51 @@ PYEOF
     ok) ;;
     unreadable | "") complain "cold-store-nightly: transfer ledger in $MANIFEST is unreadable" ;;
     *) complain "cold-store-nightly: transfer ledger $cs_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
+    esac
+  fi
+fi
+
+# --- (h) fleet-queue-backup-export completion evidence (code#16990) --------
+# Same shape as cold-store (f): the service's last Result plus the
+# export's own run record. run-export.sh writes the record on every
+# exit path (result + finish time), so a failed record names the job
+# however fresh it is, exactly like the dashboard record in (a); a
+# stale or missing record names a stopped or silently stale export.
+FLEET_QUEUE_RECORD="${LAPTOP_BACKUPS_FLEET_QUEUE_RECORD:-$HOME/backups/fleet-queue/.last-run.json}"
+if want_job fleet-queue; then
+  fq_result="$(systemctl --user show -p Result --value fleet-queue-backup-export.service 2>/dev/null || true)"
+  if [ "$fq_result" != "success" ]; then
+    complain "fleet-queue-backup-export: last run result '${fq_result:-unknown}' is not success"
+  fi
+  if [ ! -f "$FLEET_QUEUE_RECORD" ]; then
+    complain "fleet-queue-backup-export: no run record at $FLEET_QUEUE_RECORD"
+  else
+    fq_verdict="$(
+      RECORD="$FLEET_QUEUE_RECORD" NOW_EPOCH="$NOW_EPOCH" MAX_AGE_SEC="$MAX_AGE_SEC" SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
+        python3 - <<'PYEOF' 2>/dev/null
+import json, os
+from datetime import datetime, timezone
+try:
+    rec = json.load(open(os.environ["RECORD"]))
+    finished = datetime.strptime(rec["finished_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+except Exception:
+    print("unreadable")
+    raise SystemExit
+age = int(os.environ["NOW_EPOCH"]) - int(finished.timestamp())
+if rec.get("result") != "complete":
+    print(f"failed result={rec.get('result')} failing_step={rec.get('failing_step')} finished_at={rec.get('finished_at')}")
+elif age < -int(os.environ["SKEW_TOLERANCE_SEC"]):
+    print(f"future finished_at={rec.get('finished_at')} is {-age}s ahead of now (skew tolerance {os.environ['SKEW_TOLERANCE_SEC']}s)")
+elif age > int(os.environ["MAX_AGE_SEC"]):
+    print(f"stale age_hours={age // 3600} finished_at={rec.get('finished_at')}")
+else:
+    print("ok")
+PYEOF
+    )"
+    case "$fq_verdict" in
+    ok) ;;
+    unreadable | "") complain "fleet-queue-backup-export: run record at $FLEET_QUEUE_RECORD is unreadable" ;;
+    *) complain "fleet-queue-backup-export: run record $fq_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
     esac
   fi
 fi
