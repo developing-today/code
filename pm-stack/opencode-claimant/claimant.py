@@ -1158,23 +1158,46 @@ def _get_messages(session_id: str) -> Optional[List]:
     return data if isinstance(data, list) else None
 
 
-def _send_prompt(session_id: str, prompt: str) -> bool:
-    """Deliver the execution prompt to a bound session. Returns True
-    iff the prompt is confirmed delivered. A failed POST is
-    reconciled before any resend (prompt.md step 4): if a message
-    already landed, the worker may be executing and must never be
-    double-prompted; only a successful reconcile that proves the
-    message list is EMPTY earns one resend to the same session. An
-    inconclusive reconcile (unreadable session) never resends — the
-    binding stands and the caller flags the launch instead."""
-    if _post_prompt(session_id, prompt):
-        return True
+def _prompt_landed(session_id: str) -> "bool | None":
+    """Tri-state delivery read-back: True when the session's message
+    list is non-empty (a prompt landed), False when a successful
+    read PROVES the list is empty, None when the session cannot be
+    read — an unknown delivery state, never an empty one (the
+    _get_messages contract)."""
     messages = _get_messages(session_id)
     if messages is None:
-        return False
-    if len(messages) > 0:
-        return True
-    return _post_prompt(session_id, prompt)
+        return None
+    return len(messages) > 0
+
+
+def _send_prompt(session_id: str, prompt: str) -> bool:
+    """Deliver the execution prompt to a bound session. Returns True
+    iff the prompt is confirmed delivered — and confirmation means a
+    server read-back showing the prompt in the session's messages,
+    on every path. A 2xx POST alone confirms nothing: #16939's live
+    evidence was a prompt POST that reported ok over a session whose
+    read-backs stayed empty (the same fix PR #16989 applied to
+    launch_one's prompt_ok, here at the shared transport).
+
+    The send is reconciled before any resend (prompt.md step 4): if
+    a message already landed, the worker may be executing and must
+    never be double-prompted; only a read-back that proves the
+    message list is EMPTY earns one resend to the same session, and
+    the resend's delivery is verified the same way. An inconclusive
+    reconcile (unreadable session) never resends and never claims
+    delivery — the binding stands and the caller flags the launch
+    instead."""
+    _post_prompt(session_id, prompt)
+    landed = _prompt_landed(session_id)
+    if landed is not False:
+        # True: confirmed by read-back. None: unknown state — the
+        # prompt may have landed; never resend, never claim.
+        return landed is True
+    # The read-back proves nothing landed, whatever the POST
+    # answered: one resend is safe (an empty session cannot
+    # double-execute), verified by a final read-back.
+    _post_prompt(session_id, prompt)
+    return _prompt_landed(session_id) is True
 
 
 CLAIMANT_WORKER = "opencode-claimant"
