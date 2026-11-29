@@ -60,10 +60,16 @@ fn inventory() -> Inventory {
         inventory.objects.insert(id.to_owned(), object(id, kind));
     }
     inventory.visible_shares = vec![PUBLISHED.to_owned()];
-    inventory.data_sources.insert(
-        DATABASE.to_owned(),
-        vec![object(SOURCE_ONE, "data_source"), object(SOURCE_TWO, "data_source")],
-    );
+    // Data sources carry their parent database id, exactly as the
+    // production inventory builder sets it (lib.rs) and as the
+    // re-import membership validation requires.
+    let mut source_one = object(SOURCE_ONE, "data_source");
+    source_one.parent_id = Some(DATABASE.to_owned());
+    let mut source_two = object(SOURCE_TWO, "data_source");
+    source_two.parent_id = Some(DATABASE.to_owned());
+    inventory
+        .data_sources
+        .insert(DATABASE.to_owned(), vec![source_one, source_two]);
     inventory
 }
 
