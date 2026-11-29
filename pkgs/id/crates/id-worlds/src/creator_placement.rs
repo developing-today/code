@@ -487,7 +487,10 @@ mod tests {
         let discrepancy = verify_served(&served, &facts, NOW).unwrap_err();
         assert_eq!(discrepancy.mismatched, vec![SignalKind::UpdateRecency]);
         assert_eq!(discrepancy.identity, facts.identity);
-        assert_eq!(discrepancy.recomputed.update_recency.recency, Recency::Stale);
+        assert_eq!(
+            discrepancy.recomputed.update_recency.recency,
+            Recency::Stale
+        );
     }
 
     #[test]
