@@ -67,7 +67,7 @@ let
       '
     '';
 
-    npmDepsHash = "sha256-xw70iEkBSoBVmKp9uZo4P5Lz+3OQxtkpTDXIf+envQA=";
+    npmDepsHash = "sha256-3S7SS9/7DT5iVFaRasg5/+snt7JjZaXEWod3yt7UWJs=";
     npmFlags = [
       "--ignore-scripts"
       "--no-audit"
