@@ -1589,7 +1589,17 @@ let
   make-deploy = inputs.flake-utils.lib.eachDefaultSystem (
     system:
     let
-      pkgs = import inputs.nixpkgs-unstable { inherit system; };
+      pkgs = import inputs.nixpkgs-unstable {
+        inherit system;
+        # Several of the registry's deploy apps wrap bws (Bitwarden
+        # Secrets) into their runtime PATH, and bws is unfree: with the
+        # default config the deploy outputs — the deploy-list checks
+        # included — refuse to evaluate on any host that has not enabled
+        # allowUnfree, CI runners included (#16820). The predicate is
+        # scoped to bws by name; any other unfree package in the graph
+        # still refuses.
+        config.allowUnfreePredicate = pkg: (pkg.pname or "") == "bws";
+      };
       deployPkgs = pkgs.callPackage ../pkgs/deploy {
         sourceRev = inputs.self.rev or "dirty";
         # nixpkgs attr name has a hyphen, so callPackage cannot
