@@ -1217,6 +1217,47 @@ pub(super) fn cmd_reprioritize(rest: &[String]) -> i32 {
     0
 }
 
+/// #9178 §1 criterion 2, update half: set, replace, or clear a
+/// live task's resume hint (`resume_session_id`) after enqueue.
+/// The broker enforces who may change it — the task creator, its
+/// bound worker/session, or an explicit operator action carrying
+/// a reason — and audit-logs every change as a `resume_updated`
+/// event. The actor is the authenticated caller identity
+/// (opt_worker), exactly like the other lifecycle verbs.
+pub(super) fn cmd_resume_update(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "resume-update",
+        rest,
+        &["worker", "reason", "session", "bound-session"],
+        &["clear", "operator"],
+    );
+    reject_extra_pos("resume-update", &args, 1);
+    let id = args.pos_i64(0, "task_id");
+    let mut body = json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    match (args.get("session"), args.has("clear")) {
+        (Some(s), false) => body["resume_session_id"] = json!(s),
+        (None, true) => body["resume_session_id"] = Value::Null,
+        (Some(_), true) => {
+            die(2, "resume-update: pass either --session <id> or --clear, not both")
+        }
+        (None, false) => {
+            die(2, "resume-update: pass --session <id> to set the hint or --clear to remove it")
+        }
+    }
+    if args.has("operator") {
+        body["operator"] = json!(true);
+    }
+    if let Some(s) = args.get("bound-session") {
+        body["session_id"] = json!(s);
+    }
+    let resp = unwrap_ok(call("/resume-update", &body));
+    print_json(&served_row(
+        require_row(&resp, "resume_update"),
+        "resume-update",
+    ));
+    0
+}
+
 /// wake (#8184): release a broker-held parked wait now that
 /// its condition is satisfied (e.g. the triage step finished
 /// triaging the item). The broker flips it back to queued.
