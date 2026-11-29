@@ -1170,12 +1170,40 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     let cap = str_of(&cases, "capability");
     let now = str_of(&cases, "later");
 
-    // The same key under another principal is a second operation:
-    // keying by the bare key was the defect this ledger replaced.
+    // The scope is the tuple, not the bare key: the same key under
+    // another principal is a new scope, so the presentation is no
+    // replay and no idempotency conflict. But the operation_id is
+    // globally unique (REL-03 record §3.4 and its oracle
+    // `pmo_rel_operation_id_collision_conflicts`: "a new scope
+    // presenting an existing operation_id → OPERATION_ID_REUSED"),
+    // so the golden envelope's stored operation_id is refused under
+    // the new scope and writes nothing.
     let other = principal_from(&cases["other_principal"]);
-    let second = present(
+    let err = present(
         &mut ledger,
         &command,
+        &other,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .expect_err("a new scope presenting a stored operation_id must be refused");
+    assert!(
+        matches!(err, AcceptError::OperationIdReused { .. }),
+        "got {err:?}"
+    );
+    assert_eq!(err.code(), "OPERATION_ID_REUSED");
+    assert_eq!(ledger.len(), 1);
+
+    // Under a fresh operation_id the same key under the other
+    // principal accepts anew as a second operation: keying replay
+    // by the bare key was the defect this ledger replaced.
+    let fresh_id = serde_json::json!({"patch": {"operation_id": "op_conformance_2"}});
+    let second_command =
+        Command::from_json(&patched(&cases["envelope"], &fresh_id).to_string()).unwrap();
+    let second = present(
+        &mut ledger,
+        &second_command,
         &other,
         cap,
         KeySource::WebhookForwarder,
@@ -1189,14 +1217,34 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     );
     assert_eq!(ledger.len(), 2);
 
-    // The same principal under another key is a third.
+    // The same principal under another key is refused the same way
+    // while it presents the stored operation_id, and is a third
+    // operation under a fresh one.
     let principal = principal_from(&cases["principal"]);
     let other_key =
         Command::from_json(&patched(&cases["envelope"], &cases["other_key_patch"]).to_string())
             .unwrap();
-    let third = present(
+    let err = present(
         &mut ledger,
         &other_key,
+        &principal,
+        cap,
+        KeySource::WebhookForwarder,
+        now,
+    )
+    .expect_err("a new scope presenting a stored operation_id must be refused");
+    assert!(
+        matches!(err, AcceptError::OperationIdReused { .. }),
+        "got {err:?}"
+    );
+    assert_eq!(ledger.len(), 2);
+    let mut third_patch = cases["other_key_patch"].clone();
+    third_patch["patch"]["operation_id"] = Value::String("op_conformance_4".to_string());
+    let third_command =
+        Command::from_json(&patched(&cases["envelope"], &third_patch).to_string()).unwrap();
+    let third = present(
+        &mut ledger,
+        &third_command,
         &principal,
         cap,
         KeySource::WebhookForwarder,

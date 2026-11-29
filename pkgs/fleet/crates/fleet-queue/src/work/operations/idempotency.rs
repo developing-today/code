@@ -587,13 +587,18 @@ impl OperationLedger {
                 record: record.clone(),
             });
         }
+        // The dry-run branch (record §4 step 5) is read-only and is
+        // defined over the scoped lookup alone: an absent scope is
+        // `would_accept`. The §3.4 operation_id collision rule governs
+        // first acceptance, which a dry run never performs, so it is
+        // checked after this branch, on the accept path only.
+        if command.dry_run {
+            return Ok(Acceptance::DryRun(DryRunVerdict::WouldAccept));
+        }
         if self.operation_index.contains_key(&command.operation_id) {
             return Err(AcceptError::OperationIdReused {
                 operation_id: command.operation_id.clone(),
             });
-        }
-        if command.dry_run {
-            return Ok(Acceptance::DryRun(DryRunVerdict::WouldAccept));
         }
 
         self.next_sequence += 1;
@@ -1083,6 +1088,20 @@ mod tests {
         );
         assert_eq!(error.code(), "OPERATION_ID_REUSED");
         assert_eq!(error.outcome(), Outcome::Conflict);
+        assert_eq!(ledger, before);
+
+        // Oracle: REL-03 record §4 step 5 — the dry-run branch is
+        // read-only and defined over the scoped lookup alone, so the
+        // same colliding presentation as a dry run reports the absent
+        // scope as would_accept; the §3.4 collision rule governs the
+        // first acceptance a dry run never performs.
+        let mut reuse_dry = command("op-1", "key-2", "backlog");
+        reuse_dry.dry_run = true;
+        reseal(&mut reuse_dry);
+        assert_eq!(
+            ledger.accept(present(&reuse_dry, &alice)).unwrap(),
+            Acceptance::DryRun(DryRunVerdict::WouldAccept)
+        );
         assert_eq!(ledger, before);
 
         let mut renamed = command("op-other", "key-1", "next-up");
