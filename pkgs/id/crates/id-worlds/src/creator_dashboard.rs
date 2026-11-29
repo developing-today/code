@@ -425,15 +425,13 @@ fn read_journal<R: BufRead>(
             JournalEntry::Issued { issued_at, .. } => {
                 world.joins_issued += 1;
                 if let Some(at) = issued_at {
-                    world.last_activity_ms =
-                        Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
+                    world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Revoked { revoked_at, .. } => {
                 world.joins_revoked += 1;
                 if let Some(at) = revoked_at {
-                    world.last_activity_ms =
-                        Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
+                    world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Committed { event } | JournalEntry::System { event } => {
@@ -735,8 +733,8 @@ mod tests {
             .unwrap();
             log.file(signed, &scope, NOW, None).unwrap();
         }
-        let queue = ReviewQueue::rebuild(&log, &ClosureLog::new(), &QueuePolicy::default())
-            .unwrap();
+        let queue =
+            ReviewQueue::rebuild(&log, &ClosureLog::new(), &QueuePolicy::default()).unwrap();
         let dashboard = build(Some(&queue));
         assert_eq!(dashboard.queue.open_reports, 3);
         assert_eq!(dashboard.queue.closed_reports, 0);
@@ -764,10 +762,7 @@ mod tests {
         let err = builder
             .add_world("quiz-hall", journal.as_bytes(), &Records::new())
             .unwrap_err();
-        assert!(matches!(
-            err,
-            DashboardError::Malformed { line: 2, .. }
-        ));
+        assert!(matches!(err, DashboardError::Malformed { line: 2, .. }));
     }
 
     #[test]
