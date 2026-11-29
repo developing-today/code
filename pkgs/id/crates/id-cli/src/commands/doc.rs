@@ -190,6 +190,17 @@ fn entry_fields(entry: &Entry) -> Vec<(&'static str, Value)> {
                 fields.push(("proposal", json!(proposal.to_hex())));
             }
         }
+        Entry::NoteSetAccess {
+            note,
+            access,
+            parents,
+            ..
+        } => {
+            fields.push(("note", json!(note.to_hex())));
+            fields.push(("access", json!(access)));
+            let named: Vec<String> = parents.iter().map(Hash::to_hex).collect();
+            fields.push(("parents", json!(named.join(","))));
+        }
     }
     fields
 }
