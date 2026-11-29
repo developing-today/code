@@ -207,6 +207,99 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
     ]);
   });
 
+  test("null-model seating resolves the configured default route before the guard and is recorded (oracle = helper pool argv + logged lines)", () => {
+    const logged: string[] = [];
+    const calls: PlacementCommand[] = [];
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        defaultModel: { providerID: "_muse", id: "claude-sonnet" },
+        logError: (line) => logged.push(line),
+      },
+      { taskId: 41, repo: "developing-today/code", model: null },
+      (command) => {
+        calls.push(command);
+        return {
+          status: 0,
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toContain("meta");
+    expect(calls[0]?.args[calls[0]!.args.indexOf("--pool") + 1]).toBe("meta");
+    // The caller seats the session on the returned placement, so the
+    // recorded pool is the route the launch actually takes.
+    expect(result?.poolId).toBe("meta");
+    expect(result?.sessionModel).toEqual({ providerID: "_muse", id: "claude-sonnet" });
+    expect(logged).toEqual([
+      "placement-guard: default route resolved to _muse/claude-sonnet for queue task 41 / developing-today/code",
+      'placement-record: {"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+    ]);
+  });
+
+  test("null-model seating whose default route has no pool mapping stays skipped (oracle = skipped log line)", () => {
+    const logged: string[] = [];
+    let calls = 0;
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        defaultModel: { providerID: "anthropic", id: "claude-sonnet" },
+        logError: (line) => logged.push(line),
+      },
+      { taskId: 42, repo: "developing-today/code", model: null },
+      () => {
+        calls += 1;
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    );
+    expect(result).toBeNull();
+    expect(calls).toBe(0);
+    expect(logged).toEqual([
+      "placement-guard: default route resolved to anthropic/claude-sonnet for queue task 42 / developing-today/code",
+      "placement-guard: skipped: provider anthropic has no pool mapping for queue task 42 / developing-today/code",
+    ]);
+  });
+
+  test("an explicit model wins over the configured default route (oracle = helper pool argv, no resolved line)", () => {
+    const logged: string[] = [];
+    const calls: PlacementCommand[] = [];
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        defaultModel: { providerID: "_muse", id: "claude-sonnet" },
+        logError: (line) => logged.push(line),
+      },
+      { taskId: 43, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
+      (command) => {
+        calls.push(command);
+        return {
+          status: 0,
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args[calls[0]!.args.indexOf("--pool") + 1]).toBe("cline-pass");
+    expect(result?.poolId).toBe("cline-pass");
+    expect(logged).toEqual([
+      'placement-record: {"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+    ]);
+  });
+
   test("unmapped-provider seating is skipped and counted in the dispatcher log (oracle = skipped log line)", () => {
     const logged: string[] = [];
     let calls = 0;
