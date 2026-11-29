@@ -281,18 +281,55 @@ impl GroupLog {
 
     /// Appends one event as a line, and syncs it to disk.
     fn append(&self, event: &Event) -> Result<()> {
-        let mut line = serde_json::to_string(event)?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .with_context(|| format!("open {}", self.path.display()))?;
-        file.write_all(line.as_bytes())
-            .with_context(|| format!("write {}", self.path.display()))?;
-        file.sync_data()
-            .with_context(|| format!("sync {}", self.path.display()))
+        append_with_parent_sync(&self.path, event, |dir| {
+            std::fs::File::open(dir)?.sync_all()
+        })
     }
+}
+
+/// [`GroupLog::append`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a freshly
+/// created group log is a new directory entry: without a parent sync
+/// after creation, a crash can lose the whole log even though the append
+/// reported success — and [`GroupLog::open`] treats the missing file as
+/// an empty log, so the event would disappear (and later events name it
+/// in their `after`, which the fold then cannot place). The creation
+/// path therefore syncs the parent and propagates a failure, which also
+/// keeps the in-memory log unchanged (callers push only after this
+/// returns).
+fn append_with_parent_sync(
+    path: &Path,
+    event: &Event,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_string(event)?;
+    line.push('\n');
+    let created = !path.exists();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    file.write_all(line.as_bytes())
+        .with_context(|| format!("write {}", path.display()))?;
+    file.sync_data()
+        .with_context(|| format!("sync {}", path.display()))?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Parses an account key from its 64 hex characters.
@@ -648,5 +685,53 @@ mod tests {
         let roundtrip = GroupLog::open(&path).unwrap();
         assert_eq!(roundtrip.events().len(), 2);
         assert!(roundtrip.projection().unwrap().group(&first).is_some());
+    }
+
+    // Oracle (#16711): creating groups.jsonl is a new directory entry
+    // and needs a parent-directory sync after the file sync; appending
+    // to an existing log does not (the file-data sync already covers it).
+    #[test]
+    fn append_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let first = form_event(&[], OWNER, None, create_body()).unwrap();
+        let second = form_event(std::slice::from_ref(&first), OWNER, None, create_body()).unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_with_parent_sync(&path, &first, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_with_parent_sync(&path, &second, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        assert_eq!(GroupLog::open(&path).unwrap().events().len(), 2);
+    }
+
+    // Oracle (#16711): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let event = form_event(&[], OWNER, None, create_body()).unwrap();
+        let error = append_with_parent_sync(&path, &event, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }
