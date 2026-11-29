@@ -20,6 +20,7 @@ import {
   matchesSavedFilters,
   mobileView,
   workViewLike,
+  type MobileViewId,
   type ViewContext,
 } from "../src/work-mobile-views.ts";
 import { itemMatchesView } from "../src/views.ts";
@@ -52,6 +53,32 @@ const inProgress = (id: string): WorkView =>
   });
 
 describe("work_mobile_views/v1 pure filter", () => {
+  test("work_mobile_views_match_reference_filter", () => {
+    // Independent D2/D5 oracle: these two ready rows are the only refs
+    // expected in `all` and `ready`; other views cannot place them because
+    // their deciding facts are absent or policy-gated.
+    const views = [ready("q2"), ready("q1")];
+    const expected: Record<MobileViewId, string[]> = {
+      all: ["q1", "q2"],
+      triage: [],
+      needs_triage: [],
+      ready: ["q1", "q2"],
+      high: [],
+      critical_path: [],
+      blocking: [],
+      my_work: [],
+      active_agent: [],
+      review: [],
+      blocked_parked: [],
+      recent: [],
+      cold_backlog: [],
+    };
+
+    for (const id of Object.keys(expected) as MobileViewId[]) {
+      expect(mobileView(views, id, CTX).refs.map((ref) => ref.work_id)).toEqual(expected[id]);
+    }
+  });
+
   test("work_mobile_views_all_returns_refs_in_d5_order", () => {
     const views = [review("r1"), backlog("b1"), ready("q1"), inProgress("p1")];
     const got = mobileView(views, "all", CTX);
