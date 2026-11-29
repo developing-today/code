@@ -388,6 +388,78 @@ class ConstraintTests(unittest.TestCase):
         self.refused(insert, ("{}",))
         self.refused(insert, ("[]",))
 
+    def test_incident_severity_and_status_contract(self):
+        insert = (
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES (?, 'svc-a', ?, ?, 'Disk full')"
+        )
+        self.ok(insert, ("inc-1", "k1", "critical"))
+        self.ok(insert, ("inc-2", "k2", "warning"))
+        self.ok(insert, ("inc-3", "k3", "info"))
+        self.refused(insert, ("inc-4", "k4", "fatal"))
+        row = self.db.execute(
+            "SELECT status, occurrences FROM agg_alerts_incidents"
+            " WHERE id = 'inc-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("open", 1))
+
+    def test_incident_open_key_is_unique_until_closed(self):
+        insert = (
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES (?, 'svc-a', 'k1', 'warning', 't')"
+        )
+        self.ok(insert, ("inc-1",))
+        self.refused(insert, ("inc-2",))
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-3', 'svc-a', 'k2', 'info', 't')"
+        )
+        self.ok(
+            "UPDATE agg_alerts_incidents SET status = 'closed'"
+            " WHERE id = 'inc-1'"
+        )
+        self.ok(insert, ("inc-4",))
+
+    def test_incident_event_kind_contract(self):
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-1', 'svc-a', 'k1', 'info', 't')"
+        )
+        insert = (
+            "INSERT INTO agg_alerts_incident_events (id, incident_id,"
+            " kind, detail) VALUES (?, 'inc-1', ?, ?)"
+        )
+        self.ok(insert, (1, "opened", '{"occurrences":1}'))
+        self.ok(insert, (2, "duplicate_suppressed", None))
+        self.refused(insert, (3, "exploded", None))
+        self.refused(insert, (4, "delivered", '"text"'))
+        self.refused(
+            "INSERT INTO agg_alerts_incident_events (id, incident_id,"
+            " kind) VALUES (5, 'missing', 'opened')"
+        )
+
+    def test_notification_send_shape(self):
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-1', 'svc-a', 'k1', 'info', 't')"
+        )
+        insert = (
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, incident_id, outcome)"
+            " VALUES (?, 'incident', 'incident:inc-1', ?, 'sent')"
+        )
+        self.ok(insert, (1, "inc-1"))
+        self.ok(
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, incident_id, outcome) VALUES (2, 'digest',"
+            " 'digest:1', NULL, 'sent')"
+        )
+        self.refused(insert, (3, "missing"))
+        self.refused(
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, outcome) VALUES (4, '', 'x', 'sent')"
+        )
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"
