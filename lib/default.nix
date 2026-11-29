@@ -1594,6 +1594,9 @@ let
         # nixpkgs attr name has a hyphen, so callPackage cannot
         # auto-fill it into pkgs/deploy's irohRelayPkg argument.
         irohRelayPkg = pkgs.iroh-relay;
+        # Same hyphenated-attr pass-through for the pkarr/DNS
+        # server (#14719, slice 3).
+        irohDnsServerPkg = pkgs.iroh-dns-server;
       };
       badRegistry = pkgs.writeText "deploy-targets-malformed.json" (
         builtins.toJSON {
@@ -1724,6 +1727,7 @@ let
               grep -q "pm-projector" list.txt
               grep -q "pm-tunnel" list.txt
               grep -q "iroh-relay" list.txt
+              grep -q "iroh-dns-server" list.txt
               ${
                 if deployPkgs.deployReadyForAgentSupported then
                   ''grep -q "ready-for-agent" list.txt''
