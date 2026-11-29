@@ -1,0 +1,258 @@
+{
+ "comment": "MOB-03 reference expectations for work_mobile_views_match_reference_filter (#16933). Hand-derived from the MOB-03 record D2/D3/D5 over the reference rows built in test/work-mobile-views.test.ts (authority fleet-authority throughout; ctx now 2026-11-26T12:00:00Z, recent window 86400000 ms, cold after 2592000000 ms, viewer lane code-f). Rows: q1 Ready updated 2026-11-26T11:00 labels [kind/design]; p1 In Progress (claim lane code-f, verified session) updated 2026-11-26T10:00 labels [needs-triage]; r1 Review (github closed) updated 2026-11-20T12:00 labels []; k1 Blocked, no timestamp, no labels; t1 Backlog, Project Todo with Area null / Horizon H2, updated 2026-11-26T09:00 labels [needs-triage]; c1 Backlog updated 2026-10-20T12:00 labels [kind/design]; b1 Backlog bare. Undecided rows are listed in the module's sorted (authority_id, work_id) order. A read `unclaimed` claim is decidable, so unclaimed rows are out of my_work/active_agent, never undecided.",
+ "views": {
+  "active_agent": {
+   "refs": [
+    "p1"
+   ],
+   "undecided": []
+  },
+  "all": {
+   "refs": [
+    "q1",
+    "p1",
+    "r1",
+    "k1",
+    "t1",
+    "c1",
+    "b1"
+   ],
+   "undecided": []
+  },
+  "blocked_parked": {
+   "refs": [
+    "k1"
+   ],
+   "undecided": []
+  },
+  "blocking": {
+   "refs": [],
+   "undecided": [
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "c1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "k1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "p1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "q1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "r1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "t1"
+    }
+   ]
+  },
+  "cold_backlog": {
+   "refs": [
+    "c1"
+   ],
+   "undecided": [
+    {
+     "deciding_fact": "github.updated_at",
+     "state": "absent",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "github.updated_at",
+     "state": "absent",
+     "work_id": "k1"
+    }
+   ]
+  },
+  "critical_path": {
+   "refs": [],
+   "undecided": [
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "c1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "k1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "p1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "q1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "r1"
+    },
+    {
+     "deciding_fact": "relations",
+     "state": "policy_undefined",
+     "work_id": "t1"
+    }
+   ]
+  },
+  "high": {
+   "refs": [],
+   "undecided": [
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "c1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "k1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "p1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "q1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "r1"
+    },
+    {
+     "deciding_fact": "intrinsic_urgency",
+     "state": "policy_undefined",
+     "work_id": "t1"
+    }
+   ]
+  },
+  "my_work": {
+   "refs": [
+    "p1"
+   ],
+   "undecided": []
+  },
+  "needs_triage": {
+   "refs": [
+    "p1",
+    "t1"
+   ],
+   "undecided": [
+    {
+     "deciding_fact": "github.labels",
+     "state": "absent",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "github.labels",
+     "state": "absent",
+     "work_id": "k1"
+    }
+   ]
+  },
+  "ready": {
+   "refs": [
+    "q1"
+   ],
+   "undecided": []
+  },
+  "recent": {
+   "refs": [
+    "q1",
+    "p1",
+    "t1"
+   ],
+   "undecided": [
+    {
+     "deciding_fact": "github.updated_at",
+     "state": "absent",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "github.updated_at",
+     "state": "absent",
+     "work_id": "k1"
+    }
+   ]
+  },
+  "review": {
+   "refs": [
+    "r1"
+   ],
+   "undecided": []
+  },
+  "triage": {
+   "refs": [
+    "t1"
+   ],
+   "undecided": [
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "b1"
+    },
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "c1"
+    },
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "k1"
+    },
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "p1"
+    },
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "q1"
+    },
+    {
+     "deciding_fact": "project",
+     "state": "absent",
+     "work_id": "r1"
+    }
+   ]
+  }
+ }
+}

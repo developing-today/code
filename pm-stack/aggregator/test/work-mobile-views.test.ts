@@ -1,10 +1,10 @@
 // MOB-03 pure-filter tests, parts 1+2 (#9470 of the #9201 design).
 // Oracle: the MOB-03 record D2/D3/D5 rules over the MOB-01 `WorkView`
 // read model. V1 builds its `WorkView` inputs in code via
-// `projectWorkView` (no JSON fixtures yet); a later slice adds
-// `test/fixtures/work-mobile-views/expected.json` once `updated_at`,
-// labels, Area/Horizon and relations land in the read model
-// (follow-ups F1/F2/F3/F4).
+// `projectWorkView`; the reference-filter test at the bottom checks
+// every view against `test/fixtures/work-mobile-views/expected.json`
+// (#16933), hand-derived from the record — including the relations
+// views held as `policy_undefined` until F4 lands.
 //
 // Record tests 5 (`group_split`) and 6 (`saved_filters`) cover
 // `groupWorkViews` / `matchesSavedFilters` in the second describe
@@ -20,8 +20,10 @@ import {
   matchesSavedFilters,
   mobileView,
   workViewLike,
+  type MobileViewId,
   type ViewContext,
 } from "../src/work-mobile-views.ts";
+import expectedReference from "./fixtures/work-mobile-views/expected.json" with { type: "json" };
 import { itemMatchesView } from "../src/views.ts";
 // Type-only import keeps the runtime dependency one-way (views <- projection).
 import type { WorkView } from "../src/work-projection.ts";
@@ -434,5 +436,63 @@ describe("work_mobile_views/v1 grouping and saved filters (slice 2)", () => {
     expect(matchesSavedFilters(carried, { owner: "alice" })).toBe(true);
     expect(matchesSavedFilters(carried, { owner: "bob" })).toBe(false);
     expect(matchesSavedFilters(backlog("b1"), { owner: "alice" })).toBe(false);
+  });
+});
+
+describe("work_mobile_views/v1 reference filter (#16933)", () => {
+  test("work_mobile_views_match_reference_filter", () => {
+    // MOB-03 record section 6 test 1, the named oracle for #16933:
+    // for each MobileViewId, the pure filter's refs over the
+    // reference rows equal test/fixtures/work-mobile-views/
+    // expected.json in order, and the undecided rows match with
+    // deciding fact and state. The expectations were hand-derived
+    // from record D2/D3/D5 (see the fixture's comment field), not
+    // captured from the implementation's output.
+    const rows: WorkView[] = [
+      base("c1", {
+        github_updated_at: { value: "2026-10-20T12:00:00Z", source: "github", observed_at: GEN },
+        github_labels: { value: ["kind/design"], source: "github", observed_at: GEN },
+      }),
+      base("t1", {
+        project_status: { value: "Todo", source: "github_project_4" },
+        project_area: { value: null, source: "github_project_4" },
+        project_horizon: { value: "H2", source: "github_project_4" },
+        github_updated_at: { value: "2026-11-26T09:00:00Z", source: "github", observed_at: GEN },
+        github_labels: { value: ["needs-triage"], source: "github", observed_at: GEN },
+      }),
+      backlog("b1"),
+      blocked("k1"),
+      base("r1", {
+        github_state: { value: "closed", source: "github" },
+        github_updated_at: { value: "2026-11-20T12:00:00Z", source: "github", observed_at: GEN },
+        github_labels: { value: [], source: "github", observed_at: GEN },
+      }),
+      base("p1", {
+        claim: { state: "claimed", fresh: true, worker: "w", lane: "code-f", session_binding: "verified" },
+        session: { value: { provider: "p", state: "running" }, source: "adapter", observed_at: GEN },
+        github_updated_at: { value: "2026-11-26T10:00:00Z", source: "github", observed_at: GEN },
+        github_labels: { value: ["needs-triage"], source: "github", observed_at: GEN },
+      }),
+      base("q1", {
+        queue: { eligible: true, explicitly_prepared: true },
+        github_updated_at: { value: "2026-11-26T11:00:00Z", source: "github", observed_at: GEN },
+        github_labels: { value: ["kind/design"], source: "github", observed_at: GEN },
+      }),
+    ];
+    const expected = expectedReference.views as Record<
+      string,
+      { refs: string[]; undecided: { work_id: string; deciding_fact: string; state: string }[] }
+    >;
+    const ids = Object.keys(expected).sort();
+    // The fixture covers the whole D2 catalogue: one entry per view id.
+    expect(ids).toHaveLength(13);
+    for (const id of ids) {
+      const got = mobileView(rows, id as MobileViewId, CTX);
+      expect(got.unavailable).toBeNull();
+      expect(got.refs.map((r) => r.work_id)).toEqual(expected[id].refs);
+      expect(
+        got.undecided.map((u) => ({ work_id: u.ref.work_id, deciding_fact: u.deciding_fact, state: u.state })),
+      ).toEqual(expected[id].undecided);
+    }
   });
 });
