@@ -1719,15 +1719,31 @@ mod tests {
                 .contains("SET lease_until = CASE WHEN julianday(lease_until) >= julianday(?1)"),
             "heartbeat statement must advance lease_until: {heartbeat_sql}"
         );
-        // Checkpoint's verb body touches no lease column.
+        // Checkpoint's verb body touches no lease column. The body
+        // ends at the next top-level item: verb_checkpoint is the
+        // last verb in lifecycle.rs, so the item after it is a
+        // #[cfg(test)] module whose SQL fixtures legitimately name
+        // lease_until — bounding only at the next verb slices to
+        // EOF and judges the test modules instead of the verb
+        // (#16774). The progress write is asserted present so the
+        // slice can never pass vacuously on an empty extraction.
         let lifecycle_src = include_str!("turso_queue/lifecycle.rs");
         let start = lifecycle_src
             .find("pub(crate) fn verb_checkpoint")
             .expect("verb_checkpoint exists");
         let body = &lifecycle_src[start..];
-        let end = body.find("\npub(crate) fn ").unwrap_or(body.len());
+        let end = ["\npub(crate) fn ", "\n#[cfg(test)]"]
+            .iter()
+            .filter_map(|marker| body.find(marker))
+            .min()
+            .unwrap_or(body.len());
+        let body = &body[..end];
         assert!(
-            !body[..end].contains("lease_until"),
+            body.contains("UPDATE tasks SET progress = ?"),
+            "extracted slice is verb_checkpoint's body: {body}"
+        );
+        assert!(
+            !body.contains("lease_until"),
             "verb_checkpoint must not write lease_until"
         );
     }
