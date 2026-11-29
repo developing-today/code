@@ -491,18 +491,123 @@
     return { status: res.status, body };
   }
 
-  /** The entries, kept in the browser's own database so that the page
-   * and the service worker see the same ones. */
-  function idbStore(name = "pm-console") {
-    const open = () =>
-      new Promise((resolve, reject) => {
-        const req = root.indexedDB.open(name, 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("outbox", { keyPath: "id" });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+  /** The browser's own database: the outbox, and the key that seals
+   * it. Version 2 adds the key's shelf; a database from before keeps
+   * its outbox as it is. */
+  function openDb(name) {
+    return new Promise((resolve, reject) => {
+      const req = root.indexedDB.open(name, 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("keys")) db.createObjectStore("keys", { keyPath: "name" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** The key the entries are sealed with (#13501): made once, kept in
+   * the database itself as a key that cannot be read back out
+   * (non-extractable), so a copy of the database taken elsewhere is
+   * ciphertext to whoever took it. It does not hold against code
+   * running in the app itself, and is not said to. Null where this
+   * browser has no WebCrypto: the entries are then kept as they were,
+   * never lost for want of a key. */
+  async function deviceKey(name) {
+    const subtle = root.crypto?.subtle;
+    if (!subtle) return null;
+    const db = await openDb(name);
+    try {
+      const read = () =>
+        new Promise((resolve, reject) => {
+          const req = db.transaction("keys", "readonly").objectStore("keys").get("outbox");
+          req.onsuccess = () => resolve(req.result?.key ?? null);
+          req.onerror = () => reject(req.error);
+        });
+      const held = await read();
+      if (held) return held;
+      const made = await subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("keys", "readwrite");
+        tx.objectStore("keys").put({ name: "outbox", key: made });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
       });
+      // Another page may have made its own at the same moment: the
+      // one the database kept is the one used.
+      return (await read()) ?? made;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** An entry sealed under the key: its name stays out, so the store
+   * can still be keyed by it; everything else is ciphertext. */
+  async function seal(entry, key) {
+    const iv = root.crypto.getRandomValues(new Uint8Array(12));
+    const data = await root.crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(JSON.stringify(entry)),
+    );
+    return { id: entry.id, sealed: 1, iv, data };
+  }
+
+  /** A record opened with the key. One kept before sealing stands as
+   * it is — an entry, read as it was written — and is sealed the next
+   * time it is written. One that will not open (a key changed, a copy
+   * tampered with) is nothing: dropped by the store, never misread. */
+  async function unseal(record, key) {
+    if (!record || typeof record !== "object") return null;
+    if (record.sealed !== 1) return typeof record.id === "string" && typeof record.kind === "string" ? record : null;
+    if (!key) return null;
+    try {
+      const plain = await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv }, key, record.data);
+      const entry = JSON.parse(new TextDecoder().decode(plain));
+      return entry && entry.id === record.id ? entry : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A store of entries over a store of records: what is written is
+   * sealed under the key the getter gives, what is read is opened
+   * with it. With no key, entries pass as they are. */
+  function sealedStore(records, keyOf) {
+    let asked = null;
+    const key = () => (asked ??= Promise.resolve().then(keyOf).catch(() => null));
+    return {
+      all: async () => {
+        const k = await key();
+        const out = [];
+        for (const record of await records.all()) {
+          const entry = await unseal(record, k);
+          if (entry) out.push(entry);
+        }
+        return out;
+      },
+      put: async (entry) => {
+        const k = await key();
+        if (!k) return void (await records.put(entry));
+        try {
+          await records.put(await seal(entry, k));
+        } catch {
+          // Sealing failed, keeping must not: written as it was.
+          await records.put(entry);
+        }
+      },
+      remove: (id) => records.remove(id),
+    };
+  }
+
+  /** The entries, kept in the browser's own database so that the page
+   * and the service worker see the same ones — sealed at rest under
+   * the device key (#13501). */
+  function idbStore(name = "pm-console") {
     const run = async (mode, work) => {
-      const db = await open();
+      const db = await openDb(name);
       try {
         return await new Promise((resolve, reject) => {
           const tx = db.transaction("outbox", mode);
@@ -515,11 +620,13 @@
         db.close();
       }
     };
-    return {
+    const records = {
       all: async () => (await run("readonly", (s) => s.getAll())) ?? [],
-      put: (entry) => run("readwrite", (s) => s.put(entry)),
+      put: (record) => run("readwrite", (s) => s.put(record)),
       remove: (id) => run("readwrite", (s) => s.delete(id)),
     };
+    let key = null;
+    return sealedStore(records, () => (key ??= deviceKey(name).catch(() => null)));
   }
 
   /** A store that lives only as long as the page: for a browser that
@@ -552,6 +659,9 @@
     settle,
     sendBody,
     httpSend,
+    seal,
+    unseal,
+    sealedStore,
     idbStore,
     memoryStore,
   };

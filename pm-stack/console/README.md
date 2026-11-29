@@ -394,7 +394,11 @@ the Android app alike (which is the same site in Chrome).
   a name on the device (a UUID) and written to the browser's own
   database before it is sent (`public/outbox.js`), and before it waits
   its turn behind a send already under way, so a page closed meanwhile
-  loses nothing. One try is given a minute, and an answer that stops
+  loses nothing. What waits there is sealed: encrypted under a key
+  made on the device and kept in the same database as a key that
+  cannot be read back out, so a copy of the database taken elsewhere
+  cannot be read (#13501). A copy kept before sealing is read as it
+  stands and sealed the next time it is written. One try is given a minute, and an answer that stops
   arriving part-way is no answer (it is offered again, never taken for
   a sign-in that ran out). With no connection it
   waits there, and is sent when the connection is back: by the page if
