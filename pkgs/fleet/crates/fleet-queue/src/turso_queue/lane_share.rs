@@ -56,10 +56,10 @@ pub(crate) fn verb_lane_share_rows(t: &TursoBackend, req: &Value) -> Value {
         substr(COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at), 1, 10) AS completed_on, \
         CASE WHEN t.status = 'done' THEN l.executed_lane ELSE NULL END AS executed_lane, \
         CASE WHEN t.status IN ('cancelled', 'failed') THEN 'terminal-' || t.status \
-             WHEN l.task_id IS NULL THEN 'unrecorded' \\
-             WHEN l.exclusion_reason IS NOT NULL THEN l.exclusion_reason \\
-             WHEN l.executed_lane IS NULL THEN 'unrecorded' \\
-             WHEN l.executed_lane NOT IN ('opencode', 'direct') THEN 'unknown-lane:' || l.executed_lane \\
+             WHEN l.task_id IS NULL THEN 'unrecorded' \
+             WHEN l.exclusion_reason IS NOT NULL THEN l.exclusion_reason \
+             WHEN l.executed_lane IS NULL THEN 'unrecorded' \
+             WHEN l.executed_lane NOT IN ('opencode', 'direct') THEN 'unknown-lane:' || l.executed_lane \
              ELSE NULL END AS exclusion_reason, \
         l.fallback_reason \
         FROM tasks AS t LEFT JOIN repo_task_lane_ledger AS l ON l.task_id = t.id \
