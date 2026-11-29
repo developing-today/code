@@ -1,5 +1,5 @@
 // Hosted data-plane front door (#5199) with owner-scoped tenancy
-// routes (#15481).
+// routes (#15481) and public-plane publication routes (#12807).
 //
 // Resolves an already-authenticated account/binding to its per-user
 // Durable Object. Authentication and the binding ceremony live upstream
@@ -21,13 +21,16 @@
 
 import {
   FailClosed,
+  SUPPORTED_JURISDICTIONS,
   parseBindingId,
   parseJurisdiction,
+  publicPlaneStub,
   tenantOpsStub,
   userStub,
   type BlobsEnv,
   type ObjectNamespaceLike,
 } from "./routing.ts";
+import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
@@ -50,6 +53,12 @@ export { UserDO } from "./user-do.ts";
 // class; the front door routes only owner-scoped tenancy calls to
 // it (below), behind the same authenticated edge as the data plane.
 export { TenantOpsDO } from "./tenant-ops.ts";
+// The public plane (component F, #12807): one object per
+// jurisdiction hosting the public DB, the publication service and
+// the GC sweeper. The front door routes /v1/publications/* to it
+// behind the same authenticated edge as the tenancy routes, and
+// the scheduled handler drives its GC sweep.
+export { PublicPlaneDO } from "./public-plane-do.ts";
 
 interface Env extends BlobsEnv {
   USERS: ObjectNamespaceLike;
@@ -57,6 +66,9 @@ interface Env extends BlobsEnv {
    * owner-scoped routes below address them; a missing binding
    * fails closed like every other unconfigured seam. */
   TENANT_OPS: ObjectNamespaceLike;
+  /** Per-jurisdiction public plane objects (#12807). A missing
+   * binding fails closed like every other unconfigured seam. */
+  PUBLIC_PLANE?: ObjectNamespaceLike;
   /** Dedicated operator credential; unset keeps migration control disabled. */
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
@@ -99,6 +111,37 @@ async function tenantOpsFetch(
   headers.delete(HDR_TRIGGER);
   headers.set(HDR_ACTOR_ROLE, "owner");
   headers.set(HDR_ACTOR_ID, bindingId);
+  const forwarded = new Request(req.url, {
+    method: req.method,
+    headers,
+    body: hasBody ? (req.body ?? undefined) : undefined,
+    duplex: "half",
+  } as RequestInit);
+  return await stub.fetch(forwarded);
+}
+
+/** Route a publication call to the jurisdiction's PublicPlaneDO
+ * (#12807). The stub comes from the routing module's
+ * jurisdiction-restricted helper — this front door never derives
+ * IDs or stubs itself (#3400) — and the publisher is minted from
+ * the authenticated binding: client-supplied publisher and sweep
+ * headers are stripped, like every other internal header on this
+ * door, and the sweep header is never set here at all (only the
+ * scheduled handler sets it, on a stub call it constructs itself). */
+async function publicationFetch(
+  ns: ObjectNamespaceLike,
+  bindingId: string,
+  jurisdiction: Parameters<typeof publicPlaneStub>[1],
+  req: Request,
+  hasBody: boolean,
+): Promise<Response> {
+  const stub = publicPlaneStub(ns, jurisdiction);
+  const headers = new Headers(req.headers);
+  headers.delete("x-binding-id");
+  headers.delete("x-jurisdiction");
+  headers.delete(HDR_PUBLICATION_PUBLISHER);
+  headers.delete(HDR_PUBLICATION_SWEEP);
+  headers.set(HDR_PUBLICATION_PUBLISHER, bindingId);
   const forwarded = new Request(req.url, {
     method: req.method,
     headers,
@@ -204,6 +247,21 @@ export default {
         }
         return await tenantOpsFetch(env.TENANT_OPS, bindingId, jurisdiction, req, hasBody);
       }
+      // Publication routes ride the same authenticated edge: the
+      // registry check above already gated them, and the publisher
+      // is minted from the authenticated binding in
+      // publicationFetch. This branches before userStub so
+      // publication calls never touch the data-plane namespace.
+      if (url.pathname === "/v1/publications" || url.pathname.startsWith("/v1/publications/")) {
+        if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
+          throw new FailClosed(
+            503,
+            "publication_unavailable",
+            "public plane namespace is not configured; failing closed",
+          );
+        }
+        return await publicationFetch(env.PUBLIC_PLANE, bindingId, jurisdiction, req, hasBody);
+      }
       const stub = userStub(env.USERS, bindingId, jurisdiction);
       const headers = new Headers(req.headers);
       headers.delete("x-binding-id");
@@ -243,5 +301,32 @@ export default {
       if (e instanceof FailClosed) return json({ error: e.code, message: e.message }, e.status);
       throw e;
     }
+  },
+
+  /** GC sweep schedule (#12807, design section 6): on each cron
+   * tick, drive one sweep epoch on every supported jurisdiction's
+   * public plane. The sweep itself — consume, mark, sweep, and the
+   * CDN epoch advance that paces invalidation — runs inside
+   * PublicPlaneDO; this handler only constructs the internal stub
+   * calls, the one place the sweep header is ever set. An
+   * unconfigured public plane skips the tick; a configured plane
+   * whose sweep fails fails the invocation loudly. */
+  async scheduled(_event: { cron: string }, env: Env): Promise<void> {
+    if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") return;
+    await Promise.all(
+      SUPPORTED_JURISDICTIONS.map(async (jurisdiction) => {
+        const stub = publicPlaneStub(env.PUBLIC_PLANE!, jurisdiction);
+        const res = await stub.fetch(
+          new Request("https://hosted.internal/v1/internal/publications/gc-sweep", {
+            method: "POST",
+            headers: { "content-type": "application/json", [HDR_PUBLICATION_SWEEP]: "1" },
+            body: "{}",
+          }),
+        );
+        if (!res.ok) {
+          throw new FailClosed(503, "gc_sweep_failed", `GC sweep for ${jurisdiction} failed with status ${res.status}`);
+        }
+      }),
+    );
   },
 };
