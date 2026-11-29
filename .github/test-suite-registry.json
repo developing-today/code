@@ -1093,6 +1093,18 @@
       "status": "mapped"
     },
     {
+      "id": "pm-stack.restore-freshness",
+      "paths": ["pm-stack/scripts/restore-freshness.test.py"],
+      "invocation": "python3 -I pm-stack/scripts/restore-freshness.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test restore-freshness reporter suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "pm-stack.deploy-install-smoke",
       "paths": ["pm-stack/scripts/deploy-install-smoke.test.sh"],
       "invocation": "bash pm-stack/scripts/deploy-install-smoke.test.sh",

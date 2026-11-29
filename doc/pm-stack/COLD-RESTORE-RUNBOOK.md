@@ -115,7 +115,11 @@ loss, not from when work got convenient.
    hostname.
 7. **Measure.** Record end time; compute measured RTO (declare → smoke
    pass) and RPO (loss time → newest restored record per store) against
-   the table above.
+   the table above. The restore point's per-store RPO ages — the loss
+   each store would take if the host died at measure time — come from
+   `pm-stack/scripts/restore-freshness.py --record <run record>`
+   (exit 1 names every store past its target); record its table in
+   the drill report alongside the restored-record figures.
 8. **Record.** Write the drill report (template below) to
    `doc/pm-stack/restore-drills/YYYY-MM.md`, link it from #6816 and the backup
    tracker (#1514), and file follow-up issues for every gap. A drill with
