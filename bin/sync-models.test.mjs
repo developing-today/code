@@ -299,10 +299,9 @@ test('rejects a positional argument non-zero and leaves the target config byte-i
 });
 
 test('--dry-run still exits 0 writing nothing', () => {
-  // The probe carries the sync target section (empty). Without it the
-  // run is a #7333 absent-provider skip and exits 2 whenever a live
-  // Antigravity catalog is discoverable from this machine - the probe
-  // would test the environment instead of the dry-run contract.
+  // The probe carries an _antigravity section (empty): the provider is
+  // retired (2026-11-29), so a dry run plans its section's removal from
+  // the target config but writes nothing and still exits 0.
   const { result, before, after, backupExists } = runWithTempConfig(
     ['--dry-run'],
     '{\n  // temp probe config\n  "provider": {\n    "_antigravity": {}\n  }\n}\n',
@@ -378,10 +377,9 @@ test('a provider block that exists only in the user config is carried into the t
       },
     }, null, 2));
     const targetPath = path.join(tmpHome, 'opencode-runtime.jsonc');
-    // The _antigravity section keeps section 1 from reporting an absent
-    // sync target in environments with a discoverable live catalog (the
-    // same reason the --dry-run probe above carries it). The overlay's
-    // own disabled list keeps fixture-disabled-provider out of the carry.
+    // The overlay's own disabled list keeps fixture-disabled-provider
+    // out of the carry. (The _antigravity section is inert filler here;
+    // an apply run removes it as retired.)
     fs.writeFileSync(targetPath, JSON.stringify({
       disabled_providers: ['fixture-disabled-provider'],
       provider: { _antigravity: {} },
@@ -402,6 +400,19 @@ test('a provider block that exists only in the user config is carried into the t
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+
+test('a retired provider section is removed from the target config (2026-11-29)', () => {
+  const { result, after } = runWithTempConfig(
+    [],
+    '{\n  "provider": {\n    "_antigravity": {\n      "npm": "@opencode/ai/providers/antigravity",\n      "models": { "m1": { "name": "M1" } }\n    },\n    "openai": {\n      "models": {}\n    }\n  }\n}\n',
+  );
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /_antigravity.*retired/);
+  const parsed = parseJsonc(after);
+  assert.equal(parsed.provider._antigravity, undefined);
+  assert.ok(parsed.provider.openai, 'a non-retired provider section survives');
 });
 
 // --- #2832: shape validation at the parse boundary (design #3068 Phase 2) ---

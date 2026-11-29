@@ -534,6 +534,13 @@ const LEGACY_PROVIDER_IDS = {
   _antigravity: ['antigravity-direct', 'antigravity'],
 };
 
+// Retired providers (Drew, 2026-11-29): providers removed from the
+// tracked default entirely. Section 0.6 deletes their leftover overlay
+// sections: the overlay is machine-maintained state, and a section
+// whose provider no longer exists in the deliberate configuration
+// must not keep resolving in the running server.
+const RETIRED_PROVIDER_IDS = ['_antigravity'];
+
 // Decide what run() should do about one sync target. Mutates `config` only
 // on the migrated path (the legacy section moves onto the target id).
 // Returns { outcome: 'present' }, { outcome: 'migrated', from, section },
@@ -559,9 +566,7 @@ function resolveTargetProvider(config, targetProvider) {
 // Plan the carry of every tracked provider the overlay lacks, in
 // tracked-default resolution order (repo config first, then user config;
 // the first definition of a name wins). A provider the switchboard
-// disables is never carried: _antigravity in particular stays out of
-// this path entirely - its overlay section is owned by the rename
-// migration above and the catalog sync in run(). A block that is not an
+// disables is never carried. A block that is not an
 // object is a shape error in the tracked default: reported as malformed
 // and never carried.
 function planProviderCarries(trackedDefaults, overlayProvider, disabledIds) {
@@ -652,6 +657,7 @@ async function run() {
   let totalRemoved = 0;
   const skippedProviders = [];
   const carriedProviders = [];
+  const retiredProvidersRemoved = [];
   // Every change is recorded here and applied to the text at the end, so the
   // file keeps its comments and formatting.
   const edits = [];
@@ -763,8 +769,30 @@ async function run() {
     }
   }
 
-  // 1. Sync _antigravity (the CLI-wire door; antigravity-agy &
-  // antigravity-ls retired 2026-10-30 — see home/common/default.nix)
+
+  // 0.6. Retired providers: a provider removed from the tracked default
+  // leaves its machine-maintained overlay section behind, and nothing
+  // else ever deletes it - the server would keep resolving a provider
+  // that no longer exists in the deliberate configuration. Remove each
+  // retired provider's overlay section outright and name the removal in
+  // the run log.
+  for (const retiredId of RETIRED_PROVIDER_IDS) {
+    if (config.provider?.[retiredId]) {
+      delete config.provider[retiredId];
+      edits.push({ remove: ["provider", retiredId] });
+      retiredProvidersRemoved.push(retiredId);
+      console.log(
+        `[sync-models] provider '${retiredId}': retired - section removed from the overlay.`,
+      );
+    }
+  }
+
+  // 1. _antigravity (the direct CLI-wire provider): retired 2026-11-29
+  // by Drew's order - its definition and its disabled_providers entry
+  // are removed from the tracked default, and section 0.6 removes its
+  // overlay section, so there is nothing left to sync. The catalog
+  // discovery still runs and the cache below is still written: the ACP
+  // bridge and the proxies read it, and they are a different door.
   if (agyModels.length > 0) {
     // Write local cache for proxies
     if (!DRY_RUN) {
@@ -778,113 +806,6 @@ async function run() {
       } catch {}
     }
 
-    // Group models by base name (matching longest suffix first)
-    const effortSuffixes = ['-extra-low', '-xhigh', '-medium', '-high', '-low', '-extra'];
-    const grouped = {};
-
-    for (const m of agyModels) {
-      let baseId = m.id;
-      let effort = null;
-      for (const eff of effortSuffixes) {
-        if (baseId.endsWith(eff)) {
-          effort = eff.slice(1);
-          baseId = baseId.slice(0, -eff.length);
-          break;
-        }
-      }
-      // Antigravity labels the xhigh tier "Extra" in some catalog
-      // spellings (-extra ids, "(Extra)" names); the fleet's variant
-      // name for that tier is xhigh.
-      if (effort === 'extra') effort = 'xhigh';
-      if (!grouped[baseId]) {
-        defineValue(grouped, baseId, {
-          baseId,
-          name: m.name.replace(/\s*\((Low|Medium|High|XHigh|Extra-Low|Extra)\)$/i, ''),
-          efforts: new Set(),
-          variants: {}
-        });
-      }
-      if (effort) {
-        grouped[baseId].efforts.add(effort);
-      }
-    }
-
-    const defaultLimits = (id) => {
-      if (id.includes('claude')) return { context: 1000000, output: 64000 };
-      if (id.includes('gpt-oss')) return { context: 131072, output: 16384 };
-      return { context: 1048576, output: 65536 };
-    };
-
-    for (const targetProvider of ['_antigravity']) {
-      const resolution = resolveTargetProvider(config, targetProvider);
-      if (resolution.outcome === 'absent') {
-        skippedProviders.push(targetProvider);
-        console.warn(
-          `[sync-models] ! Skipping ${targetProvider}: no section in the runtime overlay and no legacy section to migrate - provider NOT in sync (#7333)`,
-        );
-        continue;
-      }
-      if (resolution.outcome === 'migrated') {
-        console.log(
-          `[sync-models] ! Migrated provider section '${resolution.from}' -> '${targetProvider}' (renamed provider; its catalog was orphaned under the legacy id, #7333)`,
-        );
-        edits.push({ set: ['provider', targetProvider], value: resolution.section });
-        edits.push({ remove: ['provider', resolution.from] });
-        totalUpdated++;
-      }
-      const prov = config.provider[targetProvider];
-      prov.models = prov.models || {};
-      const modelsPath = ['provider', targetProvider, 'models'];
-
-      // A provider with a policy carries only what the policy allows.
-      const providerPolicy = policy.providers?.[targetProvider];
-      const allowed = providerPolicy
-        ? allowedModelIds(policy, providerPolicy, [...new Set([...Object.keys(grouped), ...Object.keys(prov.models)])])
-        : null;
-      if (allowed) {
-        for (const id of Object.keys(prov.models)) {
-          if (allowed.has(id)) continue;
-          console.log(`[sync-models] - Removing ${targetProvider}/${id} (not in its policy)`);
-          delete prov.models[id];
-          edits.push({ remove: [...modelsPath, id] });
-          totalRemoved++;
-        }
-      }
-
-      for (const [baseId, info] of Object.entries(grouped)) {
-        if (allowed && !allowed.has(baseId)) continue;
-        const limits = defaultLimits(baseId);
-        const variants = {};
-        for (const eff of Array.from(info.efforts).sort()) {
-          variants[eff] = { options: { reasoning_effort: eff } };
-        }
-
-        const modelEntry = {
-          name: `${info.name} (${targetProvider === 'antigravity-ls' ? 'Direct LS' : targetProvider === 'antigravity-agy' ? 'agy' : 'direct'})`,
-          limit: limits
-        };
-        if (Object.keys(variants).length > 0) {
-          modelEntry.variants = variants;
-        }
-
-        if (!prov.models[baseId]) {
-          console.log(`[sync-models] + Adding ${targetProvider}/${baseId}`);
-          defineValue(prov.models, baseId, modelEntry);
-          edits.push({ set: [...modelsPath, baseId], value: modelEntry });
-          totalAdded++;
-        } else {
-          const updates = planModelReconciliation(prov.models[baseId], limits, variants);
-          for (const update of updates) {
-            prov.models[baseId][update.key] = update.value;
-            edits.push({ set: [...modelsPath, baseId, update.key], value: update.value });
-          }
-          if (updates.length > 0) {
-            if (VERBOSE) console.log(`[sync-models] ~ Updated ${targetProvider}/${baseId}`);
-            totalUpdated++;
-          }
-        }
-      }
-    }
   }
 
   // 2. openai-codex: retired 2026-11-03 -- the provider definition was
@@ -936,7 +857,7 @@ async function run() {
     );
   }
 
-  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged && carriedProviders.length === 0) {
+  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged && carriedProviders.length === 0 && retiredProvidersRemoved.length === 0) {
     if (skippedProviders.length > 0) {
       console.error('[sync-models] Failed: skipped providers above were not synced.');
       process.exit(2);

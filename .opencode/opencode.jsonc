@@ -376,8 +376,7 @@
     "huggingface",
     "github-copilot",
     "cloudflare-workers-ai",
-    "meta",
-    "_antigravity"
+    "meta"
   ],
   // 2026-11-03 (Drew): muse, antigravity-ls, antigravity-agy, code-design,
   // design-code, cloudflare-gateway and chatgpt left this list together with
@@ -684,17 +683,6 @@
           }
         }
       }
-    },
-    "_antigravity": {
-      "npm": "@opencode/ai/providers/antigravity",
-      "name": "Antigravity Direct (CLI wire clone)"
-      // 2026-11-04 (opencode#1414): repointed from the :18751 door to
-      // the native in-fork provider (opencode#1457) — same provider id,
-      // same v1internal wire protocol, keyring credential read in place
-      // by the server; no baseURL/apiKey (the provider owns auth). The
-      // door unit + bin/antigravity-direct.mjs retire after a
-      // zero-traffic window on :18751.
-      // "models": maintained by sync-models in the runtime overlay (~/.local/state/opencode/opencode-runtime.jsonc) — see code#4544.
     },
     "mistral": {
       "npm": "@opencode/ai/providers/mistral",
