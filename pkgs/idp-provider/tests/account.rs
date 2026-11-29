@@ -33,7 +33,7 @@ use rand_core::OsRng;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
 use rsa::traits::PublicKeyParts;
-use rsa::{BigUint, RsaPrivateKey, RsaPublicKey};
+use rsa::{RsaPrivateKey, RsaPublicKey};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -410,7 +410,7 @@ async fn exchange_and_verify(h: &Harness, redirect: &str) -> serde_json::Value {
     let parts: Vec<&str> = id_token.split('.').collect();
     let signing_input = format!("{}.{}", parts[0], parts[1]);
     let sig_bytes = B64URL.decode(parts[2]).expect("signature b64url");
-    let signature = Signature::from_bytes(&sig_bytes).expect("signature bytes");
+    let signature = Signature::try_from(sig_bytes.as_slice()).expect("signature bytes");
     let verifying = VerifyingKey::<Sha256>::new(h.provider_pubkey.clone());
     verifying
         .verify(signing_input.as_bytes(), &signature)
