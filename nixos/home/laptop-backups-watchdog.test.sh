@@ -382,6 +382,78 @@ set_cs_result failure
 run_watchdog
 expect_ok cs-not-in-default-jobs
 
+# --- fleet-queue-backup-export coverage (code#16990) ------------------------
+# Same (f)-style evidence as cold-store: the export timer's last
+# trigger, the service's last Result, and the export's own run record
+# (written by run-export.sh on every exit path) fresh + complete.
+FQ_RECORD="$TMP_ROOT/fleet-queue-record.json"
+set_fq_trigger() { trig_ago "$1" >"$TRIG/fleet-queue-backup-export.timer"; }
+set_fq_result() { printf '%s\n' "$1" >"$TRIG/fleet-queue-backup-export.service"; }
+write_fq_record() { # $1 result, $2 finished spec
+  python3 - "$1" "$(iso_ago "$2")" <<'PYEOF'
+import json, os, sys
+rec = {"job": "fleet-queue-backup-export",
+       "started_at": sys.argv[2], "finished_at": sys.argv[2],
+       "result": sys.argv[1], "exit_code": 0 if sys.argv[1] == "complete" else 1,
+       "failing_step": None if sys.argv[1] == "complete" else "export"}
+with open(os.environ["FQ_RECORD_OUT"], "w") as fh:
+    json.dump(rec, fh)
+PYEOF
+}
+run_watchdog_fleet_queue() {
+  HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    LAPTOP_BACKUPS_FLEET_QUEUE_RECORD="$FQ_RECORD" \
+    PATH="$BIN:$PATH" bash "$SCRIPT" 26 fleet-queue >"$TMP_ROOT/out.log" 2>&1
+  RC=$?
+}
+
+# fleet-queue job: fresh trigger + success result + fresh complete
+# record -> 0
+set_fq_trigger "1 hour ago"
+set_fq_result success
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fleet_queue
+expect_ok fq-fresh
+
+# fleet-queue: stale run record (the silently-stale export shape the
+# 2026-11-25 backup-paths audit found) -> named failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "40 hours ago"
+run_watchdog_fleet_queue
+expect_named_failure fq-stale-record fleet-queue-backup-export
+
+# fleet-queue: failed run record, however fresh -> named failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record failed "10 minutes ago"
+run_watchdog_fleet_queue
+expect_named_failure fq-failed-record fleet-queue-backup-export
+
+# fleet-queue: failed last Result, however fresh the record -> named
+# failure (a mid-flight kill leaves a stale record too, but the
+# Result is the direct evidence and must name it on its own)
+set_fq_result failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "10 minutes ago"
+run_watchdog_fleet_queue
+expect_named_failure fq-failed-result fleet-queue-backup-export
+
+# fleet-queue: missing run record -> named failure
+set_fq_result success
+rm -f "$FQ_RECORD"
+run_watchdog_fleet_queue
+expect_named_failure fq-missing-record fleet-queue-backup-export
+
+# fleet-queue: stale timer -> named failure
+set_fq_trigger "40 hours ago"
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fleet_queue
+expect_named_failure fq-stale-timer fleet-queue-backup-export
+
+# fleet-queue is not in the default job set: its violations stay
+# silent for hosts/jobs that did not opt in
+RECORD_OUT="$RECORD" write_record complete "1 hour ago"
+set_triggers "1 hour ago" "1 hour ago"
+set_fq_result failure
+run_watchdog
+expect_ok fq-not-in-default-jobs
+
 # --- mesh restore-verification rotation (code#13463) ------------------------
 # One record per leg x store pair is required. Fresh successful records
 # cover all combinations; the record format is the rotation's durable
