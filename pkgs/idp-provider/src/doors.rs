@@ -600,5 +600,12 @@ pub async fn door_callback(
     if let Some(state) = &pending.rp_state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // an account-management session (#16655), carried back on the
+    // redirect as a cookie scoped to the account surface.
+    let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    crate::flow::with_session_cookie(
+        response,
+        flow.establish_session_cookie(&identity_key, &account_id),
+    )
 }
