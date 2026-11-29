@@ -134,6 +134,13 @@ adds, after those:
 | `public.agg_roadmap_annotations`        | roadmap annotations (the RoadmapAnnotation record), append-only                               |
 | `public.agg_roadmap_annotation_aliases` | the annotation store's alias map: a reshuffled source-row ref to the canonical stable ref     |
 
+`migrations/20261129_0002_agg_views.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table             | Holds                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `public.agg_views` | saved dashboard views (the SavedView record), unique name per owner, at most one default per owner |
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -148,9 +155,9 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments` and roadmap-annotation contracts. It does **not**
-finish the remaining `agg_*` / `shared_*` contracts (views,
-the projector's `pmp_*` groups), decide the projector's P1 location,
+`shared_comments`, roadmap-annotation and `agg_views` contracts. It
+does **not** finish the remaining `agg_*` / `shared_*` contracts
+(the projector's `pmp_*` groups), decide the projector's P1 location,
 or complete P1 / Move 1; #1744 acceptance criterion 3 remains unchecked.
 
 ## Disposable test
@@ -164,7 +171,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments and roadmap-annotation constraints),
+and the #1744 shared_comments, roadmap-annotation and agg_views constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose

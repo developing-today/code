@@ -11,6 +11,8 @@ up3="$migrations/20261122_0001_shared_comments.up.sql"
 down3="$migrations/20261122_0001_shared_comments.down.sql"
 up4="$migrations/20261129_0001_roadmap_annotations.up.sql"
 down4="$migrations/20261129_0001_roadmap_annotations.down.sql"
+up5="$migrations/20261129_0002_agg_views.up.sql"
+down5="$migrations/20261129_0002_agg_views.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -64,6 +66,9 @@ psql_test <"$up3"
 # #1744: the roadmap-annotation tables depend on no earlier table; they
 # apply after shared_comments and roll back before it (reverse order).
 psql_test <"$up4"
+# #1744: agg_views depends on no earlier table; it applies after the
+# roadmap-annotation tables and rolls back before them (reverse order).
+psql_test <"$up5"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -435,6 +440,49 @@ if [[ $ra_remaining != true ]]; then
   exit 1
 fi
 echo "ok - roadmap annotation tables created and removed by the paired migrations"
+
+# --- #1744 agg_views: shape, grants, and constraints --------------------------
+psql_test -c "INSERT INTO public.agg_views
+  (id, name, owner, filters, is_default, created_at, updated_at)
+  VALUES ('vw-1', 'Alpha', 'drew:drew', '{\"repo\":\"developing-today/code\"}', true,
+    '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');"
+
+vw_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_views'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_views', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_views', 'DELETE')::text)")"
+if [[ $vw_privs != "true:true:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_views: $vw_privs" >&2
+  exit 1
+fi
+echo "ok - agg_views has RLS enabled and service_role grants"
+
+expect_rejected "#1744 duplicate view name for owner (case-insensitive)" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-2', 'alpha', 'drew:drew', '{\"repo\":\"x/y\"}', now(), now())"
+expect_rejected "#1744 second default view for owner" "INSERT INTO public.agg_views
+  (id, name, owner, filters, is_default, created_at, updated_at)
+  VALUES ('vw-3', 'Beta', 'drew:drew', '{\"repo\":\"x/y\"}', true, now(), now())"
+expect_rejected "#1744 empty view filters" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-4', 'Gamma', 'drew:drew', '{}', now(), now())"
+expect_rejected "#1744 overlong view name" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-5', repeat('x', 121), 'drew:drew', '{\"repo\":\"x/y\"}', now(), now())"
+
+if psql_test <"$down5" >/dev/null 2>&1; then
+  echo "#1744 agg_views down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_views down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_views;'
+psql_test <"$down5"
+vw_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_views') IS NULL)::text")"
+if [[ $vw_remaining != true ]]; then
+  echo "#1744 agg_views down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_views created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
