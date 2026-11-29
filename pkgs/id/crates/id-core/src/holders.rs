@@ -31,7 +31,7 @@
 //! future revision may swap the tail for a Bloom filter without changing the
 //! wire shape beyond the flag.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -119,6 +119,19 @@ impl HolderAnnouncement {
 /// world (Option) -> hash -> endpoint -> entry.
 type WorldTable = HashMap<Option<String>, HashMap<Hash, HashMap<EndpointId, HolderEntry>>>;
 
+/// The locked table state: the world table plus a reverse index from
+/// `(world, endpoint)` to the hashes that endpoint currently holds there.
+///
+/// The index exists so a complete announcement replaces exactly the
+/// announcer's previous holdings. Without it, replacement scanned every
+/// hash in the world — O(hashes in world) per announcement, however few
+/// hashes the announcer itself held (Bolt, #16659).
+#[derive(Debug, Default)]
+struct Tables {
+    worlds: WorldTable,
+    by_holder: HashMap<(Option<String>, EndpointId), HashSet<Hash>>,
+}
+
 /// Thread-safe in-memory provider table: hash -> (endpoint -> holder entry).
 ///
 /// Cheaply cloneable (backed by `Arc`), safe to share across async tasks.
@@ -126,28 +139,26 @@ type WorldTable = HashMap<Option<String>, HashMap<Hash, HashMap<EndpointId, Hold
 /// with the peer table feel at home.
 #[derive(Debug, Clone)]
 pub struct ProviderTable {
-    /// world (Option) -> hash -> endpoint -> entry. `None` world is the
-    /// global bucket.
-    entries: Arc<RwLock<WorldTable>>,
+    entries: Arc<RwLock<Tables>>,
 }
 
 impl ProviderTable {
     /// Create an empty provider table.
     pub fn new() -> Self {
         Self {
-            entries: Arc::new(RwLock::new(HashMap::new())),
+            entries: Arc::new(RwLock::new(Tables::default())),
         }
     }
 
     /// Read access to the table. The table is a plain cache with no
     /// cross-entry invariant, so a writer that panicked mid-update cannot
     /// leave it inconsistent: recover the guard instead of panicking.
-    fn read_entries(&self) -> RwLockReadGuard<'_, WorldTable> {
+    fn read_entries(&self) -> RwLockReadGuard<'_, Tables> {
         self.entries.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Write access to the table; poison is recovered as in [`Self::read_entries`].
-    fn write_entries(&self) -> RwLockWriteGuard<'_, WorldTable> {
+    fn write_entries(&self) -> RwLockWriteGuard<'_, Tables> {
         self.entries.write().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -161,7 +172,12 @@ impl ProviderTable {
         now: Instant,
     ) {
         let mut guard = self.write_entries();
-        let world_map = guard.entry(world.clone()).or_default();
+        guard
+            .by_holder
+            .entry((world.clone(), endpoint))
+            .or_default()
+            .insert(hash);
+        let world_map = guard.worlds.entry(world.clone()).or_default();
         let hash_map = world_map.entry(hash).or_default();
         hash_map.insert(
             endpoint,
@@ -177,31 +193,49 @@ impl ProviderTable {
     /// Record a whole announcement into the table.
     pub fn apply_announcement(&self, ann: &HolderAnnouncement, now: Instant) {
         let mut guard = self.write_entries();
-        let world_map = guard.entry(ann.world.clone()).or_default();
 
         // A complete announcement replaces this endpoint's holdings for the
         // world. A truncated announcement is only a prefix, so omitted hashes
         // must remain until a complete snapshot or stale cleanup removes them.
+        // Replacement removes exactly the announcer's indexed hashes rather
+        // than scanning every hash in the world (Bolt, #16659).
         if !ann.truncated {
-            for hash_map in world_map.values_mut() {
-                hash_map.remove(&ann.node_id);
+            if let Some(previous) =
+                guard.by_holder.remove(&(ann.world.clone(), ann.node_id))
+            {
+                let world_map = guard.worlds.entry(ann.world.clone()).or_default();
+                for hash in &previous {
+                    if let Some(hash_map) = world_map.get_mut(hash) {
+                        hash_map.remove(&ann.node_id);
+                    }
+                }
+                world_map.retain(|_, hash_map| !hash_map.is_empty());
             }
-            world_map.retain(|_, hash_map| !hash_map.is_empty());
         }
 
-        for h in &ann.hashes {
-            let hash_map = world_map.entry(*h).or_default();
-            hash_map.insert(
-                ann.node_id,
-                HolderEntry {
-                    endpoint: ann.node_id,
-                    ranges: HeldRanges::Unknown,
-                    last_seen: now,
-                    world: ann.world.clone(),
-                },
-            );
+        {
+            let world_map = guard.worlds.entry(ann.world.clone()).or_default();
+            for h in &ann.hashes {
+                let hash_map = world_map.entry(*h).or_default();
+                hash_map.insert(
+                    ann.node_id,
+                    HolderEntry {
+                        endpoint: ann.node_id,
+                        ranges: HeldRanges::Unknown,
+                        last_seen: now,
+                        world: ann.world.clone(),
+                    },
+                );
+            }
         }
-        guard.retain(|_, world_map| !world_map.is_empty());
+        if !ann.hashes.is_empty() {
+            guard
+                .by_holder
+                .entry((ann.world.clone(), ann.node_id))
+                .or_default()
+                .extend(ann.hashes.iter().copied());
+        }
+        guard.worlds.retain(|_, world_map| !world_map.is_empty());
     }
 
     /// Snapshot of holders for `(world, hash)`, freshest first.
@@ -209,6 +243,7 @@ impl ProviderTable {
         let guard = self.read_entries();
         let world_key = world.map(|s| s.to_string());
         guard
+            .worlds
             .get(&world_key)
             .and_then(|m| m.get(hash))
             .map(|hm| {
@@ -223,23 +258,43 @@ impl ProviderTable {
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
         let world_key = world.map(|s| s.to_string());
-        guard.get(&world_key).map(|m| m.len()).unwrap_or(0)
+        guard.worlds.get(&world_key).map(|m| m.len()).unwrap_or(0)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
     pub fn remove_stale(&self, max_age: Duration) -> usize {
         let mut guard = self.write_entries();
         let mut removed = 0usize;
-        for world_map in guard.values_mut() {
-            for hash_map in world_map.values_mut() {
+        let mut pruned: Vec<(Option<String>, EndpointId, Hash)> = Vec::new();
+        for (world, world_map) in guard.worlds.iter_mut() {
+            for (hash, hash_map) in world_map.iter_mut() {
                 let before = hash_map.len();
-                hash_map.retain(|_, e| e.last_seen.elapsed() <= max_age);
+                let doomed: Vec<EndpointId> = hash_map
+                    .iter()
+                    .filter(|(_, e)| e.last_seen.elapsed() > max_age)
+                    .map(|(endpoint, _)| *endpoint)
+                    .collect();
+                for endpoint in doomed {
+                    hash_map.remove(&endpoint);
+                    pruned.push((world.clone(), endpoint, *hash));
+                }
                 removed += before - hash_map.len();
             }
             // drop empty hash maps
             world_map.retain(|_, hm| !hm.is_empty());
         }
-        guard.retain(|_, wm| !wm.is_empty());
+        guard.worlds.retain(|_, wm| !wm.is_empty());
+        // Keep the reverse index exact: a pruned row must not be
+        // "replaced" again by a later complete announcement.
+        for (world, endpoint, hash) in pruned {
+            let key = (world, endpoint);
+            if let Some(hashes) = guard.by_holder.get_mut(&key) {
+                hashes.remove(&hash);
+                if hashes.is_empty() {
+                    guard.by_holder.remove(&key);
+                }
+            }
+        }
         removed
     }
 
@@ -247,6 +302,7 @@ impl ProviderTable {
     pub fn len(&self) -> usize {
         let guard = self.read_entries();
         guard
+            .worlds
             .values()
             .map(|wm| wm.values().map(|hm| hm.len()).sum::<usize>())
             .sum()
@@ -412,6 +468,45 @@ mod tests {
 
         assert!(t.holders(Some("public"), &h(1)).is_empty());
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn complete_announcement_replaces_recorded_holdings() {
+        // Oracle: replacement covers holdings written by record(), not
+        // only holdings from earlier announcements — the reverse index
+        // is maintained on both write paths (Bolt, #16659).
+        let t = ProviderTable::new();
+        let n = node(50);
+        let now = Instant::now();
+        t.record(Some("public".into()), h(1), n, HeldRanges::Complete, now);
+        t.record(Some("public".into()), h(2), n, HeldRanges::Complete, now);
+        t.apply_announcement(
+            &HolderAnnouncement::new(n, Some("public".into()), vec![h(2)], 2),
+            now,
+        );
+        assert!(t.holders(Some("public"), &h(1)).is_empty());
+        assert_eq!(t.holders(Some("public"), &h(2)).len(), 1);
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn stale_pruned_holdings_stay_pruned() {
+        // Oracle: remove_stale prunes the reverse index too, so a later
+        // complete announcement starts from the pruned state and the
+        // table stays consistent (Bolt, #16659).
+        let t = ProviderTable::new();
+        let n = node(51);
+        let now = Instant::now();
+        t.record(Some("public".into()), h(1), n, HeldRanges::Complete, now);
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(t.remove_stale(Duration::ZERO), 1);
+        t.apply_announcement(
+            &HolderAnnouncement::new(n, Some("public".into()), vec![h(2)], 2),
+            Instant::now(),
+        );
+        assert!(t.holders(Some("public"), &h(1)).is_empty());
+        assert_eq!(t.holders(Some("public"), &h(2)).len(), 1);
+        assert_eq!(t.len(), 1);
     }
 
     #[test]
