@@ -6,13 +6,17 @@
 //! opens it, and how the broker's coordination view (the rich
 //! `/list` rows for queued and parked tasks) becomes the replica's
 //! task snapshot — the population half of the interface, without
-//! which `pick` has nothing to discover. What does NOT exist yet:
-//! a verb that serves through the replica when the broker is down,
-//! and the broker adapter `sync_up` reconciles through on recovery.
-//! Until a verb actually takes the replica route, `mode_report`
-//! keeps reporting the replica leg as down — a route no verb took
-//! is never reported (see that module's leg-honesty rules). The
-//! verb routing and the sync adapter are the follow-on slice.
+//! which `pick` has nothing to discover. Since #16874 this module
+//! also carries the serving half: the store-down verb routing
+//! that serves claim / heartbeat / checkpoint through the replica
+//! when the broker call fails, and the broker adapter
+//! reconciliation runs through on recovery. The design decisions
+//! (which claim shapes the replica serves, the population
+//! cadence, the adapter's reconciliation semantics) are recorded
+//! on #16874 per FDR-0013. Only an output a verb actually served
+//! through the replica reports the replica leg up — a route no
+//! verb took is never reported (see `mode_report`'s leg-honesty
+//! rules).
 //!
 //! Everything here is best-effort by design: the replica is a
 //! resilience aid, never a new failure mode for verbs that work
@@ -22,10 +26,15 @@
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::commands_lifecycle::NO_CLAIM_EXIT;
+use super::mode_report::{attach_mode_line, legs_store_down_replica};
 use super::support::parse_ts;
-use crate::work::routing::{CoordinationReplica, ReplicaTask};
+use super::{call_result, list_rows, now_micros};
+use crate::work::routing::{
+    CoordinationReplica, DoubleClaim, ReconcileReport, ReplicaClaim, ReplicaError, ReplicaTask,
+};
 use crate::work::sqlite_replica::SqliteReplica;
 
 /// Environment override for the replica file location; a non-empty
@@ -142,6 +151,395 @@ pub(super) fn refresh_client_snapshot(rows: &[Value], now_unix: i64) -> bool {
         return false;
     };
     replica.refresh_snapshot(&snapshot_from_rows(rows)).is_ok()
+}
+
+// ---------------------------------------------------------------------------
+// Verb routing (#16874): when the broker call for claim,
+// heartbeat, or checkpoint fails — the database leg is down —
+// the verb gets its chance to serve through the local replica
+// before the #6741 fallback switch. A serve returns the output
+// to print and the exit code to return; `None` means the replica
+// route was not taken (no replica held, the store refused, or
+// the request shape is not replica-servable) and the caller
+// proceeds to the fallback switch exactly as before.
+// ---------------------------------------------------------------------------
+
+/// The exit code a replica-served heartbeat / checkpoint reports
+/// when the caller does not hold the task's local lease — the
+/// same 5 `require_row` dies with when the broker has no
+/// matching claimed row for the caller.
+const NOT_HELD_EXIT: i32 = 5;
+
+fn now_unix() -> i64 {
+    now_micros().div_euclid(1_000_000)
+}
+
+fn body_str(body: &Value, key: &str) -> String {
+    body.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The printed shape of a replica-served claim: the fields of
+/// the broker's claimed row the replica can honestly fill (it
+/// holds no payload), plus the `via` marker and the mode line
+/// for the route actually taken.
+fn replica_claim_json(claim: &ReplicaClaim, verb: &str) -> Value {
+    let mut out = json!({
+        "id": claim.task_id,
+        "status": "claimed",
+        "worker_id": claim.worker,
+        "lane_id": claim.lane,
+        "lease_seconds": claim.lease_seconds,
+        "via": "local-replica",
+    });
+    attach_mode_line(&mut out, verb, legs_store_down_replica());
+    out
+}
+
+/// The printed shape of a replica coordination refusal (the
+/// caller does not hold the lease): an error envelope carrying
+/// the mode line, in the fallback switch's machine-readable
+/// style.
+fn replica_error_json(verb: &str, msg: &str) -> Value {
+    let mut out = json!({"ok": false, "error": msg, "via": "local-replica"});
+    attach_mode_line(&mut out, verb, legs_store_down_replica());
+    out
+}
+
+/// Claim request keys whose semantics the replica cannot honor
+/// (#16874 Decision 1): batch shapes, the /claim-flow ledger
+/// steps (the bind path never reaches the replica — it sets
+/// `launched_by`), session transfers, handoff picks, manual
+/// overrides, and the broker-side predicates (filter, pool,
+/// budget). A body carrying any of them is not replica-servable.
+const CLAIM_UNSERVABLE_KEYS: [&str; 9] = [
+    "task_ids",
+    "pick",
+    "from_session",
+    "manual_override",
+    "filter",
+    "pool",
+    "remaining_budget_minutes",
+    "count",
+    "launched_by",
+];
+
+/// Whether a /claim request body names a shape the replica
+/// serves (Decision 1): an unscoped pick, or a single by-id
+/// claim. A queue-scoped pick is refused — `ReplicaTask` carries
+/// no queue, so the snapshot cannot honor the scope — while a
+/// by-id claim is exact under any scope because the id names
+/// the task.
+fn claim_shape_servable(body: &Value) -> bool {
+    if CLAIM_UNSERVABLE_KEYS.iter().any(|k| body.get(*k).is_some()) {
+        return false;
+    }
+    body.get("queue").is_none() || body.get("task_id").is_some()
+}
+
+fn serve_claim_with(replica: &mut SqliteReplica, body: &Value) -> Option<(Value, i32)> {
+    if !claim_shape_servable(body) {
+        return None;
+    }
+    let worker = body_str(body, "worker");
+    let lease_seconds = body.get("lease_seconds").and_then(Value::as_i64)?;
+    if worker.is_empty() || lease_seconds <= 0 {
+        return None;
+    }
+    let lane = body_str(body, "lane");
+    match body.get("task_id").and_then(Value::as_i64) {
+        Some(task_id) => match replica.claim(task_id, &worker, &lane, lease_seconds) {
+            Ok(claim) => Some((replica_claim_json(&claim, "claim"), 0)),
+            Err(ReplicaError::NotClaimable(msg)) => {
+                // A coordination answer, not a store failure: the
+                // no-claim shape the broker path prints.
+                let mut out = json!({"task": Value::Null, "note": msg, "via": "local-replica"});
+                attach_mode_line(&mut out, "claim", legs_store_down_replica());
+                Some((out, NO_CLAIM_EXIT))
+            }
+            Err(_) => None,
+        },
+        None => match replica.pick(&worker, &lane, lease_seconds) {
+            Ok(Some(claim)) => Some((replica_claim_json(&claim, "claim"), 0)),
+            Ok(None) => {
+                let mut out = json!({"task": Value::Null, "via": "local-replica"});
+                attach_mode_line(&mut out, "claim", legs_store_down_replica());
+                Some((out, NO_CLAIM_EXIT))
+            }
+            Err(_) => None,
+        },
+    }
+}
+
+/// Serve a failed /claim through the client replica, when the
+/// request shape is servable and the replica answers.
+pub(super) fn serve_claim(body: &Value) -> Option<(Value, i32)> {
+    if !claim_shape_servable(body) {
+        return None;
+    }
+    let mut replica = open_client_replica(now_unix())?;
+    serve_claim_with(&mut replica, body)
+}
+
+fn serve_heartbeat_with(replica: &mut SqliteReplica, body: &Value) -> Option<(Value, i32)> {
+    let task_id = body.get("task_id").and_then(Value::as_i64)?;
+    let worker = body_str(body, "worker");
+    let lane = body_str(body, "lane");
+    let extend_seconds = body.get("extend_seconds").and_then(Value::as_i64)?;
+    match replica.heartbeat(task_id, &worker, &lane, extend_seconds) {
+        Ok(()) => {
+            let mut out = json!({
+                "id": task_id,
+                "status": "claimed",
+                "worker_id": worker,
+                "lane_id": lane,
+                "lease_seconds": extend_seconds,
+                "via": "local-replica",
+            });
+            attach_mode_line(&mut out, "heartbeat", legs_store_down_replica());
+            Some((out, 0))
+        }
+        Err(ReplicaError::NotHeld(msg)) => {
+            Some((replica_error_json("heartbeat", &msg), NOT_HELD_EXIT))
+        }
+        Err(_) => None,
+    }
+}
+
+/// Serve a failed /heartbeat against the local lease.
+pub(super) fn serve_heartbeat(body: &Value) -> Option<(Value, i32)> {
+    let mut replica = open_client_replica(now_unix())?;
+    serve_heartbeat_with(&mut replica, body)
+}
+
+fn serve_checkpoint_with(replica: &mut SqliteReplica, body: &Value) -> Option<(Value, i32)> {
+    let task_id = body.get("task_id").and_then(Value::as_i64)?;
+    let worker = body_str(body, "worker");
+    let lane = body_str(body, "lane");
+    // The local checkpoint record carries the stage beside the
+    // progress payload, as the broker's checkpoint row does.
+    let record = json!({
+        "stage": body_str(body, "stage"),
+        "progress": body.get("progress").cloned().unwrap_or(Value::Null),
+    })
+    .to_string();
+    match replica.checkpoint(task_id, &worker, &lane, &record) {
+        Ok(()) => {
+            let mut out = json!({
+                "id": task_id,
+                "status": "claimed",
+                "worker_id": worker,
+                "lane_id": lane,
+                "stage": body_str(body, "stage"),
+                "via": "local-replica",
+            });
+            attach_mode_line(&mut out, "checkpoint", legs_store_down_replica());
+            Some((out, 0))
+        }
+        Err(ReplicaError::NotHeld(msg)) => {
+            Some((replica_error_json("checkpoint", &msg), NOT_HELD_EXIT))
+        }
+        Err(_) => None,
+    }
+}
+
+/// Serve a failed /checkpoint against the local lease.
+pub(super) fn serve_checkpoint(body: &Value) -> Option<(Value, i32)> {
+    let mut replica = open_client_replica(now_unix())?;
+    serve_checkpoint_with(&mut replica, body)
+}
+
+// ---------------------------------------------------------------------------
+// The sync_up broker adapter (#16874 Decision 3): reconcile the
+// replica's local claims against the broker on recovery. The
+// cloud view is built from the broker (one scoped rich read per
+// locally held task), claims the broker does not hold are
+// replayed through its claim-by-id, and the ReconcileReport is
+// surfaced to the caller — double-claims reported, never
+// silently merged; a claim that did not survive is reported
+// lost, never hidden.
+// ---------------------------------------------------------------------------
+
+/// The broker seam the sync adapter reconciles through: the two
+/// broker operations reconciliation needs, nothing more, so the
+/// adapter is testable against a fake broker.
+pub(super) trait BrokerClaims {
+    /// The broker's current rich row for `task_id`, when it
+    /// answers with one.
+    fn broker_row(&self, task_id: i64) -> Option<Value>;
+    /// Claim-by-id through the broker (`/claim` with a task id —
+    /// the /claim-flow family): `Ok` when the broker honors the
+    /// claim, `Err` with the refusal when it does not.
+    fn claim_by_id(&self, claim: &ReplicaClaim) -> Result<(), String>;
+}
+
+/// The (worker, lane) a broker row currently honors, when the
+/// row is a live claim; any other status honors nobody.
+fn row_holder(row: &Value) -> Option<(String, String)> {
+    if row.get("status").and_then(Value::as_str) != Some("claimed") {
+        return None;
+    }
+    Some((
+        row.get("worker_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        row.get("lane_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    ))
+}
+
+/// Reconcile every local claim in `replica` against the broker:
+/// already honored by the same (worker, lane) is synced; held
+/// by a different identity is a double-claim, reported and never
+/// replayed over; unheld is replayed through claim-by-id, and a
+/// refusal is resolved by one re-read — a different holder raced
+/// in (double-claim), we hold it after all (synced), or the
+/// claim did not survive (lost).
+pub(super) fn sync_up_via_broker(
+    replica: &mut SqliteReplica,
+    broker: &dyn BrokerClaims,
+) -> Result<ReconcileReport, ReplicaError> {
+    let mut report = ReconcileReport::default();
+    for claim in replica.local_claims()? {
+        let holder = broker.broker_row(claim.task_id).and_then(|row| row_holder(&row));
+        match holder {
+            Some((w, l)) if w == claim.worker && l == claim.lane => {
+                report.synced_claims.push(claim.task_id);
+            }
+            Some((cloud_worker, cloud_lane)) => {
+                report.double_claims.push(DoubleClaim {
+                    task_id: claim.task_id,
+                    local_worker: claim.worker.clone(),
+                    local_lane: claim.lane.clone(),
+                    cloud_worker,
+                    cloud_lane,
+                });
+            }
+            None => match broker.claim_by_id(&claim) {
+                Ok(()) => report.synced_claims.push(claim.task_id),
+                Err(_) => {
+                    match broker.broker_row(claim.task_id).and_then(|row| row_holder(&row)) {
+                        Some((w, l)) if w == claim.worker && l == claim.lane => {
+                            report.synced_claims.push(claim.task_id);
+                        }
+                        Some((cloud_worker, cloud_lane)) => {
+                            report.double_claims.push(DoubleClaim {
+                                task_id: claim.task_id,
+                                local_worker: claim.worker.clone(),
+                                local_lane: claim.lane.clone(),
+                                cloud_worker,
+                                cloud_lane,
+                            });
+                        }
+                        None => report.lost_claims.push(claim.task_id),
+                    }
+                }
+            },
+        }
+    }
+    Ok(report)
+}
+
+/// The production [`BrokerClaims`]: the client's plain transport
+/// (no fallback switch inside a best-effort sync). The row read
+/// is the scoped rich `/list` read `show` uses.
+struct TransportBroker;
+
+impl BrokerClaims for TransportBroker {
+    fn broker_row(&self, task_id: i64) -> Option<Value> {
+        let resp = call_result(
+            "/list",
+            &json!({"rich": true, "task": task_id, "limit": 1}),
+        )
+        .ok()?;
+        if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        list_rows(&resp)
+            .ok()?
+            .into_iter()
+            .find(|r| r.get("id").and_then(Value::as_i64) == Some(task_id))
+    }
+
+    fn claim_by_id(&self, claim: &ReplicaClaim) -> Result<(), String> {
+        let mut body = json!({
+            "task_id": claim.task_id,
+            "worker": claim.worker,
+            "lease_seconds": claim.lease_seconds,
+        });
+        if !claim.lane.is_empty() {
+            body["lane"] = json!(claim.lane);
+        }
+        let resp = call_result("/claim", &body).map_err(|(_, msg)| msg)?;
+        if resp.get("ok").and_then(Value::as_bool) == Some(false) {
+            return Err(resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("claim-by-id refused")
+                .to_string());
+        }
+        if resp.get("row").is_some_and(|r| !r.is_null()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "claim-by-id refused for task {}: no row",
+                claim.task_id
+            ))
+        }
+    }
+}
+
+/// The report's printed shape, for the `replica_sync` key.
+pub(super) fn reconcile_report_json(report: &ReconcileReport) -> Value {
+    json!({
+        "synced_claims": report.synced_claims,
+        "lost_claims": report.lost_claims,
+        "double_claims": report.double_claims.iter().map(|d| json!({
+            "task_id": d.task_id,
+            "local_worker": d.local_worker,
+            "local_lane": d.local_lane,
+            "cloud_worker": d.cloud_worker,
+            "cloud_lane": d.cloud_lane,
+        })).collect::<Vec<_>>(),
+        "zero_lost": report.zero_lost(),
+    })
+}
+
+/// Recovery reconciliation (#16874 Decision 2): run the broker
+/// sync adapter when the client replica holds local claims.
+/// `None` when there is nothing to reconcile or the sync could
+/// not run — best-effort in the module's standing sense.
+fn sync_client_replica() -> Option<ReconcileReport> {
+    let mut replica = open_client_replica(now_unix())?;
+    if replica.local_claims().ok()?.is_empty() {
+        return None;
+    }
+    let report = sync_up_via_broker(&mut replica, &TransportBroker).ok()?;
+    if report.synced_claims.is_empty()
+        && report.lost_claims.is_empty()
+        && report.double_claims.is_empty()
+    {
+        return None;
+    }
+    Some(report)
+}
+
+/// Attach the recovery reconciliation report to a broker-served
+/// verb's output as `replica_sync`, when a sync ran and
+/// reconciled something. Never fails the verb: any failure
+/// attaches nothing.
+pub(super) fn attach_replica_sync(out: &mut Value) {
+    let Some(report) = sync_client_replica() else {
+        return;
+    };
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("replica_sync".to_string(), reconcile_report_json(&report));
+    }
 }
 
 #[cfg(test)]
@@ -318,5 +716,262 @@ mod tests {
         let mut reopened = open_replica_at(&path, 1_796_032_800).expect("replica reopens");
         let claim = reopened.pick("worker-a", "lane-x", 300).unwrap().unwrap();
         assert_eq!(claim.task_id, 4);
+    }
+
+    fn seeded_replica(tag: &str, tasks: &[ReplicaTask]) -> (TempDir, SqliteReplica) {
+        let tmp = TempDir::new(tag);
+        let path = tmp.0.join("coordination-replica.sqlite3");
+        let mut replica = open_replica_at(&path, 1_000).expect("replica opens");
+        replica.refresh_snapshot(tasks).unwrap();
+        (tmp, replica)
+    }
+
+    fn task(task_id: i64, priority: Option<i64>, created_unix: i64) -> ReplicaTask {
+        ReplicaTask {
+            task_id,
+            priority,
+            created_unix,
+            not_before_unix: None,
+        }
+    }
+
+    #[test]
+    fn serve_claim_picks_in_production_order_and_reports_the_replica_route() {
+        // Oracle (#16874 items 1+3, routing contract): a store-down
+        // unscoped claim serves the snapshot's production pick —
+        // priority first, then creation time — and its mode line
+        // honestly reports db-degraded / local-replica.
+        let (_tmp, mut replica) = seeded_replica(
+            "serve-pick",
+            &[task(1, Some(5), 900), task(2, Some(5), 800), task(3, Some(1), 950)],
+        );
+        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
+        let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
+        assert_eq!(code, 0);
+        assert_eq!(out["id"], json!(3));
+        assert_eq!(out["via"], json!("local-replica"));
+        assert_eq!(out["mode_line"]["mode"], json!("db-degraded"));
+        assert_eq!(out["mode_line"]["route"], json!("local-replica"));
+        // The next pick follows the same order.
+        let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
+        assert_eq!((out["id"].as_i64(), code), (Some(2), 0));
+    }
+
+    #[test]
+    fn serve_claim_by_id_is_exact_and_a_held_task_is_a_no_claim() {
+        // Oracle (#16874 Decision 1): the by-id (dispatch) shape
+        // claims exactly the named task even when the pick order
+        // would choose another; a second by-id claim on the held
+        // task is the broker path's no-claim outcome, not a serve
+        // of something else.
+        let (_tmp, mut replica) =
+            seeded_replica("serve-by-id", &[task(1, Some(1), 100), task(2, Some(9), 900)]);
+        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 2});
+        let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
+        assert_eq!((out["id"].as_i64(), code), (Some(2), 0));
+        let (out, code) = serve_claim_with(&mut replica, &body).expect("refusal is still a serve");
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert_eq!(out["task"], Value::Null);
+        assert_eq!(out["mode_line"]["route"], json!("local-replica"));
+    }
+
+    #[test]
+    fn serve_claim_passes_on_shapes_the_replica_cannot_honor() {
+        // Oracle (#16874 Decision 1): broker-predicate and ledger
+        // shapes, and queue-scoped picks, are not replica-servable
+        // — the serve passes (None) so the caller reaches the
+        // fallback switch, even with a warm snapshot.
+        let (_tmp, mut replica) = seeded_replica("serve-pass", &[task(1, Some(1), 100)]);
+        let base = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
+        for extra in [
+            json!({"filter": "repo = 'developing-today/code'"}),
+            json!({"count": 2}),
+            json!({"task_ids": [1]}),
+            json!({"from_session": "ses_1"}),
+            json!({"manual_override": "operator call"}),
+            json!({"pool": "code"}),
+            json!({"remaining_budget_minutes": 30}),
+            json!({"pick": "handed_off"}),
+            json!({"queue": "repo-health-code-pilot"}),
+        ] {
+            let mut body = base.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert_eq!(
+                serve_claim_with(&mut replica, &body),
+                None,
+                "shape {extra} must pass"
+            );
+        }
+        // ...while the same body with a task id IS servable under
+        // a queue scope (the id names the task exactly).
+        let mut body = base.clone();
+        body["queue"] = json!("repo-health-code-pilot");
+        body["task_id"] = json!(1);
+        assert!(serve_claim_with(&mut replica, &body).is_some());
+    }
+
+    #[test]
+    fn serve_heartbeat_and_checkpoint_run_against_the_local_lease() {
+        // Oracle (#16874 item 1): heartbeat and checkpoint serve
+        // against the lease the replica granted; a foreign lane's
+        // verb is the not-held refusal (exit 5, the require_row
+        // code), never a silent serve.
+        let (_tmp, mut replica) = seeded_replica("serve-hb", &[task(7, Some(1), 100)]);
+        let claim_body =
+            json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 7});
+        assert!(serve_claim_with(&mut replica, &claim_body).is_some());
+
+        let hb = json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "extend_seconds": 600});
+        let (out, code) = serve_heartbeat_with(&mut replica, &hb).expect("heartbeat serves");
+        assert_eq!(code, 0);
+        assert_eq!(out["mode_line"]["route"], json!("local-replica"));
+
+        let foreign =
+            json!({"task_id": 7, "worker": "worker-a", "lane": "lane-y", "extend_seconds": 600});
+        let (out, code) =
+            serve_heartbeat_with(&mut replica, &foreign).expect("refusal is still a serve");
+        assert_eq!(code, NOT_HELD_EXIT);
+        assert_eq!(out["ok"], json!(false));
+
+        let cp = json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "stage": "build", "progress": {"pct": 40}});
+        let (out, code) = serve_checkpoint_with(&mut replica, &cp).expect("checkpoint serves");
+        assert_eq!(code, 0);
+        assert_eq!(out["stage"], json!("build"));
+
+        let cp_foreign = json!({"task_id": 7, "worker": "worker-b", "lane": "lane-x", "stage": "build", "progress": {}});
+        let (_, code) = serve_checkpoint_with(&mut replica, &cp_foreign)
+            .expect("refusal is still a serve");
+        assert_eq!(code, NOT_HELD_EXIT);
+    }
+
+    /// A fake broker for the sync adapter: rows it answers with,
+    /// per-task claim-by-id refusals, holders that appear when a
+    /// refused replay is re-read, and a log of replay attempts.
+    struct FakeBroker {
+        rows: std::cell::RefCell<std::collections::HashMap<i64, Value>>,
+        refused: std::collections::HashSet<i64>,
+        race_holders: std::collections::HashMap<i64, (String, String)>,
+        claim_calls: std::cell::RefCell<Vec<i64>>,
+    }
+
+    impl FakeBroker {
+        fn new() -> Self {
+            Self {
+                rows: std::cell::RefCell::new(std::collections::HashMap::new()),
+                refused: std::collections::HashSet::new(),
+                race_holders: std::collections::HashMap::new(),
+                claim_calls: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn hold(&self, task_id: i64, worker: &str, lane: &str) {
+            self.rows.borrow_mut().insert(
+                task_id,
+                json!({"id": task_id, "status": "claimed", "worker_id": worker, "lane_id": lane}),
+            );
+        }
+    }
+
+    impl BrokerClaims for FakeBroker {
+        fn broker_row(&self, task_id: i64) -> Option<Value> {
+            self.rows.borrow().get(&task_id).cloned()
+        }
+
+        fn claim_by_id(&self, claim: &ReplicaClaim) -> Result<(), String> {
+            self.claim_calls.borrow_mut().push(claim.task_id);
+            if let Some((w, l)) = self.race_holders.get(&claim.task_id) {
+                self.hold(claim.task_id, w, l);
+                return Err("claimed by another during replay".to_string());
+            }
+            if self.refused.contains(&claim.task_id) {
+                return Err("claim-by-id refused".to_string());
+            }
+            self.hold(claim.task_id, &claim.worker, &claim.lane);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn sync_replays_unheld_claims_and_loses_none() {
+        // Oracle (#8583 bar, #16874 item 3): local claims the
+        // broker does not hold are replayed through claim-by-id
+        // and reported synced; zero are lost.
+        let (_tmp, mut replica) = seeded_replica("sync-replay", &[]);
+        replica.claim(11, "worker-a", "lane-x", 300).unwrap();
+        replica.claim(12, "worker-a", "lane-x", 300).unwrap();
+        let broker = FakeBroker::new();
+        let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+        assert_eq!(report.synced_claims, vec![11, 12]);
+        assert!(report.zero_lost(), "{report:?}");
+        assert!(report.double_claims.is_empty());
+        assert_eq!(*broker.claim_calls.borrow(), vec![11, 12]);
+    }
+
+    #[test]
+    fn sync_reports_double_claims_and_never_replays_over_them() {
+        // Oracle (#16874 Decision 3): a task the broker holds for
+        // a different (worker, lane) is a reported double-claim —
+        // never silently merged, and claim-by-id is never even
+        // attempted over the other holder.
+        let (_tmp, mut replica) = seeded_replica("sync-double", &[]);
+        replica.claim(21, "worker-a", "lane-x", 300).unwrap();
+        replica.claim(22, "worker-a", "lane-x", 300).unwrap();
+        let broker = FakeBroker::new();
+        broker.hold(21, "worker-b", "lane-y");
+        let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+        assert_eq!(report.synced_claims, vec![22]);
+        assert_eq!(
+            report.double_claims,
+            vec![DoubleClaim {
+                task_id: 21,
+                local_worker: "worker-a".to_string(),
+                local_lane: "lane-x".to_string(),
+                cloud_worker: "worker-b".to_string(),
+                cloud_lane: "lane-y".to_string(),
+            }]
+        );
+        assert!(report.zero_lost(), "{report:?}");
+        assert_eq!(*broker.claim_calls.borrow(), vec![22]);
+    }
+
+    #[test]
+    fn sync_counts_the_already_honored_as_synced_without_replay() {
+        // Oracle (#16874 Decision 3): the broker already honoring
+        // the claim for the same (worker, lane) — e.g. an earlier
+        // sync whose answer was lost — is synced, with no replay.
+        let (_tmp, mut replica) = seeded_replica("sync-honored", &[]);
+        replica.claim(31, "worker-a", "lane-x", 300).unwrap();
+        let broker = FakeBroker::new();
+        broker.hold(31, "worker-a", "lane-x");
+        let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+        assert_eq!(report.synced_claims, vec![31]);
+        assert!(report.zero_lost(), "{report:?}");
+        assert!(broker.claim_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn sync_surfaces_refusals_as_lost_and_races_as_double_claims() {
+        // Oracle (#16874 Decision 3): a refused replay is
+        // resolved by one re-read — a holder who raced in is a
+        // double-claim; no holder at all means the claim did not
+        // survive, reported lost rather than hidden (the
+        // zero-lost bar reads this list).
+        let (_tmp, mut replica) = seeded_replica("sync-lost", &[]);
+        replica.claim(41, "worker-a", "lane-x", 300).unwrap();
+        replica.claim(42, "worker-a", "lane-x", 300).unwrap();
+        let mut broker = FakeBroker::new();
+        broker.refused.insert(41);
+        broker
+            .race_holders
+            .insert(42, ("worker-c".to_string(), "lane-z".to_string()));
+        let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+        assert_eq!(report.lost_claims, vec![41]);
+        assert!(!report.zero_lost());
+        assert_eq!(report.double_claims.len(), 1);
+        assert_eq!(report.double_claims[0].task_id, 42);
+        assert_eq!(report.double_claims[0].cloud_worker, "worker-c");
+        assert!(report.synced_claims.is_empty());
     }
 }

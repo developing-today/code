@@ -284,7 +284,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     let resp = if bind {
         unwrap_ok_fb(call_fb("/claim-flow", &body), "/claim-flow")
     } else {
-        unwrap_ok_fb(call_fb("/claim", &body), "/claim")
+        // #16874: on a store-down outcome the local replica gets
+        // its chance to serve (the shapes Decision 1 on #16874
+        // names servable) before the fallback switch — the bind
+        // path above keeps the switch directly, since /claim-flow's
+        // ledger steps are not replica-servable.
+        match call_routed("/claim", &body) {
+            Ok(resp) => resp,
+            Err(down) => match super::replica::serve_claim(&body) {
+                Some((out, code)) => {
+                    print_json(&out);
+                    return code;
+                }
+                None => broker_down("/claim", down),
+            },
+        }
     };
     if let Some(note) = claim_flow_partial_note(&resp) {
         eprint(&note);
@@ -415,6 +429,10 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 body.get("lane").and_then(|v| v.as_str()).unwrap_or(""),
             );
             attach_mode_line(&mut out, "claim", legs_served(true, true));
+            // #16874 Decision 2: a broker-served claim is a
+            // recovery point — reconcile any locally held claims
+            // and surface the report when it reconciled anything.
+            super::replica::attach_replica_sync(&mut out);
             print_json(&out);
             code
         }
@@ -1035,21 +1053,31 @@ pub(super) fn cmd_heartbeat(rest: &[String]) -> i32 {
         Ok(v) => v,
         Err(e) => die(2, &e),
     };
-    let resp = unwrap_ok_fb(
-        call_fb(
-            "/heartbeat",
-            &json!({
-                "task_id": args.pos_i64(0, "task_id"),
-                "worker": opt_worker(&args),
-                "lane": lane_arg(&args),
-                "extend_seconds": extend_seconds,
-                "progress": progress_arg(&args),
-            }),
-        ),
-        "/heartbeat",
-    );
+    let body = json!({
+        "task_id": args.pos_i64(0, "task_id"),
+        "worker": opt_worker(&args),
+        "lane": lane_arg(&args),
+        "extend_seconds": extend_seconds,
+        "progress": progress_arg(&args),
+    });
+    // #16874: on a store-down outcome the local replica gets its
+    // chance to serve against the local lease before the
+    // fallback switch.
+    let resp = match call_routed("/heartbeat", &body) {
+        Ok(resp) => resp,
+        Err(down) => match super::replica::serve_heartbeat(&body) {
+            Some((out, code)) => {
+                print_json(&out);
+                return code;
+            }
+            None => broker_down("/heartbeat", down),
+        },
+    };
     let mut row = require_row(&resp, "heartbeat_task");
     attach_mode_line(&mut row, "heartbeat", legs_served(true, true));
+    // #16874 Decision 2: a broker-served heartbeat is a recovery
+    // point — reconcile any locally held claims.
+    super::replica::attach_replica_sync(&mut row);
     print_json(&row);
     0
 }
@@ -1065,21 +1093,31 @@ pub(super) fn cmd_checkpoint(rest: &[String]) -> i32 {
     let stage = args
         .get("stage")
         .unwrap_or_else(|| die(2, "checkpoint: --stage is required"));
-    let resp = unwrap_ok_fb(
-        call_fb(
-            "/checkpoint",
-            &json!({
-                "task_id": args.pos_i64(0, "task_id"),
-                "worker": opt_worker(&args),
-                "lane": lane_arg(&args),
-                "stage": stage,
-                "progress": progress_arg(&args).unwrap_or(json!({})),
-            }),
-        ),
-        "/checkpoint",
-    );
+    let body = json!({
+        "task_id": args.pos_i64(0, "task_id"),
+        "worker": opt_worker(&args),
+        "lane": lane_arg(&args),
+        "stage": stage,
+        "progress": progress_arg(&args).unwrap_or(json!({})),
+    });
+    // #16874: on a store-down outcome the local replica gets its
+    // chance to serve against the local lease before the
+    // fallback switch.
+    let resp = match call_routed("/checkpoint", &body) {
+        Ok(resp) => resp,
+        Err(down) => match super::replica::serve_checkpoint(&body) {
+            Some((out, code)) => {
+                print_json(&out);
+                return code;
+            }
+            None => broker_down("/checkpoint", down),
+        },
+    };
     let mut row = require_row(&resp, "checkpoint_task");
     attach_mode_line(&mut row, "checkpoint", legs_served(true, true));
+    // #16874 Decision 2: a broker-served checkpoint is a recovery
+    // point — reconcile any locally held claims.
+    super::replica::attach_replica_sync(&mut row);
     print_json(&row);
     0
 }
