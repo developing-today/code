@@ -19,7 +19,11 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
       },
       (command) => {
         calls.push(command);
-        return { status: 0, stdout: '{"option":"opencode-session","rule":"R4"}\n', stderr: "" };
+        return {
+          status: 0,
+          stdout: '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}\n',
+          stderr: "",
+        };
       },
     );
 
@@ -83,7 +87,11 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
       { taskId: 2, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
       (command) => {
         calls.push(command);
-        return { status: 0, stdout: '{"option":"opencode-session","rule":"R4"}', stderr: "" };
+        return {
+          status: 0,
+          stdout: '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
       },
     );
     expect(result).toEqual({
@@ -111,12 +119,16 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
       },
       () => ({
         status: 0,
-        stdout: '{"option":"opencode-session","rule":"R4","b4_unknown_read_relied_on":true}',
+        stdout:
+          '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review","b4_unknown_read_relied_on":true}',
         stderr: 'placement-record: B4 last-known quota relied on for pool "opencode-go.popesdrew"',
       }),
     );
     expect(result?.poolId).toBe("opencode-go.popesdrew");
-    expect(logged).toEqual(['placement-record: B4 last-known quota relied on for pool "opencode-go.popesdrew"']);
+    expect(logged).toEqual([
+      'placement-record: {"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review","b4_unknown_read_relied_on":true}',
+      'placement-record: B4 last-known quota relied on for pool "opencode-go.popesdrew"',
+    ]);
   });
 
   test("disabled guard and non-covered providers do not invoke the helper", () => {
@@ -215,5 +227,92 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
     expect(logged).toEqual([
       "placement-guard: skipped: provider anthropic has no pool mapping for queue task 5 / developing-today/code",
     ]);
+  });
+
+  test("the emitted record is written to the dispatcher log with all #4986 fields (oracle = the logged record line)", () => {
+    const logged: string[] = [];
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        logError: (line) => logged.push(line),
+      },
+      { taskId: 21, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
+      () => ({
+        status: 0,
+        stdout:
+          '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+        stderr: "",
+      }),
+    );
+    expect(result?.poolId).toBe("cline-pass");
+    expect(logged).toEqual([
+      'placement-record: {"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+    ]);
+  });
+
+  test("a record missing pool_read_at or supervision fails the launch (oracle = thrown error)", () => {
+    expect(() =>
+      enforcePlacementGuard(
+        {
+          enabled: true,
+          executable: "placement-record",
+          policyFile: "/policy/placement-policy.yaml",
+          quotaCurrentFile: "/state/quota-current.json",
+          logError: () => {},
+        },
+        { taskId: 22, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
+        () => ({ status: 0, stdout: '{"option":"opencode-session","rule":"R4"}', stderr: "" }),
+      ),
+    ).toThrow("placement-record: record is missing pool_read_at or supervision");
+  });
+
+  test("hard-stops registry is passed to the helper when configured (oracle = argv)", () => {
+    const calls: PlacementCommand[] = [];
+    enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        hardStopsFile: "/state/hard-stops.json",
+        logError: () => {},
+      },
+      { taskId: 23, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
+      (command) => {
+        calls.push(command);
+        return {
+          status: 0,
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.slice(-2)).toEqual(["--hard-stops", "/state/hard-stops.json"]);
+  });
+
+  test("hard-stop refusal is logged verbatim and prevents seating (oracle = placement-record stderr)", () => {
+    const refusal =
+      'placement-record: monthly-guard refusal: option "opencode-session" on pool "cline-pass" refused (steward hard-stop in effect (monthly 12.0%) [source: hard-stop])';
+    const errors: string[] = [];
+    expect(() =>
+      enforcePlacementGuard(
+        {
+          enabled: true,
+          executable: "placement-record",
+          policyFile: "/policy/placement-policy.yaml",
+          quotaCurrentFile: "/state/quota-current.json",
+          hardStopsFile: "/state/hard-stops.json",
+          logError: (line) => errors.push(line),
+        },
+        { taskId: 24, repo: "developing-today/code", model: { providerID: "cline-pass", id: "claude-sonnet" } },
+        () => ({ status: 1, stdout: "", stderr: `${refusal}\n` }),
+      ),
+    ).toThrow(refusal);
+    expect(errors).toEqual([refusal]);
   });
 });
