@@ -18,6 +18,15 @@
 //! Nothing is ever written to disk; a daemon restart is a cold
 //! cache, never a stale one.
 //!
+//! Resilience bounds (code#16826, the `fleet gh` fallback chain):
+//! a waiter on an in-flight mint gives up after
+//! [`SINGLE_FLIGHT_WAIT`] and receives the cached-failure path —
+//! the mint itself is owned by its own thread and continues to
+//! its [`MINT_UPSTREAM_TIMEOUT`]-bounded end, populating the
+//! cache for the next caller. Mint/resolution failures are
+//! cached for [`FAILURE_TTL_SECS`] so a dead upstream is not
+//! re-probed by every request queued behind it.
+//!
 //! The wire is newline-delimited JSON over TCP (one request object
 //! per line, one response object per line), so both the localhost
 //! daemon and the laptop daemon serve the same client.
@@ -44,6 +53,45 @@ pub const EXPIRY_SKEW_SECS: u64 = 60;
 /// Floor for a cached token TTL: a mint that reports near-zero life
 /// is still served once, but never cached beyond one second.
 pub const MIN_TOKEN_TTL_SECS: u64 = 1;
+
+/// The fallback chain's timeout budget (code#16826 design §5),
+/// one source of truth for the client, the daemon, and status.
+/// The client deliberately gives up on a daemon (5s) before the
+/// daemon gives up on a mint (single-flight wait 10s, upstream
+/// 15s): the daemon keeps minting on its own thread and caches
+/// the result, so the next call hits — a client that waits for
+/// mints re-creates the convoy behind a stuck upstream that
+/// wedged the daemon on 2026-11-29.
+/// TCP connect to one cache tier (local or laptop daemon).
+pub const TIER_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// One whole daemon request from the client.
+pub const TIER_DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
+/// One whole Cloudflare tier-3 request (connect+TLS+response).
+pub const TIER_CF_TIMEOUT: Duration = Duration::from_secs(8);
+/// Total bound on one upstream api.github.com mint call
+/// (the connect phase inside it is capped at 5s).
+pub const MINT_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
+/// Connect phase bound inside a mint call.
+pub const MINT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one waiter blocks on an in-flight mint before the
+/// daemon answers with the cached-failure path instead.
+pub const SINGLE_FLIGHT_WAIT: Duration = Duration::from_secs(10);
+/// How long a mint/resolution failure stays cached, daemon-side
+/// and (for non-connect classes) client-side: daemon and client
+/// layers expire together, so recovery is noticed within half
+/// a minute.
+pub const FAILURE_TTL_SECS: u64 = 30;
+/// Client negative-cache TTL for `connect`-class tier failures:
+/// a refused or unreachable address rarely heals in under a
+/// minute (the 2026-11-29 laptop `EPERM` case).
+pub const NEG_CACHE_TTL_CONNECT_SECS: u64 = 60;
+/// Tokens expiring within this window are treated as absent
+/// (clock-skew / about-to-die guard for tier-3 hits and status).
+pub const TOKEN_SKEW_GUARD_SECS: u64 = 30;
+/// Status-probe bound for a TCP daemon tier.
+pub const STATUS_PROBE_TIMEOUT_TCP: Duration = Duration::from_secs(2);
+/// Status-probe bound for the HTTPS tier (TCP bound + TLS slack).
+pub const STATUS_PROBE_TIMEOUT_CF: Duration = Duration::from_secs(3);
 
 /// The wire protocol version. A daemon that does not know a
 /// request's version answers `{"ok":false,...}` instead of
@@ -77,6 +125,11 @@ struct Entry {
 
 struct State {
     entries: HashMap<String, Entry>,
+    /// Cached mint/resolution failures: key → (error, expiry).
+    /// Errors are the backend's value-free strings (source, stage,
+    /// HTTP status — never credential material), so serving one
+    /// from the cache leaks nothing the direct error would not.
+    failures: HashMap<String, (String, Instant)>,
     inflight: HashSet<String>,
     hits: u64,
     misses: u64,
@@ -98,6 +151,7 @@ impl<B: Backend> Cache<B> {
             backend,
             mu: Mutex::new(State {
                 entries: HashMap::new(),
+                failures: HashMap::new(),
                 inflight: HashSet::new(),
                 hits: 0,
                 misses: 0,
@@ -109,14 +163,32 @@ impl<B: Backend> Cache<B> {
 
     /// The single-flight core: serve a live entry, join an
     /// in-flight mint, or become the minter. Exactly one thread
-    /// mints per key; every other thread for that key waits and
-    /// then re-reads the cache.
+    /// mints per key; every other thread for that key waits —
+    /// bounded by [`SINGLE_FLIGHT_WAIT`] — and then re-reads the
+    /// cache. A mint failure is cached for
+    /// [`FAILURE_TTL_SECS`]; a waiter whose wait expires receives
+    /// that same cached-failure shape while the minter's thread
+    /// carries the mint to its own bounded end and populates the
+    /// cache (code#16826: one stuck mint must never again convoy
+    /// every request behind it).
     fn get_or_mint(
         &self,
         key: &str,
         mint: impl FnOnce(&B) -> Result<(String, u64), String>,
     ) -> Result<(String, u64), String> {
+        self.get_or_mint_with_wait(key, SINGLE_FLIGHT_WAIT, mint)
+    }
+
+    /// [`Cache::get_or_mint`] with the single-flight wait made
+    /// explicit, so the bound is testable without a 10s test.
+    fn get_or_mint_with_wait(
+        &self,
+        key: &str,
+        wait: Duration,
+        mint: impl FnOnce(&B) -> Result<(String, u64), String>,
+    ) -> Result<(String, u64), String> {
         let mut state = self.mu.lock().expect("gh cache lock");
+        let deadline = Instant::now() + wait;
         loop {
             let hit: Option<(String, u64)> = state
                 .entries
@@ -132,10 +204,52 @@ impl<B: Backend> Cache<B> {
                 state.hits += 1;
                 return Ok((value, ttl));
             }
+            // A fresh cached failure answers at once — for a
+            // waiter whose mint already failed, and for later
+            // callers within the TTL alike. A stale one is
+            // dropped so this call may retry the mint.
+            match state.failures.get(key) {
+                Some((error, expires_at)) if *expires_at > Instant::now() => {
+                    return Err(error.clone());
+                }
+                Some(_) => {
+                    state.failures.remove(key);
+                }
+                None => {}
+            }
             if !state.inflight.contains(key) {
                 break;
             }
-            state = self.cv.wait(state).expect("gh cache lock");
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                // The wait budget is spent. Record the failure
+                // shape (a success landing later replaces it —
+                // the hit check above runs first) and answer
+                // with it; the minter thread is untouched and
+                // keeps minting for the next caller. The key's
+                // kind only: key names embed secret names and
+                // owner logins, which never enter an error that
+                // can be served to a different caller.
+                let kind = key.split(':').next().unwrap_or("cache");
+                let error = format!(
+                    "cache: {kind} mint still in flight after {}s; \
+                     answering with the cached-failure path (mint continues)",
+                    wait.as_secs()
+                );
+                state.failures.insert(
+                    key.to_string(),
+                    (
+                        error.clone(),
+                        Instant::now() + Duration::from_secs(FAILURE_TTL_SECS),
+                    ),
+                );
+                return Err(error);
+            }
+            let (guard, _timed_out) = self
+                .cv
+                .wait_timeout(state, remaining)
+                .expect("gh cache lock");
+            state = guard;
         }
         state.inflight.insert(key.to_string());
         state.misses += 1;
@@ -146,6 +260,7 @@ impl<B: Backend> Cache<B> {
         match minted {
             Ok((value, ttl)) => {
                 let ttl = ttl.max(MIN_TOKEN_TTL_SECS);
+                state.failures.remove(key);
                 state.entries.insert(
                     key.to_string(),
                     Entry {
@@ -157,6 +272,13 @@ impl<B: Backend> Cache<B> {
                 Ok((value, ttl))
             }
             Err(e) => {
+                state.failures.insert(
+                    key.to_string(),
+                    (
+                        e.clone(),
+                        Instant::now() + Duration::from_secs(FAILURE_TTL_SECS),
+                    ),
+                );
                 self.cv.notify_all();
                 Err(e)
             }
@@ -342,12 +464,17 @@ pub fn response_token(resp: &serde_json::Value) -> Result<String, String> {
 
 /// How long the client waits to connect to one daemon address: a
 /// dead localhost listener must fail fast so the laptop dial (or
-/// the in-process fallback) starts promptly.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long one request may take: a cold daemon mints over the
-/// network (secret resolution, JWT signing, two GitHub round
-/// trips), so this covers a slow first fill, not just a hit.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// the in-process fallback) starts promptly. Alias of
+/// [`TIER_CONNECT_TIMEOUT`], kept under its #10742 name.
+pub const CONNECT_TIMEOUT: Duration = TIER_CONNECT_TIMEOUT;
+/// How long one daemon request may take from the client
+/// (code#16826 design §5): a healthy daemon answers from cache
+/// in milliseconds; the only slow path is waiting on a mint,
+/// which the client must not do — the daemon keeps minting on
+/// its own thread and caches the result for the next call.
+/// This was 60s before #16826, which is exactly what made a
+/// wedged daemon indistinguishable from a hang.
+pub const REQUEST_TIMEOUT: Duration = TIER_DAEMON_TIMEOUT;
 
 /// Run the cache daemon forever on `bind` (code#10742
 /// `cache-serve`): accept loop, one thread per connection, one
@@ -435,11 +562,15 @@ fn handle_conn<B: Backend>(cache: &Cache<B>, stream: TcpStream) {
 
 /// Query one daemon address with one request: connect, send, read
 /// one response line. Transport failures name the address and the
-/// stage, never any credential.
+/// stage, never any credential. `request_timeout` bounds the
+/// whole response read: [`REQUEST_TIMEOUT`] (the 5s daemon
+/// budget) for the token walk, [`STATUS_PROBE_TIMEOUT_TCP`] for
+/// `cache-status`.
 pub fn fetch_one(
     addr: &str,
     req: &serde_json::Value,
     connect_timeout: Duration,
+    request_timeout: Duration,
 ) -> Result<serde_json::Value, String> {
     let sock_addr: Vec<std::net::SocketAddr> = addr
         .to_socket_addrs()
@@ -451,7 +582,7 @@ pub fn fetch_one(
     let stream = TcpStream::connect_timeout(first, connect_timeout)
         .map_err(|e| format!("cache daemon {addr}: connect failed: {e}"))?;
     stream
-        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .set_read_timeout(Some(request_timeout))
         .map_err(|e| format!("cache daemon {addr}: timeout setup failed: {e}"))?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
@@ -470,24 +601,6 @@ pub fn fetch_one(
     parse_response(line.trim())
 }
 
-/// Try each address in order, returning the first daemon's parsed
-/// response. Every address is attempted: a refused localhost must
-/// not stop the laptop dial.
-pub fn fetch_any(
-    addrs: &[String],
-    req: &serde_json::Value,
-    connect_timeout: Duration,
-) -> Result<serde_json::Value, String> {
-    let mut errors = Vec::new();
-    for addr in addrs {
-        match fetch_one(addr, req, connect_timeout) {
-            Ok(resp) => return Ok(resp),
-            Err(e) => errors.push(e),
-        }
-    }
-    Err(errors.join("; "))
-}
-
 /// Parse a GitHub `expires_at` (`2026-11-16T12:34:56Z`) into
 /// cacheable seconds from now, minus [`EXPIRY_SKEW_SECS`], floored
 /// at [`MIN_TOKEN_TTL_SECS`]. Unparseable input falls back to a
@@ -501,6 +614,14 @@ pub fn token_ttl_from_expires_at(expires_at: &str) -> u64 {
         Some(_) => MIN_TOKEN_TTL_SECS,
         None => FALLBACK,
     }
+}
+
+/// Parse a GitHub `expires_at` into unix seconds, when it has
+/// the RFC 3339 `Z` shape. Public for the tier-3 CF client
+/// (code#16826), whose `{token, expires_at}` contract carries
+/// the same timestamp shape.
+pub fn expires_at_unix(expires_at: &str) -> Option<u64> {
+    parse_rfc3339_z(expires_at)
 }
 
 fn current_unix() -> u64 {
@@ -724,7 +845,7 @@ mod tests {
         let addr = format!("127.0.0.1:{port}");
         let req = request("personal", None, None, Some("s"));
         for _ in 0..2 {
-            let resp = fetch_one(&addr, &req, Duration::from_secs(2)).unwrap();
+            let resp = fetch_one(&addr, &req, Duration::from_secs(2), REQUEST_TIMEOUT).unwrap();
             assert_eq!(response_token(&resp).unwrap(), "tok-loopback");
         }
         assert_eq!(
@@ -735,7 +856,7 @@ mod tests {
 
         // A bad version is a loud error, never a guess.
         let bad = serde_json::json!({"v": 999u32, "op": "personal"});
-        let resp = fetch_one(&addr, &bad, Duration::from_secs(2)).unwrap();
+        let resp = fetch_one(&addr, &bad, Duration::from_secs(2), REQUEST_TIMEOUT).unwrap();
         assert!(response_token(&resp).is_err());
     }
 
@@ -782,7 +903,7 @@ mod tests {
         // Bounded retry until the daemon thread binds and answers.
         let mut resp = None;
         for _ in 0..50 {
-            if let Ok(r) = fetch_one(&addr, &req, Duration::from_millis(200)) {
+            if let Ok(r) = fetch_one(&addr, &req, Duration::from_millis(200), REQUEST_TIMEOUT) {
                 resp = Some(r);
                 break;
             }
@@ -790,7 +911,7 @@ mod tests {
         }
         let resp = resp.expect("serve() daemon never answered a client");
         assert_eq!(response_token(&resp).unwrap(), "tok-secret");
-        let resp = fetch_one(&addr, &req, Duration::from_secs(2)).unwrap();
+        let resp = fetch_one(&addr, &req, Duration::from_secs(2), REQUEST_TIMEOUT).unwrap();
         assert_eq!(response_token(&resp).unwrap(), "tok-secret");
         assert_eq!(
             counter.load(Ordering::SeqCst),
@@ -828,5 +949,128 @@ mod tests {
         let addr = held.local_addr().unwrap().to_string();
         assert_eq!(serve(Never, &addr), 3);
         drop(held);
+    }
+
+    // Oracle: code#16826 design §9 — a waiter on an in-flight
+    // mint is answered with the cached-failure path within the
+    // single-flight wait bound, NOT when the mint finishes; the
+    // mint itself continues on its own thread and populates the
+    // cache, so the next request after it lands is a hit with no
+    // second mint.
+    #[test]
+    fn single_flight_wait_is_bounded_and_mint_lands_detached() {
+        let cache = Arc::new(Cache::new(FakeBackend {
+            mints: AtomicUsize::new(0),
+            mint_delay: Duration::from_millis(600),
+        }));
+        // The minter thread: becomes the flight owner.
+        let minter_cache = Arc::clone(&cache);
+        let minter = std::thread::spawn(move || {
+            minter_cache.get_or_mint_with_wait(
+                "secret:slow",
+                Duration::from_secs(30),
+                |b: &FakeBackend| b.resolve_secret("slow").map(|v| (v, 60)),
+            )
+        });
+        // Give the minter a head start so this call is a waiter,
+        // not the flight owner.
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let waited = cache.get_or_mint_with_wait(
+            "secret:slow",
+            Duration::from_millis(150),
+            |b: &FakeBackend| b.resolve_secret("slow").map(|v| (v, 60)),
+        );
+        let elapsed = started.elapsed();
+        let err = waited.expect_err("a bounded waiter must not wait for the mint");
+        assert!(
+            err.contains("still in flight"),
+            "waiter gets the cached-failure shape, got: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "waiter answered within its wait bound + slack, took {elapsed:?}"
+        );
+        // The mint lands detached; the next call hits the cache.
+        assert_eq!(minter.join().unwrap().unwrap().0, "tok-secret");
+        assert_eq!(cache.secret("slow").unwrap(), "tok-secret");
+        assert_eq!(
+            cache.backend.mint_count(),
+            1,
+            "exactly one mint served minter, waiter, and the later hit"
+        );
+    }
+
+    // Oracle: code#16826 design §6 layer 1 — a mint failure is
+    // cached (FAILURE_TTL_SECS), so a second call within the TTL
+    // answers from the failure cache without re-minting.
+    #[test]
+    fn mint_failures_are_cached() {
+        struct Failing {
+            mints: AtomicUsize,
+        }
+        impl Backend for Failing {
+            fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+                self.mints.fetch_add(1, Ordering::SeqCst);
+                Err("upstream down: HTTP 503".to_string())
+            }
+            fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+                unreachable!()
+            }
+            fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+                unreachable!()
+            }
+            fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+                unreachable!()
+            }
+        }
+        let cache = Cache::new(Failing {
+            mints: AtomicUsize::new(0),
+        });
+        let first = cache.secret("s").unwrap_err();
+        let second = cache.secret("s").unwrap_err();
+        assert_eq!(first, second, "the cached failure is the answer");
+        assert_eq!(
+            cache.backend.mints.load(Ordering::SeqCst),
+            1,
+            "the second call was served by the failure cache, not a re-mint"
+        );
+    }
+
+    // Oracle: code#16826 design §5/§10 — a daemon that accepts
+    // and never responds fails the client tier within the
+    // daemon request budget (+ slack), instead of hanging the
+    // walk. Uses a 300ms budget through the same fetch_one the
+    // walk uses with TIER_DAEMON_TIMEOUT.
+    #[test]
+    fn hanging_daemon_fails_the_client_within_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        // Accept and hold: never read, never answer.
+        let hold = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for conn in listener.incoming() {
+                match conn {
+                    Ok(stream) => held.push(stream),
+                    Err(_) => break,
+                }
+            }
+            held
+        });
+        let req = request("status", None, None, None);
+        let started = Instant::now();
+        let result = fetch_one(
+            &addr,
+            &req,
+            Duration::from_millis(500),
+            Duration::from_millis(300),
+        );
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "a hanging daemon is a tier failure");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "tier failed within budget + slack, took {elapsed:?}"
+        );
+        drop(hold);
     }
 }

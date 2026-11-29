@@ -53,9 +53,20 @@
 //! (short TTL), App JWTs (within expiry), installation tokens
 //! (until shortly before expiry) and per-App installation lists,
 //! memory-only with single-flight minting. `fleet gh cache-status`
-//! probes the configured daemons. Every normal call resolves through
-//! the localhost daemon, then the laptop daemon, when one answers;
-//! with no daemon it resolves in-process and says so on stderr.
+//! probes the configured tiers.
+//!
+//! The fallback chain (code#16826): every normal call walks the
+//! tiers in order — T1 localhost daemon, T2 laptop daemon
+//! (TCP), T3 the Cloudflare token endpoint (HTTPS, when
+//! `[gh] cache_cf_url` is configured), T4 in-process resolution —
+//! failing over immediately under a bounded per-tier budget
+//! (connect 2s, daemon request 5s, CF request 8s, mint upstream
+//! 15s; the daemon bounds a single-flight wait at 10s and caches
+//! failures for 30s, and the client negative-caches dead tiers
+//! for 30–60s in `~/.cache/fleet/gh-tier-failures.json`). With
+//! no tier answering, the call resolves in-process and says so
+//! on stderr; when tier 4 also fails, the error names every
+//! tier tried and its failure class — never silently.
 //!
 //! Raw mode — `fleet gh --raw <gh args...>` or FLEET_GH_RAW=1 —
 //! is the first-class bypass (Drew, 2026-11-14): the real `gh`
@@ -138,11 +149,16 @@
 //!   FLEET_GH_RAW=1      raw mode (same as a leading `--raw`):
 //!                       exec the real gh with ambient credentials,
 //!                       no rotation, no token injection
-//!   FLEET_GH_CACHE      comma list of cache-daemon addresses
-//!                       (`host[:port]`, default port 4802),
-//!                       beating fleet config's `[gh]` table
+//!   FLEET_GH_CACHE      comma list of cache-tier entries
+//!                       (`host[:port]`, default port 4802, or an
+//!                       `https://` tier-3 endpoint), beating
+//!                       fleet config's `[gh]` table
 //!   FLEET_GH_CACHE_BIND bind address for `cache-serve`
 //!                       (default 127.0.0.1:4802)
+//!   FLEET_GH_CACHE_CF_URL / FLEET_GH_CACHE_CF_TOKEN_NAME
+//!                       tier-3 endpoint URL / the broker NAME
+//!                       of its bearer, beating `[gh]
+//!                       cache_cf_url` / `cache_cf_token_name`
 //!
 //! Close guard (#9177): `issue close` and `issue edit` with an
 //! `--add-label status:done` are refused when the queue broker has a
@@ -239,16 +255,21 @@ rotation source with its rate-limit headroom. `fleet gh --raw` (or
 FLEET_GH_RAW=1) bypasses the rotation entirely: the real gh runs with
 the caller's ambient credentials, no token injected. See code#8887.
 
-Credential cache (code#10742): token resolution goes through the
-cache daemon when one answers — the localhost daemon first, then the
+Credential cache (code#10742, chain code#16826): token resolution
+walks the fallback chain — the localhost daemon first, then the
 laptop daemon (fleet config `[gh] cache_local` / `cache_laptop`, or
 FLEET_GH_CACHE as a comma list; an address without a port gets port
-4802). `fleet gh cache-serve` runs the daemon (default bind
-127.0.0.1:4802, `--bind` or FLEET_GH_CACHE_BIND to change it);
-`fleet gh cache-status` probes the configured daemons. `--cache-addr`
-overrides every daemon address for one call; `--no-cache` resolves
-in-process. When no daemon answers, the call resolves in-process and
-says so on stderr — never silently.
+4802), then the Cloudflare token endpoint when `[gh] cache_cf_url`
+is configured (an `https://` entry in the same lists is that tier,
+in list position), then in-process resolution. Each tier is
+bounded (connect 2s, daemon request 5s, CF request 8s) and a
+failed tier is left immediately for the next. `fleet gh
+cache-serve` runs the daemon (default bind 127.0.0.1:4802,
+`--bind` or FLEET_GH_CACHE_BIND to change it); `fleet gh
+cache-status` probes the configured tiers, CF included.
+`--cache-addr` overrides every tier for one call; `--no-cache`
+resolves in-process. When no tier answers, the call resolves
+in-process and says so on stderr — never silently.
 
 Sync verbs (code#10973, step 2.2 of #9016): the `sync-*` shadow
 verbs are the typed Queue/GitHub sync surface for scripted flows
@@ -1057,9 +1078,15 @@ impl RawMinter {
         // behind a TLS-intercepting egress proxy present the
         // proxy's CA, which only the platform store carries (the
         // sandbox App leg died with UnknownIssuer before this).
+        // Bounded mint (code#16826 design §5/§9): an upstream
+        // api.github.com call gets 15s total, 5s to connect.
+        // This agent serves both the daemon's mint and the
+        // in-process tier-4 mint, so one bound covers both —
+        // before it, a dead egress hung a mint (and every
+        // single-flight waiter behind it) indefinitely.
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(60)))
-            .timeout_connect(Some(std::time::Duration::from_secs(10)))
+            .timeout_global(Some(gh_cache::MINT_UPSTREAM_TIMEOUT))
+            .timeout_connect(Some(gh_cache::MINT_CONNECT_TIMEOUT))
             .http_status_as_error(false)
             .tls_config(
                 ureq::tls::TlsConfig::builder()
@@ -1234,22 +1261,45 @@ impl gh_cache::Backend for RawMinter {
 }
 
 /// The production provider: a process-local [`gh_cache::Cache`]
-/// over [`RawMinter`], fronted by the cache daemons when one
-/// answers. Daemon addresses arrive ordered (localhost first, then
-/// the laptop daemon); the first answer wins per request.
+/// over [`RawMinter`], fronted by the fallback chain
+/// (code#16826): the cache tiers in order — local daemon, laptop
+/// daemon (TCP), Cloudflare token endpoint (HTTPS) — then the
+/// process-local cache as tier 4 (direct, in-process). The first
+/// tier that answers wins per request; a tier that fails is left
+/// immediately for the next, and the fallthrough to in-process
+/// is announced on stderr, never silent (code#10742).
 struct FleetTokenProvider {
     cache: gh_cache::Cache<RawMinter>,
-    addrs: Vec<String>,
-    daemon_dead: bool,
+    config: Config,
+    tiers: Vec<chain::CacheTier>,
+    /// The secrets-broker NAME of the tier-3 bearer, from
+    /// `[gh] cache_cf_token_name` / its env override. Name only.
+    cf_token_name: Option<String>,
+    /// In-walk memo (design §6 layer 2): tier indices that
+    /// failed at transport level in this invocation are not
+    /// retried for later rotation candidates.
+    failed_tiers: std::collections::HashSet<usize>,
+    /// Cross-invocation negative cache (design §6 layer 3).
+    neg: chain::NegCache,
+    /// Tier 3 mints ONE fleet-App installation token per
+    /// endpoint; once a walk has consumed it, later candidates
+    /// in this invocation skip tier 3 (re-running `gh` under
+    /// the identical token is a duplicate attempt, and their
+    /// own identities remain reachable via tier 4).
+    cf_used: bool,
     noted: bool,
 }
 
 impl FleetTokenProvider {
-    fn new(config: &Config, addrs: Vec<String>) -> Self {
+    fn new(config: &Config, tiers: Vec<chain::CacheTier>) -> Self {
         FleetTokenProvider {
             cache: gh_cache::Cache::new(RawMinter::new(config)),
-            addrs,
-            daemon_dead: false,
+            config: config.clone(),
+            cf_token_name: config.gh_cache_cf_token_name(),
+            tiers,
+            failed_tiers: std::collections::HashSet::new(),
+            neg: chain::NegCache::load(),
+            cf_used: false,
             noted: false,
         }
     }
@@ -1261,33 +1311,168 @@ impl FleetTokenProvider {
         self.cache.installations(app.slug())
     }
 
-    /// Resolve one cache request: the first answering daemon wins;
-    /// when none answers, the process-local cache mints instead —
-    /// with one visible note on stderr, never silence (code#10742).
-    /// A daemon that ANSWERS with an error is authoritative: its
-    /// error is the result, not a cue to mint locally (the local
-    /// mint would fail the same way a moment later).
+    /// Record one tier's transport-level failure: memoised for
+    /// the rest of this invocation, and stamped into the
+    /// cross-invocation negative cache when its class is
+    /// stampable (design §6 layers 2–3).
+    fn note_tier_failure(&mut self, idx: usize, tier: &chain::CacheTier, fail: &chain::TierFail) {
+        self.failed_tiers.insert(idx);
+        if fail.stampable() {
+            self.neg.record(tier.key(), fail.class(), chain::now_unix());
+        }
+    }
+
+    /// One tier-3 attempt: resolve the bearer by name through
+    /// the broker (its value goes into the Authorization header
+    /// and nowhere else), then fetch the token. Fleet-App
+    /// candidates name their owner so the Worker mints that
+    /// owner's installation; other candidates take the Worker's
+    /// default installation (design §3: a tier-3 hit satisfies
+    /// the current rotation candidate directly).
+    fn cf_token(&mut self, url: &str, source: &TokenSource) -> Result<String, chain::TierFail> {
+        let Some(name) = self.cf_token_name.clone() else {
+            return Err(chain::TierFail::NotConfigured(
+                "cache_cf_token_name / FLEET_GH_CACHE_CF_TOKEN_NAME unset".to_string(),
+            ));
+        };
+        let bearer = Resolver::default_chain(&self.config)
+            .resolve(&name)
+            .map(|v| v.expose().to_string())
+            .map_err(|_| chain::TierFail::Broker)?;
+        let owner = match source {
+            TokenSource::AppInstallation {
+                app: GhApp::Fleet,
+                owner,
+            } => Some(owner.as_str()),
+            _ => None,
+        };
+        let agent = chain::cf_agent(gh_cache::TIER_CF_TIMEOUT);
+        let token = chain::fetch_cf_token(&agent, url, &bearer, owner, gh_cache::TIER_CF_TIMEOUT)?;
+        self.cf_used = true;
+        Ok(token.token)
+    }
+
+    /// Resolve one cache request by walking the chain. Returns
+    /// the value and whether tier 3 produced it — the caller
+    /// needs that distinction for the `personal` source, whose
+    /// daemon/local value is the hosts.yml SECRET to parse,
+    /// while a tier-3 value is already a finished token.
+    ///
+    /// A daemon that answers with an error payload no longer
+    /// ends the walk (pre-#16826 it was authoritative): its
+    /// error is recorded and the next tier is tried — the
+    /// daemon failure-caches per key, so the re-walk is cheap,
+    /// and another tier may hold a route the daemon lacks.
+    /// When every tier fails, the process-local cache mints
+    /// (tier 4) — with one visible note on stderr, never
+    /// silence; when tier 4 also fails, the error names every
+    /// tier tried and its failure class (design §4 ALL-DOWN).
     fn via(
         &mut self,
         req: serde_json::Value,
+        source: &TokenSource,
         local: impl FnOnce(&gh_cache::Cache<RawMinter>) -> Result<String, String>,
-    ) -> Result<String, String> {
-        if !self.daemon_dead && !self.addrs.is_empty() {
-            match gh_cache::fetch_any(&self.addrs, &req, gh_cache::CONNECT_TIMEOUT) {
-                Ok(resp) => return gh_cache::response_token(&resp),
-                Err(e) => {
-                    self.daemon_dead = true;
-                    if !self.noted {
-                        self.noted = true;
-                        eprintln!(
-                            "fleet gh: no cache daemon answered (tried {}: {e}); resolving in-process",
-                            self.addrs.join(", ")
-                        );
+    ) -> Result<(String, bool), String> {
+        let mut failures: Vec<String> = Vec::new();
+        let tiers = self.tiers.clone();
+        for (idx, tier) in tiers.iter().enumerate() {
+            let label = tier.key().to_string();
+            if self.failed_tiers.contains(&idx) {
+                failures.push(format!("{label}: negative-cached (this invocation)"));
+                continue;
+            }
+            if let Some(class) = self.neg.fresh_failure(&label, chain::now_unix()) {
+                failures.push(format!("{label}: negative-cached ({class})"));
+                continue;
+            }
+            match tier {
+                chain::CacheTier::Tcp(addr) => {
+                    let started = std::time::Instant::now();
+                    match gh_cache::fetch_one(
+                        addr,
+                        &req,
+                        gh_cache::TIER_CONNECT_TIMEOUT,
+                        gh_cache::REQUEST_TIMEOUT,
+                    ) {
+                        Ok(resp) => match gh_cache::response_token(&resp) {
+                            Ok(token) => {
+                                self.neg.clear(&label);
+                                return Ok((token, false));
+                            }
+                            Err(e) => {
+                                // The daemon answered with an
+                                // error: not memoised, not
+                                // stamped (see note_tier_failure's
+                                // contract) — the next tier is
+                                // tried, and the next candidate
+                                // may still hit this daemon.
+                                failures.push(format!("{label}: daemon-error: {e}"));
+                            }
+                        },
+                        Err(e) => {
+                            let fail = classify_daemon_transport(&e, started.elapsed());
+                            failures.push(format!("{label}: {}: {e}", fail.class()));
+                            self.note_tier_failure(idx, tier, &fail);
+                        }
+                    }
+                }
+                chain::CacheTier::Https(url) => {
+                    if self.cf_used {
+                        failures.push(format!(
+                            "{label}: cf token already consumed this invocation"
+                        ));
+                        continue;
+                    }
+                    match self.cf_token(url, source) {
+                        Ok(token) => {
+                            self.neg.clear(&label);
+                            return Ok((token, true));
+                        }
+                        Err(fail) => {
+                            failures.push(format!(
+                                "{label}: {}: {}",
+                                fail.class(),
+                                fail.describe()
+                            ));
+                            self.note_tier_failure(idx, tier, &fail);
+                        }
                     }
                 }
             }
         }
-        local(&self.cache)
+        if !failures.is_empty() && !self.noted {
+            self.noted = true;
+            eprintln!(
+                "fleet gh: no cache tier answered ({}); resolving in-process",
+                failures.join("; ")
+            );
+        }
+        match local(&self.cache) {
+            Ok(value) => Ok((value, false)),
+            Err(e) if !failures.is_empty() => Err(format!(
+                "all cache tiers failed ({}); in-process failed: {e}",
+                failures.join("; ")
+            )),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Classify a daemon transport error string (from
+/// `gh_cache::fetch_one`, whose messages name the stage) into
+/// the chain's failure classes: an explicit connect stage is
+/// `connect`; an error that consumed the whole daemon budget
+/// is a `timeout` whatever io kind the read returned; anything
+/// else keeps its message under `other`.
+fn classify_daemon_transport(error: &str, elapsed: std::time::Duration) -> chain::TierFail {
+    if error.contains("connect failed") {
+        chain::TierFail::Connect
+    } else if elapsed
+        >= gh_cache::TIER_DAEMON_TIMEOUT.saturating_sub(std::time::Duration::from_millis(500))
+    {
+        chain::TierFail::Timeout
+    } else {
+        chain::TierFail::Other(error.to_string())
     }
 }
 
@@ -1314,12 +1499,23 @@ impl TokenProvider for FleetTokenProvider {
                 // repeat only on pre-execution refusals, surfaced
                 // it (2026-11-22).
                 let req = gh_cache::request("personal", None, None, Some(PERSONAL_SECRET_NAME));
-                let hosts = self.via(req, |cache| cache.secret(PERSONAL_SECRET_NAME))?;
-                personal_token(&hosts)
+                let (value, from_cf) =
+                    self.via(req, source, |cache| cache.secret(PERSONAL_SECRET_NAME))?;
+                // A tier-3 hit is already a finished token; a
+                // daemon/local value is the hosts.yml secret and
+                // must be parsed (the distinction `via` returns).
+                if from_cf {
+                    Ok(value)
+                } else {
+                    personal_token(&value)
+                }
             }
             TokenSource::AppInstallation { app, owner } => {
                 let req = gh_cache::request("token", Some(app.slug()), Some(owner), None);
-                self.via(req, |cache| cache.installation_token(app.slug(), owner))
+                let (token, _from_cf) = self.via(req, source, |cache| {
+                    cache.installation_token(app.slug(), owner)
+                })?;
+                Ok(token)
             }
         }
     }
@@ -1816,9 +2012,9 @@ arguments.";
 /// (built-in and configured, resolved live and paginated) plus the
 /// personal token, instead of the configured rotation — so owners
 /// outside the configured owner lists still get a row (#10311 (c)).
-fn run_tiers(config: &Config, addrs: Vec<String>, all: bool) -> i32 {
+fn run_tiers(config: &Config, tiers: Vec<chain::CacheTier>, all: bool) -> i32 {
     let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-    let mut provider = FleetTokenProvider::new(config, addrs);
+    let mut provider = FleetTokenProvider::new(config, tiers);
     let mut listed_down = false;
     let sources = if all {
         tiers_all_sources(config, &mut provider, &mut listed_down)
@@ -2029,22 +2225,26 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
             println!("{TIERS_USAGE}");
             return EXIT_OK;
         }
-        if args.len() == 2 && args[1] == "--all" {
-            return run_tiers(config, cache_addrs(config, &flags), true);
-        }
-        if args.len() > 1 {
+        if args.len() > 2 || (args.len() == 2 && args[1] != "--all") {
             return usage_error(&format!(
                 "unexpected argument '{}' for 'fleet gh tiers'",
                 args[1]
             ));
         }
-        return run_tiers(config, cache_addrs(config, &flags), false);
+        let all = args.len() == 2;
+        return match cache_addrs(config, &flags) {
+            Ok(tiers) => run_tiers(config, tiers, all),
+            Err(e) => usage_error(&e),
+        };
     }
     if args.first().is_some_and(|a| a == "cache-serve") {
         return run_cache_serve(config, &args[1..]);
     }
     if args.first().is_some_and(|a| a == "cache-status") {
-        return run_cache_status(&args[1..], &cache_addrs(config, &flags));
+        return match cache_addrs(config, &flags) {
+            Ok(tiers) => run_cache_status(&args[1..], &tiers, config),
+            Err(e) => usage_error(&e),
+        };
     }
     if args.first().is_some_and(|a| a == "closures") {
         return run_closures(&args[1..]);
@@ -2150,7 +2350,11 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         return EXIT_USAGE;
     }
     let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-    let mut provider = FleetTokenProvider::new(config, cache_addrs(config, &flags));
+    let tiers = match cache_addrs(config, &flags) {
+        Ok(tiers) => tiers,
+        Err(e) => return usage_error(&e),
+    };
+    let mut provider = FleetTokenProvider::new(config, tiers);
     let sources = rotation_sources(config, &mut provider, &call_args);
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
     let (code, final_stdout) = run_with_provider_capturing(
@@ -2292,6 +2496,7 @@ fn run_closures(tail: &[String]) -> i32 {
 // ---------------------------------------------------------------------------
 
 mod cache_serve;
+mod chain;
 
 pub(crate) use cache_serve::{
     CacheFlags, cache_addrs, run_cache_serve, run_cache_status, split_cache_flags,
@@ -3064,6 +3269,161 @@ mod tests {
         assert_eq!(base64url(b"fo"), "Zm8");
         assert_eq!(base64url(b"foo"), "Zm9v");
         assert_eq!(base64url(b"\xfb\xff"), "-_8");
+    }
+
+    /// A scripted cache backend for the chain-walk tests: the
+    /// daemon it backs mints one known token.
+    struct WalkBackend;
+
+    impl gh_cache::Backend for WalkBackend {
+        fn resolve_secret(&self, _name: &str) -> Result<String, String> {
+            Ok("unused".to_string())
+        }
+        fn sign_jwt(&self, _app: &str) -> Result<(String, u64), String> {
+            Ok(("jwt-walk".to_string(), 400))
+        }
+        fn list_installations(&self, _app: &str) -> Result<Vec<(String, i64)>, String> {
+            Ok(vec![("developing-today".to_string(), 7)])
+        }
+        fn mint_token(&self, _app: &str, _id: i64) -> Result<(String, u64), String> {
+            Ok(("ghs-walk".to_string(), 3500))
+        }
+    }
+
+    /// A provider hermetic to the seat: its negative cache is a
+    /// throwaway stamp file in a per-test temp dir, so test tier
+    /// failures never touch (or read) the real stamp file.
+    fn walk_provider(tiers: Vec<chain::CacheTier>, tag: &str) -> FleetTokenProvider {
+        let mut provider = FleetTokenProvider::new(&Config::default(), tiers);
+        let dir = std::env::temp_dir().join(format!("fleet-gh-walk-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        provider.neg = chain::NegCache::at(Some(dir.join("gh-tier-failures.json")));
+        provider
+    }
+
+    // Oracle: design §4/§10 — the walk tries tiers in order and
+    // a dead first tier (connect refused) fails over to the
+    // live second tier's token; the dead tier is memoised for
+    // the rest of the invocation.
+    #[test]
+    fn walk_fails_over_from_dead_daemon_to_live_daemon() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(WalkBackend, listener);
+        let tiers = vec![
+            chain::CacheTier::Tcp("127.0.0.1:1".to_string()),
+            chain::CacheTier::Tcp(live_addr),
+        ];
+        let mut provider = walk_provider(tiers, "failover");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let (token, from_cf) = provider
+            .via(req, &source, |_cache| Err("local must not run".to_string()))
+            .unwrap();
+        assert_eq!(token, "ghs-walk");
+        assert!(!from_cf);
+        assert!(
+            provider.failed_tiers.contains(&0),
+            "the dead tier is memoised in-walk"
+        );
+        assert!(
+            provider
+                .neg
+                .fresh_failure("127.0.0.1:1", chain::now_unix())
+                .is_some(),
+            "the connect failure is stamped cross-invocation"
+        );
+    }
+
+    // Oracle: design §4 — a daemon that ANSWERS with an error
+    // does not end the walk: the next tier is tried, and when
+    // every tier fails the tier-4 error names every tier tried
+    // and its failure class (ALL-DOWN is loud).
+    #[test]
+    fn walk_continues_past_a_daemon_error_and_all_down_is_loud() {
+        struct ErrBackend;
+        impl gh_cache::Backend for ErrBackend {
+            fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+                Err("backend down".to_string())
+            }
+            fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+                Err("backend down".to_string())
+            }
+            fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+                Err("backend down".to_string())
+            }
+            fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+                Err("backend down".to_string())
+            }
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(ErrBackend, listener);
+        let tiers = vec![
+            chain::CacheTier::Tcp(err_addr.clone()),
+            chain::CacheTier::Tcp("127.0.0.1:1".to_string()),
+        ];
+        let mut provider = walk_provider(tiers, "alldown");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let err = provider
+            .via(req, &source, |_cache| {
+                Err("in-process mint failed".to_string())
+            })
+            .unwrap_err();
+        assert!(err.contains(&err_addr), "tier 1 named: {err}");
+        assert!(err.contains("daemon-error"), "tier 1 class named: {err}");
+        assert!(err.contains("127.0.0.1:1"), "tier 2 named: {err}");
+        assert!(err.contains("connect"), "tier 2 class named: {err}");
+        assert!(
+            err.contains("in-process failed: in-process mint failed"),
+            "tier 4 named: {err}"
+        );
+        assert!(
+            !provider.failed_tiers.contains(&0),
+            "a daemon error answer is not transport-memoised"
+        );
+    }
+
+    // Oracle: design §5 — a daemon tier that accepts and never
+    // answers fails the walk within the daemon budget and the
+    // walk reaches tier 4 instead of hanging (the 2026-11-29
+    // reproduction, inverted). The budget is the production
+    // TIER_DAEMON_TIMEOUT (5s); slack is scheduling only.
+    #[test]
+    fn walk_reaches_tier4_past_a_hanging_daemon() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hang_addr = listener.local_addr().unwrap().to_string();
+        let hold = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for conn in listener.incoming() {
+                match conn {
+                    Ok(stream) => held.push(stream),
+                    Err(_) => break,
+                }
+            }
+            held
+        });
+        let tiers = vec![chain::CacheTier::Tcp(hang_addr)];
+        let mut provider = walk_provider(tiers, "hang");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let started = std::time::Instant::now();
+        let (token, from_cf) = provider
+            .via(req, &source, |_cache| Ok("tok-tier4".to_string()))
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(token, "tok-tier4");
+        assert!(!from_cf);
+        assert!(
+            elapsed < gh_cache::TIER_DAEMON_TIMEOUT + std::time::Duration::from_secs(2),
+            "hanging daemon tier failed within budget + slack, took {elapsed:?}"
+        );
+        assert!(
+            provider.failed_tiers.contains(&0),
+            "the timed-out tier is memoised in-walk"
+        );
+        drop(hold);
     }
 
     /// Fake identities for the runner tests.

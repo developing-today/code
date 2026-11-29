@@ -131,6 +131,17 @@ pub struct GhConfig {
     /// rule. On the laptop itself localhost IS the laptop, so the
     /// same localhost-then-laptop order serves both machines.
     pub cache_laptop: Option<String>,
+    /// Cloudflare token endpoint base URL (tier 3 of the
+    /// `fleet gh` fallback chain, code#16826): the client requests
+    /// `<cache_cf_url>/token`. Unset means tier 3 is skipped —
+    /// no Worker URL is ever compiled in as a guess.
+    /// `FLEET_GH_CACHE_CF_URL` beats this per process.
+    pub cache_cf_url: Option<String>,
+    /// The secrets-broker NAME of the tier-3 bearer, resolved by
+    /// name at call time. The bearer value never appears in this
+    /// file, the environment, logs, or status output.
+    /// `FLEET_GH_CACHE_CF_TOKEN_NAME` beats this per process.
+    pub cache_cf_token_name: Option<String>,
     /// The persistent rotation order: entries in the `FLEET_GH_ORDER`
     /// grammar (`personal`, built-in `app:<owner>`,
     /// `devtoday:<owner>`, `backup:<owner>`, or configured
@@ -1150,6 +1161,8 @@ impl Config {
             (&self.dispatch.token_name, "[dispatch] token_name"),
             (&self.gh.cache_local, "[gh] cache_local"),
             (&self.gh.cache_laptop, "[gh] cache_laptop"),
+            (&self.gh.cache_cf_url, "[gh] cache_cf_url"),
+            (&self.gh.cache_cf_token_name, "[gh] cache_cf_token_name"),
             (&self.bridge.url, "[bridge] url"),
             (&self.bridge.agent, "[bridge] agent"),
             (&self.bridge.owner_token_name, "[bridge] owner_token_name"),
@@ -1919,8 +1932,10 @@ impl Config {
     /// The gh credential-cache daemon addresses to try, in order
     /// (code#10742): `FLEET_GH_CACHE` (comma list, first wins per
     /// position) beats `[gh] cache_local` / `[gh] cache_laptop`
-    /// beats the localhost-then-laptop defaults. Every address
-    /// without a port gets [`DEFAULT_GH_CACHE_PORT`]. All are
+    /// beats the localhost-then-laptop defaults. Every TCP
+    /// address without a port gets [`DEFAULT_GH_CACHE_PORT`];
+    /// `https://` entries (the code#16826 tier-3 kind) pass
+    /// through verbatim for the gh layer to classify. All are
     /// preferences between working routes: an unreachable daemon
     /// falls back to in-process resolution with a visible note.
     pub fn gh_cache_addrs(&self) -> Vec<String> {
@@ -1929,7 +1944,18 @@ impl Config {
                 .split(',')
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .map(Self::with_default_port)
+                // A URL entry (the code#16826 tier-3 `https://`
+                // kind, or an `http://` entry the gh layer will
+                // reject loudly) passes through verbatim: the
+                // default-port rule is a TCP-address rule and
+                // would mangle a URL's scheme colon.
+                .map(|s| {
+                    if s.starts_with("https://") || s.starts_with("http://") {
+                        s.to_string()
+                    } else {
+                        Self::with_default_port(s)
+                    }
+                })
                 .collect();
             if !addrs.is_empty() {
                 return addrs;
@@ -1956,6 +1982,47 @@ impl Config {
         } else {
             vec![local, laptop]
         }
+    }
+
+    /// The tier-3 (Cloudflare) token endpoint base URL for the
+    /// `fleet gh` fallback chain (code#16826):
+    /// `FLEET_GH_CACHE_CF_URL` beats `[gh] cache_cf_url`; blank
+    /// everywhere means tier 3 is not configured and is skipped.
+    /// No default exists — a Worker URL is never guessed.
+    pub fn gh_cache_cf_url(&self) -> Option<String> {
+        Self::gh_env_beats_file(
+            std::env::var("FLEET_GH_CACHE_CF_URL").ok().as_deref(),
+            self.gh.cache_cf_url.as_deref(),
+        )
+    }
+
+    /// The secrets-broker NAME of the tier-3 bearer (code#16826):
+    /// `FLEET_GH_CACHE_CF_TOKEN_NAME` beats
+    /// `[gh] cache_cf_token_name`. This is a name only; the value
+    /// is resolved at call time through the broker and never
+    /// stored in config.
+    pub fn gh_cache_cf_token_name(&self) -> Option<String> {
+        Self::gh_env_beats_file(
+            std::env::var("FLEET_GH_CACHE_CF_TOKEN_NAME")
+                .ok()
+                .as_deref(),
+            self.gh.cache_cf_token_name.as_deref(),
+        )
+    }
+
+    /// One env-beats-file scalar: a non-blank env value wins; a
+    /// blank env value counts as unset and falls through to the
+    /// file value; blank everywhere is `None`. Pure, so the
+    /// precedence is testable without env mutation races.
+    fn gh_env_beats_file(env: Option<&str>, file: Option<&str>) -> Option<String> {
+        env.map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                file.map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            })
     }
 
     /// The persistent gh rotation order (code#10311 ask (a)):
@@ -2409,6 +2476,68 @@ mod tests {
             match Config::load_from(&path) {
                 Err(ConfigError::Parse { message, .. }) => {
                     assert!(message.contains("[gh]"), "{message}");
+                }
+                other => panic!("expected Parse error for {contents:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn gh_cf_tier_config_parses_and_env_beats_file() {
+        // Oracle: code#16826 design §8 — `[gh] cache_cf_url` /
+        // `cache_cf_token_name` carry the tier-3 endpoint and the
+        // broker NAME of its bearer; the FLEET_GH_CACHE_CF_*
+        // env vars beat the file; unset everywhere is None
+        // (tier 3 skipped, never a guessed URL).
+        let (_dir, path) = write_temp(
+            "[gh]\ncache_cf_url = \"https://fleet-gh-cache.example.workers.dev\"\ncache_cf_token_name = \"fleet-gh-cache.bearer\"\n",
+        );
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            Config::gh_env_beats_file(None, cfg.gh.cache_cf_url.as_deref()).as_deref(),
+            Some("https://fleet-gh-cache.example.workers.dev")
+        );
+        assert_eq!(
+            Config::gh_env_beats_file(
+                Some("https://other.example.workers.dev"),
+                cfg.gh.cache_cf_url.as_deref()
+            )
+            .as_deref(),
+            Some("https://other.example.workers.dev")
+        );
+        assert_eq!(
+            cfg.gh.cache_cf_token_name.as_deref(),
+            Some("fleet-gh-cache.bearer")
+        );
+        // Blank env falls through to the file; blank everywhere
+        // is unset.
+        assert_eq!(
+            Config::gh_env_beats_file(Some("  "), cfg.gh.cache_cf_url.as_deref()).as_deref(),
+            Some("https://fleet-gh-cache.example.workers.dev")
+        );
+        assert_eq!(Config::gh_env_beats_file(None, None), None);
+        assert_eq!(Config::gh_env_beats_file(Some(""), Some(" ")), None);
+        // With no [gh] CF keys at all, both accessors are None
+        // (the accessors read env too; the test env carries no
+        // FLEET_GH_CACHE_CF_* in the harness).
+        let cfg = Config::default();
+        assert_eq!(cfg.gh_cache_cf_url(), None);
+        assert_eq!(cfg.gh_cache_cf_token_name(), None);
+    }
+
+    #[test]
+    fn gh_blank_cf_fields_are_loud_errors() {
+        // Oracle: the #6405 blank-scalar rule, extended to the
+        // tier-3 fields (code#16826) — a blank CF URL or bearer
+        // name is a misspelling-class error naming the field.
+        for contents in [
+            "[gh]\ncache_cf_url = \"\"\n",
+            "[gh]\ncache_cf_token_name = \"   \"\n",
+        ] {
+            let (_dir, path) = write_temp(contents);
+            match Config::load_from(&path) {
+                Err(ConfigError::Parse { message, .. }) => {
+                    assert!(message.contains("[gh] cache_cf_"), "{message}");
                 }
                 other => panic!("expected Parse error for {contents:?}, got {other:?}"),
             }

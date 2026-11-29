@@ -3,9 +3,10 @@
 //! production-line guard (#16255 slice 14). The parent module
 //! re-exports the flag parsing and the two subcommand entries.
 
-use super::{EXIT_OK, EXIT_UNRESOLVED, RawMinter, usage_error};
+use super::{EXIT_OK, EXIT_UNRESOLVED, RawMinter, chain, usage_error};
 use crate::gh_cache;
 use fleet_config::{Config, DEFAULT_GH_CACHE_PORT};
+use fleet_secrets::Resolver;
 
 /// Leading cache flags (code#10742): `--cache-addr <addr>`
 /// (repeatable, also `--cache-addr=<addr>`) and `--no-cache`.
@@ -56,23 +57,53 @@ pub(crate) fn split_cache_flags(args: &[String]) -> Result<CacheFlags, String> {
     })
 }
 
-/// Daemon addresses for one call (code#10742 precedence):
-/// `--cache-addr` flag beats `FLEET_GH_CACHE` beats config beats
-/// defaults (the env/config/default legs live in
-/// [`Config::gh_cache_addrs`]). `--no-cache` empties the route:
-/// in-process resolution only.
-pub(crate) fn cache_addrs(config: &Config, flags: &CacheFlags) -> Vec<String> {
+/// The fallback chain for one call (code#10742 precedence,
+/// extended by code#16826): `--cache-addr` flag beats
+/// `FLEET_GH_CACHE` beats config beats defaults (the env /
+/// config / default TCP legs live in
+/// [`Config::gh_cache_addrs`]). Entries parse through
+/// [`chain::parse_tier_entry`]: an `https://` entry is the
+/// tier-3 Cloudflare endpoint and list position is chain
+/// position; `http://` is a hard parse error. When the list
+/// comes from config/defaults, a configured
+/// `[gh] cache_cf_url` appends the CF tier after the TCP
+/// daemons — Drew's order: local → laptop → Cloudflare.
+/// `--no-cache` empties the chain: in-process resolution only.
+pub(crate) fn cache_addrs(
+    config: &Config,
+    flags: &CacheFlags,
+) -> Result<Vec<chain::CacheTier>, String> {
     if flags.no_cache {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if !flags.addrs.is_empty() {
-        return flags
-            .addrs
-            .iter()
-            .map(|a| Config::with_default_port(a))
-            .collect();
+        return flags.addrs.iter().map(|a| parse_chain_entry(a)).collect();
     }
-    config.gh_cache_addrs()
+    // Config/env entries arrive with TCP ports already
+    // defaulted by `gh_cache_addrs`; only URL entries still
+    // need classification (an `http://` entry errors here,
+    // loudly, instead of being dialled as a daemon).
+    let mut tiers: Vec<chain::CacheTier> = Vec::new();
+    for entry in config.gh_cache_addrs() {
+        if entry.starts_with("https://") || entry.starts_with("http://") {
+            tiers.push(chain::parse_tier_entry(&entry)?);
+        } else {
+            tiers.push(chain::CacheTier::Tcp(entry));
+        }
+    }
+    if let Some(url) = config.gh_cache_cf_url() {
+        tiers.push(chain::parse_tier_entry(&url)?);
+    }
+    Ok(tiers)
+}
+
+/// One flag/env entry into a chain tier: TCP entries get the
+/// default port as today; HTTPS entries pass through as-is.
+fn parse_chain_entry(raw: &str) -> Result<chain::CacheTier, String> {
+    match chain::parse_tier_entry(raw)? {
+        chain::CacheTier::Tcp(addr) => Ok(chain::CacheTier::Tcp(Config::with_default_port(&addr))),
+        https => Ok(https),
+    }
 }
 
 const CACHE_SERVE_USAGE: &str = "\
@@ -141,12 +172,18 @@ pub(crate) fn run_cache_serve(config: &Config, tail: &[String]) -> i32 {
 const CACHE_STATUS_USAGE: &str = "\
 Usage: fleet gh cache-status
 
-Probe the configured cache daemons (code#10742) and print each one's
-snapshot: entry counts by kind, hit/miss counters, and the soonest
-expiry. Key names and values never leave the daemon — counts only.
-Exits 3 when no daemon answered.";
+Probe the configured cache tiers (code#10742, code#16826) and print
+each one's snapshot: for a daemon, entry counts by kind, hit/miss
+counters, and the soonest expiry; for the Cloudflare tier, the HTTP
+status, the token's remaining TTL, and the probe latency. Key names
+and values never leave the daemon — counts only; the tier-3 token
+is discarded, never printed. Exits 3 when no tier answered.";
 
-pub(crate) fn run_cache_status(tail: &[String], addrs: &[String]) -> i32 {
+pub(crate) fn run_cache_status(
+    tail: &[String],
+    tiers: &[chain::CacheTier],
+    config: &Config,
+) -> i32 {
     if tail.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{CACHE_STATUS_USAGE}");
         return EXIT_OK;
@@ -158,27 +195,169 @@ pub(crate) fn run_cache_status(tail: &[String], addrs: &[String]) -> i32 {
     }
     let req = gh_cache::request("status", None, None, None);
     let mut any_up = false;
-    for addr in addrs {
-        match gh_cache::fetch_one(addr, &req, gh_cache::CONNECT_TIMEOUT) {
-            Ok(resp) => {
-                if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    any_up = true;
-                    println!("{addr}\tUP\t{}", summarize_status(&resp));
-                } else {
-                    let e = resp
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("reported failure");
-                    println!("{addr}\tDOWN\t{e}");
+    let mut saw_cf = false;
+    for tier in tiers {
+        match tier {
+            chain::CacheTier::Tcp(addr) => {
+                match gh_cache::fetch_one(
+                    addr,
+                    &req,
+                    gh_cache::CONNECT_TIMEOUT,
+                    gh_cache::STATUS_PROBE_TIMEOUT_TCP,
+                ) {
+                    Ok(resp) => {
+                        if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            any_up = true;
+                            println!("{addr}\tUP\t{}", summarize_status(&resp));
+                        } else {
+                            let e = resp
+                                .get("error")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("reported failure");
+                            println!("{addr}\tDOWN\t{e}");
+                        }
+                    }
+                    Err(e) => println!("{addr}\tDOWN\t{e}"),
                 }
             }
-            Err(e) => println!("{addr}\tDOWN\t{e}"),
+            chain::CacheTier::Https(url) => {
+                saw_cf = true;
+                if probe_cf_status(url, config) {
+                    any_up = true;
+                }
+            }
         }
     }
-    if addrs.is_empty() {
+    if tiers.is_empty() {
         println!("no cache daemon configured (--no-cache); nothing to probe");
+    } else if !saw_cf && config.gh_cache_cf_url().is_none() {
+        // Design §7: the tier exists in the chain design even
+        // when unset — print the line so an operator can see
+        // it is the missing leg, not a missing command.
+        println!("https://-\tNOT-CONFIGURED");
     }
     if any_up { EXIT_OK } else { EXIT_UNRESOLVED }
+}
+
+/// Probe the tier-3 endpoint for `cache-status`: `GET /token`
+/// with the configured bearer (the contract guarantees only
+/// `/token`, so there is no separate health endpoint to depend
+/// on). The returned token is discarded — the line reports the
+/// HTTP status, latency, and `token_ttl` from `expires_at`
+/// only. Returns whether the tier answered (HTTP 200).
+fn probe_cf_status(url: &str, config: &Config) -> bool {
+    let Some(name) = config.gh_cache_cf_token_name() else {
+        println!("{url}\tNOT-CONFIGURED\tcache_cf_token_name unset");
+        return false;
+    };
+    let bearer = match Resolver::default_chain(config).resolve(&name) {
+        Ok(v) => v.expose().to_string(),
+        Err(_) => {
+            println!("{url}\tDOWN\tbearer name unresolved in the secrets broker");
+            return false;
+        }
+    };
+    let agent = chain::cf_agent(gh_cache::STATUS_PROBE_TIMEOUT_CF);
+    let started = std::time::Instant::now();
+    match chain::fetch_cf_token(
+        &agent,
+        url,
+        &bearer,
+        None,
+        gh_cache::STATUS_PROBE_TIMEOUT_CF,
+    ) {
+        Ok(token) => {
+            let ttl = token.expires_at_unix.saturating_sub(chain::now_unix());
+            println!(
+                "{url}\tUP\thttp=200 token_ttl={ttl}s latency={}ms",
+                started.elapsed().as_millis()
+            );
+            true
+        }
+        Err(fail) => {
+            let what = match &fail {
+                chain::TierFail::HttpStatus(status) => format!("http={status}"),
+                other => other.describe(),
+            };
+            println!(
+                "{url}\tDOWN\t{what} latency={}ms",
+                started.elapsed().as_millis()
+            );
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags(addrs: &[&str], no_cache: bool) -> CacheFlags {
+        CacheFlags {
+            addrs: addrs.iter().map(|s| s.to_string()).collect(),
+            no_cache,
+            rest: Vec::new(),
+        }
+    }
+
+    // Oracle: design §8/§10 — `--cache-addr` entries keep list
+    // order across kinds: a bare TCP entry gets port 4802, an
+    // `https://` entry is the CF tier, `http://` is a hard
+    // parse error, and `--no-cache` empties the chain.
+    #[test]
+    fn chain_flag_entries_parse_kinds_and_order() {
+        let config = Config::default();
+        let tiers = cache_addrs(
+            &config,
+            &flags(&["127.0.0.1", "https://cf.example.workers.dev/"], false),
+        )
+        .unwrap();
+        assert_eq!(
+            tiers,
+            vec![
+                chain::CacheTier::Tcp(format!("127.0.0.1:{}", DEFAULT_GH_CACHE_PORT)),
+                chain::CacheTier::Https("https://cf.example.workers.dev".to_string()),
+            ]
+        );
+        assert!(cache_addrs(&config, &flags(&["http://cf.example"], false)).is_err());
+        assert!(cache_addrs(&config, &flags(&[], true)).unwrap().is_empty());
+    }
+
+    // Oracle: design §3/§8 — with no flag override, the chain
+    // is local daemon → laptop daemon → CF, the CF tier
+    // appended from `[gh] cache_cf_url` when configured, and
+    // absent (skipped instantly) when it is not.
+    #[test]
+    fn chain_config_appends_cf_after_tcp_tiers() {
+        let mut config = Config::default();
+        let tiers = cache_addrs(&config, &flags(&[], false)).unwrap();
+        assert_eq!(tiers.len(), 2, "no CF tier without configuration");
+        assert!(tiers.iter().all(|t| matches!(t, chain::CacheTier::Tcp(_))));
+        config.gh.cache_cf_url = Some("https://cf.example.workers.dev".to_string());
+        let tiers = cache_addrs(&config, &flags(&[], false)).unwrap();
+        assert_eq!(tiers.len(), 3);
+        assert_eq!(
+            tiers[2],
+            chain::CacheTier::Https("https://cf.example.workers.dev".to_string()),
+            "CF is the last chain tier by construction"
+        );
+    }
+
+    // Oracle: design §7 — `cache-status` exits 3 only when NO
+    // tier answered: a refused TCP tier and a not-configured
+    // CF tier both leave the exit at 3 (a CF UP would make it
+    // 0; that path needs a live Worker + broker and is covered
+    // by the tier-3 client contract test in `chain`).
+    #[test]
+    fn cache_status_exits_3_when_no_tier_answers() {
+        let config = Config::default();
+        let tiers = vec![chain::CacheTier::Tcp("127.0.0.1:1".to_string())];
+        assert_eq!(run_cache_status(&[], &tiers, &config), EXIT_UNRESOLVED);
+        let tiers = vec![chain::CacheTier::Https(
+            "https://cf.example.workers.dev".to_string(),
+        )];
+        assert_eq!(run_cache_status(&[], &tiers, &config), EXIT_UNRESOLVED);
+    }
 }
 
 /// One daemon's status object as a single tab-separated line:
