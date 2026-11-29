@@ -73,6 +73,8 @@ This list is the workflow's request catalog (`request_catalog` in [`.agents/rese
 
 ## Dated records
 
+- [Placement framework — weekly audit sample](2026-11-29T02-08-40Z_audit_placement-weekly-sample-16613/2026-11-29T02-08-40Z_audit_placement-weekly-sample-16613.md) — #16613's production weekly sample for #4986 acceptance item 4: 10 claim-path placements from broker claim stamps (2026-11-27→29), 2 emitted placement records (exceptions E1-2026-11-27-8187, E1-2026-11-28-8187, both opencode-session), 8 placements with no record emitted (any-* lanes skipped by the emitter) — findings F1 (E1 unsatisfied for the majority claim path), F2 (R6-shaped triage placed under the exception), F3 (E3: the #8187 exception shape is past its third occurrence; promote claim placement to a rule and retain records centrally).
+
 - [Chaos and rotation drills for the PM stack](2026-11-24T06-10-00Z_design_1283_chaos_drills/2026-11-24T06-10-00Z_design_1283_chaos_drills.md) — historical 2026-11-24 design proposal for #1283; superseded by the implemented drills and weekly rotation now on main. It is not the current design of record; remaining signal-verification gaps are tracked on #1283.
 
 - [Fleet placement coordinator — design record](2026-11-26T21-29-26Z_design_fleet-placement-coordinator/2026-11-26T21-29-26Z_design_fleet-placement-coordinator.md) — preserves the #13765 coordinator decision, state/admission contract, sweep and fallback behavior, dependency order, proof bar, and the distinction between merged implementation and follow-up proof gaps tracked by #15594.
