@@ -1,0 +1,841 @@
+{
+ "series_rule": "ruleset per-repo verify series (#8445 children): uniform LOW (plan-tier gated hygiene on minor repos, nothing time-sensitive); effort/s added where actionable (org repos), skipped for user-owned decided exceptions",
+ "decisions": {
+  "12346": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "user-owned decided exception (422), not actionable"
+  },
+  "12345": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "user-owned decided exception"
+  },
+  "12341": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "user-owned decided exception"
+  },
+  "12338": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": "effort/s",
+   "note": "plan-tier gated verify, wiki"
+  },
+  "12336": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": "effort/s",
+   "note": "plan-tier gated verify, slip"
+  },
+  "12331": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": "effort/s",
+   "note": "plan-tier gated verify, secret"
+  },
+  "12325": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; target repo is empty (size 0) and the work is convenience hygiene, not time-sensitive"
+  },
+  "12323": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12322": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12318": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12317": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12313": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12309": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12303": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12304": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/s",
+   "note": "bounded Atlas C8-I slice, genuinely blocked on #9091 contract; blocked keeps intrinsic band; no evidence it gates high/critical work"
+  },
+  "12298": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12296": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12295": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12291": {
+   "verdict": "change",
+   "band": "priority/low",
+   "from": "priority/normal",
+   "effort": "effort/s",
+   "reason": "same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity"
+  },
+  "12280": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/m",
+   "note": "merge-finishing job silently stopped since 2026-11-17; ready PRs rot fleet-wide \u2014 important and time-sensitive, not critical (main not broken)"
+  },
+  "12237": {
+   "verdict": "flag",
+   "band": "priority/low",
+   "effort": "effort/xs",
+   "note": "user/owned + user/escalated hands item \u2014 Drewry's own; band not touched per doctrine, flagged in report"
+  },
+  "12236": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "fleet intake-ladder follow-ups; all build items landed per thread, remainder is acceptance bookkeeping \u2014 ordinary, not time-sensitive"
+  },
+  "12231": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/m",
+   "note": "Phase 12 exit gate for the id programme; blocks the id/v0.12.0 tag, actively driven today (7/9 criteria met, #557 sole remaining blocker) \u2014 important and time-sensitive"
+  },
+  "12229": {
+   "verdict": "change",
+   "band": "priority/high",
+   "from": "priority/critical",
+   "effort": "effort/l",
+   "reason": "the drop-everything condition has passed: the batched gate exists and is operating (selector, planner, bisect, consecutive-green counting all merged; first green batch landed) \u2014 what remains is the operational consecutive-green acceptance, which is important and time-sensitive but no longer an unmitigated main-broken emergency"
+  },
+  "12228": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "defect fixed on merged work (criteria 1-2 verified); only the one-week soak observation remains, due 2026-11-29T17:10Z \u2014 ordinary verification remainder, parked"
+  },
+  "12200": {
+   "verdict": "flag",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "user/escalated hands item (owner-parks batch #12234: Drewry to confirm Meta subscription in billing) \u2014 band not touched, flagged in report"
+  },
+  "11967": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "Bedside & Away programme epic \u2014 tracker takes its programme's band: a real Drewry-requested programme, ordinary importance, not time-sensitive; effort/l for an unambiguous multi-workstream programme scope"
+  },
+  "11757": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "BA-W01 L8 negative-test suite, blocked on L5 #11754 (blocked keeps intrinsic band); ordinary bedside slice; effort scope not unambiguous (s vs m) \u2014 skipped"
+  },
+  "11756": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "BA-W01 L7 enforcement, slice 1 landed; ordinary bedside slice; remainder scope ambiguous \u2014 effort skipped"
+  },
+  "11754": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "BA-W01 L5 guest-claim slice; gates only the normal-band L8 \u2014 no pressure inheritance beyond that; effort scope ambiguous (m vs l) \u2014 skipped"
+  },
+  "11711": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "mirror of fork CI failure, waiting-on-upstream (dispatch 502 incident tracked at its source); no local action, ordinary tracking band"
+  },
+  "11321": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "standing daily-maintenance prompt tracker under user/review; ordinary default band; recurring item, effort not applicable"
+  },
+  "11213": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "atlas #6666 slice 3, distinct multi-day dependency+verification effort; blocked (queue/blocked) keeps intrinsic band; ordinary atlas slice"
+  },
+  "11020": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "quota-recorder units vanish mid-boot on one seat; recording gap is real but local, not time-sensitive; decision on record routes fix to sandbox NixOS config"
+  },
+  "10974": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/s",
+   "note": "design/decision step (library surface), premature until steps 2.1/2.2 land; decision issues are ordinarily normal; recorded-decision scope is a sub-2h review task"
+  },
+  "10973": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "fleet gh step 2.2; main scope landed (PR #13155 + adoption edits), remainder is adoption verification of ambiguous size \u2014 effort skipped"
+  },
+  "10972": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "fleet gh step 2.1; repo-side landed via #12591/PR #12935, caller switch remains; ordinary band, remainder scope ambiguous"
+  },
+  "10880": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "standing daily-maintenance prompt tracker (sibling of #11321), user/review; ordinary default band"
+  },
+  "10724": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "laptop keyring self-unlock; fix PRs merged and units deployed, remainder is an acceptance proof gated on a live graphical login \u2014 one-seat reliability, not time-sensitive"
+  },
+  "10712": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/l",
+   "note": "phase-14 (current phase) core-topic design track for the id programme; design landed (PR #15943) and implementation slices are in flight (PR #16417) \u2014 programme-critical-path work, important and time-sensitive"
+  },
+  "10697": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "hosted worlds P5 deployment pack, dep-blocked on P1 (blocked keeps intrinsic band); ordinary phase-14 packet; effort scope ambiguous \u2014 skipped"
+  },
+  "10671": {
+   "verdict": "closed-check",
+   "band": null,
+   "effort": null,
+   "note": "parent record: lane 0640-R completed item-4 reconciliation 2026-11-29 and issue CLOSED completed \u2014 verify live state at apply; if open, band should be normal (fix landed, reconciliation-only remainder), not high"
+  },
+  "10665": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "phase-14 v4 step 4 design+spike, blocked by steps 1-3 (blocked keeps intrinsic band); design steps are ordinarily normal"
+  },
+  "10639": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": "effort/l",
+   "reason": "all repo slices are merged and live probes since 2026-11-26 show socket activation in effect (opencode.socket active/enabled, TriggeredBy present); the remainder is supervised switch-acceptance observation on the laptop \u2014 still a real drain risk to watch (2026-11-27 SIGTERM signal), so normal rather than low, but no longer time-sensitive lane work"
+  },
+  "10630": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "quota scrape resilience; code-owned watchdog pieces merged, legacy scrape scope superseded, one residual provider-classification slice \u2014 ordinary band for a multi-part resilience item"
+  },
+  "10627": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "queue duplicate-suppression feature; measured-waste proposal with first slice in PR #15402 \u2014 ordinary priority for a structural improvement, not an active incident"
+  },
+  "10538": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "tracking record of a dispatched suggestions session that already ran to completion; bookkeeping only \u2014 low fits"
+  },
+  "10503": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "standing daily flake/config review dispatch home, parked; ordinary operational tracker"
+  },
+  "10497": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "defect fixed in PR #10550 (merged 2026-11-15) and follow-up observation resolved by task 22938; open remainder is observation bookkeeping \u2014 low fits"
+  },
+  "10471": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "mcpx CI median longest leg 18k-31k seconds against a 420s budget across rolling main runs \u2014 a fleet-wide CI cost/signal problem, important and time-sensitive; fix PR #15609 in shepherding"
+  },
+  "10417": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "format-workflow replication to a personal repo, blocked on routing capability per recorded decision; ordinary band; effort not plainly wrong for a from-scratch embedded formatter setup"
+  },
+  "10416": {
+   "verdict": "closed-check",
+   "band": null,
+   "effort": null,
+   "note": "parent record: lane 0640-Y completed the replication live and closed #10416 on 2026-11-29 \u2014 verify live state at apply"
+  },
+  "10405": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "design-mill supplement documenting Drew's intent (not V1 build work); design issues are ordinarily normal; design record merged in #15451"
+  },
+  "10394": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "design-mill research pass (measured embedding study); research/design work is ordinarily normal; first slice landed in #14789"
+  },
+  "10393": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "design-mill pass 4; design record merged (PR #15455), slices flowing \u2014 design passes are ordinarily normal"
+  },
+  "10392": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "design-mill pass 3; design merged (PR #14213), 5 of 6 build slices closed \u2014 ordinarily normal"
+  },
+  "10390": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "design-mill pass 1; design record published and merged (PR #15829) \u2014 ordinarily normal"
+  },
+  "10389": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/l",
+   "note": "the design-mill parent: Drewry's own dictated programme to unify the whole fleet surface behind fleet subcommands; tracker takes its programme's band and the mill is actively producing merged records/slices across all passes \u2014 high stands on the merits"
+  },
+  "10357": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "context-propagation design; design phase complete (PR #14192), capture-point builds under way \u2014 ordinary design track band"
+  },
+  "10356": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "fleet connect design+build; design complete, B1-B4 done, B5 slice pending #15651 \u2014 ordinary band; remainder scope ambiguous, effort skipped"
+  },
+  "10355": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": "effort/l",
+   "reason": "the build's main capability has shipped (fleet proxy get/put client and the copy verb, PR #15586 merged); what remains is deliberately parked laptop-dependent close-out plus one requirement tracked separately in #14219 \u2014 no longer time-sensitive"
+  },
+  "10306": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "provider/model marking design question handed to the design mill; design work is ordinarily normal"
+  },
+  "10304": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/xs",
+   "note": "2026-11-14 whole-stack DR audit verdict record; audit complete, gaps spun off with one left (#10296) \u2014 ordinary reference-record band"
+  },
+  "10296": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "fleet queue backup failing silently; the queue store's backup export has been stale since 2026-11-23 and the gap now lives in CF-3 \u2014 a silent backup failure on a core fleet store stays high until the restore path is proven"
+  },
+  "10284": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "ID/Atlas sequencing maintenance tracker; refresh slices landing (PR #15759 merged) \u2014 ordinary programme maintenance"
+  },
+  "10279": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "federated-search threat-model slice, contingent tier, blocked on #10266 (blocked keeps intrinsic band); ordinary summit slice"
+  },
+  "10267": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": null,
+   "reason": "the serial-handoff half (module wiring) is done and the walking skeleton unblocked; the remaining cross-runtime conformance gate sits behind ~16 open prerequisites with no time-sensitive consumer waiting today, and its sibling summit slices sit at normal"
+  },
+  "10235": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "optional graph viewer, V4 contingent tier with an unmet human-need start trigger \u2014 nice-to-have by the design's own terms"
+  },
+  "10215": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "NATS adapter proof-of-fit prototype; production consideration is V4-contingent and its start trigger is unmet \u2014 low fits"
+  },
+  "10214": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "durable outbox recovery, recommended-tier foundation slice, blocked on #10192 (blocked keeps intrinsic band); ordinary band"
+  },
+  "10212": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "backend evaluation, V4 contingent tier gated on a placement-decision trigger that has not fired \u2014 low fits"
+  },
+  "10211": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "crucial-tier V2 slice reconciling the signed-artifact codec mismatch (signature preimage integrity); both blockers closed today and it is drawable with the store-placement chain waiting on it \u2014 important and time-sensitive"
+  },
+  "10194": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "configuration-planes modeling, recommended tier, blocked on #9084 (blocked keeps intrinsic band); ordinary summit slice"
+  },
+  "10192": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/l",
+   "note": "crucial-tier lifecycle-hooks/acceptance-gate slice and a hub blocker for multiple summit slices (#10214 and others); hard blockers inherit pressure \u2014 at least high is correct; unblocked today with slices landing"
+  },
+  "10189": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "recommendation-snapshot persistence, V4 slice, blocked (keeps intrinsic band); ordinary band"
+  },
+  "10187": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "cloud-storage evidence run, contingent tier but its measurements serve the active store-placement/Cloudflare programme; blockers closed today \u2014 ordinary band stands"
+  },
+  "10185": {
+   "verdict": "dual",
+   "band": "priority/low",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "contingent-tier reputation slice whose start-trigger evidence is absent across five triages and whose charter permits adopt-none \u2014 nice-to-have until evidence appears; normal removed"
+  },
+  "10175": {
+   "verdict": "dual",
+   "band": "priority/low",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "contingent Postgres profile gated on an owning deployment selecting Postgres, which has not happened; parked horizon item \u2014 low fits; normal removed"
+  },
+  "10173": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": null,
+   "reason": "ordinary V3 store-contract slice (its V4 sibling #10189 sits at normal); sole remaining blocker is the long-horizon #9084 design hub and no time-sensitive consumer waits on this slice"
+  },
+  "10171": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "async vectorization contract, recommended tier, blocked on #9084 (blocked keeps intrinsic band); ordinary summit slice"
+  },
+  "10170": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "large-object collector build behind the #9084 fence, blocked on #9084+#10156; multi-day build scope fits effort/l; ordinary band"
+  },
+  "10168": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "shared-bucket broker authorization slice, recommended tier, blocked on #10155; a design-contract slice, not a live exposure \u2014 ordinary band"
+  },
+  "10166": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "tenant-safe cache migration, recommended tier, blocked (keeps intrinsic band); ordinary summit slice"
+  },
+  "10156": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": null,
+   "reason": "crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10170); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  "10155": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": null,
+   "reason": "crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10168); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  "10154": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": null,
+   "reason": "crucial-tier specification slice, but it sits behind the open #9092 hub and gates a single normal-band follow-on (#10166); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  "10136": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "close-authority programme epic from Drewry's 2026-11-14 order; the programme is operating (sweeper + watchdog run daily in act mode) and guards issue integrity fleet-wide \u2014 tracker takes its programme's high band"
+  },
+  "10070": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/low",
+   "effort": null,
+   "reason": "this is the home for real un-split implementation remainders (items 1, 2, 5) of production currencies v1 \u2014 substantive feature work that must eventually be split and built, not nice-to-have polish"
+  },
+  "10054": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/low",
+   "effort": "effort/l",
+   "reason": "this is the conformance gate for the whole v3 shared-worlds step chain; the local leg has landed (PR #15951) and the hosted-edge leg remains \u2014 ordinary programme work, not nice-to-have"
+  },
+  "10044": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "workbook-retirement cleanup slice, calendar-gated on a clean week and parked \u2014 do-when-convenient fits"
+  },
+  "9851": {
+   "verdict": "flag",
+   "band": "priority/high",
+   "effort": "effort/s",
+   "note": "user/escalated hands item (Porkbun SSL re-save is Drewry's alone) \u2014 band not touched; flagged: public www.security.cab HTTPS has served an expired cert since 2026-11-01 and high is plainly the right band for it"
+  },
+  "9850": {
+   "verdict": "dual",
+   "band": "priority/normal",
+   "from": "priority/high + priority/normal",
+   "effort": null,
+   "reason": "the fix is deployed (d483f3fe on main) and the projector has been healthy at every soak re-check since 2026-11-26 with 0 restarts; the remainder is soak observation, so the incident band (high) comes off and normal stands"
+  },
+  "9801": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "Whisper STT/TTS routed-pool feature from Drewry's 2026-11-13 order, deliberately gated on the #9399 capabilities design \u2014 ordinary band while design-gated"
+  },
+  "9605": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "pm-stack identity split 3; aggregator half merged (PR #12914), per-layer verification remainder routed \u2014 ordinary band, multi-layer scope fits effort/l"
+  },
+  "9570": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/l",
+   "note": "C2 event pipeline \u2014 the core mechanism of Drewry's reporting-architecture programme (#9568, stamped high by Drew); design record merged (PR #15450) and implementation is the programme's live frontier"
+  },
+  "9569": {
+   "verdict": "dual",
+   "band": "priority/low",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "main scope is delivered and Drew-approved (chat map executed 2026-11-13, second pass 2026-11-24); the only remainder is the Q3 archive pass \u2014 do-when-convenient; normal removed"
+  },
+  "9568": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "reporting-architecture starter epic; Drewry's own directive in the body stamps it 'Urgency 400 (High)' \u2014 his band, kept on the merits as well (components actively landing)"
+  },
+  "9563": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "pool-intelligence routing hypothesis, dep-blocked on the #1342 controlled-test mechanism; a measured experiment flag \u2014 ordinary band"
+  },
+  "9518": {
+   "verdict": "dual",
+   "band": "priority/normal",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "REL-08's design record is merged and the remaining implementation follow-on (direct-work CLI) is substantive work in the REL family, whose slices sit at normal; low removed"
+  },
+  "9517": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": "effort/l",
+   "note": "REL-07 is the completion state-machine carrier for the whole REL family \u2014 in progress with draft implementation PRs (#15801/#15802) and sibling slices (#9518) blocked on it; hub pressure keeps it high"
+  },
+  "9516": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "REL-06 design record merged (PR #13247); slice tracker for gated implementation \u2014 ordinarily normal"
+  },
+  "9515": {
+   "verdict": "dual",
+   "band": "priority/normal",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "REL-05 (lease-fenced outbox relay) is a core REL-family design slice like its normal-band siblings; low undersells the outbox mechanism at the family's center; low removed"
+  },
+  "9509": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/low",
+   "effort": "effort/m",
+   "reason": "HYD-07 is a full design slice of the active #9207 hydration programme (record merged, PR #15248) and tracker for real implementation \u2014 the same class as its normal-band HYD siblings, not nice-to-have polish"
+  },
+  "9508": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/high",
+   "effort": "effort/m",
+   "reason": "HYD-06's design phase is complete (record merged, PR #13663) and no implementation has started; it gates one normal-band sibling (HYD-07) \u2014 a design tracker in the same class as its normal-band HYD siblings, not time-sensitive work"
+  },
+  "9507": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "HYD-05 design record merged (PR #13297); slice tracker \u2014 ordinarily normal"
+  },
+  "9506": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "DSP-06 design slice under #9203 \u2014 ordinarily normal design work"
+  },
+  "9511": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "PRI-03 design record merged (PR #13418); one prerequisite (#9460) remains \u2014 ordinarily normal design work"
+  },
+  "9510": {
+   "verdict": "dual",
+   "band": "priority/normal",
+   "from": "priority/normal + priority/low",
+   "effort": null,
+   "reason": "HYD-08's design record is merged (PR #15299) and it is the gated carrier for the bounded refresh/watch/reconcile CLI \u2014 the same class as its normal-band HYD siblings; low removed"
+  },
+  "9505": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "DSP-05 design record merged (PR #15221); gated implementation carrier \u2014 ordinarily normal"
+  },
+  "9502": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "CLI-05 lifecycle-receipts slice, dep-blocked on #9440 \u2014 blocked keeps its intrinsic band; ordinarily normal"
+  },
+  "9499": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "AUTH-02 public-mirror design record merged (PR #15286); prerequisites open \u2014 ordinarily normal"
+  },
+  "9498": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "VAL-01 migration/rollback/graph-repair design slice, blocked \u2014 ordinarily normal"
+  },
+  "12238": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "results-first plan index tracker (2026-11-21); the living plan file is the record \u2014 ordinary band for a plan index"
+  },
+  "10395": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "design-mill pass 6 (fork upkeep) \u2014 same band as passes 1/3/4/5 under the high parent #10389"
+  },
+  "10266": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "B29 receipt-contradiction slice: implementation done and verified, packaging remains; contingent V4 slice at the ordinary band"
+  },
+  "10253": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "contingent graph-GC slice blocked on #9084 \u2014 blocked keeps its intrinsic band"
+  },
+  "10236": {
+   "verdict": "keep",
+   "band": "priority/low",
+   "effort": null,
+   "note": "contingent query-language evaluation; its start trigger (an external interop consumer) is unmet \u2014 same class as the other low contingent evaluations"
+  },
+  "10142": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "deployment-hygiene slice of the close-authority epic; work complete in substance (PR #13032) and the human close under #10136 is the deliberate remaining act \u2014 band kept"
+  },
+  "10032": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "S1 prompt-widget slice of #9539, partially landed (PRs #15206/#16005), in progress"
+  },
+  "9990": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "pm-stack watchdog verification follow-on, blocked on a structural gap (executor has no production host) \u2014 intrinsic band normal"
+  },
+  "9963": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "mcpx Phase 3: criteria 1-3 met on main, criterion-4 remainder blocked on #15407"
+  },
+  "9935": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "id Phase 3 partition-local world blobs; gates narrowed to sole blocker #3898 \u2014 blocked keeps band"
+  },
+  "9853": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/m",
+   "note": "Muse Spaces parity feature, in active implementation (scope item 4 landed today, PR #16672)"
+  },
+  "9576": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "component of the #9568 reporting-architecture programme, in execution \u2014 ordinary component band (parent carries high; C2 carries high as the core mechanism)"
+  },
+  "9575": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "component of the #9568 reporting-architecture programme, in execution \u2014 ordinary component band (parent carries high; C2 carries high as the core mechanism)"
+  },
+  "9573": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "component of the #9568 reporting-architecture programme, in execution \u2014 ordinary component band (parent carries high; C2 carries high as the core mechanism)"
+  },
+  "9572": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "component of the #9568 reporting-architecture programme, in execution \u2014 ordinary component band (parent carries high; C2 carries high as the core mechanism)"
+  },
+  "9571": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": "effort/l",
+   "note": "component of the #9568 reporting-architecture programme, in execution \u2014 ordinary component band (parent carries high; C2 carries high as the core mechanism)"
+  },
+  "9551": {
+   "verdict": "flag",
+   "band": "priority/high",
+   "effort": null,
+   "note": "user/escalated hands item \u2014 Part A merged (PR #11830); sole remainder is Drewry's coordinated Nix switch + Android picker confirmation. Band not touched"
+  },
+  "9539": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "PM-stack prompt-surface programme epic; four slices closed, S1 (#10032) remains \u2014 programme band normal"
+  },
+  "9521": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "Nix content-store design programme starter; design slice 1 merged (PR #14096), in progress"
+  },
+  "9519": {
+   "verdict": "keep",
+   "band": "priority/normal",
+   "effort": null,
+   "note": "REL-09 design slice under #9209 \u2014 ordinarily normal"
+  },
+  "9514": {
+   "verdict": "change",
+   "band": "priority/normal",
+   "from": "priority/low",
+   "effort": "effort/m",
+   "reason": "REL-04's design record is merged (PR #15266) and it is the tracker for the lifecycle-mutation outbox implementation \u2014 the same class as its normal-band REL siblings (REL-05/06/08/09); low was the family outlier"
+  },
+  "9513": {
+   "verdict": "keep",
+   "band": "priority/high",
+   "effort": null,
+   "note": "REL-03 idempotency is a genuine hub \u2014 REL-04, REL-06, HYD-05 and AUTH-02 all gate on it \u2014 and its implementation slice is actively in draft (PR #15802); hub pressure keeps it high"
+  }
+ }
+}
