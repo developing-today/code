@@ -54,6 +54,7 @@ pub mod claude_code;
 pub mod claude_export;
 pub mod codex;
 pub mod cold;
+pub mod cold_roundtrip;
 pub mod cold_shard;
 pub mod consumer_preset;
 pub mod copilot;

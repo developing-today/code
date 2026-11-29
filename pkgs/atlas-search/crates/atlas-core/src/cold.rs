@@ -1790,6 +1790,29 @@ mod tests {
         assert_eq!(a_bits, vec![1.0f32.to_bits(), (-2.5f32).to_bits()]);
     }
 
+    // Gate (#8230, design §10 follow-on 4): the importer's test
+    // suite gates on the standalone §7 verifier — the shared
+    // sample corpus must pass `cold-roundtrip-verify` end to end,
+    // and the §6 step-6 model flag must be reported (not failed)
+    // when the hot tier's current model differs from the shard's.
+    // Oracle: design §7 + §6 step 6.
+    #[test]
+    fn importer_suite_gates_on_cold_roundtrip_verify() {
+        let req = crate::cold_roundtrip::sample_pack_request("zstd");
+        let run = crate::cold_roundtrip::RoundtripRun {
+            restore_run_id: "importer-gate".to_string(),
+            restored_at: "2026-11-27T00:00:00Z".to_string(),
+            current_vector_model: "embed-v2".to_string(),
+        };
+        let report = crate::cold_roundtrip::cold_roundtrip_verify(&req, &run)
+            .expect("writer-packed shards must restore through the §7 verifier");
+        assert_eq!(report.versions.len(), req.versions.len());
+        assert!(
+            report.versions.iter().all(|v| v.vector_model_mismatch),
+            "the shard's embed-v1 vectors flag against the hot tier's embed-v2"
+        );
+    }
+
     #[test]
     fn corrupt_writer_packed_shard_is_reported_and_never_partially_imported() {
         // Flip a byte inside the span section (offset read off the
