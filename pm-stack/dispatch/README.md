@@ -76,7 +76,14 @@ the policy shipped with the package and the quota gatherer's
 `~/.local/state/pm-aggregator/quota-current.json`). A refusal is written to
 the dispatcher journal verbatim and fails the pre-commit launch, so the
 existing failure path cancels the queue task and records the reason on its
-issue before any worktree or OpenCode session is created. Requests with no
+issue before any worktree or OpenCode session is created. The emitted
+record is written to the dispatcher journal as a `placement-record: {json}`
+line carrying the #4986 record fields (option, rule, pool_read_at,
+supervision) — the OpenChamber dispatcher half of #4986 acceptance item 2
+(#16612). The steward hard-stop registry can be wired with
+`PM_DISPATCH_PLACEMENT_HARD_STOPS`, the same source the queue-claim path
+consumes (#15851): a stopped pool refuses pre-commit exactly like a
+monthly-guard refusal. Requests with no
 model hint or a provider outside the account-specific Go/Zen and ClinePass
 mappings are not covered by this slice; the remaining model-to-pool map is
 still needed for full rollout.
