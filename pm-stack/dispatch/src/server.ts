@@ -982,7 +982,10 @@ async function handleGetSession(caller: CallerIdentity, idSegment: string): Prom
 /** A Message Bridge wake starts an OpenCode session that enters the same
  * fleet intake ladder as a scheduled lane. The prompt is fixed and does not
  * treat the webhook's text as a work packet; `fleet agent next` reads the
- * authenticated inbox and claims work itself. */
+ * authenticated inbox and claims work itself. The prompt carries Drew's
+ * keep-scanning rule (#16811): an empty draw starts the shortlist/scan
+ * ladder — it is never a stopping condition. Keep this text in step with
+ * the lane procedure in the work-loop core skill. */
 async function handleAgentWake(req: Request): Promise<Response> {
   const wake = parseAgentWakeRequest(await readJsonBody(req));
   let session: { id: string };
@@ -997,7 +1000,7 @@ async function handleAgentWake(req: Request): Promise<Response> {
   }
   const prompt =
     `A Message Bridge wake arrived for Fleet agent ${wake.agent} (message ids ${wake.messageIds.join(", ")}).\n\n` +
-    `Run \`fleet agent next --agent ${wake.agent}\` once now. If it returns a task, follow its packet and every command in its \`then\` list. If it returns no work, report that and stop.`;
+    `Run \`fleet agent next --agent ${wake.agent}\` once now. If it returns a task, follow its packet and every command in its \`then\` list. If it returns no work, keep going — an empty draw is a signal to scan, never a reason to stop: check the shortlist (\`fleet agent shortlist fill\` when it runs low, and ~/workspace/work-loop/next-issues.json), then scan open issues in developing-today/code, then the other fleet repos, 200 at a time in priority order, adding every workable issue found to the shortlist. Work through the shortlist until at least 3 real-work PRs are completed; report only when work has landed or the run window is nearly out.`;
   void opencode.sendPrompt(session.id, prompt).catch((error) => {
     console.error(
       `[dispatch-wake] prompt failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
