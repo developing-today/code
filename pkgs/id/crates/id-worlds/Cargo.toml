@@ -72,7 +72,7 @@ id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 iroh = "1"
 iroh-base = "1"
-iroh-blobs = "0.105"
+iroh-blobs = "0.103"
 iroh-docs = "0.101"
 iroh-gossip = { version = "0.103", features = ["net"] }
 libc = "0.2"
