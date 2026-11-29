@@ -71,17 +71,17 @@ Each carries `pm-console.apk`, `pm-console.apk.sha256` and a
 `release.sh` makes both. Where the signing happens depends on where the
 key is.
 
-**Only the pm-stack host holds the key** (how it starts). The workflow's
-build is unsigned and kept as the artifact `pm-console-apk-unsigned`,
+**The pm-stack host held the key** (how it started). The workflow's
+build was unsigned and kept as the artifact `pm-console-apk-unsigned`,
 with the version it was built as. On the host,
 `pm-console-android-release.timer` runs `release-built.sh` every ten
 minutes: it takes the newest unsigned build made on `main`, signs it
 there with `sign.sh` (which refuses a result that does not carry the
 certificate in `signing-fingerprint.txt`), releases it, and puts it
-where the console serves the app from. The key is read there by
-`apksigner` and goes nowhere; what leaves is the signed APK, which is
-public. A build is released within about ten minutes of being made, or
-when the host is next up. If that unit fails it shows on the console's
+where the console serves the app from. That path is now the fallback:
+since 2026-11-29 the workflow signs in CI (below), `release-built.sh`
+sees the signed artifact and stands down, and the timer is a no-op
+while CI holds the key. If that unit fails it shows on the console's
 Services screen and in its notifications, like any other.
 
 Only a build this repository made on `main`, by a push or by hand, is
@@ -96,30 +96,29 @@ nix shell nixpkgs#apksigner -c bash pm-stack/console/android/sign.sh /tmp/pm-apk
 install -m 644 /tmp/pm-apk/pm-console.apk ~/.local/state/pm-console/android/pm-console.apk
 ```
 
-**GitHub holds the key too** (the owner's choice). The build is signed
-in the workflow, checked against the same certificate, and released by
-the same `release.sh`; the host then finds nothing to do, and a release
-no longer waits for the host to be up.
+**GitHub holds the key** (the owner's decision, 2026-11-29, #16828).
+The build is signed in the workflow, checked against the same
+certificate, and released by the same `release.sh`; the host then finds
+nothing to do, and a release no longer waits for the host to be up.
 
 ### Giving GitHub the key
 
-Not needed for releases to happen: see above. It takes the host out of
-the path.
+Done on 2026-11-29, on the owner's order (#16828): the key was copied
+from the pm-stack host into the environment secrets, so the workflow
+signs and releases by itself and the host's timer stands down.
 
-The key is on the pm-stack host at
+The key remains on the pm-stack host at
 `~/.local/state/pm-console/android/release.p12`, with its password in
-`keystore-password` beside it. The workflow signs once the
+`keystore-password` beside it — the host copy is what `sign.sh` uses if
+the fallback path ever runs. The workflow signs because the
 `pm-console-android` environment of the repository holds two secrets:
 
 - `PM_CONSOLE_ANDROID_KEYSTORE_B64`: the keystore, base64;
 - `PM_CONSOLE_ANDROID_KEYSTORE_PASSWORD`: its password.
 
-Putting them there is the owner's to do, by hand, with `gh secret set
---env pm-console-android` or in the repository's settings. No script,
-workflow or agent here holds or moves the key, on purpose. The
-environment is made by the workflow's first run; limiting it to the
-`main` branch (Settings, Environments) keeps a workflow on any other
-branch from reading the key.
+The environment is limited to the `main` branch (Settings,
+Environments), so a workflow run on any other branch cannot read the
+key.
 
 A build signed by any other key fails before anything is released, in
 `build.sh` or in `sign.sh`. Losing the key means a new key, a new

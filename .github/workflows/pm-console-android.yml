@@ -24,10 +24,11 @@ name: pm-console android
 # The key is here: as two secrets of the pm-console-android environment,
 # PM_CONSOLE_ANDROID_KEYSTORE_B64 and PM_CONSOLE_ANDROID_KEYSTORE_PASSWORD
 # (an environment, not the repository, so that it can be limited to runs
-# on main). Then the APK is signed and released by this run, and the
-# other machine finds nothing to do. Putting the key here is the
-# owner's choice and the owner's to do; no script or agent holds or
-# moves it (pm-stack/console/android/README.md).
+# on main — and the environment is limited to the main branch). Then the
+# APK is signed and released by this run, and the other machine finds
+# nothing to do. The owner ordered the key moved here on 2026-11-29
+# (#16828), so a release no longer waits for the laptop to be up
+# (pm-stack/console/android/README.md).
 #
 # Either way it is released twice: as pm-console-android-v<code>, which
 # is never changed again, and as pm-console-android, whose address stays
