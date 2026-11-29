@@ -41,8 +41,15 @@ reads "live":
      promise the broker picks THIS task). The session then works
      under --worker opencode-claimant, as in claimant.py's sink
      path;
-  5. create the worker session on the OpenCode server through
-     claimant.py's verified transport, journal its id to
+  5. resolve the task's resume hint first (claimant step 4b,
+     #16939 gap 2): a requested session that is present, in this
+     queue's primary, and idle is continued — never re-created and
+     never deleted by this trigger — with requested/actual recorded
+     on the launch record; a missing or wrong-worktree session
+     follows FDR-0001's recorded fallback (create fresh, record
+     why), and an unknown-state or busy session launches nothing.
+     Otherwise create the worker session on the OpenCode server
+     through claimant.py's verified transport, journal its id to
      inflight.jsonl immediately, and verify its location is the
      queue repo's laptop primary BEFORE binding — a mismatch deletes
      the session, checkpoints launch_failed on the task, and stops;
@@ -52,7 +59,10 @@ reads "live":
   7. checkpoint stage "launched" as the claiming worker (the verb
      enforces claim ownership), then send the execution prompt
      through claimant.py's verified _send_prompt (a failed POST is
-     reconciled against the session's messages before one resend);
+     reconciled against the session's messages before one resend)
+     and verify delivery against a server read-back of the
+     session's messages: a send the read-back cannot confirm does
+     not read as prompt_ok (#16939 gap 2);
   8. post the agent-note on the issue/PR (non-fatal, as in the
      helper this file replaces).
 
@@ -245,6 +255,56 @@ def packet_for(row):
         except ValueError:
             payload = None
     return payload if isinstance(payload, dict) else {}
+
+
+def resume_hint_for(row):
+    """The task's resume hint, merged the way poll._candidate_entry
+    merges it: the broker row's top-level field first (the rich
+    /list projection carries it since the #16939 gap-1 fix), then
+    the packet's own field."""
+    hint = row.get("resume_session_id")
+    if not (isinstance(hint, str) and hint.strip()):
+        hint = packet_for(row).get("resume_session_id")
+    return hint.strip() if isinstance(hint, str) and hint.strip() else None
+
+
+def _resume_session_for(row, directory):
+    """Resolve the task's resume hint before creating a session —
+    claimant.py step 4b (_resume_session_for_task) mirrored for
+    this trigger, through claimant's verified session reads.
+
+    The one deliberate difference: the session's worktree is judged
+    against THIS launch's target directory (the queue's primary in
+    REPOS), not claimant's own PRIMARY_CLONE — the standing
+    claimant only ever launches into the code primary, while a
+    per-task launch targets the named queue's primary. Verdicts and
+    the FDR-0001 fallback vocabulary are claimant's: a missing or
+    wrong-worktree session falls back to a fresh create with the
+    reason recorded; unknown reads and busy sessions fail closed
+    (launch nothing) — neither is proof it is safe to substitute.
+
+    Returns (resume_session_id, requested_session_id, fallback):
+    resume_session_id is the session to continue, or None to create
+    fresh; requested_session_id is the hint as asked, or None when
+    the task carries no hint."""
+    requested = resume_hint_for(row)
+    if requested is None:
+        return None, None, None
+    verdict, session = claimant._get_session(requested)
+    if verdict == "gone":
+        return None, requested, "missing_session"
+    if verdict != "ok" or session.get("id") != requested:
+        return None, requested, "session_state_unknown"
+    location = session.get("location")
+    sess_dir = location.get("directory") if isinstance(location, dict) else None
+    if not sess_dir or os.path.realpath(sess_dir) != os.path.realpath(directory):
+        return None, requested, "worktree_mismatch"
+    active_ids = claimant._fetch_active_ids()
+    if active_ids is None:
+        return None, requested, "session_activity_unknown"
+    if requested in active_ids:
+        return None, requested, "busy_session"
+    return requested, requested, None
 
 
 def repo_for(row, queue_name):
@@ -587,6 +647,34 @@ def launch(queue_name, task_id):
             }
         row = row2
 
+    # RESUME (claimant step 4b, #16939 gap 2): resolve the task's
+    # resume hint before creating anything. Fail-closed verdicts
+    # (unknown state, unknown activity, busy) launch nothing — a
+    # substitution under those reads is exactly the silent swap
+    # #9178 §1 prohibits; recorded fallbacks (missing, wrong
+    # worktree) create fresh below and carry their reason onto the
+    # launch record.
+    resume_sid, requested_sid, resume_fallback = _resume_session_for(
+        row, directory
+    )
+    if resume_fallback in (
+        "session_state_unknown",
+        "session_activity_unknown",
+        "busy_session",
+    ):
+        rec = {
+            "kind": "launch_one",
+            "task": task_id,
+            "queue": queue_name,
+            "ok": False,
+            "phase": "resume",
+            "reason": resume_fallback,
+            "requested_session_id": requested_sid,
+            "resume_fallback": resume_fallback,
+        }
+        log(rec)
+        return {"task": task_id, "queue": queue_name, **rec}
+
     prov, mdl = route_for(row)
     title = (
         f"queue task {task_id}"
@@ -600,77 +688,93 @@ def launch(queue_name, task_id):
         "agent": "build",
     }
 
-    # CREATE — through claimant.py's verified transport.
-    status_code, payload = claimant._server_request(
-        "POST", "/api/session", body=body, timeout=15
-    )
-    if not claimant._is_2xx(status_code):
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "ok": False,
-            "phase": "create",
-            "error": f"session creation failed: http status "
-            f"{status_code if status_code is not None else 'unknown'}",
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
-    sess = claimant._unwrap_envelope(payload)
-    sid = sess.get("id") if isinstance(sess, dict) else None
-    if not sid:
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "ok": False,
-            "phase": "create",
-            "error": "no session id in create response",
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
-    journal(
-        {"task": task_id, "queue": queue_name, "session_id": sid, "phase": "created"}
-    )
+    if resume_sid is not None:
+        # RESUMED — the requested session predates this launch: no
+        # create, no location re-verification (the resolver already
+        # judged its worktree against this queue's primary), and it
+        # is never deleted by this trigger (claimant step 4b's rule).
+        sid = resume_sid
+        journal(
+            {
+                "task": task_id,
+                "queue": queue_name,
+                "session_id": sid,
+                "phase": "resumed",
+                "requested_session_id": requested_sid,
+            }
+        )
+    else:
+        # CREATE — through claimant.py's verified transport.
+        status_code, payload = claimant._server_request(
+            "POST", "/api/session", body=body, timeout=15
+        )
+        if not claimant._is_2xx(status_code):
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "ok": False,
+                "phase": "create",
+                "error": f"session creation failed: http status "
+                f"{status_code if status_code is not None else 'unknown'}",
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
+        sess = claimant._unwrap_envelope(payload)
+        sid = sess.get("id") if isinstance(sess, dict) else None
+        if not sid:
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "ok": False,
+                "phase": "create",
+                "error": "no session id in create response",
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
+        journal(
+            {"task": task_id, "queue": queue_name, "session_id": sid, "phase": "created"}
+        )
 
-    # VERIFY LOCATION before binding.
-    loc = (sess or {}).get("location") or {}
-    got = loc.get("directory")
-    if not got or os.path.realpath(got) != os.path.realpath(directory):
-        deleted = claimant._delete_session(sid)
-        args = [
-            "checkpoint",
-            str(task_id),
-            "--worker",
-            worker_id,
-            "--stage",
-            "launch_failed",
-            "--progress",
-            json.dumps(
-                {
-                    "lane": "opencode",
-                    "launched_by": "opencode-claimant",
-                    "launch_failed": "location_mismatch",
-                    "requested_directory": directory,
-                    "created_directory": got,
-                    "session_id": None,
-                    "launch_failed_session_id": sid,
-                }
-            ),
-        ]
-        rc, _out, err = queue(*args)
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "session": sid,
-            "ok": False,
-            "phase": "location",
-            "requested": directory,
-            "got": got,
-            "session_cleanup": "deleted" if deleted else "delete_unverified",
-            "checkpoint_rc": rc,
-            "checkpoint_err": err.strip()[:200],
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
+        # VERIFY LOCATION before binding.
+        loc = (sess or {}).get("location") or {}
+        got = loc.get("directory")
+        if not got or os.path.realpath(got) != os.path.realpath(directory):
+            deleted = claimant._delete_session(sid)
+            args = [
+                "checkpoint",
+                str(task_id),
+                "--worker",
+                worker_id,
+                "--stage",
+                "launch_failed",
+                "--progress",
+                json.dumps(
+                    {
+                        "lane": "opencode",
+                        "launched_by": "opencode-claimant",
+                        "launch_failed": "location_mismatch",
+                        "requested_directory": directory,
+                        "created_directory": got,
+                        "session_id": None,
+                        "launch_failed_session_id": sid,
+                    }
+                ),
+            ]
+            rc, _out, err = queue(*args)
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "session": sid,
+                "ok": False,
+                "phase": "location",
+                "requested": directory,
+                "got": got,
+                "session_cleanup": "deleted" if deleted else "delete_unverified",
+                "checkpoint_rc": rc,
+                "checkpoint_err": err.strip()[:200],
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
 
     # BIND — a failure deletes the created session: no orphan.
     rc, _out, err = queue(
@@ -684,7 +788,10 @@ def launch(queue_name, task_id):
         CLAIMANT_WORKER,
     )
     if rc != 0:
-        deleted = claimant._delete_session(sid)
+        # A session created here is deleted on a bind refusal: no
+        # orphan. A resumed session predates this bind attempt and
+        # is user data; never delete it (claimant step 4b's rule).
+        deleted = claimant._delete_session(sid) if resume_sid is None else False
         rec = {
             "kind": "launch_one",
             "task": task_id,
@@ -692,7 +799,13 @@ def launch(queue_name, task_id):
             "ok": False,
             "phase": "bind",
             "error": err.strip()[:300],
-            "session_cleanup": "deleted" if deleted else "delete_unverified",
+            "session_cleanup": (
+                "resumed_session_kept"
+                if resume_sid is not None
+                else "deleted"
+                if deleted
+                else "delete_unverified"
+            ),
         }
         log(rec)
         return {"task": task_id, "queue": queue_name, **rec}
@@ -708,7 +821,21 @@ def launch(queue_name, task_id):
         "launched",
         "--progress",
         json.dumps(
-            {"lane": "opencode", "session_id": sid, "launched_by": "opencode-claimant"}
+            {
+                "lane": "opencode",
+                "session_id": sid,
+                "launched_by": "opencode-claimant",
+                **(
+                    {"requested_session_id": requested_sid}
+                    if requested_sid is not None
+                    else {}
+                ),
+                **(
+                    {"resume_fallback": resume_fallback}
+                    if resume_fallback is not None
+                    else {}
+                ),
+            }
         ),
     )
 
@@ -716,7 +843,18 @@ def launch(queue_name, task_id):
     # claimant._send_prompt. A bound session that cannot be prompted
     # stays bound (supervision owns it); the launch reports failure.
     prompt = build_prompt(row, ref, repo, directory, sid, worker_id)
-    prompt_ok = claimant._send_prompt(sid, prompt)
+    prompt_send_ok = claimant._send_prompt(sid, prompt)
+    # VERIFY DELIVERY against a server read-back (#16939 gap 2): a
+    # 2xx prompt POST is not proof the prompt landed — the live
+    # evidence run recorded prompt_ok while three server read-backs
+    # of the fresh session returned an empty message list. The
+    # record's prompt_ok is the verified verdict: the send reported
+    # ok AND a read-back shows the landed prompt. An unreadable
+    # read-back confirms nothing (claimant's unknown-is-not-empty
+    # rule, applied to success claims too).
+    readback = claimant._get_messages(sid) if prompt_send_ok else None
+    prompt_readback_messages = len(readback) if readback is not None else None
+    prompt_ok = bool(prompt_send_ok and prompt_readback_messages)
 
     # AGENT NOTE (non-fatal).
     note_ok, note_err = (None, None)
@@ -738,11 +876,17 @@ def launch(queue_name, task_id):
         "checkpoint_rc": rc2,
         "checkpoint_err": err2.strip()[:200] if rc2 != 0 else None,
         "prompt_ok": prompt_ok,
+        "prompt_send_ok": prompt_send_ok,
+        "prompt_readback_messages": prompt_readback_messages,
         "note_ok": note_ok,
         "note_error": note_err,
         "ref": ref,
         "title": row.get("title"),
     }
+    if requested_sid is not None:
+        rec["requested_session_id"] = requested_sid
+    if resume_fallback is not None:
+        rec["resume_fallback"] = resume_fallback
     log(rec)
     journal(
         {
@@ -754,11 +898,18 @@ def launch(queue_name, task_id):
         }
     )
     if not prompt_ok:
-        rec = {
-            **rec,
-            "reason": "prompt_failed: binding stands; "
-            "supervision owns the bound session",
-        }
+        if not prompt_send_ok:
+            reason = (
+                "prompt_failed: binding stands; "
+                "supervision owns the bound session"
+            )
+        else:
+            reason = (
+                "prompt_unverified: the send reported ok but the "
+                "server read-back does not confirm a landed prompt; "
+                "binding stands; supervision owns the bound session"
+            )
+        rec = {**rec, "reason": reason}
     return rec
 
 
@@ -774,6 +925,15 @@ def would_steps(queue_name, row, status, worker_id):
             f"collect the sink row's claim by id: repo-queue claim "
             f"--queue {queue_name} --worker {CLAIMANT_WORKER} "
             f"--platform openchamber --task {row.get('id')}"
+        )
+    hint = resume_hint_for(row)
+    if hint:
+        steps.append(
+            f"resume: continue requested session {hint} if it is present "
+            f"in {directory} and idle (claimant step 4b); a missing or "
+            f"wrong-worktree session records its FDR-0001 fallback and a "
+            f"fresh session is created; an unknown-state or busy session "
+            f"launches nothing"
         )
     steps += [
         f"create an OpenCode session in {directory} (route {prov}/{mdl}, agent build)",
@@ -837,6 +997,7 @@ def preflight(queue_name, task_id):
         "attempts": f"{row.get('attempts')}/{row.get('max_attempts')}",
         "exhausted": exh,
         "ref": ref,
+        "resume_session_id": resume_hint_for(row),
         "hard_stop": hs,
         "repo": repo,
         "directory": REPOS[queue_name][1],
