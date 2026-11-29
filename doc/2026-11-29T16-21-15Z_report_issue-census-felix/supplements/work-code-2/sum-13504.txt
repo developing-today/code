@@ -1,0 +1,14 @@
+=== ISSUE 13504 ===
+TITLE: PM platform on Cloudflare: what is left
+STATE: open  ID: 6564623005
+LABELS: status/in-progress, user/review, priority/normal, work/assigned, meta/protocol-gap, app/pm-stack, source/agent, kind/tracker, epic/pm-stack
+ASSIGNEES: 
+BODY:
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T00:49:27Z developing-today-fleet[bot]: Lane 1837-K (queue task 25119), 2026-11-26: re-verified this live umbrella tracker (kind/tracker, epic/pm-stack).  Change since the 00:03Z triage (comment 7206137145): #14212 is now CLOSED — verified via the GitHub API i
+2026-11-27T01:21:56Z developing-today[bot]: Related: #13833. This program item tracks the remaining console tree-hash comparison and Machines-screen divergence warning; the incident repair itself is already merged in #14286.
+2026-11-27T23:04:54Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+2026-11-29T15:04:27Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

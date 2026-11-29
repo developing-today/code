@@ -1,0 +1,35 @@
+=== ISSUE 12768 ===
+TITLE: deploy: register the PM-stack services (aggregator, projector, tunnel, ready-for-agent) as deploy targets
+STATE: open  ID: 6550665432
+LABELS: kind/feature, user/review, priority/normal, work/assigned, meta/protocol-gap, epic/fleet-orchestration, primary-parent/fleet-orchestration, stray-work
+ASSIGNEES: 
+BODY:
+## Triage record — queue task 17637 (Lane BJ, 2026-11-22)
+
+Queue task 17637 arrived titled "Triage #1395: deploy-pm-stack — flake deploy app for aggregator/projector/tunnel/ready-for-agent (epic #973)". Both references are a packet defect: #1395 is the id planted-bug validation gap (closed 2026-11-08, PR #4754 merged) and #973 is the usage-snapshot-writers issue (closed). The deploy program's real tracking epic is #5765. This issue is the triage record for the deploy ask itself, and the home of its one genuine remainder.
+
+### Per-part verdict (verified 2026-11-22 via gh API + current main)
+
+- **Flake deploy tool ("deploy app") — LANDED.** #5766 (closed 2026-11-09): `pkgs/deploy/` on main holds `deploy.py`, `services.nix`, `default.nix` + the deploy test suites; the `deployTargets` flake output exists (`lib/default.nix`, `pkgs/deploy/default.nix`); CLI covers list / deploy / rollback / status / --dry-run.
+- **M1 route-proxy (#5768) — LANDED**, closed 2026-11-08; `route-proxy` is a registered target and `route-proxy.nix` is in `pkgs/deploy/`.
+- **M2 secrets-broker (#5769) — LANDED**, closed 2026-11-23T00:38:40Z after the supervised deploy cutover; `secrets-broker` is a registered target.
+- **M3 sandbox quota-recorder + generic restorer (#5770) — LANDED**, closed with status:done; deliverables on main: `pkgs/deploy/quota-recorder.nix`, `quota-recorder.py`, `restore.py`, and the `quota-recorder` target in `services.nix`.
+- **Registry today** (`pkgs/deploy/services.nix`, 15 targets): queue-broker, secrets-broker, laptop-agent, quota-recorder, session-proxy, mcpx, id-mail, pkarr, cold-store-rehydrator, lab-ops-hub, cf-container-hello, queue-transport-alert, message-bridge, developing-today-backup, route-proxy.
+- **aggregator as a deploy target — STILL OPEN.** No pm-stack entry exists in `services.nix` (grep for aggregator/projector/tunnel/ready-for-agent/cloudflared/pm- returns zero hits). The aggregator still deploys through its own install.sh / checkout flow (history: #1498, #4050, #10515).
+- **projector as a deploy target — STILL OPEN.** Same evidence.
+- **tunnel as a deploy target — STILL OPEN.** No tunnel/cloudflared definition in the registry.
+- **ready-for-agent as a deploy target — STILL OPEN here; separately tracked under a different mechanism.** #1752 (open) brings ready-for-agent in as a NixOS flake service. Whether it should also/instead be a `pkgs/deploy` target needs one explicit reconciliation line, not silent duplication.
+
+### Next slice (lane-sized, ready to enqueue)
+
+Register the four PM-stack services as deploy targets: add `pm-aggregator`, `pm-projector`, `pm-tunnel`, and `ready-for-agent` definitions to `pkgs/deploy/services.nix` in the design §3 option shape (package, entryPoint, args, environment, secrets-by-name only, user, ports, restart, healthCheck, targets, class), each pointing at the service's existing package/build, plus a recorded `deploy list` run showing all four. Definitions + list verification only — per-service activation cutover is a separate later slice each, and ready-for-agent's definition either defers to #1752 in a comment or supersedes it explicitly.
+
+Parent: #5765. Related: #5766, #5767 (Cloudflare target class), #5770, #1752, #10304 (PM-stack backup/DR audit).
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:56:17Z developing-today-fleet[bot]: 🤖 **Agent note** (lane code-j, 2026-11-26, triage task 25076): **registration landed — remainder is cutover under #1752, no packet.**  - Fresh readback: #12768 OPEN; PRs #12944 and #12984 MERGED (2026-11-23). `pkgs/deplo
+2026-11-27T01:02:57Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=code-j state=verdict task=25512 origin=openchamber-scheduled-lane -->  **Triage verdict (task 25512, 2026-11-27): registration landed; remainder is cutover under #1752 — no 
+2026-11-27T01:42:41Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=code-j state=verdict task=25793 origin=openchamber-scheduled-lane -->  **Triage verdict (task 25793, 2026-11-27): registration landed; remainder is cutover under #1752 — no 
+2026-11-27T23:03:11Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+--- BLOCKED_BY ---

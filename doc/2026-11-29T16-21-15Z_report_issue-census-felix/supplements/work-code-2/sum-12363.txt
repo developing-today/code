@@ -1,0 +1,26 @@
+=== ISSUE 12363 ===
+TITLE: ruleset: verify protection for dezren39/JsDieRoller
+STATE: open  ID: 6537916556
+LABELS: priority/low, kind/infrastructure, epic/github-dynamic-compute, primary-parent/github-dynamic-compute, stray-work
+ASSIGNEES: 
+BODY:
+Per-repository follow-up from #8445 / audit #7010.
+
+## Scope
+Only `dezren39/JsDieRoller`. Add separate active `non_fast_forward` and `deletion` rulesets targeting `~DEFAULT_BRANCH`, with admins exempt via bypass actors; preserve existing settings and read back exact post-state.
+
+## Fresh pre-state (2026-11-22)
+- Repository is public, active, user-owned (`dezren39`), default branch `master`; acting identity has admin permission.
+- Rulesets GET returned an empty list.
+- Classic branch-protection GET returned HTTP 403 “Resource not accessible by integration”; state unknown, not changed.
+
+## Queue disposition
+Parent task 20281 handles #8445 one repository at a time. This follow-up is being processed under that claimed task; no second task will be claimed.
+
+
+--- COMMENTS (last 4) ---
+2026-11-22T03:27:41Z developing-today[bot]: [CODE-4529](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/jws5dhy7u6qvg12qec32k5dg)
+2026-11-22T03:28:03Z dezren39: ## Result (2026-11-22)  Repository is public, active, user-owned (`dezren39`), default branch `master`; rulesets GET returned an empty list. GitHub rejected ruleset creation with HTTP 422: “ruleset source must be in an o
+2026-11-24T10:27:21Z dezren39: Triage verdict (queue task 22183, lane code-h): blocked on GitHub platform limitation, no settings changed.  - Fresh probe just now (2026-11-24): GET /repos/dezren39/JsDieRoller/rulesets -> [] (empty list, endpoint reada
+2026-11-29T14:27:57Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **Decided exception — not actionable work:** `dezren39/JsDieRoller` is public and user-owned; its rulesets read back empty and 
+--- BLOCKED_BY ---

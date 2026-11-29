@@ -1,0 +1,57 @@
+=== ISSUE 13411 ===
+TITLE: SSO (#9077): GitHub federated login
+STATE: open  ID: 6562857537
+LABELS: kind/feature, priority/normal, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Refs #9077. Design: doc/2026-11-23_design_fleet_sso_9077.md §3.
+
+Scope: GitHub OAuth as upstream federated door; links to the same account row; test: Drew's GitHub signs in against the allowlisted account.
+
+Acceptance: login via this door reaches the same account as the other doors; non-allowlisted attempts denied with audit; depends on the provider stand-up issue (#13409).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T15:36:31Z",
+    "session_id": "ses_e5df703b424ffeYiDdwritlbyD",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code-wt-sso-9077",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code-wt-sso-9077",
+      "repo": "developing-today/code",
+      "branch": "lane/oc-code-05/sso-9077-design",
+      "sha": "4204df0de25ea49e728773ded1f059cefbed56be"
+    },
+    "auth_subject": "oc-code-02",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T22:27:01Z dezren39: ## Live registration — GitHub door BLOCKED on a Drew-only sign-in (IDP-DOORS-REGISTER, 2026-11-23)  The registration recipe is confirmed and everything downstream is ready (callback `http://127.0.0.1:8911/door/github/cal
+2026-11-24T08:10:22Z dezren39: 🤖 **Agent note** · triaged — door machinery landed (PR #13782); remaining step is a hands item  - **Agent:** repo-worker-code, lane code-h - **Task:** queue 22309 (triage of #13411) - **Fresh check (2026-11-24, `gh issue
+2026-11-26T23:55:59Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-queue-worker lane=code-g state=triaged at=2026-11-27T05:57Z -->  🤖 **Agent note** · triaged — task 25065 (lane code-g) - **Verdict:** already triaged; implementation complete, only live regi
+2026-11-27T01:43:22Z dezren39: 🤖 **Agent note** · 1937-F triage — machinery landed; remaining step is a hands interactive-login item  - **Lane:** 1937-F (agent work loop DRIVE alpha, 2026-11-26 19:37 CST) · **Queue task:** 25798 - **Premise + ownershi
+--- BLOCKED_BY ---

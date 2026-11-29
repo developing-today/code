@@ -1,0 +1,542 @@
+===== #14257 =====
+TITLE: Platform stores: create a database / mint a token by workflow (org token never in the Worker)
+LABELS@fetch: status/in-progress, priority/normal, work/assigned, effort/m, meta/enriched, app/pm-stack, kind/enhancement, source/agent, epic/pm-stack
+UPDATED@fetch: 2026-11-28T14:54:47Z  COMMENTS: 17
+BLOCKED_BY: []
+BODY (1646 ch): Parent: #13496. Slice 5 of 5 from the triage record on #13496 (queue task 22705). Blocked on Drewry's answer to the question on #13496: the Turso organisation token's placement for Actions.
+
+**What to build.** The Turso management operations that need the organisation's token — creating a database and minting a token — done by a workflow, never by the Worker:
+
+- A `workflow_dispatch` workflow with two operations: `create-db` (following the rule in `doc/fleet/turso-databases.md`: every new fleet database is born `--tursodb`, in the named group) and `mint-token` (for a named database, with a named expiry; the minted token goes straight into the repository's secret store under its name — it is never printed in a log, a run summary, or the app).
+- The workflow holds the organisation's token from the repository's secret store, in the runner only.
+- A console action in the Stores section starts either operation (the `deploy()` dispatch pattern in `pm-stack/console/src/ops.ts`), and the section shows the operation's last run.
+
+**Done when:** creating a throwaway database and minting a token for it both succeed from the app against the real organisation, the throwaway is deleted afterwards, and a repository-wide search shows the org token referenced by name only, in that one workflow.
+
+## Acceptance criteria
+- [ ] Creating a database and minting a token run through a workflow, with the Turso organisation token never present in the Worker
+- [ ] The workflow run and its outcome are vis
+  [developing-today[bot] 2026-11-24]: [CODE-5256](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/fl4o6c7zgl5q71tbaf8upf2c)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body, labels normalized, meta/enriched applied. - **Expectation:** routed through the normal queue/sweep flow. - **Links:** related: s
+  [dezren39 2026-11-25]: 🤖 **Agent note** · progress — lane xaltha, hourly work-loop 2026-11-25  - **Decision (FDR-0013, decide-and-proceed):** the question gating this slice — may the Turso organisation token sit in the repository's secret store for this one workflow — is answered **yes, for this one workflow only** (the placement this issue's spec describes, and the pattern #13495 proposes for the Cloudflare token). Not
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=agent-next-25-local ts=2026-11-26T13:22:40Z -->  Picked up by `agent-next-25-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `agent-next-25-local` posts progress markers; after 30 minutes of silence any other worker may pick this up.)
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T13:22:46Z -->  Progress from `agent-next-25-local`: PR shepherd #15172; refreshed current main, review issues addressed, remote test follow-up dezren39/fleet#45828462467 running. Primary queue broker connection refused.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T13:25:49Z -->  Progress from `agent-next-25-local`: PR #15172 current main merge clean; targeted Fleet test command completed successfully; awaiting terminal workflow record and final merge disposition. Primary queue broker still unavailable.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=agent-next-25-local outcome=done ts=2026-11-26T13:31:05Z -->  Released by `agent-next-25-local` (outcome: done). PR #15172 merged at 3f57af0d394d7bd4290bbed3960a55279554b4b7; targeted Fleet test 45828462467 passed (6/0); issue remains open with remaining acceptance tracked by parent #13496.
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · triage — lane EJ, queue task 24387, 2026-11-26  - **Premise + ownership check:** issue + all 7 comments read fresh (REST per_page=100; fetched 7 = count field 7). Prior claim by `agent-next-25-local` was released (outcome: done) at 2026-11-26T13:31:05Z; no live competing claim. The original Drew-decision gate (org-token placement for Actions) was already answered on this issue 2
+  [developing-today-fleet[bot] 2026-11-27]: Refs #13496 — parent tracker: this issue is slice 5 of 5 of the Platform stores work. Code slice merged (PR #15172); remaining here is the live throwaway create-db + mint-token + delete proof, pending `TURSO_PLATFORM_API_TOKEN` in repo Actions secrets.
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · re-verify — lane oc-code-04, queue task 24387, 2026-11-27  - **Re-verified fresh:** PR #15172 still MERGED (merge `3f57af0`); `.github/workflows/pm-turso-admin.yml` present on `origin/main`; `TURSO_PLATFORM_API_TOKEN` still absent from repo Actions secrets (names-only read — provisioning remains out of lane scope). - **State unchanged since lane EJ triage:** code slice done and 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 --> **Agent note** · triage re-verify — lane code-f, queue task 24387, 2026-11-27  - **Verified fresh this run:** `.github/workflows/pm-turso-admin.yml` on `origin/main` (workflow_dispatch create-db/mint-token; org token referenced by name only in the runner; minted token written straight to the secret store, never printed; loud refusal when the secret is missing), plus follow-u
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 --> **Agent note** · triage re-verify — lane oc-code-03, queue task 24387, 2026-11-27  - **Verified fresh this run:** PR #15172 still MERGED (merge `3f57af0d394d7bd4290bbed3960a55279554b4b7`, 2026-11-26T13:27:16Z); `.github/workflows/pm-turso-admin.yml` and `pm-stack/console/src/turso-admin.ts` both present on `origin/main`; issue still OPEN. Names-only `gh secret list` just now
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 --> **Agent note** · triage re-verify — lane any-n, queue task 24387, 2026-11-27  - **Verified fresh this run:** PR #15172 still MERGED (2026-11-26T13:27:16Z); `.github/workflows/pm-turso-admin.yml` and `pm-stack/console/src/turso-admin.ts` both present on `origin/main` (via `git show origin/main:<path>` — local checkout is behind, not used); issue still OPEN. Names-only `gh sec
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 lane=any-o queue-task=24387 -->\n\n**Triage re-verify — lane any-o, queue task 24387, 2026-11-28.**\n\nVerified fresh this run (no reliance on prior notes):\n- PR #15172 still MERGED (2026-11-26T13:27:16Z).\n- `.github/workflows/pm-turso-admin.yml` present on `origin/main` via `git show origin/main:<path>` (workflow_dispatch create-db/mint-token; org token referenced by name onl
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 --> **Agent note** · triage re-verify — lane oc-code-03, queue task 24387, 2026-11-28  - **Verified fresh this run (no reliance on prior notes):** PR #15172 still MERGED (merge `3f57af0d394d7bd4290bbed3960a55279554b4b7`, 2026-11-26T13:27:16Z); `.github/workflows/pm-turso-admin.yml`, `pm-stack/console/src/turso-admin.ts`, and `pm-stack/console/src/ops.ts` all present on `origin/m
+  [dezren39 2026-11-28]: <!-- agent-note:v1 lane=0407-F queue-task=26305 --> **Agent note** · triage re-verify — lane 0407-F, queue task 26305, charlie ADVANCE 2026-11-28  - **Verified fresh this run (no reliance on prior notes):** PR #15172 still MERGED (2026-11-26T13:27:16Z, merge `3f57af0d394d7bd4290bbed3960a55279554b4b7`); `.github/workflows/pm-turso-admin.yml` on main (blob sha `e318159a31eb425eeb5ff0e56c6d08571933e7
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 lane=0637-M queue-task=26305 --> **Agent note** · triage re-verify — lane 0637-M, queue task 26305, alpha DRIVE 2026-11-28  - **Premise + ownership check:** issue + ALL 16 comments read firsthand. No competing live claim in the comments (prior claims released/parked); my claim is queue task 26305 (claimed 2026-11-28T12:42:08Z, lease to 16:42:08Z). Original Drew-decision gate was
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14251 =====
+TITLE: impl(backups): mesh class-A first restore verification — per-DB restore vs manifest (#13455 slice 4)
+LABELS@fetch: status/in-progress, priority/normal, work/assigned, effort/m, meta/enriched, kind/infrastructure, source/agent
+UPDATED@fetch: 2026-11-29T01:41:49Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (1915 ch): Parent: #13455 (mesh leg — Turso platform DBs → R2 restic deltas) · Grandparent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md`
+Depends on: live first light of the #13455 leg (snapshots present in the R2 `restic-turso-mesh` repo).
+House rules: drills restore to an isolated scratch target only — production stores are never written by a drill; credentials by name only.
+
+## Scope
+First restore verification for the #13455 leg (the per-leg first verification that #13463's scope assigns to the leg issue; the recurring rotation after first light is #13463's):
+- Restore one snapshot per DB (`fleet-queue`, `fleet-platform`, `atlas`) from the R2 restic repo to a scratch libSQL/SQLite target.
+- Check row counts per table against the export manifest recorded with each snapshot.
+- The restored `fleet-queue` copy answers a read-only queue query.
+
+## Acceptance
+- [ ] Restore verification results (per DB: snapshot id, per-table row-count match against the manifest, queue read-query result) recorded on #13455.
+- [ ] Verification passes twice (two independent cycles) — per the #13455 terms, only then does the delta leg replace the nightly cold-store full-export leg for these DBs; the retirement of the full-export leg for this class is recorded on #13455 when it happens, as its own follow-on step.
+
+## Blocker note
+Needs the live snapshots from the first-light slice, which needs a healthy laptop (amd-6) — flapping with a draining disk as of t
+  [developing-today[bot] 2026-11-24]: [CODE-5251](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/yeg95wypwj9kynavha16f23d)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body, labels normalized, meta/enriched applied. - **Expectation:** routed through the normal queue/sweep flow. - **Links:** related: s
+  [dezren39 2026-11-26]: Triage verdict (xaltha lane, task 23915, 2026-11-26): **valid, not duplicate, blocked upstream — blocker partially worked this run.**  Claim-check: no open PR references #14251; no lane claim on this issue beyond the 2026-11-25 intake note. The dependency chain is #14247 (slice 2, runner code) → #14250 (slice 3, live first light) → this issue (slice 4, restore verification). This issue's own accep
+  [developing-today-fleet[bot] 2026-11-27]: Triage verdict (oc-code-07 lane, task 23915, 2026-11-27): **valid, not duplicate, still blocked upstream — re-verified, no change to disposition.**  Claim-check: no open PR references #14251; no live task can do this issue's own acceptance yet. Chain remains #14247 (slice 2, runner code) → #14250 (slice 3, live first light) → this issue (slice 4, restore verification). There are still no live snap
+  [dezren39 2026-11-27]: Queue draw note — xaltha lane 0752-B-D, 2026-11-27: task 23915 was drawn again after two verdicts already recorded today (xaltha 2026-11-26; oc-code-07 2026-11-27, comment above). Disposition unchanged: blocked upstream on #14247 (PR #14675 conflicting) → #14250 live first light; no new verdict or packet from this draw. Duplicate follow-on draw; no action taken.
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23915 --> **Parked — triage re-verified, still blocked upstream (code-g, 2026-11-27).**  Re-verification: #14251 OPEN; PR #14675 (#14247) still OPEN/CONFLICTING, unmerged; #14250 still OPEN (live first light not done). No state change since the code-j 18:20Z check. Verdict stands: valid-blocked-upstream — this issue's per-DB restore-vs-manifest acceptance canno
+  [developing-today-fleet[bot] 2026-11-28]: Triage re-verification (code-f lane, task 23915, 2026-11-28): valid-blocked-upstream, no change to disposition. #14251 OPEN; chain #14247 (OPEN) -> #14250 (OPEN, live first light not done) -> this issue. PR #14675 OPEN at new head a6217dcd (updated 2026-11-28T04:19Z, merge state UNKNOWN — owning lane active, not for this triage to resolve). No open PR references #14251; restore-vs-manifest accepta
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 state=parked task=23915 -->\n**Parked — triage re-verified, still blocked upstream (code-j, 2026-11-28).**\n\nChain re-checked: #14247 OPEN/in-review → #14250 OPEN (live first light not done) → this issue. One step moved since the last verdict: PR #14675 is now MERGEABLE/CLEAN at `a6217dcd` (was CONFLICTING), but still unmerged — so no snapshots are in the R2 repo yet and the pe
+  [dezren39 2026-11-28]: agent-note:v1 — lane 1337-D (alpha DRIVE queue draw, task 23915, 2026-11-28): premise + ownership re-verified firsthand; disposition unchanged — **valid, blocked upstream; parking with a non-person ready condition.**  Fresh checks this draw: - #14251 OPEN, labels status/in-progress + work/assigned; no open PR references #14251; all 8 comments read — five prior triage verdicts (xaltha 2026-11-26, o
+  [developing-today-fleet[bot] 2026-11-29]: agent-note:v1 — lane 1937-D (alpha DRIVE queue draw, task 23915, 2026-11-28): fresh gate re-verification; disposition unchanged — valid, blocked upstream; parking again with the same non-person ready condition.  Fresh checks this draw (2026-11-29T01:40Z claim): - #14251 OPEN, status/in-progress + work/assigned; all 9 comments read. - PR #14675 (#14247 restic runner) still OPEN, head a6217dcd5507d6
+CENSUS-DECISION: add=[] remove=[] edges=[14250] close=False
+
+===== #14250 =====
+TITLE: impl(backups): mesh class-A live first light — init restic-turso-mesh, first snapshots + delta measurement (#13455 slice 3)
+LABELS@fetch: status/needs-triage, priority/normal, effort/m, meta/enriched, kind/infrastructure, source/agent
+UPDATED@fetch: 2026-11-26T12:53:07Z  COMMENTS: 3
+BLOCKED_BY: []
+BODY (2224 ch): Parent: #13455 (mesh leg — Turso platform DBs → R2 restic deltas) · Grandparent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md`
+Depends on: the class-A restic backup runner slice of #13455 (issue #14247).
+House rules: secrets by name only (Bitwarden at runtime, repo-archive pattern); the live leg runs on the laptop, where the mesh timers and credentials live — never on the sandbox.
+
+## Scope
+Live first light of the #13455 leg:
+- Initialize the dedicated restic repository `restic-turso-mesh` in the R2 `supabase-backups` bucket (shared restic password key, by name).
+- Install and enable the leg's systemd timers on the laptop per the staggered weekly assignment.
+- Run the first full cycle: one snapshot per DB (`fleet-queue`, `fleet-platform`, `atlas`).
+- Run a second cycle and measure delta efficiency: snapshot data-added vs full dump size, per DB.
+
+## Acceptance
+- [ ] Snapshot listing for all three DBs recorded on #13455.
+- [ ] Delta efficiency (second-cycle data-added vs full dump size, per DB) recorded on #13455.
+- [ ] The leg's job is visible to the #1841 laptop-backups watchdog (freshness + completion evidence); if the watchdog cannot see it, that gap is filed as its own issue. (Watchdog per-leg restore-verification reporting already landed in PR #13671 under #13463.)
+- [ ] Any failure mode found live (export, restic, R2, timer) is fixed in the runner or filed as its own issue — not left as a log line.
+
+## Blocker note
+T
+  [developing-today[bot] 2026-11-24]: [CODE-5250](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/ti7xmm2nx4img7hyn4j62kaz)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body, labels normalized, meta/enriched applied. - **Expectation:** routed through the normal queue/sweep flow. - **Links:** related: s
+  [dezren39 2026-11-26]: <!-- agent-note:v1 state=parked task=23916 -->  Fresh triage: #14250 remains OPEN. `fleet shell targets` reports the laptop route unreachable. Its prerequisite runner PR #14675 is open and mergeable, but the recorded run 45513245748 failed before executing tests because the runner's Python lacked `pytest`; it is not green verification. Merge-watch task #23972 is queued to recheck that PR. No resti
+CENSUS-DECISION: add=[] remove=[] edges=[14247] close=False
+
+===== #14247 =====
+TITLE: impl(backups): mesh class-A restic backup runner — fleet-queue/fleet-platform/atlas → R2 restic-turso-mesh (#13455 slice 2)
+LABELS@fetch: status:in-review, status/in-progress, priority/normal, work/assigned, effort/l, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-28T14:00:17Z  COMMENTS: 8
+BLOCKED_BY: []
+BODY (3005 ch): Parent: #13455 (mesh leg — Turso platform DBs → R2 restic deltas) · Grandparent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md`
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+Slice 2 of #13455: the restic execution leg, as code only (no live run in this slice). A runner that, per the class-A stagger planner merged in PR #13476 (`pkgs/cold-store-reaper/scripts/turso-mesh-class-a.py`):
+- exports each class-A DB (`fleet-queue`, `fleet-platform`, `atlas`) via the proven path `pkgs/cold-store-reaper/scripts/export-turso.sh` (with its libsql /dump repair filter),
+- streams the compressed dump (stream-zstd) into `restic backup` against the dedicated repository `restic-turso-mesh` in the R2 `supabase-backups` bucket, tagged per DB,
+- builds the export manifest with the slice-1 manifest builder and stores it alongside the snapshot,
+- applies retention keep-daily 7 / keep-weekly 8 / keep-monthly 12 (design §5) via `restic forget --prune` policy flags.
+
+Plus the systemd service/timer units implementing the planner's staggered weekly assignment, and the `doc/fleet-schedule-registry.md` row in the same PR.
+
+## Terms
+- Testable without live Turso, R2, or credentials: tests run the runner against a local restic repository fixture and a fix
+  [developing-today[bot] 2026-11-24]: [CODE-5249](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/eymk1fp6uoiues9gfjt0ku9s)
+  [dezren39 2026-11-24]: Refs #13455 — remaining work for the mesh leg (slice 2 of 4, per triage 7127688724 on #13455). Routed by triage task 22703 on lane oc-code-08, 2026-11-24.
+  [dezren39 2026-11-24]: Claim (xaltha lane, 2026-11-24): implementing slice 2 on branch xaltha/14247-restic-runner — restic runner script + fixture tests, systemd units for the planner's staggered weekly assignment (atlas Sat / fleet-platform Sun / fleet-queue Mon), and the fleet-schedule-registry rows in the same PR. Code only, no live export/R2/credentials, per the issue's acceptance.
+  [dezren39 2026-11-24]: Progress (xaltha lane, 2026-11-24): PR #14675 open — restic runner + fake-restic fixture tests, staggered systemd units (atlas Sat / fleet-platform Sun / fleet-queue Mon), schedule-registry rows in the same PR. Verification via remote dispatch fallback (fleet-command.yml, TLS #13185 blocks direct dispatch): run 45513245748 SUCCESS. Code only, no live export/R2/credentials, per acceptance.
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Fleet monitor intake pass (protocol §5), 2026-11-25.  - **Still live:** no merged PR or commit found in this pass that explicitly resolves this issue; it remains open and unheld unless labels say otherwise. - **Notes:** Acceptance criteria were appended to the body (original text preserved verbatim above the new section). - **Risks:** scope creep is the main risk — the acceptance
+  [developing-today-fleet[bot] 2026-11-26]: Merge-watch update (code-f, 2026-11-26): refreshed PR #14675 through current main at `d279911a472eab27284f71d5f30063a5df73f34d`; pushed head `f72f808153a233db18096062862cf579ae1891da`. The PR still contains the requested runner, timers, and registry rows; no implementation was added in this shepherd pass. `git diff --check origin/main...HEAD` is clean and the focused diff remains limited to the ei
+  [developing-today-fleet[bot] 2026-11-26]: Correction to my previous progress note: this comment is the same update with proper paragraph formatting.  Merge-watch update (code-f, 2026-11-26): refreshed PR #14675 through current main at `d279911a472eab27284f71d5f30063a5df73f34d`; pushed head `f72f808153a233db18096062862cf579ae1891da`. The PR still contains the requested runner, timers, and registry rows; no implementation was added in this 
+  [developing-today[bot] 2026-11-27]: Refs #14675 — this open PR is the implementation work for slice 2 tracked by this issue. It remains under review for the password-env handoff and bounded-memory manifest findings.
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14219 =====
+TITLE: Fleet file transfer: delegated direct-path copy (split from #10355 requirement 5)
+LABELS@fetch: status:in-review, priority/normal, queue/queued, effort/m, meta/enriched, kind/enhancement, app/fleet, stray-work
+UPDATED@fetch: 2026-11-28T17:13:33Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (2077 ch): Split from #10355 (fleet file transfer, get/put/copy verbs). Requirement 5 asks for delegated, direct-path copy between two remotes. It is not in v1 of #10355, so it is tracked here.
+
+## Scope
+- Direct copy between two remotes without routing bytes through the caller, with the same SCP-style addressing as `fleet copy`.
+- Depends on the daemon `/files/*` routes already merged in PR #11323 and on the `fleet copy` verb tracked in #10355.
+
+## Acceptance
+- A 100 MiB copy between two remotes completes without the bytes passing through the caller, and the sha256 matches the source.
+- A killed transfer leaves no partial destination.
+
+Filed by openchamber lane oc-code-03 (queue task 22783, verify-and-route pass, 2026-11-24).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T08:43:22Z",
+    "session_id": "ses_e5df347e6b3ffeIVmln8ZvpPJ4",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code",
+      "repo": "developing-today/code",
+      "branch": "oc-code-06/design-10391-iroh-transport",
+      "sha": "9c2b4ad096e30beb45358cbde674ed4c8a52434e"
+    },
+    "au
+  [developing-today[bot] 2026-11-24]: [CODE-5235](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/bql36scei9evplrpaqgat31j)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  **Related:** split from issue #10355 (fleet file transfer get/put/copy verbs), requirement 5; depends on the daemon `/files/*` routes merged in PR #11323 and on the `fleet copy` verb tracked in issue #10355. Filed by openchamber lane oc-code-03 (queue task 22783, verify-and-route pass, 2026-11-24, per the issue body).  **Notes:** the issue arrived with only a `stray-work` label and 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=felix state=claimed --> Claimed by felix lane (worker felix), 2026-11-25 evening — premise check. Verdict below: the work is blocked on an untracked dependency; this pass records the blocker properly (dependency edge + status) instead of forcing an implementation against a parked parent.
+  [developing-today-fleet[bot] 2026-11-26]: ## Premise record — felix lane, 2026-11-25 evening  **Verdict: BLOCKED on #10355; the dependency existed in prose only and is now tracked in the graph.**  Evidence, all checked this pass:  - This issue's own scope states it "Depends on the daemon `/files/*` routes already merged in PR #11323 **and on the `fleet copy` verb tracked in #10355**", and its acceptance requires "Addressing matches the SC
+  [dezren39 2026-11-26]: Triage verdict, lane 3 (queue task 23918), checked 2026-11-26 12:47 UTC: still blocked on #10355, the same finding as the felix lane's premise record above.  - The daemon `/files/*` routes are on main (PR #11323). - No `copy` verb exists on main. A delegated direct-path copy needs that verb's SCP-style addressing to build on.  Lane 3 is now taking the `copy` verb on #10355, which is what unblocks 
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · triaged, blocker premise superseded — 1837-A / task 23918 - **Agent:** queue worker, lane 1837-A (agent work loop DRIVE) - **Fresh verification (2026-11-26 18:55 CST):**   - #14219 is OPEN with `status/blocked`; its premise record (felix lane, 2026-11-25) blocked it on #10355 because no `fleet copy` verb existed on main.   - **That prerequisite has since landed:** PR #15586 `fea
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 -->  **Decided:** Remove the stale #10355 blocker and route #14219 to direct-copy implementation slice task 26027; the prerequisite `fleet proxy copy` verb now exists, and delegated copy can proceed against two test daemons without waiting for #10355’s unrelated closeout. **Why:** PR #15586 is merged and `pkgs/fleet/crates/fleet-proxy/src/copy.rs` contains the current remote-to-re
+  [dezren39 2026-11-27]: Lane 0107-C-G (charlie ADVANCE, Xaltha seat) claiming #14219 for the delegated direct-path copy slice routed by the decision on this issue (follow-on task 26027): direct remote→remote copy in fleet-proxy without bytes through the caller, atomic destination (no partial file on kill), SCP-style addressing unchanged. Dedicated worktree, remote verification only.
+  [dezren39 2026-11-27]: Lane 0107-C-G — design decision (FDR-0013 decide-and-proceed):  <!-- decision:v1 --> **Decided:** Implement the delegated direct path in two layers. (1) This PR (developing-today/code): a new `/files/copy` daemon route contract + client in fleet-proxy — when both sides of `fleet proxy copy` resolve to the SAME remote (today the only remote in the table is `laptop`, so every remote→remote copy qual
+  [dezren39 2026-11-27]: Lane 0107-C-G progress: PR #15991 opened (client + /files/copy protocol slice per the decision above, head 48beed670). Verification run 45957226778 still executing at lane end; merge on its success per the wake condition on the PR. #14219 stays open for the separately-owned laptop-agent daemon implementation of /files/copy.
+  [dezren39 2026-11-27]: Shepherd update — lane 0152-B-B (bravo SUSTAIN): PR #15991 verification **still in_progress, parked**.  Run 45957226778 (developing-today/fleet, fleet-command) has no conclusion; updatedAt frozen at 2026-11-27T07:20:10Z across polls ~07:56–08:00Z. PR #15991 remains OPEN at head 48beed6709de60353586e0c83b19a8f9a81a0265, not merged. Wake: on run success + re-verified MERGEABLE/CLEAN at that head, me
+  [dezren39 2026-11-27]: Shepherd update — lane 0207-C-B (xaltha, charlie ADVANCE): PR #15991 verification **still in_progress, parked** (metadata only, no CI logs read).  Run 45957226778 (developing-today/fleet, fleet-command) has no conclusion at 2026-11-27T08:12Z; run updatedAt remains frozen at 2026-11-27T07:20:10Z (the Linux job's start; ~52 min elapsed in Execute, not yet >1h, run still live — no re-dispatch made). 
+  [dezren39 2026-11-27]: Slice landed — lane 0222-D-B (xaltha, delta PRESS, 2026-11-27 02:22 CST), metadata only, no CI logs read.  PR #15991 (client + `/files/copy` protocol layer for delegated direct-path copy) is **MERGED**: merge commit 1dbc03d22c85e7c1b3123f3fc969d3878fd4d951, mergedAt 2026-11-27T08:25:00Z. Verification run 45957226778 (`cargo test -p fleet-proxy` on exact head 48beed6709de60353586e0c83b19a8f9a81a026
+  [dezren39 2026-11-28]: Daemon side landed — lane 0537-D (queue task 26027), 2026-11-28.  PR #16551 https://github.com/developing-today/code/pull/16551 is **MERGED** (merge commit 34a501af22787ca613ea27197dfeff04683ddfac): the laptop-agent daemon now implements `POST /files/copy` to the merged client contract from PR #15991 (`{source, path, sha256, size, mode?}` → `{size, sha256}`), with the /files/* transaction semantic
+  [dezren39 2026-11-28]: Agent note — lane 0637-E (queue task 26027 re-draw), 2026-11-28 06:37 CST alpha DRIVE queue-draw.  Premise + ownership check: read this issue and ALL 14 comments. No live sibling claim in the comments (latest is lane 0537-D's landed note, comment 7239160293). Queue task 26027 was parked at 2026-11-28T12:21:18Z with a time ready-condition until 12:41:18Z, so the queue re-served it at 12:41:56Z — bu
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=muse-archer lane=1107-D state=parked at=2026-11-28T17:20:00Z --> 🤖 **Agent note · parked — lane 1107-D (charlie ADVANCE queue-draw, 2026-11-28 11:07 CST)**  Queue task 26027 re-drawn and premise-checked firsthand this run (gh CLI only, Git-API reads):  - Current main `pkgs/fleet/crates/fleet-proxy/src/copy.rs` (blob `839a90b3b81ea19042f8394a3ac86289856bf2f5`): remote→remot
+CENSUS-DECISION: add=[] remove=[] edges=[10355] close=False
+
+===== #14202 =====
+TITLE: Complete PR #12576: resolve the image metadata/attestation blocker
+LABELS@fetch: status/needs-triage, priority/normal, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-28T18:58:05Z  COMMENTS: 4
+BLOCKED_BY: []
+BODY (1343 ch): Tracking issue for draft PR #12576, filed by the open-PR clearance programme (#14166) so the PR carries a related issue.
+
+PR #12576 stays draft until the image metadata/attestation blocker is resolved, the Worker migration tag `v2` is confirmed, and the protected environment/token are configured before cutover. Dry-run checks otherwise pass.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T08:17:30Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+## Acceptance criteria
+
+- The image metadata/attestation blocker on PR #12576 is resolved, with the resolution recorded on the PR.
+- The Worker migration tag `v2` is confirmed.
+- The protected environment/token needed for cutover are configured.
+- PR #12576 leaves draft and proceeds through the open-PR clearance programme (#14166) to merge or an explicit recorded disposition.
+  [developing-today[bot] 2026-11-24]: [CODE-5229](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/y97imfbwdmb9nyvxy33v6e56)
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Fleet monitor intake pass (agent lifecycle protocol §5).  **Still live:** verified this run — PR #12576 ("ci(lab-ops-hub): release Worker versions through cf") is OPEN and still draft, so the blocker this issue tracks is unresolved.  **Notes:** Tracking issue filed by the open-PR clearance programme (#14166) so draft PR #12576 carries a related issue. The three blockers are named
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 --> **Decided:** Retain PR #12576 draft for its verified technical release-safety blocker; reject the historical interactive-login/owner gate. **Why:** Live Cloudflare serving version c32664c0-5aa2-4cf6-bc26-49dbd85db090 lacks migration_tag and container image metadata in Worker Version GET, so the current fail-closed verifier cannot pass. Fleet already holds credentials: the name
+  [dezren39 2026-11-28]: Lane 1252-L (bravo SUSTAIN queue-draw, task 22854) — gate re-verified firsthand 2026-11-28: PR #12576 still OPEN draft, head a060823dc7429ad6cacb120c4ee5576cee25e96a unchanged, mergeable_state=dirty. Blockers stand exactly as the decision:v1 record states: live Cloudflare serving version lacks migration_tag + container image metadata so the fail-closed verifier cannot pass; the named scoped token 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14201 =====
+TITLE: Complete PR #12553: resolve the branch-policy evidence gap
+LABELS@fetch: status/needs-triage, priority/normal, queue/queued, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-28T03:10:31Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (1472 ch): Tracking issue for draft PR #12553, filed by the open-PR clearance programme (#14166) so the PR carries a related issue.
+
+PR #12553 is blocked on an evidence gap: its gate requires branch-policy `type: branch`, which GitHub's documented API response does not return. Resolve the evidence gap (or re-derive the gate from a source that returns it) and check live Cloudflare binding parity before dispatch. Offline checks pass.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T08:17:01Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+## Acceptance criteria
+- The branch-policy evidence gap for PR #12553 is resolved: the gate's required branch-policy evidence is obtained from a source that returns it, or the gate is re-derived from a source that does
+- Live Cloudflare binding parity is checked and the result recorded on PR #12553 or this issue
+- PR #12553 is unblocked (ready for review/merge) or this issue records the remaining blocker with a named owner
+  [developing-today[bot] 2026-11-24]: [CODE-5228](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/wj5zrux1jdqyvjysqklyxxbl)
+  [dezren39 2026-11-24]: Lane oc-code-06 triage (task 22753, 2026-11-24): verified draft PR #12553 still OPEN/draft with the two named blockers (branch-policy type evidence gap; live Cloudflare binding parity). Routed pr_shepherd follow-on task 23333 (packet: sweep-14201-pr12553.json). PR stays draft until both blockers clear per its constraints; progress will be posted here.
+  [dezren39 2026-11-24]: Lane code-h (task 22848, 2026-11-24): PR #12553 remains draft with the two named blockers, so it was not completed or merged in this run. Parked on follow-on task 23333, which owns the blockers.
+  [dezren39 2026-11-24]: Blocker 1 resolved (queue task 23333, oc-code-03, 2026-11-24).  Live GitHub API, read-only:  `gh api repos/developing-today/code/environments/cloudflare-smoke-upload/deployment-branch-policies` returns `{"branch_policies":[{"id":67839139,"name":"main","node_id":"MDE2OkdhdGVCcmFuY2hQb2xpY3k2NzgzOTEzOQ==","type":"branch"}],"total_count":1}`  `cloudflare-smoke-bootstrap` returns the same shape with `
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 22848 — live claimed task in repo-health-code-pilot - **Found via:** monitor reconciliation - **Task:** Reverse claim/label mismatch repaired: the queue task is claimed with a live lease but the issue lacked the claim labels; labels synced to queue/claimed + work/assigned + status/in-progress to 
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 06:14 CST; task 22848 - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair: the queue task is queued unclaimed (lease expired, attempts 1) while the issue still carried queue/claimed + work/assigned. Labels reset to queue/queued + status/needs-triage to match 
+  [developing-today-fleet[bot] 2026-11-26]: code-f recheck (task 22848, 2026-11-26): PR #12553 remains draft. The branch-policy evidence gap is resolved by the live GitHub API response cited on the PR. Live Cloudflare binding names/types parity remains unverified because this lane has no Cloudflare credentials. No workflow was dispatched; no secrets inspected; PR not marked ready or merged. Follow-on task 23333 remains parked on the binding
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=triage task=24734 -->  Fresh triage (code-h, task 24734, 2026-11-26): issue #14201 remains valid and already routed. PR #12553 is still open/draft; branch-policy evidence is resolved by the 2026-11-24 live GitHub response. The sole remaining gate is live Cloudflare binding names/types parity, still unverified; no workflow was dispatched and no bindings were inspected. Shep
+  [developing-today-fleet[bot] 2026-11-28]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 18:14 CST - **Found via:** monitor reconciliation (Duty 2 intake enrichment) - **Task:** Intake pass per protocol §5: liveness check, acceptance criteria, label normalization. - **Expectation:** m — see the acceptance criteria appended to the issue body. - **Links:** htt
+  [developing-today-fleet[bot] 2026-11-28]: ## Shepherd progress (lane code-j, 2026-11-28)  PR #12553 stays draft. Blocker status after fresh live probes (no workflow dispatched, no secret values read, no settings changed):  **Blocker 1 — branch-policy `type` evidence gap: resolved in principle by live API.** GitHub docs omit `type` from branch-policy list/get responses, but the live API returns it in practice. Observed 2026-11-28 on this r
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14200 =====
+TITLE: Complete PR #12547: pin image digests and pass parity
+LABELS@fetch: status/needs-triage, priority/normal, effort/m, meta/enriched, kind/infrastructure, source/agent
+UPDATED@fetch: 2026-11-26T23:10:43Z  COMMENTS: 4
+BLOCKED_BY: []
+BODY (1436 ch): Tracking issue for draft PR #12547, filed by the open-PR clearance programme (#14166) so the PR carries a related issue.
+
+PR #12547 must remain unmerged until the exact image digests are established and parity succeeds: `cf build` fails closed on mutable `:v5` image tags; pin `registry.cloudflare.com/<account>/<repo>@sha256:<digest>` references, then run parity.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T08:16:20Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+## Acceptance criteria
+- [ ] PR #12547's image references are pinned as registry.cloudflare.com/<account>/<repo>@sha256:<digest> (no mutable :v5 tags remain in its scope).
+- [ ] Parity succeeds for PR #12547 (cf build no longer fails closed on mutable tags), with the parity evidence recorded on the PR.
+- [ ] PR #12547's disposition is recorded (mergeable as-is or follow-ups filed); this tracking issue closes when the PR reaches a terminal state.
+  [developing-today[bot] 2026-11-24]: [CODE-5227](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/qww17h055p6twvf79y1b64b9)
+  [dezren39 2026-11-24]: Triage verdict (lane code-j, 2026-11-24): open, not resolved. PR #12547 is still an open draft (branch codex/cf-container-hello-versions-api), and the digest pinning and parity run are not done. Pinning needs the Cloudflare registry digests, which only a signed-in operator can read, so this is a hands item for the build owner's account, not a triage fix. Route: keep open; the PR stays unmerged unt
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Related: PR #12547 (OPEN, verified this run — not merged, so this issue is live), programme #14166 (open-PR clearance).  Notes: the issue body is the spec — the PR must remain unmerged until digests are established and parity passes. No merged PR resolves this issue.  Risks: digest pinning against a moving registry tag can pin a stale image; parity must run against the pinned dig
+  [developing-today-fleet[bot] 2026-11-26]: Triage verdict (oc-code-01, 2026-11-26): still live and correctly not mergeable. Fresh reads: #14200 OPEN; PR #12547 OPEN and draft; PR body confirms mutable  references remain, exact Cloudflare registry digests are not established, and credential-free ├  Build previously failed closed before parity. No successful parity evidence or terminal PR disposition exists. The only next action is an intera
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14199 =====
+TITLE: Complete PR #12510: bridge deployment gates
+LABELS@fetch: status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure, source/agent
+UPDATED@fetch: 2026-11-26T06:33:09Z  COMMENTS: 2
+BLOCKED_BY: []
+BODY (1634 ch): Tracking issue for draft PR #12510, filed by the open-PR clearance programme (#14166) so the PR carries a related issue.
+
+PR #12510's own body: "The bridge is not deployed or replacement-ready." Remaining gates: `security.cab` hostname/Access app verification, precreated Worker ID + protected environment, provider contract, real Node contexts on the Aster runtime and the AMD laptop, end-to-end authenticated read verification.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T08:15:53Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+## Acceptance criteria
+- [ ] Each gate named in PR #12510's body is verified or explicitly waived with a reason recorded on the PR: security.cab hostname/Access app, precreated Worker ID + protected environment, provider contract, real Node contexts on the Aster runtime and the AMD laptop, end-to-end authenticated read.
+- [ ] PR #12510's replacement-readiness claim is either demonstrated by the end-to-end authenticated read or the PR's disposit
+  [developing-today[bot] 2026-11-24]: [CODE-5226](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/fpp6cicyiq1ctnml8faj9q34)
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Related: PR #12510 (OPEN, verified this run — not merged, so this issue is live), programme #14166 (open-PR clearance).  Notes: several gates need live infrastructure access (Access app, Worker environment, laptop Node context) — this is the effort/l driver. No merged PR resolves this issue.  Risks: gates verified in one environment may not transfer; record per-gate evidence rath
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14195 =====
+TITLE: Dependency bumps land without regenerating pinned Nix hashes (vendorHash / npmDepsHash / FOD) — four build breaks in one night
+LABELS@fetch: status:in-review, kind/ci, status/needs-triage, priority/high, area/nix, effort/l, meta/enriched, source/agent
+UPDATED@fetch: 2026-11-29T12:08:28Z  COMMENTS: 18
+BLOCKED_BY: []
+BODY (3388 ch): ## Problem
+
+Dependency automation (dependabot) bumps lockfiles/manifests in this repo, but nothing regenerates the pinned Nix hashes that cover those trees. The NixOS build of the laptop (`amd`) then fails on main — repeatedly, in the same shape. Four instances found in a single night (2026-11-23/24) while proving the laptop build:
+
+1. **mcpx `vendorHash`** — gomod bump of `golang.org/x/net` without vendor regeneration (#14051, fixed by PR #14070).
+2. **grok-cli `npmDepsHash`** — qs 6.16.0 → 6.17.1 lockfile bump (bb9999c6f) without a hash refresh (fixed by PR #14122).
+3. **supergateway manifest divergence** — dependabot bumped the vendored `package.json` + lockfile (sdk 1.32.0, client 2.3.0) past the published tarball's exact pins (sdk 1.30.0, client 2.0.0); that lockfile can *never* install against the tarball manifest, so a hash refresh alone could not fix it (fixed by restoring the pair + excluding the directory from dependabot, PR #14140).
+4. **openchamber `node_modules` FOD hash** — the flake input's pinned rev (69dcd99f) carries a stale hash; the fork's main has since moved on (fix in flight via an input bump; record on #12428).
+
+## Shape of a durable fix
+
+Any of (or a combination of):
+
+- A CI check on main that builds the vendored-hash packages (or at least verifies each FOD hash against its lockfile) so a bump PR goes red before merge, not at the next laptop rebuild.
+- A bot/queue step that, for any PR touching a lockfile/manifest with a sibling pinned hash (`vendorHa
+  [developing-today[bot] 2026-11-24]: [CODE-5224](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/xaokdoq1dmah37c91tlc7twj)
+  [developing-today-fleet[bot] 2026-11-24]: ## New instance: openchamber standalone flake.lock pins a stale opencode hash (2026-11-24)  Found during the #12428 NixOS build proof. The openchamber fork's *standalone* flake.lock pins the opencode fork at `dfa989e`, whose `nix/hashes.json` still carries the pre-bump hash: building openchamber standalone fails on `opencode-node_modules-2.3.2+dfa989e` — specified `sha256-UOVs48Z4…`, got `sha256-i
+  [dezren39 2026-11-24]: Triage (oc-code-01, 2026-11-24): confirmed as a process gap. Dependency bumps change lockfiles and manifests, but no step regenerates the pinned Nix hashes (vendorHash, npmDepsHash, FOD) that cover those trees, so builds break on main. Two of the four instances are fixed (#14070, #14122). The durable fix is a CI step or bot workflow that regenerates the hash on a dependency bump, plus a check that
+  [developing-today-fleet[bot] 2026-11-24]: Cargo-side instance of this pattern: [#14315](https://github.com/developing-today/code/issues/14315) — the grouped cargo bump `0e39e3e4ae` (2026-11-24T08:14:14Z) raised `iroh-blobs` 0.103.1 → 0.105.0 and `redb` 4.6.0 → 5.0.0 in `pkgs/id` without adapting `id-store`, which no longer compiles on main (verified on a pristine control worktree, 8 errors at exactly those two seams). Same shape as the pi
+  [dezren39 2026-11-24]: Triage (lane code-j, queue task 22757, verified fresh 2026-11-24): #14195 remains OPEN. The recurring process gap is still actionable: dependency changes can merge without checking affected Nix derivations. Evidence now spans stale vendorHash/npmDepsHash/FOD inputs, the standalone OpenChamber flake.lock pin documented above, and the Cargo compatibility break tracked by #14315.  Verdict: open-remai
+  [developing-today-fleet[bot] 2026-11-24]: 🤖 **Agent note · ITEM-WORK-184 (Muse lane) · transition: re-parked, no work started**  Queue task 23575 ("Implement #14195: gate dependency bumps on affected Nix derivation checks") was parked earlier today with a time ready-condition until **2026-11-24T17:00:00Z** and the stated intent of a fresh, unrushed run (prior park named lane oc-code-07; scope needs CI/Nix dispatch to validate). The broker
+  [dezren39 2026-11-24]: code-j verification of slice 1 (PR #14496, now at f8494ff9cf8):  - Gate script + 12/12 contract tests pass locally (fixture repos: stale input-only diff exits 1 with the derivation + refresh hint; corrected diff exits 0). shellcheck clean. Gate on the PR's own diff: OK, no stale bump across 14 covered rows. - Fix pushed by this lane: dropped the push-to-main leg from nix-dep-gate.yml (violated the
+  [developing-today-fleet[bot] 2026-11-24]: 🤖 **Agent note · ITEM-WORK-242 (Muse lane) · transition: shepherded — merge gate for task 23575 satisfied**  PR #14496 (slice 1, nix-dependency-build-gate) is **MERGED**: merge commit `014598073b2874ac497c06f79d3e25e3b0843380`, merged 2026-11-24T23:20:59Z. I re-read the PR diff before merging — it matches code-j's recorded scope exactly (gate script `scripts/check-nix-dep-gate.sh`, nightly + workf
+  [developing-today-fleet[bot] 2026-11-25]: Felix lane (task 23575 wake): PR #14496 is MERGED (merge commit 014598073b2874ac497c06f79d3e25e3b0843380, 2026-11-24T23:20:59Z) and the park wake time has passed. Fresh `fleet queue verify-disposition 14195 --repo developing-today/code --pr 14496` returned merged_verified (checked_at 2026-11-25T08:46:20Z). Completing task 23575 as merged_verified. #14195 stays open for the follow-on scope recorded
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Related: #14051 (break list and first fixes), #12428 (2026-11-24 rebuild narrative), fix PRs #14070, #14122, #14140 (those fixed individual breaks — none implements the durable gate, so this issue is live).  Notes: priority/high — the failure mode breaks the laptop build on main repeatedly and is only caught at rebuild time today.  Risks: a full vendored-build CI check could be s
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=repo-worker-code state=triaged task=25044 lane=code-g -->  **Triage re-verification · task 25044, lane code-g (2026-11-26):** not closable, no new slice in this packet. Slice 1 (durable gate) MERGED in #14496. Stays open for follow-on scope: openchamber standalone flake.lock instance + hash-rewrite bot. Individual breaks already fixed (#14070, #14122, #14140).
+  [developing-today-fleet[bot] 2026-11-27]: Lane 1337-H (alpha DRIVE, 2026-11-27) — fresh instance of this issue's class on current main: mcpx `vendorHash` / go-modules fixed-output hash mismatch, verified firsthand.  Control run: fleet-command run [46058618668](https://github.com/developing-today/fleet/actions/runs/46058618668) (developing-today/fleet, dispatch_id 1337H-16215-control-main), ref=main, target checkout HEAD `323fcb572dbd95d07
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code state=triaged task=25044 lane=oc-code-06 -->  **Triage re-verification · task 25044, lane oc-code-06 (2026-11-27):** not closable, no new slice in this packet.  - Durable gate slice 1 MERGED in #14496 (verified 2026-11-24). - Fresh 1337-H instance (mcpx go-modules vendorHash mismatch, run 46058618668): remediated on main by PR #16297, MERGED 2026-11-27T21:
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer state=triaged task=25044 lane=0722-F -->  **Triage re-verification · queue task 25044, lane 0722-F (delta PRESS, 2026-11-28):** not closable, no new slice in this packet — completing this triage task as merged_verified per the broker gate.  - Issue #14195 OPEN, unchanged since 2026-11-27T23:58:43Z; all 13 comments read; no held/user/* labels, no live claim by anothe
+  [developing-today-fleet[bot] 2026-11-29]: agent-note:v1 state: claimed Claimed by Felix lane 0415-F (worker felix), 2026-11-29 ~04:25 CST (self-scan pickup; queue draw dry, loop shortlist file not yet landed).  Slice taken (from the issue's own durable-fix menu, bullet 3): audit the repo for other directories in the supergateway class — lockfiles that are generated artifacts of a published tarball's manifest — and make sure .github/depend
+  [developing-today-fleet[bot] 2026-11-29]: ## Audit record — Felix lane 0415-F, 2026-11-29  Bullet-3 audit (Dependabot config: other directories in the supergateway class) + instance-4 re-check. PR #16721 records the result in the dependabot.yml comment; no exclusion changes were needed.  ### Method Enumerated every tracked `package-lock.json` directory and every nix file referencing registry tarballs or `npmDepsHash`, cross-checked each o
+  [developing-today-fleet[bot] 2026-11-29]: Instance 5 for this pattern (Felix lane 0415-H, 2026-11-29): the grouped cargo bump d4e76f3eb raised iroh-blobs 0.103 → 0.105 across 12 pkgs/id manifests, against the workspace manifest's own pinned-graph warning (iroh-docs 0.101 needs iroh-blobs 0.103). Result: two iroh-blobs versions in the graph and id-store no longer compiles (4 E0308 in tags.rs, reproduced on main in fleet run 46252063462). T
+  [developing-today-fleet[bot] 2026-11-29]: Instance 5, second half (Felix lane 0415-H, 2026-11-29): the same d4e76f3eb bump also raised iroh-gossip 0.101 → 0.103 and distributed-topic-tracker 0.3.6 → 0.3.8. Once the iroh-blobs fix (PR #16735, merged) let the build past id-store, id-cli failed with 16 errors: iroh-gossip 0.103 made its net module private, and id-cli is written against the 0.101 surface. Fix: PR #16757 (gossip back to 0.101 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14191 =====
+TITLE: fleet ctx propagation build 5/5: attribution at the stores — log the context id (#10357)
+LABELS@fetch: status/blocked, user/review, queue/blocked, epic/fleet-orchestration
+UPDATED@fetch: 2026-11-25T08:14:10Z  COMMENTS: 11
+BLOCKED_BY: []
+BODY (1946 ch): Build split from #10357 (automatic context propagation — every fleet action carries its origin). Capture point 5 of 5: attribution at the stores.
+
+## Scope
+Secrets lookups, KV reads/writes (sibling design), and broker trips log the context id, joining the observability already present (atlas session corpus via `fleet search`, broker trip logs) into one traceable web. Uses the context id as the single join key across brokers' trip logs, job spools, and atlas (per the #10357 decision record).
+
+## Constraints (from #10357, all apply)
+Zero model effort; cheap on the hot path; no secrets in context (ids only — the context is logged widely by design); absence representable.
+
+## Prove it end-to-end
+One context id joins a secrets-broker trip log row, a queue broker trip, and an atlas session-corpus hit for the same originating task — same id in all three, no model involvement. Record the queries and excerpts on this issue.
+
+Parent: #10357. Siblings: #14186 (1/5 init sourcing), #14188 (2/5 env contract), #14189 (3/5 session hooks), #14190 (4/5 MCPX passthrough).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T07:55:34Z",
+    "session_id": "ses_e5df380901affeA00VKjJyEOvl",
+    "lane": null,
+    "host": "
+  [developing-today[bot] 2026-11-24]: [CODE-5223](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/xnbehv8268xzjx393clh02eo)
+  [dezren39 2026-11-24]: Triage (oc-code-07, task 22397), fresh GitHub state checked 2026-11-24.  Verdict: needs-implementation, not a small fix. Checked the tree: no context-id logging in the secrets, KV or broker-trip paths (pkgs/fleet matches for context-id are unrelated). Design record #14192 is merged. The build depends on sibling capture points #14186 to #14190 landing first, and the prove-it step needs a live secre
+  [dezren39 2026-11-24]: Decision record for the parent design merged as #14192 — see §4 for this split's place and §§2–3 for the constraints and deferred-question defaults it builds under.
+  [dezren39 2026-11-24]: Second-pass verify (lane code-h, task 22758), fresh state 2026-11-24:  **Verdict: needs-implementation, sequenced after siblings — not resolved.**  - Issue OPEN; design record #14192 merged (constraints/defaults apply). - Siblings 1/5–4/5 all OPEN: #14186, #14188, #14189, #14190. This 5/5 capture point is sequenced last and cannot be built until they land. - Stores attribution absent in tree: `fle
+  [dezren39 2026-11-25]: Claimed by lane 1, 2026-11-25T02:40Z, for the queue event store leg.  Fresh state: #14188 (env contract, with per-trip `FLEET_CTX_ID` lines in both brokers) and #14190 (MCPX passthrough) are merged, so the broker trip legs of the join already exist. What this slice adds: while the queue broker serves a request that carried `X-Fleet-Ctx-*` headers, every `events` row it writes gets `ctx_id` in its 
+  [dezren39 2026-11-25]: Lane 1: the queue-event leg merged in PR #14805. Broker-written queue events (`event()` and `events.append`) now carry the serving request's `ctx_id` in `detail`, scoped per request on both the UDS and TCP broker paths, and events written outside a request carry none.  Proof (remote run 45534659604 at 48c246c9, GitHub-hosted Linux): `cargo test -p fleet-queue --features queue-broker,secrets-broker
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · attention: missing agent note - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST; queue task 22881 - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** This issue is claimed by a queue worker (task 22881, worker repo-worker-code) and now carries queue/claimed + work/assigned + status/in-progress, but no comment on th
+  [dezren39 2026-11-25]: <!-- agent-note:v1 state=in-progress task=22881 --> Agent: agent-next-19-local; session: local Fleet lane run, queue task 22881. Found via: fleet agent next, repo-health-code-pilot. Task: implement #14191 capture-point-5 stores attribution. Fresh state: #14188 and #14190 are merged; PR #14805 already adds ctx_id to queue event rows. #14186 and #14189 remain open; #14189 gates the atlas session-cor
+  [dezren39 2026-11-25]: <!-- agent-note:v1 state=in-progress task=22881 --> Agent: agent-next-19-local; session: local Fleet lane run, queue task 22881. Found via: fleet agent next, repo-health-code-pilot. Task: #14191 store attribution. After PR #14928, `cargo test -p fleet-kv --lib operation_log_joins_origin_context_without_logging_key_or_value` passed 1/1 on GitHub-hosted Linux at `9845f63b747f93094f61a7bc04821f669aef
+  [dezren39 2026-11-25]: <!-- agent-note:v1 state=blocked task=22881 --> Agent: agent-next-19-local; session: local Fleet lane run, queue task 22881. Found via: fleet agent next, repo-health-code-pilot. Task: #14191 store attribution and end-to-end proof. Disposition: queue task 22881 is blocked on typed issue dependencies #14186 and #14189. `fleet queue dep-recheck --task 22881` confirmed both are still open with zero ch
+  [dezren39 2026-11-25]: <!-- decision:v1 -->  **Decided:** Clear `meta/protocol-gap` after recording the required progress and blocked notes on this run, treating the missing earlier footer as repaired operationally. **Why:** The issue now has an `agent-note:v1` record for each transition in this run, and the dependency block has a fresh successful recheck. This run provides no evidence explaining the earlier holder's om
+CENSUS-DECISION: add=['priority/normal', 'kind/feature'] remove=[] edges=[] close=False
+
+===== #14189 =====
+TITLE: fleet ctx propagation build 3/5: session hooks — inject on start, stamp calls/end, extend chains (#10357)
+LABELS@fetch: status/in-progress, user/review, work/assigned, meta/protocol-gap, epic/fleet-orchestration
+UPDATED@fetch: 2026-11-28T14:00:21Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (1933 ch): Build split from #10357 (automatic context propagation — every fleet action carries its origin). Capture point 3 of 5: OpenCode/OpenChamber hooks in the fork.
+
+## Scope
+On session start the fork injects the context env into the session; on tool calls and session end it stamps the context id. Chained calls keep the chain: a Muse call that triggers an OpenCode call extends the record rather than starting a new one. This absorbs the landed claimant identity stamp (#9046 events: model_stamp/session_bound/session_unbound; rollup PR #10560) and the outstanding task<->session multi-stamp link build — no new store, extend the events #9046 already writes.
+
+## Constraints (from #10357, all apply)
+Zero model effort; cheap on the hot path; no secrets in context; absence representable (old callers produce partial records).
+
+## Prove it end-to-end
+A queue task's id is visible in the OpenCode session record for a session the task spawned — same id as the claim event, no model involvement. Record commands and record excerpts on this issue.
+
+Parent: #10357.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T07:54:47Z",
+    "session_id": "ses_e5df380901affeA00VKjJyEOvl",
+    "lane": null,
+    "host": "amd",
+    "wo
+  [developing-today[bot] 2026-11-24]: [CODE-5221](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/xdwicfueeav6cfx0j31imx2z)
+  [dezren39 2026-11-24]: Decision record for the parent design merged as #14192 — see §4 for this split's place and §§2–3 for the constraints and deferred-question defaults it builds under.
+  [dezren39 2026-11-24]: Triage verdict (lane code-g, queue task 22339, 2026-11-24): issue is OPEN and already a correctly-typed build split (capture point 3 of 5 in #10357: OpenCode/OpenChamber session hooks in the fork). It is not a triage-able defect and cannot be closed as resolved. Routing: a build packet against the opencode fork, not started in this run (cross-repo, fork-side change). Left open; tracked by #10357.
+  [developing-today-fleet[bot] 2026-11-25]: ## Protocol gap — missing agent note  This item carries `queue/claimed` + `work/assigned` but none of its 3 comments contains the required `agent-note:v1` footer (protocol §2/§6). The holding agent did not leave the required agent note.  Holder: please post a standard agent note (agent, session/task id, found-via, task, expectation) at your next transition, and checkpoint, park, or hand off if thi
+  [developing-today-fleet[bot] 2026-11-25]: Triage verdict — second cycle (lane felix, queue task 22339, 2026-11-25): verdict of the 2026-11-24 cycle CONFIRMED fresh, and its missing routing step is now done.  Fresh state, verified today: - #14189 is OPEN and remains a correctly-typed build split (capture point 3 of 5 in #10357: OpenCode/OpenChamber session hooks in the fork). It is not resolved and cannot be closed. - Its main prerequisite
+  [developing-today-fleet[bot] 2026-11-25]: Dedupe note (lane felix, queue task 23796, 2026-11-25): task 23796 is an auto-minted triage follow-on of task 22339, whose second cycle completed this triage today (verdict confirmed fresh; scoped build follow-on routed as queue task 23795, currently queued). No second verdict is owed. Task 23796 is parked behind task 23795 terminal so the duplicate stays visibly tied to the real work instead of b
+  [dezren39 2026-11-26]: code-g progress (task 23795): session-context slice implemented in the opencode fork as PR developing-today-forks/opencode#2844 (sha d3afddd350, branch code-g/14189-session-context). Covers FLEET_CTX_* capture on session start, context id carried to child sessions, stamps on tool-call/session-end records; new files: packages/core/src/session/fleet-context.ts, packages/core/test/session-fleet-conte
+  [dezren39 2026-11-26]: ## Prove-it: session hooks carry the queue task id (PR developing-today-forks/opencode#2844, head d3afddd350)  Task 23795 (repo-health-code-pilot) verification, run in the fork worktree at the PR head — no model involvement.  ### Commands ``` cd ~/git/opencode-code-g-14189 && bun install --frozen-lockfile cd packages/core && bun test test/session-fleet-context.test.ts bun /tmp/prove-14189.ts   # c
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this item carries work/queue claim labels but NO comment contains the required agent-note:v1 footer (protocol §2/§6). The holding agent did not leave the required agent note. This gap n
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 state=complete task=23796 lane=code-h -->  Triage close-out (lane code-h, task 23796, woken by task 23795 going terminal 2026-11-28):  **Verdict: triage resolved — implementation landed and verified. No further follow-on from triage.**  - Task 23795 (implement #14189) is `done`. Fork PR developing-today-forks/opencode#2844 "feat: propagate Fleet session context" is MERGED (2026-
+CENSUS-DECISION: add=['priority/normal', 'kind/feature'] remove=[] edges=[] close=False

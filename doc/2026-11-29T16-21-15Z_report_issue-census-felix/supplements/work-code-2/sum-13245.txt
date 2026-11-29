@@ -1,0 +1,31 @@
+=== ISSUE 13245 ===
+TITLE: Supabase muse-dev2 project removed — disposition the dead Supabase tooling and pointers
+STATE: closed  ID: 6559156802
+LABELS: kind/chore, priority/high, priority/normal, epic/saas-service, primary-parent/saas-service, stray-work
+ASSIGNEES: 
+BODY:
+Found during the #2796 hardcode-audit verification pass (2026-11-23, lane felix).
+
+## Finding
+
+The Bitwarden pointer `supabase.muse-dev2.project-ref` still resolves to the muse-dev2 ref named in #2796, but the project itself no longer exists: a live Management API probe on 2026-11-23 (`POST /v1/projects/<ref>/database/query`, `select 1`) returned HTTP 404 `Resource has been removed`, and `GET /v1/projects` under the muse-dev2 management token returns an empty list. This follows the Supabase→Turso migration (doc/2026-11-18_supabase-turso-recovery.md); Supabase is retired as a fleet platform.
+
+## Dead/dangling remnants to disposition (retire, repoint, or archive — owner's call)
+
+- `~/tools/supabase-exec.py` (seat tool): pointer-correct, but its target project is gone; every call now 404s.
+- Bitwarden `supabase.muse-dev2.*` pointer set (project-ref, project-url, access-token-muse-cli, service-role-key): points at a removed project.
+- In-repo: `pkgs/fleet/runtime-db-export/run_sql_pg.py` and `load_rows_pg.py` shell out to `~/tools/supabase-exec.py` against muse-dev Supabase — a dead path kept beside the live Turso variants (`run_sql.py` header notes the 2026-11-06 cutover).
+- `pm-stack/supabase-export/` (fixed by PR #5359 to resolve the pointer): exports from a project that no longer exists; confirm the exporter is decommissioned wherever it was scheduled.
+
+## Why its own issue
+
+#2796's acceptance assumed muse-dev2 is the live canonical project and asked for tools to be re-verified working against it. That verification is now impossible — the platform moved. #2796's audit itself is complete (see its verification record); retiring the dead tooling is separate work.
+
+Refs: #2796
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:47:50Z developing-today-fleet[bot]: Lane code-f resumption check (2026-11-26): the prior run already retired `~/tools/supabase-exec.py` to recoverable trash, cleared its cache, and deleted all ten Bitwarden `supabase.muse-dev2.*` secrets; the prior evidenc
+2026-11-29T14:21:01Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-Y state=claimed --> 🤖 Agent note · felix lane 0640-Y (2026-11-29) — CLAIM: taking the in-repo remainder of #13245. Prior runs already retired ~/tools/supabase-exec.py and deleted 
+2026-11-29T14:30:09Z developing-today-fleet[bot]: Census note (Xaltha census lane CEN-C12, 2026-11-29) — remainder pinned in one place.  Done under this issue so far (per the 2026-11-26 lane record): `~/tools/supabase-exec.py` retired to recoverable trash, its cache cle
+2026-11-29T14:33:31Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-Y state=done --> 🤖 Agent note · felix lane 0640-Y (2026-11-29) — CLOSE-OUT, all remnants dispositioned, verified firsthand against current origin/main this pass:  - **In-repo PG s
+--- BLOCKED_BY ---

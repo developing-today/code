@@ -1,0 +1,31 @@
+=== ISSUE 13455 ===
+TITLE: impl(backups): mesh leg — Turso platform DBs (fleet-queue, fleet-platform, atlas) → R2 restic deltas
+STATE: open  ID: 6563972597
+LABELS: status:in-review, kind/feature, task/small-fix, user/review, priority/normal, work/assigned, meta/protocol-gap, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+The pilot leg of the mesh: per-database restic backups of the fleet platform Turso databases — `fleet-queue`, `fleet-platform`, and the canonical `atlas` DB — as compressed deltas (stream-zstd) into the R2 restic repository, on the design's class-A terms. Reuses the proven export path (`pkgs/cold-store-reaper/scripts/export-turso.sh`, with its libsql /dump repair filter) and the repo-archive/laptop-state restic pattern (same password key, dedicated repository `restic-turso-mesh` in the R2 `supabase-backups` bucket).
+
+## Terms (from the design)
+- Cadence: weekly per DB for class A (inside the 14-day mesh cadence, doubled frequency for the platform class), staggered across the week.
+- Retention in the R2 repo: keep-daily 7 / keep-weekly 8 / keep-monthly 12 (design §5).
+- The nightly cold-store full-export leg keeps running until this leg's restore verification has passed twice; then it is the delta leg that carries these DBs (the design's replacement path for the full-export leg, per DB class).
+
+## Acceptance
+- [ ] Restic snapshots for all three DBs land in the R2 repo on the staggered weekly schedule; snapshot listing recorded on this issue.
+- [ ] Delta efficiency measured and recorded: second-cycle snapshot data-added vs full dump size, per DB.
+- [ ] **Restore verification:** one snapshot per DB restored to a scratch libSQL/SQLite target; row counts per table match the export manifest; the restored `fleet-queue` copy answers a read-only queue query. Recorded on this issue.
+- [ ] Watchdog: the leg's job is visible to the #1841 laptop-backups watchdog (freshness + completion evidence), or the gap is filed as its own issue.
+- [ ] Schedule registry row updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T09:38:28Z dezren39: Triage record (task 22703, lane felix, 2026-11-24): **still open — partially done.** Concurs with the two 2026-11-24 triage records above; this pass re-verified against current main and converted the remaining work into 
+2026-11-24T14:07:57Z dezren39: Triage verdict (task 22703, lane code-h, 2026-11-24): **still open — partially done.**  Evidence (fresh readback 2026-11-24T14:07Z): - #13455 OPEN, no linked PRs carrying work in the readback. - Merged slice 1: class-A s
+2026-11-26T23:18:49Z developing-today-fleet[bot]: Fresh triage (oc-code-01, task 24589, 2026-11-26): #13455 remains OPEN and partially implemented; do not close. The previously completed planner/manifest, cohort-planner, and watchdog groundwork remains as recorded in th
+2026-11-27T23:04:15Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+--- BLOCKED_BY ---

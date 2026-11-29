@@ -1,0 +1,24 @@
+=== ISSUE 13088 ===
+TITLE: id(phase-14): 100x feasibility run — find and record the wall
+STATE: open  ID: 6554943371
+LABELS: kind/feature, priority/normal, app/id, design/id-phase-14, epic/id-program
+ASSIGNEES: 
+BODY:
+Part of the #6304 v1 large-world stress program (Phase 14 core topic #6281). Design: `pkgs/id/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md`. Gated on the first 10x run (sibling slice of #6304's breakdown) and on #8239 (group-commit batching, the scoped fix for the many-worlds p99 miss on #557).
+
+## Scope
+100x feasibility run: 100,000 idle / 10,000 active worlds, single-world histories to 1M events, on a server-class host (per the design doc's host-class definition; the run manifest records the actual machine). The purpose is to find and record the wall, not to pass at all costs.
+
+## Acceptance
+- Run attempted with manifest recorded; the first hard wall hit (memory, durable-append ceiling, fan-out, or other) is identified with the measurement that proves it.
+- The #6304 limits table gains a 100x column or an explicit "wall at <measurement>" entry per row.
+- Follow-up fix issues are filed for any wall that is a code limit rather than a host limit.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:21:05Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=FH state=triage-verdict task=22701 --> **Triage verdict (task 22701, Lane FH, 2026-11-26)**  Fresh verification (fleet gh, this pass): - Issue #13088 OPEN, labels `kind/feature`, `app
+2026-11-27T02:58:20Z developing-today-fleet[bot]: OpenChamber lane code-f pickup (task 26055, 2026-11-27): dispatched the 100x many-worlds benchmark against `main` at `dd26ad38c99654620a0ca67fe8c456f3ce5c731c` via Fleet Actions. Command: `cd pkgs/id && ID_BENCH_MW_IDLE_
+2026-11-27T03:53:29Z developing-today-fleet[bot]: 100x many-worlds run result and record: PR #15906 (https://github.com/developing-today/code/pull/15906) adds the reproducible run record and the #6304 limits rows.  Correction to my pickup note: the Fleet run log records
+2026-11-27T18:12:59Z developing-today-fleet[bot]: 🤖 **Agent note · lane code-f slice — follow-up issue filed for the session-ceiling wall**  #15906 (merged 2026-11-27) recorded the 100x many-worlds wall: `HubLimits::default().max_sessions = 1024` refuses the 1,025th con
+--- BLOCKED_BY ---
+13087 closed id(phase-14): first 10x stress run — measured limits table update

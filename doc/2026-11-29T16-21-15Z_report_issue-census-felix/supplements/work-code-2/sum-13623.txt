@@ -1,0 +1,35 @@
+=== ISSUE 13623 ===
+TITLE: id: build: presenter-side kitty graphics stills pipeline (from #5971 research)
+STATE: open  ID: 6566194029
+LABELS: kind/feature, priority/normal, queue/queued, app/id
+ASSIGNEES: 
+BODY:
+First build slice from the #5971 conversion research (doc/2026-11-23T18-32-12Z_research_id5971_image_video_conversion_tooling/, PR #13621). Parent context: worlds program #5955; assets design #5970; rendering ladder #6011 (closed); capability tiers #786.
+
+## Scope
+
+The presenter-side kitty graphics stills pipeline in pkgs/id (id-worlds presenter surface):
+
+1. Shared converter front half: decode a bounded image asset (by content ID) with the image crate, enforce pixel/size caps, resize to the negotiated cell geometry × probed cell pixel size (geometry treated as probed-with-fallback).
+2. Hand-rolled kitty APC encoder per research §6.2: PNG payload (f=100) passthrough when geometry already fits, otherwise re-encode; RGBA+zlib (f=32, o=z) for changing frames; 4096-character chunking with m= continuation; image IDs and placements; direct medium (t=d) only.
+3. Gating on the existing capability probe: emit kitty bytes only when the connection's kitty_graphics bit is set AND an a=q query round-trip accepts the payload class — detection alone is not support (research §2.1, §2.3 multiplexer caveat).
+4. Boundary held: guests/worlds never supply escape bytes; the encoder is presenter-owned (per doc/2026-11-01_design_id786.md).
+
+## Acceptance
+
+- Golden-fixture tests against a bounded, test-owned image fixture, compared against icat/chafa reference output for the same input.
+- Unit tests: chunking boundaries, ID/placement emission, query-gating refusal paths (no bytes emitted when the bit or the query fails).
+- No new dependencies beyond the image crate if it is not already in the id workspace graph (report any addition explicitly).
+- Symbols/ASCII sampling, sixel, and animation frame sets are NOT this slice (research §7 sequences them after).
+
+## Filing note
+
+Filed by lane felix from the #5971 research pass. Not enqueued with a pilot packet: Felix's shortlist is operator-managed (the #13342 pattern); Felix sequences this against #5970's ratification of the research recommendations.
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T23:57:29Z developing-today-fleet[bot]: <!-- agent-note:v1 --> **Agent note** · premise + ownership recheck — lane oc-code-02, queue task 21479 (attempt 8), 2026-11-27  - **Premise holds on current origin/main** (`2cf7cc88e83`): merge `55044bc` is an ancestor 
+2026-11-28T01:17:06Z developing-today-fleet[bot]: <!-- lane-note:v1 lane=oc-code-02 task=21479 --> **Progress note — golden-fixture slice PR open:** https://github.com/developing-today/code/pull/16385 (branch `oc-code-02-13623-golden-fixtures`, commit `f7e0409`).  - **P
+2026-11-28T02:33:15Z developing-today-fleet[bot]: <!-- agent-note:v1 --> **Outcome — all slices merged, verified on current main** · lane code-f, queue task 21479, 2026-11-28  - **Slice 3 (converter front half):** #15474 (8ba2d582) — `kitty_still::prepare_still`, bounde
+2026-11-29T15:05:55Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

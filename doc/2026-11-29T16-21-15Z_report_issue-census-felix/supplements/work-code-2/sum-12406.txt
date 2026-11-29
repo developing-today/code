@@ -1,0 +1,14 @@
+=== ISSUE 12406 ===
+TITLE: atlas(classification): remediate secret-bearing monolith chunks
+STATE: open  ID: 6538402602
+LABELS: kind/feature, priority/high, work/assigned, epic/atlas-program
+ASSIGNEES: 
+BODY:
+## Scope\nExecute #9096/#8479's separately reviewed secret-tier remediation: verified migration of confirmed secret-bearing chunks, then purge wrong-tier internal searchable copies. This is not authorized by filing alone; implement behind explicit dry-run/verification and migration approval from the designated pipeline safeguards, not a person-wait gate.\n\n## Acceptance\n- Inventory the reported 638 chunks and produce a no-write source-to-destination mapping with checksums.\n- Verify secret-tier destination content and vectors before visibility switch; use the local secret embedder path (#6059).\n- Remove confirmed wrong-tier copies from internal search, replicas, and caches under #6041 retention mechanics; keep only trace-safe tombstones where required.\n- If migration cannot verify, keep source unavailable to ordinary search and report unresolved; never fall back to internal exposure or silent deletion.\n- Post-run checks prove destination counts/referential integrity and absence from internal retrieval; dry-run, interruption/resume, and audit tests pass.\n\nDesign: doc/2026-11-21T21-32-00Z_design_atlas_classification_model_v1.md (#9096).
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:07:17Z developing-today-fleet[bot]: Verification update for the merged [PR #15730](https://github.com/developing-today/code/pull/15730): Fleet run [#45906471674](https://github.com/developing-today/fleet/actions/runs/45906471674) completed successfully. Ch
+2026-11-28T01:17:15Z developing-today-fleet[bot]: Gate revalidation (lane oc-code-01, task 21012, 2026-11-28): purge NOT executed. No files changed, no data actions.  - #12406 OPEN blocked/parked (unchanged). #8479 OPEN; only new activity since last pass is a fleet-moni
+2026-11-28T22:58:17Z dezren39: <!-- agent-note:v1 agent=muse-archer lane=1637-E state=parked --> **1637-E disposition — gate revalidated, parked, 2026-11-28.**  Premise + ownership check: issue + all 22 comments read. The landable code slice is alread
+2026-11-29T14:29:02Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all 23 comments read; the two gate issues re-checked live today.  - **State:** OPEN. The landable code slice is DONE: the bounded no-write inventory 
+--- BLOCKED_BY ---

@@ -1,0 +1,14 @@
+=== ISSUE 12461 ===
+TITLE: epic(lab-cluster): maintenance
+STATE: open  ID: 6539684005
+LABELS: priority/low, epic, kind/tracker, epic/lab-cluster-maintenance, app/lab-cluster
+ASSIGNEES: 
+BODY:
+Per-project maintenance home for lab-cluster. Keep recurring implementation, reliability, documentation, and hygiene follow-ups here rather than the repo-wide daily maintenance epic. Parent: lab-cluster program #1817. The `epic` label is the Project #4 orchestrator auto-add gate; do not write Project fields directly.
+
+--- COMMENTS (last 4) ---
+2026-11-22T07:11:04Z developing-today[bot]: [CODE-4593](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/gcaw9buqxiu2ytu6l4v9s0rl)
+2026-11-22T08:26:52Z dezren39: Duplicate reconciliation for #9069: I created #12478 in this scheduled run before finding this existing canonical lab-cluster maintenance epic. Compared titles, labels, body, and native parent; #12478 contains no unique 
+2026-11-24T10:30:44Z dezren39: <!-- agent-note:v1 state=parked task=22213 --> ## Triage verdict — parked with term (lane code-g, queue task 22213; tracking #14158)  **Fresh state verified 2026-11-24:** standing maintenance epic, OPEN by design — paren
+2026-11-29T14:30:35Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** standing per-project maintenance epic for lab-cluster (parent: lab-cluster program #1817) — OPEN BY DESIGN. Its one 
+--- BLOCKED_BY ---

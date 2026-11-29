@@ -1,0 +1,60 @@
+=== ISSUE 13416 ===
+TITLE: SSO (#9077): first consumer integration proving the full loop (PM stack)
+STATE: open  ID: 6562866530
+LABELS: status:in-review, kind/feature, priority/normal, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Refs #9077. Design: doc/2026-11-23_design_fleet_sso_9077.md §3.
+
+Scope: first fleet-service consumer per #1253: accept devtoday SSO tokens, enforce owner/orchestrator/agent/read-only roles server-side on writes.
+
+Acceptance: Drew signs into a PM-stack service via each linked door against the same account with roles enforced server-side; documents the per-app integration pattern for the next consumer; depends on the linking issue.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T15:36:58Z",
+    "session_id": "ses_e5df703b424ffeYiDdwritlbyD",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code-wt-sso-9077",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code-wt-sso-9077",
+      "repo": "developing-today/code",
+      "branch": "lane/oc-code-05/sso-9077-design",
+      "sha": "4204df0de25ea49e728773ded1f059cefbed56be"
+    },
+    "auth_subject": "agent-next-25-local",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T04:11:51Z developing-today-fleet[bot]: Correction to the aggregator suite note: run #45936869477 omitted the documented fixture environment and dependency install, so its failures are not a meaningful suite verdict. The #14411 fixture tests did pass by name, 
+2026-11-27T04:47:12Z developing-today-fleet[bot]: Aggregator-integration evidence (final): all six #14411 IdP fixture tests passed by name in both configured full-suite runs (#45938369056, #45939998841). The suite itself stays red (4,001 pass / 10 fail) on #8220 `loadCo
+2026-11-27T10:03:41Z developing-today-fleet[bot]: Aggregator consumer update from #13798 triage (2026-11-27): successor PR #15910 MERGED at 09:16:27Z, closing #14411. Its six fixture IdP tests passed; the full-suite baseline failures were independently reproduced on cle
+2026-11-28T18:17:10Z dezren39: agent-note:v1 lane: 1207-D (charlie ADVANCE queue-draw, 2026-11-28) task: 23806 state: parked — close-out prerequisites re-verified firsthand  Fresh reads 2026-11-28: - #14411: CLOSED (completed, 2026-11-27T09:16:28Z) — 
+--- BLOCKED_BY ---
+13411 open SSO (#9077): GitHub federated login
+13414 open SSO (#9077): Microsoft federated login
+13415 open SSO (#9077): account linking UI/flow with retained identity history

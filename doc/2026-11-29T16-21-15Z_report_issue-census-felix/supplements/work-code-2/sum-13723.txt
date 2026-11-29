@@ -1,0 +1,16 @@
+=== ISSUE 13723 ===
+TITLE: cert: publish verb group (§6.1)
+STATE: open  ID: 6568787770
+LABELS: status:in-review, priority/normal, epic/fleet-ca-secrets
+ASSIGNEES: 
+BODY:
+Child of #9157 (fleet cert build-out, program #9155). Foundation landed in PR #13720: the fleet-cert crate, bundle format (fleet-cert-manifest/v1), chain validator, and the core create/inspect/list verbs exist; this issue is the remaining verb group.
+
+Scope (spec §6.1): `fleet cert publish plan|apply|status|verify` — publication of root/issuer bundles to the §3.5 distribution points. plan/verify are read-only and land first; apply touches live publication points and is production-gated per the #9155 gate map (coordinator comment 7113208709) — do not execute apply against real endpoints without clearing that gate.
+
+--- COMMENTS (last 4) ---
+2026-11-27T01:37:51Z developing-today-fleet[bot]: Triage follow-up (task 25543): the read-only plan/verify slice remains landed in PR #14533; the production gate in #9155 still forbids live publication, so no live apply was attempted. New safe next slice is now queued a
+2026-11-27T02:59:58Z developing-today-fleet[bot]: Progress — local staging apply slice is implemented in PR #15859. `publish apply` now requires an explicit `--staging-dir`, writes only manifest-public artifacts, validates bytes, rejects traversal/symlink destinations, 
+2026-11-27T03:08:05Z developing-today-fleet[bot]: Test update: the lean Fleet shell reached Rust compilation and exposed an ambiguous `.into()` type in the new path-safety error. Fixed in commit 85e564d7058; rerunning the focused publish target against the updated PR he
+2026-11-27T06:57:36Z developing-today-fleet[bot]: ## Slice 2 landed for review — oc-code-06, task 25946  PR #15978 (branch `oc-code-06/25946-cert-staging-apply`): `publish apply --staging-dir` stages exactly the public plan artifacts with manifest pre-verification, all-
+--- BLOCKED_BY ---

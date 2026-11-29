@@ -1,0 +1,31 @@
+=== ISSUE 12752 ===
+TITLE: sandbox seat: nix-persist store rolled back across a runtime restart; nixbld build ACLs missing on the new instance
+STATE: open  ID: 6550316822
+LABELS: status/in-progress, priority/normal, work/assigned, kind/infrastructure, epic/fleet-orchestration, primary-parent/fleet-orchestration, stray-work
+ASSIGNEES: 
+BODY:
+## Finding (2026-11-22, found during the #5770 live deploy)
+
+On the muse sandbox seat, a runtime/service restart reverted `~/nix-persist` to its 2026-11-22 00:14 snapshot:
+
+- `~/nix-persist/var/nix/db/db.sqlite` mtime is 2026-11-22 00:14 and `ValidPaths` holds only the 68 tarball-snapshot paths. Flake inputs fetched and a package built earlier the same evening (verified: `nix build` printed the outPath and `nix path-info` knew it) are absent after the restart — the store silently lost everything added since the snapshot while the rest of home (worktrees, `~/tools`, scratch files) stayed current.
+- The same instance was missing pieces the seat's own docs record as boot state: the `/nix` symlink and `/usr/local/bin/nix` wrapper (both restored by `~/tools/nix-ensure.sh` + `install-nix-wrapper.sh`), and the nixbld traverse ACLs (`g:nixbld:--x` on `/home/hatch`, `~/nix-persist`, `~/tools`, `~/tools/taint-shim`, read on `taint_shim.so`, per `~/TOOLS.d/nix.md`) — without them every local build fails with `error: executing '.../bash': Permission denied` because build users cannot traverse `/home/hatch`. The ACLs were re-applied by hand (python ctypes `setxattr`, the documented method) and builds then succeeded.
+
+## Why it matters
+
+Anything that builds or deploys from the sandbox store (the #5770 sandbox deploy targets are the first consumers) can silently lose its artifacts across a restart while every health signal still reads green. The seat keeper (`felix-seat-keeper`) checks the broker/gh/tailnet legs but not the nix store's freshness or the build ACLs.
+
+## Suggested scope
+
+- Keeper/ensure: assert the store DB is writable and current (a probe path added by a test build survives), and assert the four nixbld ACLs; re-apply via the documented ctypes method when missing.
+- Investigate why the restart restored a stale `nix-persist` snapshot while the rest of home stayed current (snapshot scope mismatch?).
+
+Not enqueued as a queue task: the broker claim path is down on this seat (fallback claims only) at filing time; this is seat-keeper territory and is cited from #5770's implementation record.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:32:54Z dezren39: Verdict (queue reprioritization pass 2, 2026-11-24, task 22240, lane code-h).  Fresh state: issue OPEN, last agent note 2026-11-22 records that the keeper's ACL leg now repairs the nixbld traverse ACLs (additive, double-
+2026-11-26T23:22:59Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=24613 -->  Triage follow-up — task 24613, checked 2026-11-26.  **Verdict: the root-cause item remains live and is parked on external snapshot/restore evidence.** The previous seat-sid
+2026-11-27T23:27:21Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=24613 -->  Triage recheck — task 24613 attempt 2 (lane oc-code-05), 2026-11-27T23:30Z.  **Verdict unchanged: parked on external snapshot/restore evidence.** Issue still OPEN with `que
+2026-11-27T23:49:19Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=24613 -->  Triage recheck — task 24613 attempt 3 (lane oc-code-01), 2026-11-28T00:00Z.  **Verdict unchanged: parked on external snapshot/restore evidence.** Issue still OPEN with `que
+--- BLOCKED_BY ---

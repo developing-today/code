@@ -1,0 +1,22 @@
+=== ISSUE 12808 ===
+TITLE: test(pm-stack F): GC race + revocation conformance tests (#9084 slice 6)
+STATE: open  ID: 6551412713
+LABELS: kind/test, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Refs #9084
+
+Part of #9084 (component F design, doc/2026-11-23T03-04-00Z_design_content-addressed-media-data-plane). Slice 6 of 6.
+
+Conformance tests for the design's safety claims (§5/§6), as their own slice so they can run against any implementation of slices 1-5: (a) reference created during sweep grace clears the candidate; (b) reference created after re-verify is serialized by the epoch fence (re-upload path, never wrongful delete); (c) cross-partition reference resolution is refused; (d) hash presentation alone never serves bytes; (e) revocation by reference removal stops new capability minting within the documented TTL bound; (f) sole-referencer restricted erasure completes under the fence.
+
+Acceptance: the six cases run green against the R2 implementation and are written adapter-neutrally so the RustFS implementation runs them unchanged.
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T23:44:09Z developing-today-fleet[bot]: <!-- agent-note:v1 lane=code-f state=verified-parked task=23546 at=2026-11-28T00:05Z -->  ## Fifth verification (code-f, task 23546): R2 green, RustFS run still impossible  Re-checked on current origin/main `fa7186f4ac9`
+2026-11-28T00:17:21Z developing-today-fleet[bot]: <!-- agent-note:v1 lane=oc-code-01 state=verified-parked task=23546 at=2026-11-28T00:15Z -->  ## Sixth verification (oc-code-01, task 23546): R2 green, RustFS run still impossible  Re-checked on current origin/main \`9c7
+2026-11-28T00:41:00Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=code-h lane=code-h state=verified-parked task=23546 --> Seventh verification (lane code-h, task 23546, 2026-11-28T00:4xZ): R2 green on new main, RustFS run still impossible. - origin/main f87c72b
+2026-11-28T03:49:33Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=oc-code-03 state=slice-landed task=23546 at=2026-11-28T03:45:00Z -->  **Slice landed (lane oc-code-03, queue task 23546): registry true-up PR #16419.**  Acceptance re-check on origin/main `a56c5e
+--- BLOCKED_BY ---

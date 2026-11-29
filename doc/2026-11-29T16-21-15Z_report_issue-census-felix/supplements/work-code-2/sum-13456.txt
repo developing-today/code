@@ -1,0 +1,32 @@
+=== ISSUE 13456 ===
+TITLE: impl(backups): mesh leg — general Turso DBs → R2 restic deltas on the 14-day rotation
+STATE: open  ID: 6563975976
+LABELS: kind/feature, task/small-fix, priority/normal, queue/queued, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+The fleet-scale leg: extend the #13455 pattern to every remaining Turso database (class B — the ~39 general DBs beyond the platform set) so the whole Turso fleet rides the 14-day mesh cycle as restic deltas (stream-zstd) into the R2 `restic-turso-mesh` repository. The DB list is enumerated from `turso db list` at run time, never hard-coded, so new databases join the mesh automatically; per-user databases (#9083's tenancy design) join this same rotation when they arrive.
+
+## Terms (from the design)
+- Rotation: the class-B set is divided into 14 daily cohorts (2–3 DBs/day at today's count); each DB is snapshotted once per 14 days, cohort assignment stable by database name hash.
+- A DB whose export fails stays in a retry list for the next night and is named in the run record — a cohort miss must never be silent.
+- Retention in the R2 repo: keep-daily 7 / keep-weekly 8 / keep-monthly 12 (design §5), applied per DB via restic tags.
+- Turso plan wall respected: exports are reads; the 24 GB storage wall and PITR are unaffected. Delete Protection is already ON fleet-wide (2026-11-17, #9093 step-1 record).
+
+## Acceptance
+- [ ] One full 14-day rotation completes with every class-B DB snapshotted at least once; the rotation record (per-DB snapshot ids + dates) is posted on this issue.
+- [ ] Failure handling proven: a deliberately misnamed/removed DB in a test cohort surfaces in the run record and the watchdog, not as a silent skip.
+- [ ] **Restore verification:** one snapshot from each of three different cohorts restored to scratch targets; per-table row counts match the export manifests. Recorded on this issue.
+- [ ] Watchdog: cohort freshness (oldest unsnapshotted DB age) is visible to the #1841 laptop-backups watchdog, or the gap is filed as its own issue.
+- [ ] Schedule registry row updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:57:12Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=code-j lane=code-j --> ## Triage verdict — code-j, 2026-11-26 (queue task 24337)  Fresh check: #13456 OPEN, labels kind/feature + task/small-fix + queue/queued + epic/atlas-program.  - **Slice 1 
+2026-11-26T23:00:24Z developing-today-fleet[bot]: Slice 3 verification update (2026-11-26): targeted remote suite completed successfully on merged slice-2 head `805d4fb4f49d1813b4c4427d6240bc8580f2a4ad` in [Fleet run 45906459707](https://github.com/dezren39/fleet/action
+2026-11-26T23:04:07Z developing-today-fleet[bot]: Triage refresh (oc-code-05, 2026-11-26): #13456 remains OPEN and genuinely incomplete. Slices 1 and 2 are merged (#13505, #14211). The slice-3 task 24300 is already parked with the controlled test evidence completed: rem
+2026-11-27T01:59:08Z developing-today[bot]: Slice 3 recheck (task 24300, 2026-11-27): verified Fleet run 45906459707 is completed/success on `805d4fb4f49d1813b4c4427d6240bc8580f2a4ad`. The targeted cold-store mesh suite passed all 33 tests, including the controlle
+--- BLOCKED_BY ---

@@ -1,0 +1,286 @@
+{
+ "8580": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "Fleet unification slice 2",
+  "merged_at": null
+ },
+ "8581": {
+  "state": "open",
+  "is_pr": false,
+  "title": "Fleet unification slice 3: fleet verb contract v2",
+  "merged_at": null
+ },
+ "9070": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "impl(pm-stack): genealogy read model",
+  "merged_at": null
+ },
+ "9073": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "impl(fleet): fleet gh Metadata superset",
+  "merged_at": null
+ },
+ "9074": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "impl(fleet): metadata database",
+  "merged_at": null
+ },
+ "9075": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "impl(fleet): session state",
+  "merged_at": null
+ },
+ "9076": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "impl(fleet): dual ingestion",
+  "merged_at": null
+ },
+ "9081": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "design(fleet): fleet tool Workers/TS equivalent",
+  "merged_at": null
+ },
+ "9180": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "fleet decision records",
+  "merged_at": null
+ },
+ "9200": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "design(pm-orchestration): priority distribution",
+  "merged_at": null
+ },
+ "9225": {
+  "state": "closed",
+  "is_pr": true,
+  "title": "docs(pm-orchestration): build out both orchestration design sets",
+  "merged_at": "2026-11-13T13:36:36Z"
+ },
+ "9431": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9438": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9439": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9445": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9451": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9463": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9467": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9468": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9472": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9496": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9499": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9502": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9503": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9505": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9506": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9507": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9508": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9509": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9510": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9511": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9512": {
+  "state": "closed",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9513": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9514": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9515": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9516": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9517": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "9519": {
+  "state": "open",
+  "is_pr": false,
+  "title": "",
+  "merged_at": null
+ },
+ "1276": {
+  "state": "closed",
+  "is_pr": false,
+  "id": 6053134712,
+  "title": "feat(aggregator): saved views \u2014 Drew-defined filters saved per person and sharea",
+  "merged_at": null
+ },
+ "4919": {
+  "state": "open",
+  "is_pr": false,
+  "id": 6183876944,
+  "title": "fleet telemetry adoption: workers complete tasks without pool/model/effort/cost ",
+  "merged_at": null
+ },
+ "9207": {
+  "state": "closed",
+  "is_pr": false,
+  "id": 6363959569,
+  "title": "design(pm-orchestration): context hydration & incremental activity",
+  "merged_at": null
+ },
+ "9478": {
+  "state": "closed",
+  "is_pr": false,
+  "id": 6370265279,
+  "title": "design(pm-orchestration): Versioned PriorityProfile contract and pure validation",
+  "merged_at": null
+ },
+ "9501": {
+  "state": "closed",
+  "is_pr": false,
+  "id": 6370467553,
+  "title": "design(pm-orchestration): V2 lifecycle state and compatibility crosswalk",
+  "merged_at": null
+ },
+ "9518": {
+  "state": "open",
+  "is_pr": false,
+  "id": 6370534918,
+  "title": "design(pm-orchestration): Direct work complete CLI and human/JSON recovery outpu",
+  "merged_at": null
+ },
+ "12831": {
+  "state": "open",
+  "is_pr": false,
+  "id": 6551609710,
+  "title": "impl(pm-stack): ReconcileDO + writer-of-record lease, laptop lease guard, flip r",
+  "merged_at": null
+ },
+ "12832": {
+  "state": "open",
+  "is_pr": false,
+  "id": 6551610589,
+  "title": "impl(pm-stack): hosted PM identity wiring \u2014 H/#9077 session to E binding + role ",
+  "merged_at": null
+ }
+}

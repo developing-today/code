@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: precise remainder — everything is landed except the post-switch receive proof.
+GAPS: none material.
+FIXES I APPLIED: none needed — labels are accurate; the receive proof was stalled by the same OpenClaw gateway outage tracked as #8427, which I verified CLOSED today (see #2177), so the proof can be re-attempted on the next live gateway window.
+REMAINS: run the post-switch receive proof; no Drewry decision needed.

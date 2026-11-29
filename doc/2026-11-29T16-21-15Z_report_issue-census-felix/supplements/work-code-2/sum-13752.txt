@@ -1,0 +1,55 @@
+=== ISSUE 13752 ===
+TITLE: design: fleet transport & pooling — host selection without Tailscale, iroh for non-Muse agents, generic pool primitive
+STATE: open  ID: 6568917827
+LABELS: priority/normal, kind/design
+ASSIGNEES: 
+BODY:
+## Direction
+
+Drew, 2026-11-23 15:07 CST — the longer-term design threads that grow out of the laptop route codification (#13717, the route-form family; #13654 is its F1):
+
+1. **Choosing hosts and access without Tailscale.**
+2. **Direct iroh for non-Muse agents.**
+3. **A generic pooling system.**
+
+This issue tracks the design. The full design record lands as a dated doc (`doc/2026-11-23T21-10-36Z_design_fleet-transport-pooling/`); this issue carries the three threads as separable work items with the recommendation for each. Design only — every build item below needs its own slice issue when picked up.
+
+## Premise check (read first, 2026-11-23)
+
+- **#13717 already codifies the route forms** (3 methods × 2 shapes + the `fleet laptop` walker + the laptop-ssh F7 demotion). This design builds on it: thread 1 turns its laptop-specific matrix into per-host data; it does not redo it.
+- **#10356 (2026-11-14) already designs explicit transport selection** — `fleet connect --method exec|ssh|job|auto`, sessions, drop semantics. Composition, not duplication: #10356 is *method choice on a known host*; thread 1 is *host choice + reach when no overlay exists*. #10356 also records the hard constraint: **the sandbox has no inbound path at all** — every connection is sandbox-initiated or rendezvoused. Any no-Tailscale design must name its rendezvous.
+- **#2179 already specifies a machine registry as its target** ("a machine registry (identity, capabilities, …)") and a machine pool for placement. Thread 1 extends that registry with transport offers and identity bindings; it does not invent a second registry.
+- **#1967 is closed with a recorded recommendation**: state the requirement (reach a daemon by cryptographic identity; NAT traversal with relay fallback; E2E + mutual auth from that identity), then pick the transport on merit — tsnet won *for mcpx, a Go binary*, because iroh is Rust and cgo/sidecar costs were priced in. Thread 2 does not reopen #1967: the fleet binary is Rust, so the embedding calculus that decided #1967 inverts for fleet-side components. For Go components #1967's answer stands.
+- **opencode#2256 is closed** (fork PR #2598 landed the combined-signal wall). The live wall-scoping work is **#13693** (scope inference, alias providers, per-model free caps). Thread 3 aligns with #13693; it does not restart the wall debate.
+- The fleet orchestration architecture record (`doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/architecture.md`) contains **no host-selection or transport design** (checked: no tailscale/iroh/placement material). The gap this design fills is real.
+
+---
+
+## Thread 1 — Host selection and access without Tailscale
+
+**Problem.** Today "the laptop" is a hardcoded singleton, and two of its three route methods lean on the tailnet (laptop-agent legs hairpin the session proxy / DERP — #10356 measured warm ~0.4 s, cold CONNECT ~1.8 s; SSH rides a CONNECT proxy too). An agent with no tailnet — not enrolled, overlay down, or a non-Muse seat that never had one — has no route at all, even though the commander endpoint (#13404) already proves a non-Tailscale path: public HTTPS door (Cloudflare Worker gate) + tunnel to the host, OAuth/bearer auth, origin locked down.
+
+**Shape.** A host is a registry record, not a name baked into scripts:
+
+- **Static half** — the #2179 machine registry: host identity (one fleet identity per host, issued under the fleet CA program #9155 / the interim IdP CA), capabilities, and **transport offers**: for each transport the host serves — commander-style public door URL, laptop-agent endpoint, sshd, iroh NodeId — the offer carries its endpoint data and the credential *name* (never a value) that authenticates to it.
+- **Live half** — the queue broker's seat records already track which seats are alive; the broker carries the live overlay (last-seen, load, health) on top of the static record. The broker is not the registry of record — it is a queue component, and its reachability is itself a bootstrap question.
+- **Cold-start rendezvous** — DNS under our own zones publishes only the stable public doors (commander-style endpoints), so an agent with nothing but internet + DNS can find a first door. DNS carries offers, never secrets; liveness never comes from DNS.
+
+**Selection.** Resolving a host yields candidate (host × transport-form) pairs — exactly the #13717 form matrix, as per-host data instead of a laptop table. Choosing among them is a pool decision (thread 3). `fleet laptop` is the N=1 special case of `fleet host <name>`.
+
+**Access without Tailscale, per transport:**
+
+| Transport | Reach without overlay | Auth at the door | Auth at the host |
+|---|---|---|---|
+| Commander-pattern public door (#13404) | Anywhere with internet | OAuth (agent/human identity) or machine bearer, by name from the secrets broker | The bridged service's own auth; origin lockdown (door is the only ingress) |
+| iroh (thread 2) | Anywhere with internet; relay rendezvous, direct when punchable | NodeId allowlist (the key *is* the identity) | Application-layer authorization on top of the authenticated key (#1967's split: transport here, authorization separate) |
+| Direct SSH/HTTP on public address | Only hosts with public reachability — not the general NAT case | sshd / daemon token | Same |
+| Headscale (self-hosted tailnet control) | Removes the vendor, **not** the overlay — an agent with no overlay client still can't use it | Tailnet identity | Same as today's tailnet legs |
+
+**Recommendation:** registry hybrid (static #2179 registry + broker live overlay + DNS cold-start doors), commander-pattern as the general no-overlay door, iroh as the peer-to-peer door (thread 2), Headscale recorded as "same shape, self-hosted" — not an
+--- COMMENTS (last 4) ---
+2026-11-25T02:25:07Z developing-today-fleet[bot]: §3.5 step 4 (placement review, #14724) is complete: the review note is recorded at https://github.com/developing-today/code/issues/14724#issuecomment-7150688146 — verdict **not yet**, with reasons (primitive not yet buil
+2026-11-26T23:55:12Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-02 state=done outcome=triaged task=25047 at=2026-11-27T00:06:00Z --> **Agent note — small_fix triage (lane oc-code-02, task 25047)**  State: assessed — design landed
+2026-11-27T01:02:31Z developing-today-fleet[bot]: <!-- agent-note:v1 task=25506 lane=any-n worker=repo-worker-code outcome=done --> Triaged (lane any-n, task 25506): design landed (record doc/2026-11-23T21-10-36Z_design_fleet-transport-pooling/, PR #13757 merged) and sl
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---

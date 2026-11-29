@@ -1,0 +1,1 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass. STRENGTHS: actively in flight — the lane-share verb implementation is PR #16816, open and awaiting merge review. FIXES I APPLIED: none needed. REMAINS: merge of PR #16816, then the follow-on slices; no Drewry decision needed.

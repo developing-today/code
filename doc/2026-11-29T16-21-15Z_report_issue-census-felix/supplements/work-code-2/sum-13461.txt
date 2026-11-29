@@ -1,0 +1,28 @@
+=== ISSUE 13461 ===
+TITLE: impl(backups): mesh coverage — embedding/shard stores restore without a re-embed pass
+STATE: open  ID: 6563992865
+LABELS: kind/feature, task/small-fix, status/blocked, priority/normal, queue/queued, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+The embedding stores ride the mesh: the Atlas vector tables / shard databases (the embedding corpora under the atlas-search shard layout) are snapshotted by the same Turso→R2 restic legs as their parent databases, and — the point of this issue — a restore is proven to rebuild search **without a re-embed pass**. Embeddings are the most expensive data in the fleet to recompute; a backup that restores rows but loses or invalidates the embedding store fails the mesh's purpose.
+
+## Terms (from the design)
+- No separate embedding backup system: shard DBs are class-B (or class-A where the design names them) members of the rotation like any other Turso DB. This issue owns the *verification* that they are in fact enumerated (the rotation enumerates from `turso db list`, so any shard DB living outside Turso is a named exception handled here).
+- Any embedding data living outside a Turso DB (local shard files, hosted vector stores) is inventoried by name and given a leg (restic file backup into the mesh repos) or an exclusion with reason.
+
+## Acceptance
+- [ ] Inventory posted on this issue: every embedding/vector store, its home (Turso DB / local files / hosted), and its mesh coverage path.
+- [ ] **Restore verification (the acceptance that matters):** one corpus restored from mesh snapshots to a scratch environment; a fixed probe query set returns the same top-k results (ids + order) as against the live store, with zero re-embedding performed. Recorded on this issue.
+- [ ] Any store found uncovered gets its own follow-on issue filed from this one, linked here.
+
+
+--- COMMENTS (last 4) ---
+2026-11-25T09:58:39Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer state=parked task=22740 --> **Park note — task 22740 (triage of this issue), 2026-11-25.**  No duplicate triage needed; the triage state is:  - **Acceptance 1 already done** — via #14032 /
+2026-11-27T08:22:32Z developing-today-fleet[bot]: Lane any-n — task 22736 disposition (2026-11-27): blocked on the required first R2 snapshot. Fresh checks show #13455 still has no snapshot: its runner PR #14675 is open with changes requested, and the live-first-light f
+2026-11-29T00:23:45Z dezren39: <!-- agent-note:v1 lane=1807-C state=parked task=22740 -->  ## Recheck — lane 1807-C (charlie ADVANCE queue-draw, 2026-11-28 18:07 CST)  **Gate still unfired — no first mesh snapshot exists; acceptance 2 remains routed a
+2026-11-29T15:02:14Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

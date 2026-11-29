@@ -1,0 +1,76 @@
+=== ISSUE 13677 ===
+TITLE: Wire the untapped free providers: commandcode flip, SambaNova, Kilo, LongCat, NVIDIA completion, OpenAI data-sharing, EXAONE rotation, free-first pass
+STATE: open  ID: 6568119939
+LABELS: status:in-review, priority/normal
+ASSIGNEES: 
+BODY:
+## Spec (Drew, 2026-11-23 14:23 CST)
+
+Execute the free-wiring order from the free census (`~/workspace/free-census-2026-11-23.md`, §3). Drew's words, in substance: undisable commandcode and wire all its free models; wire SambaNova; wire Kilo; wire LongCat; finish the NVIDIA setup (and answer: is NVIDIA free per-model or shared across the account? round-robin the free models); yes to OpenAI data-sharing — "if openai gives away free tokens use them I'll share any and all data"; set up an EXAONE rotation plan (key dies 2026-12-16); ensure NVIDIA, Groq, and OpenRouter all work and are fully used; free models in front wherever they can be used (standing route rule from this order).
+
+## Items
+
+1. **`_commandcode`** — remove from `disabled_providers` (one flip, definition untouched); seat all 5 catalogued free models (Laguna S 2.1 Free, Ling 3.0/3.1 Flash :free, Beam :free, Glyph Cluster :free) in the pools they fit. The flip also reactivates its paid DeepSeek legs at #low — accepted by Drew, proceed.
+2. **SambaNova** — key already in the vault (`sambanova.api-key`), zero config presence. Add the provider definition, catalogue the free models, seat them free-first where they fit.
+3. **Kilo** — wire the :free gateway routes (200 req/hr class, no card). Create the account/key if none exists (self-service: credentials filed in BWS + 1Password, by name only in every record). Free-route prompts may be logged — route non-sensitive volume only.
+4. **LongCat** — no direct account today (existing LongCat legs ride Go/Zen plans, a different shelf). Create the account, vault the key, wire the free tier (500K tokens/day); apply for the raised 5M/day tier if an application path exists.
+5. **NVIDIA — finish the setup.**
+   - (a) Key hunt: config comments claim a stored, probe-verified key, but no `nvidia` name appears in `fleet secrets list` (same gap for `groq` and `openrouter`). Find the real locations (BWS under other names, laptop credential stores). If a key genuinely does not exist, create/rotate at the provider and store in BWS under the canonical name. Values never printed anywhere.
+   - (b) **Answer, recorded here: is the NVIDIA free quota per-model or shared across the account?** (From NVIDIA's own docs/API.)
+   - (c) Seat the free catalog (83 models) round-robin — the `google-free` round-robin route is the pattern — free-first in every pool the models fit. Probe per model before seating (config warns `kimi-k2.6` and `nemotron-3-super-120b` answered 404 for our account). Non-chat models (VL, embeddings, rerank) are NOT force-seated as chat; list them here for the DECISION-API lane's designation pass (#13675).
+6. **OpenAI data sharing — APPROVED by Drew in this order** ("if openai gives away free tokens use them I'll share any and all data"). Verify eligibility first (ZDR/Enterprise orgs are excluded per the program terms — if this org is ineligible, record exactly that and stop this slice). Opt the `openai-payg` org in; once active, seat the program's models per its terms, free-first.
+7. **EXAONE rotation plan** — free key expires **2026-12-16**. Record the expiry + rotation procedure (new key at provider → vault swap under the same name → credential-store row → verify) and a one-shot scheduled check ahead of the deadline (~2026-12-10) that performs or prompts the rotation.
+8. **Verification** — a real live probe completion through the route for each of NVIDIA, Groq, OpenRouter, recorded with evidence. Every free model that fits a purpose seated. Groq note: chat free TPM (7–8K) can't carry a session's ~26K first request — tiny-prompt seats only; Groq's purpose shelf (Whisper STT, TTS, prompt-guard) belongs to #13675's designation work, not force-seated as chat.
+9. **Free-first ordering pass** — across ALL pools, wherever a free leg can serve the pool's purpose, it leads. Standing route rule per Drew's order.
+
+## Coordination
+
+The DECISION-API lane (#13675) is editing the same config (designations + endpoints) concurrently. Config edits are serialized through the tracking issues: whoever reaches the config edit second rebases on the landed result. No parallel config edits.
+
+## Acceptance
+
+- [ ] Both config checkers + their suites green on every config PR; server `/api/config` read-back after the laptop config sync shows the new wiring live.
+- [ ] Item 5(b) answered on this issue from NVIDIA's own docs/API.
+- [ ] Probe evidence recorded for NVIDIA, Groq, OpenRouter (item 8).
+- [ ] Data-sharing outcome recorded: active (with the models seated) or ineligible (with the reason).
+- [ ] EXAONE rotation arrangement recorded with its scheduled date.
+- [ ] Non-chat NVIDIA models listed here for #13675 (not force-seated).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T20:25:03Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:17:38Z developing-today-fleet[bot]: 🤖 **Agent note** · triage (queue task 24573, lane oc-code-07) - **Verified:** 2026-11-26 via `gh`. #13677 is OPEN, `status:in-review`. The last probe pass is task 23209 (done). - **Verdict:** still live, partly done. The
+2026-11-29T12:48:31Z dezren39: <!-- agent-note:v1 agent=xaltha lane=0647-L08 state=claimed --> ## Lane 0647-L08 — item-8 OpenRouter probe pass (2026-11-29)  Claiming the remaining actionable slice of #13677: the verified OpenRouter-served completion o
+2026-11-29T13:11:10Z dezren39: <!-- agent-note:v1 agent=xaltha lane=0647-L08 state=probed --> ## Item-8 probe pass — lane 0647-L08 (2026-11-29 ~06:50–07:00 CST)  Fresh post-reset attempt at the owed verified OpenRouter-served completion. Key by name o
+2026-11-29T13:50:41Z dezren39: <!-- agent-note:v1 agent=xaltha lane=0647-L19 state=probed --> ## Item-8 probe retry — lane 0647-L19 (2026-11-29 ~07:56 CST)  Retry of the owed verified OpenRouter-served completion, per lane 0647-L08's recorded remainde
+--- BLOCKED_BY ---

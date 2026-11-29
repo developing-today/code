@@ -1,0 +1,65 @@
+=== ISSUE 13583 ===
+TITLE: id/atlas: define and verify visibility of derived graph and search results per reader profile
+STATE: open  ID: 6565740619
+LABELS: status:in-review, status/in-progress, user/review, priority/normal, app/id, work/assigned, effort/m, meta/protocol-gap, kind/design
+ASSIGNEES: 
+BODY:
+A proposed cross-host conformance fixture from the ID R&D program (#13240). Decide and test which *derived observations* each reader or replication peer may receive. Scope the test to a small fixed corpus. The change should reuse the existing ID authority, graph and publication semantics.
+
+## Why this needs its own proof
+
+The native implicit-trust exchange sends an inventory summary during the greeting before planning scoped offers. The scoped snapshot design already defines an included-only manifest. Atlas applies result filters and orders FTS candidates with BM25. Authorization of result rows, disclosure of replication metadata and influence of aggregate ranking statistics are different contracts. The present source evidence establishes these boundaries. No production exposure is asserted.
+
+## Acceptance
+
+1. Name each applicable reader/peer class, the metadata it is allowed to receive and the expected behavior for result order, counts, cursor existence and topology. Full-trust replication may admit more than a restricted reader. Record any accepted shared-statistics policy.
+2. Specify two small stores with identical material authorized to the reader and a different restricted record. Derive the expected visible nodes, edges and counts independently. Under a strict ranking profile, specify the corpus used for lexical statistics and compare ranking at the same visible cut.
+3. Supply deterministic expected observations through one existing query adapter and the intended federation or export adapter. Confirm that adding a hidden object never adds an unauthorized public result. A separate fixture should confirm the authorized full-trust view still works. Make no timing or physical erasure claim.
+4. Link the declared policy and fixture to the research book. This is a downstream acceptance item for the integration. It adds no new view machinery to #11185 and does not reopen the completed B08/B09 slices.
+
+Sources: [native exchange](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-sync/src/federation/exchange_net.rs#L586), [filtered lexical query](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/atlas-search/crates/atlas-core/src/filters.rs#L309), [scoped snapshot decision](https://github.com/developing-today/code/issues/5800#issuecomment-6914249577), [implicit-trust parent #9142](https://github.com/developing-today/code/issues/9142), [publication design #6062](https://github.com/developing-today/code/issues/6062).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T18:08:42Z",
+    "session_id": "ses_e5df72672afffesSF3AUwzFSzy",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code",
+      "repo": "developing-today/code",
+      "branch": "main",
+      "sha": "a5ed02dbdf2c44adad9748f46eb626d40423cb1f"
+    },
+    "auth_subject": "agent-next-25-local",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-28T00:41:08Z developing-today-fleet[bot]: ## Progress — lane oc-code-03, queue task 26298 (slice 3)\n\nFinal slice PR open: #16373. Slices 1 (#13781) and 2 (#15585) merged; this covers the remaining acceptance boxes:\n\n- Export-adapter two-store fixture through
+2026-11-28T00:51:01Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 18:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+2026-11-28T01:20:23Z developing-today-fleet[bot]: Slice 3 landed as PR #16373 (merge commit b055c0bdb). Lane code-i verified on the branch via the fleet remote-dispatch path: `cargo test -p atlas-core --test derived_visibility_federation --test derived_visibility` -> 7/
+2026-11-29T15:05:17Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

@@ -1,0 +1,10 @@
+=== ISSUE 13795 ===
+fleet gh: no cache daemon answered (tried 127.0.0.1:4802, 100.99.113.103:4802: cache daemon 127.0.0.1:4802: connect failed: Connection refused (os error 111); cache daemon 100.99.113.103:4802: connect failed: Operation not permitted (os error 1)); resolving in-process
+
+--- COMMENTS (last 4) ---
+2026-11-24T15:25:46Z dezren39: Triage verdict (lane code-g, fleet task 22428, 2026-11-24): open, still blocked — not resolved.  Fresh state checked: OPEN (updated 2026-11-23). No consumer SP named in body or comments. Prerequisites both unmet: - S2 co
+2026-11-24T16:06:17Z dezren39: Verify pass (oc-code-06, queue task 23548, 2026-11-24): still OPEN and not resolved. Prerequisites remain: S2 conformance #13794 (OPEN) depends on S1 #13793 (OPEN, slice packet queued as task 23530). No SAML service prov
+2026-11-27T15:31:43Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-08 state=triaged task=23547 -->  Re-check (oc-code-08, queue task 23547, 2026-11-27): **OPEN, still blocked — no change since 2026-11-24 verdicts.**  Fresh state: #1
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
