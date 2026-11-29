@@ -458,7 +458,28 @@ mod tests {
         let value = sample();
         let bytes = value.encode_canonical().unwrap();
         let decoded = Value::decode_exact(&bytes).unwrap();
-        assert_eq!(decoded, value);
+        // The decoder returns map keys in canonical order (encoded form:
+        // shorter keys first, then bytewise) — "did" < "data" < "nested"
+        // < "version" — not the sample's stored order, so the structural
+        // comparison is against the canonically ordered expectation.
+        let expected = Value::Map(vec![
+            ("did".to_string(), Value::Text("did:plc:example".to_string())),
+            (
+                "data".to_string(),
+                Value::Link(Cid::for_bytes(b"mst root")),
+            ),
+            (
+                "nested".to_string(),
+                Value::Array(vec![
+                    Value::Int(-1),
+                    Value::Bytes(vec![0xde, 0xad]),
+                    Value::Bool(true),
+                    Value::Null,
+                ]),
+            ),
+            ("version".to_string(), Value::Int(3)),
+        ]);
+        assert_eq!(decoded, expected);
         assert_eq!(decoded.encode_canonical().unwrap(), bytes);
     }
 
