@@ -211,9 +211,10 @@ pub const DEFAULT_BRIDGE_FLEET_TOKEN_NAME: &str = "message-bridge.fleet-token";
 /// with no section fleet falls through to the tool's standard local
 /// endpoint. Resolution order for every tool is flag → this setting →
 /// env (`FLEET_<TOOL>_ENDPOINT`) → standard local endpoint (see
-/// [`resolve_tool_endpoint`]). The standard endpoints themselves are
-/// still TBD pending per-service confirmation — the next slice fills
-/// them in; this slice lands the mechanism plus its tests.
+/// [`resolve_tool_endpoint`]). The per-service standards live in
+/// [`Pass1Tool::standard_local_endpoint`] (confirmed values from the
+/// pass-1 design record; [`resolve_pass1_tool_endpoint`] runs the full
+/// chain for one tool).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToolEndpointConfig {
@@ -231,6 +232,83 @@ pub const OPENCHAMBER_ENDPOINT_ENV: &str = "FLEET_OPENCHAMBER_ENDPOINT";
 pub const FLEET_ID_ENDPOINT_ENV: &str = "FLEET_ID_ENDPOINT";
 /// Env var holding an explicit mcpx endpoint.
 pub const MCPX_ENDPOINT_ENV: &str = "FLEET_MCPX_ENDPOINT";
+
+/// Confirmed standard-local OpenCode endpoint (design mill #10389,
+/// pass 1 #10390): the existing fleet session-probe fallback, adopted
+/// by the pass-1 design record
+/// (`doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md` §4) as
+/// OpenCode's standard-local target. Evidence in code:
+/// `pkgs/fleet/crates/fleet/src/session_state.rs`
+/// (`resolve_opencode_base_url` falls back to this value).
+pub const OPENCODE_STANDARD_LOCAL_ENDPOINT: &str = "http://127.0.0.1:13420";
+
+/// Pass-1 tool identity for standard-local endpoint lookup (#10390).
+/// The standard-local target is adapter-owned, never guessed by the
+/// generic resolver: OpenCode has a confirmed HTTP standard above;
+/// OpenChamber, ID and mcpx have none — fleet delegates to the
+/// installed native CLI / the tool's own socket and endpoint
+/// resolution (design record §4 table; open question §8.1 for a
+/// future OpenChamber standalone base).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass1Tool {
+    /// OpenCode: standard-local HTTP endpoint confirmed.
+    OpenCode,
+    /// OpenChamber: no fleet-owned standard; use the installed CLI.
+    OpenChamber,
+    /// ID tool: no single global HTTP endpoint; explicit node/world
+    /// addressing through the installed CLI.
+    Id,
+    /// mcpx: no fleet-guessed endpoint; the daemon client owns local
+    /// socket and remote `ssh://` resolution.
+    Mcpx,
+}
+
+impl Pass1Tool {
+    /// Env var holding an explicit endpoint for this tool (between the
+    /// `[tool]` setting and the standard local endpoint).
+    pub fn endpoint_env(self) -> &'static str {
+        match self {
+            Pass1Tool::OpenCode => OPENCODE_ENDPOINT_ENV,
+            Pass1Tool::OpenChamber => OPENCHAMBER_ENDPOINT_ENV,
+            Pass1Tool::Id => FLEET_ID_ENDPOINT_ENV,
+            Pass1Tool::Mcpx => MCPX_ENDPOINT_ENV,
+        }
+    }
+
+    /// Confirmed standard-local target for this tool, or `None` where
+    /// the design record establishes no fleet-owned standard. `None`
+    /// is a deliberate delegation marker, not a gap: callers must not
+    /// substitute a guessed port or another service's endpoint.
+    pub fn standard_local_endpoint(self) -> Option<&'static str> {
+        match self {
+            Pass1Tool::OpenCode => Some(OPENCODE_STANDARD_LOCAL_ENDPOINT),
+            Pass1Tool::OpenChamber | Pass1Tool::Id | Pass1Tool::Mcpx => None,
+        }
+    }
+}
+
+/// Resolve one pass-1 tool endpoint end to end through the #10390
+/// chain: flag → `[tool]` setting → `FLEET_<TOOL>_ENDPOINT` env →
+/// the tool's confirmed standard-local target. Blank levels count as
+/// unset (see [`resolve_tool_endpoint`]). Returns `None` where the
+/// tool has no fleet-owned standard and nothing explicit was given —
+/// the caller then delegates to the native CLI instead of dialling a
+/// guessed endpoint.
+pub fn resolve_pass1_tool_endpoint(
+    tool: Pass1Tool,
+    flag: Option<&str>,
+    setting: Option<&str>,
+    env: Option<&str>,
+) -> Option<String> {
+    for candidate in [flag, setting, env] {
+        if let Some(value) = candidate {
+            if !value.trim().is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    tool.standard_local_endpoint().map(str::to_string)
+}
 
 /// Resolve one pass-1 tool endpoint in flag → setting → env → standard
 /// order (#10390). Blank levels (empty or whitespace-only) count as
@@ -604,6 +682,16 @@ pub struct SecretsConfig {
     /// as unset. Setting a vault with no store is a load-time parse
     /// error.
     pub vault: Option<String>,
+    /// 1Password vault the client-side [`OpSource`](fleet_secrets::OpSource)
+    /// reads through (`op read op://<vault>/<name>/<field>`, #14151).
+    /// Env `FLEET_OP_VAULT` beats this file value when both are set.
+    /// The generalized `[secrets] store`/`vault` (#10358) covers the
+    /// same ground; this alias stays so the #14151 packet's
+    /// documented spelling keeps working.
+    pub op_vault: Option<String>,
+    /// 1Password item field holding the value (`credential` when
+    /// unset). Env `FLEET_OP_FIELD` beats this file value.
+    pub op_field: Option<String>,
 }
 
 /// `[<role>]` — a broker role's local transport view (#6215,
@@ -1056,6 +1144,8 @@ impl Config {
             (&self.proxy.cf_access_file, "[proxy] cf_access_file"),
             (&self.proxy.connect_udp_listen, "[proxy] connect_udp_listen"),
             (&self.secrets.token_file, "[secrets] token_file"),
+            (&self.secrets.op_vault, "[secrets] op_vault"),
+            (&self.secrets.op_field, "[secrets] op_field"),
             (&self.dispatch.url, "[dispatch] url"),
             (&self.dispatch.token_name, "[dispatch] token_name"),
             (&self.gh.cache_local, "[gh] cache_local"),
@@ -1958,6 +2048,31 @@ impl Config {
         }
     }
 
+    /// The 1Password vault for the client-side op source (#14151),
+    /// if the operator named one in `[secrets]`. Env
+    /// `FLEET_OP_VAULT` beats this value; see
+    /// `fleet_secrets::OpSource::from_config`.
+    pub fn secrets_op_vault(&self) -> Option<String> {
+        self.secrets
+            .op_vault
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The 1Password item field for the client-side op source
+    /// (#14151), if the operator named one in `[secrets]`. Env
+    /// `FLEET_OP_FIELD` beats this value.
+    pub fn secrets_op_field(&self) -> Option<String> {
+        self.secrets
+            .op_field
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    }
+
     /// `~/.local/state/fleet` (or `$XDG_STATE_HOME/fleet`).
     pub fn state_dir() -> PathBuf {
         Self::state_dir_from(env_xdg_base("XDG_STATE_HOME"), &home_dir())
@@ -2136,6 +2251,64 @@ mod tests {
             Some("http://127.0.0.1:4096")
         );
         assert!(cfg.mcpx.endpoint.is_none());
+    }
+
+    #[test]
+    fn standard_endpoints_match_pass1_design_record() {
+        // Oracle: doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md
+        // §4 table. OpenCode's standard is the existing session-probe
+        // fallback (pkgs/fleet/crates/fleet/src/session_state.rs); the
+        // other three tools have no fleet-owned standard URL — they
+        // delegate to the native CLI / the tool's own resolution, so a
+        // guessed port or a reused credential must never appear here.
+        assert_eq!(
+            Pass1Tool::OpenCode.standard_local_endpoint(),
+            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT)
+        );
+        assert_eq!(OPENCODE_STANDARD_LOCAL_ENDPOINT, "http://127.0.0.1:13420");
+        assert_eq!(Pass1Tool::OpenChamber.standard_local_endpoint(), None);
+        assert_eq!(Pass1Tool::Id.standard_local_endpoint(), None);
+        assert_eq!(Pass1Tool::Mcpx.standard_local_endpoint(), None);
+    }
+
+    #[test]
+    fn standard_endpoints_resolve_through_precedence() {
+        // The confirmed standards resolve through the same flag →
+        // setting → env → standard chain: nothing set falls through to
+        // the standard, and every explicit level still wins in order.
+        let cfg = Config::default();
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::OpenCode, None, None, None),
+            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT.to_string())
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(
+                Pass1Tool::OpenCode,
+                None,
+                cfg.opencode.endpoint.as_deref(),
+                Some("http://env:13420"),
+            ),
+            Some("http://env:13420".to_string())
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(
+                Pass1Tool::OpenCode,
+                Some("http://flag:13420"),
+                Some("http://file:13420"),
+                Some("http://env:13420"),
+            ),
+            Some("http://flag:13420".to_string())
+        );
+        // No fleet-owned standard and nothing explicit: no guessed
+        // endpoint — the caller delegates to the native CLI.
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::Mcpx, None, None, None),
+            None
+        );
+        assert_eq!(
+            resolve_pass1_tool_endpoint(Pass1Tool::Id, None, None, Some("http://env:1"),),
+            Some("http://env:1".to_string())
+        );
     }
 
     #[test]
@@ -3040,6 +3213,10 @@ socket = "rel/s.sock"
             ),
             ("[secrets]\ntoken_file = \"\"\n", "[secrets] token_file"),
             ("[secrets]\ntoken_file = \"  \"\n", "[secrets] token_file"),
+            ("[secrets]\nop_vault = \"\"\n", "[secrets] op_vault"),
+            ("[secrets]\nop_vault = \"  \"\n", "[secrets] op_vault"),
+            ("[secrets]\nop_field = \"\"\n", "[secrets] op_field"),
+            ("[secrets]\nop_field = \"  \"\n", "[secrets] op_field"),
             ("[dispatch]\nurl = \"\"\n", "[dispatch] url"),
             ("[dispatch]\nurl = \"  \"\n", "[dispatch] url"),
             ("[dispatch]\ntoken_name = \"\"\n", "[dispatch] token_name"),
@@ -3133,6 +3310,20 @@ socket = "rel/s.sock"
             }
             other => panic!("expected Parse error for unknown store, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn secrets_op_vault_and_field_parse() {
+        // #14151: the op backend selection is visible in fleet.toml.
+        let (_dir, path) = write_temp("[secrets]\nop_vault = \"Dev\"\nop_field = \"password\"\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_op_vault().as_deref(), Some("Dev"));
+        assert_eq!(cfg.secrets_op_field().as_deref(), Some("password"));
+        // Omitted keeps the op source off.
+        let (_dir2, path2) = write_temp("");
+        let cfg2 = Config::load_from(&path2).unwrap();
+        assert_eq!(cfg2.secrets_op_vault(), None);
+        assert_eq!(cfg2.secrets_op_field(), None);
     }
 
     // ---- [host] manifest + location resolution (#6770, #5687) ----

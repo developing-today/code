@@ -283,6 +283,7 @@ var implementedEffectProbes = map[string]string{
 	"http.idleConnTimeout":               "TestHTTPIdleConnTimeoutExpiresAnIdleClientConnection",
 	"transport.bearerToken":              "TestTransportBearerTokenGatesTheDaemon",
 	"auth.mode":                          "TestAuthModeRequiredGatesTCPButNotTheSocket",
+	"auth.capabilityCeilings":            "TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling",
 	"transport.allowedOrigins":           "TestTransportAllowedOriginsAreServed",
 	"transport.sessionMetaKeys":          "TestTransportSessionMetaKeysNameTheSession",
 	"transport.sseKeepAlive":             "TestTransportSSEKeepAliveCommentsOnAQuietStream",
@@ -523,6 +524,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestTransportAllowedOriginsAreServed":                                           TestTransportAllowedOriginsAreServed,
 	"TestTransportBearerTokenGatesTheDaemon":                                         TestTransportBearerTokenGatesTheDaemon,
 	"TestAuthModeRequiredGatesTCPButNotTheSocket":                                    TestAuthModeRequiredGatesTCPButNotTheSocket,
+	"TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling":                           TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling,
 	"TestTransportSSEKeepAliveCommentsOnAQuietStream":                                TestTransportSSEKeepAliveCommentsOnAQuietStream,
 	"TestTransportSessionMetaKeysNameTheSession":                                     TestTransportSessionMetaKeysNameTheSession,
 	"TestTransportStdioDrainBoundsServeShutdown":                                     TestTransportStdioDrainBoundsServeShutdown,
@@ -3895,7 +3897,7 @@ func TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment(t *test
 		t.Fatalf("oracle: by default the destructive call should run:\n%s", out)
 	}
 	e := newEnv(t, oneServer)
-	e.setenv("MCPX_ELICIT_CONFIRM_DESTRUCTIVE=true")
+	e.setenv("MCPX_ELICIT_CONFIRM_DESTRUCTIVE=true", "MCPX_ELICIT_ASK_TIMEOUT=2s")
 	out, err := e.try("call", "demo.wipe", `{}`)
 	if err == nil {
 		t.Fatalf("with elicit.confirmDestructive=true the headless destructive call should be refused; got:\n%s", out)

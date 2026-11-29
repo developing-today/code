@@ -11,12 +11,29 @@ import (
 )
 
 func TestUnixHTTPTransportInitializeListAndCall(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "mcp.sock")
+	// The socket must live in a short directory: t.TempDir() nests under
+	// TMPDIR as <tmp>/<TestName><random>/001, and a nix sandbox build's
+	// TMPDIR is long and deeply nested itself, so the path exceeds
+	// Darwin's 104-byte sockaddr_un limit and bind fails with EINVAL
+	// (#16639) -- in a test whose subject is the transport, not socket
+	// paths. This mirrors testsupport.SocketDir, which this internal
+	// test package cannot import (testsupport imports mcpclient, so the
+	// import would cycle). Oracle: the mcp.sock path fits the 100-byte
+	// usable ceiling daemon.maxSocketPath uses.
+	dir, err := os.MkdirTemp("/tmp", "mcpx-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "mcp.sock")
+	if len(socket) > 100 {
+		t.Fatalf("socket path %q is %d bytes, over the 100-byte unix socket ceiling", socket, len(socket))
+	}
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
@@ -54,7 +71,7 @@ func TestUnixHTTPTransportInitializeListAndCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if got := client.ServerInfo.Instance; got != "unix-fixture" {
 		t.Fatalf("initialize instance = %q, want unix-fixture", got)
 	}

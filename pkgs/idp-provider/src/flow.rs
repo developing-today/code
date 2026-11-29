@@ -23,6 +23,8 @@
 use crate::audit::AuditLog;
 use crate::doors::PendingDoor;
 use crate::identities::IdentityStore;
+use crate::ratelimit::RateLimiter;
+use crate::session::SessionStore;
 use crate::registry::{
     LOCAL_DOOR_PROVIDER, ProviderConfig, now_unix, random_b64url, url_encode, verify_credential,
 };
@@ -69,6 +71,12 @@ pub struct FlowState {
     /// Parked federated-door authorize requests, by state handle.
     pub pending_doors: Mutex<HashMap<String, PendingDoor>>,
     codes: Mutex<HashMap<String, AuthCode>>,
+    /// Account-management sessions (#16655), established by door
+    /// logins completed with an active identity.
+    pub sessions: SessionStore,
+    /// Rate limiter guarding session establishment and the
+    /// account surface (#16655).
+    pub rate_limiter: RateLimiter,
     pub issuer: String,
 }
 
@@ -103,6 +111,8 @@ impl FlowState {
             http: reqwest::Client::new(),
             pending_doors: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
+            sessions: SessionStore::new(),
+            rate_limiter: RateLimiter::new(),
             issuer,
         }
     }
@@ -143,6 +153,43 @@ impl FlowState {
                 roles: row.roles,
             })
     }
+}
+
+impl FlowState {
+    /// Establish an account-management session for an identity
+    /// that has just completed a door login as `active` (#16655),
+    /// bound to the account the login resolved to. Returns the
+    /// `Set-Cookie` header value to attach to the login's redirect
+    /// response, or `None` when establishment is rate-limited or
+    /// the session store is unavailable — the door login itself
+    /// (the authorization code) is never affected either way.
+    pub fn establish_session_cookie(
+        &self,
+        identity_key: &str,
+        account_id: &str,
+    ) -> Option<String> {
+        if !self.rate_limiter.allow(
+            "session",
+            identity_key,
+            crate::session::SESSION_ESTABLISH_LIMIT,
+            crate::session::SESSION_ESTABLISH_WINDOW_SECS,
+        ) {
+            return None;
+        }
+        let token = self.sessions.create(account_id, identity_key)?;
+        Some(crate::session::session_cookie_header(&token))
+    }
+}
+
+/// Attach an established session's cookie to a door login's
+/// redirect response, when one was established.
+pub(crate) fn with_session_cookie(mut response: Response, cookie: Option<String>) -> Response {
+    if let Some(cookie) = cookie {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -539,7 +586,14 @@ fn authorize(flow: &FlowState, p: AuthorizeParams) -> Response {
     if let Some(state) = &p.state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // an account-management session (#16655), carried back on the
+    // redirect as a cookie scoped to the account surface.
+    let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    with_session_cookie(
+        response,
+        flow.establish_session_cookie(&identity_key, &account_id),
+    )
 }
 
 pub async fn authorize_get(

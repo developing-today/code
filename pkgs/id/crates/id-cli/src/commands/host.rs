@@ -20,7 +20,8 @@ use crate::cli::HostCommand;
 /// `--start` world cannot start (every world already live is drained
 /// first), or a world fails to drain on Ctrl-C. `start`, `stop`,
 /// `archive` and `restore` fail when no host runs on the data root or
-/// the host refuses the act. `list` and `inspect` fail when the host
+/// the host refuses the act. `adopt` fails when the directory is
+/// missing, holds no journal, or is already recorded. `list` and `inspect` fail when the host
 /// file is unreadable or names another data root; `inspect` also fails
 /// for a world the host file does not record.
 pub async fn cmd_host(command: HostCommand) -> Result<()> {
@@ -92,6 +93,12 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             actor,
             json,
         } => operator_act(&root, ControlAct::Restore, world, actor, json).await,
+        HostCommand::Adopt {
+            root,
+            world,
+            actor,
+            json,
+        } => adopt_act(&root, world, actor, json).await,
         HostCommand::Pin {
             root,
             world,
@@ -327,6 +334,49 @@ async fn import_act(
     let mut body = serde_json::to_value(&manifest)?;
     body["path"] = serde_json::json!(path);
     print_body("restored", &body, json)
+}
+
+/// Adopt a world directory copied into `root` as an asleep world:
+/// through the host running on `root` when one answers, or into the
+/// host file directly when none does (#10697 copy-in). Prints
+/// `<world> asleep`, or the answer as JSON with `--json`.
+async fn adopt_act(root: &std::path::Path, world: String, actor: String, json: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use id_worlds::host_control::{ControlRequest, try_request};
+        let message = ControlRequest::Adopt {
+            world: world.clone(),
+            actor: actor.clone(),
+        };
+        if let Some(answer) = try_request(root, &message).await? {
+            if !answer.ok {
+                anyhow::bail!(
+                    "{}",
+                    answer
+                        .error
+                        .unwrap_or_else(|| "the host refused without a reason".to_owned())
+                );
+            }
+            let body = answer.body.unwrap_or_default();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+            } else {
+                print!("{}", act_line(&body));
+            }
+            return Ok(());
+        }
+    }
+    let mut file = HostFile::read_or_rebuild(root)
+        .with_context(|| format!("reading data root {}", root.display()))?;
+    file.adopt(root, &world, &actor)?;
+    file.save(root)?;
+    let body = serde_json::json!({ "world": world, "state": "asleep" });
+    if json {
+        println!("{}", serde_json::to_string_pretty(&body)?);
+    } else {
+        print!("{}", act_line(&body));
+    }
+    Ok(())
 }
 
 /// Run a one-shot restore drill for `world` in the data root `root` and
@@ -919,6 +969,73 @@ mod tests {
             settings_line(&settings_body(&file, "w").unwrap()),
             "w asleep pinned=true wake=operator\n"
         );
+    }
+
+    #[tokio::test]
+    async fn adopt_records_a_copied_in_world_in_the_host_file() {
+        let root = tempfile::TempDir::new().unwrap();
+        // A resident world first, so the host file exists and does not
+        // record the world copied in below.
+        let resident = root.path().join("resident");
+        std::fs::create_dir_all(resident.join("modules")).unwrap();
+        std::fs::write(resident.join("journal.jsonl"), "").unwrap();
+        HostFile::rebuild(root.path())
+            .unwrap()
+            .save(root.path())
+            .unwrap();
+
+        let dir = root.path().join("arrived");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+        adopt_act(
+            root.path(),
+            "arrived".to_owned(),
+            "operator".to_owned(),
+            false,
+        )
+        .await
+        .unwrap();
+        let file = HostFile::load(root.path()).unwrap();
+        assert_eq!(file.worlds.len(), 2);
+        assert_eq!(
+            file.worlds["arrived"].state,
+            id_worlds::host::LifecycleState::Asleep
+        );
+        assert_eq!(file.worlds["arrived"].history[0].actor, "operator");
+
+        // Already recorded, missing, and journal-less are all refused.
+        assert!(
+            adopt_act(
+                root.path(),
+                "arrived".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            adopt_act(
+                root.path(),
+                "missing".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
+        );
+        std::fs::create_dir_all(root.path().join("notaworld")).unwrap();
+        assert!(
+            adopt_act(
+                root.path(),
+                "notaworld".to_owned(),
+                "operator".to_owned(),
+                false
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(HostFile::load(root.path()).unwrap().worlds.len(), 2);
     }
 
     #[tokio::test]

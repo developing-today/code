@@ -77,6 +77,7 @@ pub fn run(args: &[String]) -> i32 {
         "checkpoint" => cmd_checkpoint(rest),
         "park" => cmd_park(rest),
         "reprioritize" => cmd_reprioritize(rest),
+        "resume-update" => cmd_resume_update(rest),
         "wake" => cmd_wake(rest),
         "block" => cmd_block(rest),
         "unblock" => cmd_unblock(rest),
@@ -157,6 +158,28 @@ pub fn guard_rows(limit: i64) -> Result<Vec<Value>, String> {
         }
     }
     Ok(rows)
+}
+
+/// #14716 (1c): the broker's live overlay selection view for one
+/// host — the offers fresh at the broker's clock, parsed back into
+/// the overlay's own shape. Best-effort by design, on the bounded
+/// roundtrip (#13146): any failure — no route, a non-ok envelope,
+/// a malformed entry — is `None`, and the caller falls back to
+/// deciding without the overlay rather than failing its own verb.
+/// Library-shaped: never prints, never exits.
+pub fn overlay_view(
+    host_id: &str,
+    budget: Duration,
+) -> Option<Vec<crate::live_overlay::OfferLiveness>> {
+    let resp = broker_roundtrip_bounded("/overlay", &json!({"host": host_id}), budget).ok()?;
+    if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return None;
+    }
+    let offers = resp.get("offers")?.as_array()?;
+    offers
+        .iter()
+        .map(|entry| crate::live_overlay::OfferLiveness::from_wire(entry).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -336,6 +359,55 @@ mod tests {
     }
 
     #[test]
+    fn fold_task_events_16383_keeps_only_history_kinds_in_id_order() {
+        // #16383 oracle: the batched show/timeline read folds one
+        // unfiltered /events-list page client-side — history kinds
+        // survive (with timeline_event's normalization:
+        // lane_session_bound reads as session_bound), every other
+        // recorded kind stays out, and the result is in event-id
+        // order regardless of page order.
+        let rows = vec![
+            json!({"id": 3, "kind": "heartbeat", "detail": {}, "created_at": "2026-11-28T00:00:03Z"}),
+            json!({"id": 2, "kind": "lane_session_bound", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:02Z"}),
+            json!({"id": 1, "kind": "claimed", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:01Z"}),
+            json!({"id": 4, "kind": "note_added", "detail": {}, "created_at": "2026-11-28T00:00:04Z"}),
+        ];
+        let out = fold_task_events(&rows, &["claimed", "lane_session_bound", "session_bound"]);
+        let kinds: Vec<&str> = out.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["claimed", "session_bound"]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    #[test]
+    fn show_and_timeline_batch_events_list_16383() {
+        // #16383: show and timeline assemble a task's history
+        // through the batched fetch_task_events (one unfiltered
+        // /events-list call + the client-side fold) instead of
+        // looping one call per kind; the per-kind loop survives
+        // only inside fetch_task_events as its saturation fallback.
+        let src = include_str!("client/commands_query.rs");
+        let show = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show.contains("fetch_task_events(task_id, &history_kinds)"),
+            "cmd_show reads its history through the batched fetch"
+        );
+        let timeline = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("pub(super) fn rollup_event(").next())
+            .unwrap_or("");
+        assert!(
+            timeline.contains("fetch_task_events(task_id, &timeline_kinds)"),
+            "cmd_timeline reads its history through the batched fetch"
+        );
+    }
+
+    #[test]
     fn show_history_uses_history_event_fields_and_is_a_tail() {
         let event = |id, trigger: &str| TimelineEvent {
             id,
@@ -374,6 +446,7 @@ mod tests {
                     "lease-seconds",
                     "lane",
                     "task",
+                    "tasks",
                     "count",
                     "from-session",
                     "platform",
@@ -387,7 +460,7 @@ mod tests {
                     "remaining-budget-minutes",
                     "manual-override",
                 ],
-                &["handoff", "bind"],
+                &["handoff", "bind", "take-over"],
             )
         };
         // Bare: no arguments at all — the probing shape.
@@ -418,6 +491,7 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--task", "123"]), &None).is_none());
+        assert!(bare_claim_refusal(&mk(&["--tasks", "123,124"]), &None).is_none());
         assert!(bare_claim_refusal(&mk(&["--filter", "repo = code"]), &None).is_none());
         assert!(
             bare_claim_refusal(
@@ -723,6 +797,77 @@ mod tests {
         assert!(batch_count_flag(Some(0)).is_err());
         assert!(batch_count_flag(Some(-3)).is_err());
         assert!(batch_count_flag(Some(crate::BATCH_CLAIM_MAX + 1)).is_err());
+    }
+
+    #[test]
+    fn repeated_task_flag_accumulates_for_batch_by_id_9178() {
+        // #9178 §3 (ported from PR #16396): --task repeats to name
+        // a batch. Oracle: every occurrence is kept (repeated and
+        // comma-joined forms read alike), while any other repeated
+        // flag stays a usage error.
+        let argv = |words: &[&str]| words.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11", "--task", "22"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22"]);
+        assert_eq!(args.get("task").as_deref(), Some("11,22"));
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11,22", "--task", "33"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22", "33"]);
+        let single =
+            parse_args_inner_multi(&argv(&["--task", "11"]), &["task"], &[], &["task"]).unwrap();
+        assert_eq!(single.get_i64("task"), Some(11));
+        // A repeated non-repeatable flag is still rejected.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--worker", "a", "--worker", "b"]),
+                &["worker"],
+                &[],
+                &[]
+            )
+            .is_err()
+        );
+        // A repeatable boolean is still a duplicate-flag error.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--bind", "--bind"]),
+                &["task"],
+                &["bind"],
+                &["bind"],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn task_ids_flag_parses_the_named_batch_9178() {
+        // #9178 §3 oracle: --tasks names the batch explicitly —
+        // a comma-separated list of positive ids, whitespace
+        // tolerated; an absent flag is no batch; anything else
+        // is a usage error, never a silent pick.
+        assert_eq!(parse_task_ids_flag(None), Ok(vec![]));
+        assert_eq!(
+            parse_task_ids_flag(Some("12,34".to_string())),
+            Ok(vec![12, 34])
+        );
+        assert_eq!(
+            parse_task_ids_flag(Some(" 7 , 8 ,9".to_string())),
+            Ok(vec![7, 8, 9])
+        );
+        assert!(parse_task_ids_flag(Some("".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("0".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("-3".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,x".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,".to_string())).is_err());
     }
 
     #[test]

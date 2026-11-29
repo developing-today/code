@@ -16,6 +16,7 @@
 //! readiness), DEP-04 (GitHub projection, hierarchy) and CLI-13 (the
 //! commands) consume it.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use serde_json::{Map, Value};
@@ -1271,6 +1272,19 @@ impl Edge {
         }
     }
 
+    /// Whether this edge gates readiness (DEP-04 §3.1, §6.1): only an
+    /// active hard `blocks` edge. Hierarchy, related_to, duplicates
+    /// and supersedes never gate, whatever their status; a resolved
+    /// or removed `blocks` edge gates nothing. External close is not
+    /// represented here at all: `EdgeStatus` has no `closed` value,
+    /// so reading the other end's state can never complete this end
+    /// by itself.
+    pub fn gates_readiness(&self) -> bool {
+        self.relation == Relation::Blocks
+            && self.hardness == Hardness::Hard
+            && self.status == EdgeStatus::Active
+    }
+
     /// Check every D4 field rule.
     pub fn validate(&self) -> Result<(), RelationError> {
         require_decimal("edge_id", &self.edge_id)?;
@@ -1716,6 +1730,288 @@ pub fn increment_decimal(value: &str) -> String {
 /// incomplete evaluation is never ready (D8).
 pub fn blockers_ready(complete: bool, active_hard_blockers: usize) -> bool {
     complete && active_hard_blockers == 0
+}
+
+/// Count the edges that gate readiness (DEP-04 §6.1): the active hard
+/// `blocks` edges. Hierarchy, related_to, duplicates and supersedes
+/// edges contribute nothing, by construction rather than by a second
+/// check at the call site.
+pub fn active_hard_blocker_count(edges: &[Edge]) -> usize {
+    edges.iter().filter(|edge| edge.gates_readiness()).count()
+}
+
+/// Why one edge holds, for the blockers read view (D8): quarantined
+/// edges are held aside by import or repair; a resolved edge with an
+/// override in force reports the override; an edge whose external
+/// end has no provider id blocks by default; anything else that
+/// reaches the view is unsatisfied. Precedence follows
+/// `validate_resolution`: only a resolved edge may carry an
+/// override, so quarantine is checked first.
+pub fn blocker_state(edge: &Edge) -> BlockerState {
+    if edge.status == EdgeStatus::Quarantined {
+        return BlockerState::Quarantined;
+    }
+    if edge
+        .resolution
+        .as_ref()
+        .is_some_and(|resolution| resolution.override_)
+    {
+        return BlockerState::OverrideActive;
+    }
+    if edge.source.missing_node_id() || edge.target.missing_node_id() {
+        return BlockerState::UnresolvedExternal;
+    }
+    BlockerState::Unsatisfied
+}
+
+/// One holding edge in the blockers read view (D8): the edge that
+/// holds and why it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldingBlocker {
+    /// `edge_id` of the holding edge (D4 canonical decimal).
+    pub edge_id: String,
+    /// Why the edge holds, per [`blocker_state`].
+    pub state: BlockerState,
+}
+
+/// The blockers read view for one work item (D8): every active hard
+/// `blocks` edge targeting the work, each with its [`blocker_state`],
+/// and whether the work is ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockersView {
+    /// The holding edges, in input order.
+    pub holders: Vec<HoldingBlocker>,
+    /// True only when the evaluation is complete and nothing holds.
+    pub ready: bool,
+}
+
+/// The blockers read view (D8) for `target_key`: every edge that gates
+/// the work's readiness with why it holds, in input order, plus whether
+/// the work is ready. Only active hard `blocks` edges targeting the work
+/// gate (DEP-04 §6.1); hierarchy, soft, resolved, removed and quarantined
+/// edges, and edges targeting other work, appear nowhere in the view.
+pub fn blockers(target_key: &str, edges: &[Edge], complete: bool) -> BlockersView {
+    let holders = edges
+        .iter()
+        .filter(|edge| edge.gates_readiness() && edge.target.key() == target_key)
+        .map(|edge| HoldingBlocker {
+            edge_id: edge.edge_id.clone(),
+            state: blocker_state(edge),
+        })
+        .collect::<Vec<_>>();
+    let ready = blockers_ready(complete, holders.len());
+    BlockersView { holders, ready }
+}
+
+// ---------------------------------------------------------------------------
+// DEP-04 §4. Native link import mapping
+// ---------------------------------------------------------------------------
+
+closed_enum! {
+    /// How native GitHub links are imported for one repository
+    /// (DEP-04 §4.2). The mode never touches edges a person added.
+    NativeImportMode {
+        /// Nothing is imported.
+        Off => "off",
+        /// Native blockers are written as soft `blocks`; they gate
+        /// nothing and show as "would block".
+        Shadow => "shadow",
+        /// Native blockers are written as hard `blocks` through
+        /// DEP-03's insert check.
+        Enforce => "enforce",
+    }
+}
+
+/// One native GitHub link fact about an issue X, as the `fleet gh`
+/// adapter reads it (DEP-04 §4.1). The mapping is taken from X's side:
+/// the side whose Fleet task becomes the imported edge's target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeLink {
+    /// Issue X is blocked by issue B (native dependency).
+    BlockedBy(EdgeEnd),
+    /// Issue X blocks issue D. Nothing is imported from X's side;
+    /// D's own import writes the edge if D has Fleet work.
+    Blocks(EdgeEnd),
+    /// Issue X has parent P (native sub-issue).
+    Parent(EdgeEnd),
+    /// Issue X has sub-issue C. Nothing is imported from X's side;
+    /// C's own import writes the edge if C has Fleet work.
+    SubIssue(EdgeEnd),
+    /// X was closed as a duplicate of Y, with Y named.
+    DuplicateOf(EdgeEnd),
+    /// X was closed as a duplicate with no target named. No edge;
+    /// the importer records a `dep_import_unmapped` event instead.
+    DuplicateUnnamed,
+    /// A Project "parent" field, tracked-by prose, a task-list
+    /// checkbox, or "blocked by #N" text in a body or comment.
+    /// Prose is never parsed into an edge (#9208 §6).
+    ProseOnly,
+}
+
+/// The one edge a native link imports as (DEP-04 §4.1): the canonical
+/// edge plus the fields every imported row carries — `reason_code =
+/// imported`, `certainty = verified` (GitHub's own native fact, not
+/// an inference) — and the hardness the import mode assigns (§4.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeEdgeSpec {
+    /// The canonical edge the link maps to.
+    pub canonical: CanonicalEdge,
+    /// Whether the imported edge gates readiness.
+    pub hardness: Hardness,
+    /// Where the edge came from; always `imported`.
+    pub origin: EdgeOrigin,
+    /// How sure the ends are; always `verified`.
+    pub certainty: Certainty,
+}
+
+/// Map one native link fact about the issue `task` is linked to, to
+/// the one edge spec it imports as (DEP-04 §4.1), or `None` when the
+/// fact imports no edge from this side. Each relation is imported
+/// from exactly one side, so a link is never written twice by two
+/// imports racing. In `off` mode nothing is imported. A native
+/// blocker is `soft` in `shadow` mode and `hard` in `enforce` mode;
+/// hierarchy and duplicates never gate in any mode, so they are
+/// always `soft`. Pure: no storage, adapter, or provenance stamping
+/// — the importer stamps `provenance.source_ref` when it writes the
+/// row the spec describes.
+pub fn native_link_edge_spec(
+    task: &EdgeEnd,
+    link: &NativeLink,
+    mode: NativeImportMode,
+) -> Result<Option<NativeEdgeSpec>, RelationError> {
+    if mode == NativeImportMode::Off {
+        return Ok(None);
+    }
+    let (canonical, hardness) = match link {
+        NativeLink::BlockedBy(blocker) => {
+            let canonical = normalize(task, RelationSpelling::BlockedBy, blocker)?;
+            let hardness = match mode {
+                NativeImportMode::Shadow => Hardness::Soft,
+                NativeImportMode::Enforce => Hardness::Hard,
+                NativeImportMode::Off => unreachable!("off returned above"),
+            };
+            (canonical, hardness)
+        }
+        NativeLink::Parent(parent) => {
+            let canonical = normalize(task, RelationSpelling::ChildOf, parent)?;
+            (canonical, Hardness::Soft)
+        }
+        NativeLink::DuplicateOf(original) => {
+            let canonical = normalize(task, RelationSpelling::Duplicates, original)?;
+            (canonical, Hardness::Soft)
+        }
+        NativeLink::Blocks(_)
+        | NativeLink::SubIssue(_)
+        | NativeLink::DuplicateUnnamed
+        | NativeLink::ProseOnly => return Ok(None),
+    };
+    Ok(Some(NativeEdgeSpec {
+        canonical,
+        hardness,
+        origin: EdgeOrigin::Imported,
+        certainty: Certainty::Verified,
+    }))
+}
+
+/// The default bound for a hard-`blocks` reachability walk (DEP-03 §5.3).
+/// The SQL insert carries its own `:max_reach`; this constant is the
+/// pure-model default the tests and callers without a measured broker
+/// bound use.
+pub const BLOCKS_REACH_DEFAULT_BOUND: usize = 1024;
+
+/// A bounded BFS over active hard `blocks` edges from `from_key`,
+/// returning the path `from_key → … → to_key` when one exists
+/// (DEP-03 §5.1: `u → v` is a cycle iff `u == v` or a path
+/// `v → u` exists). Only `relation == blocks`, `hardness == hard`
+/// and `status == active` edges are followed; soft, non-`blocks`,
+/// resolved, removed and quarantined edges are not part of the path.
+/// The walk visits each key at most once (the SQL `UNION` semantics),
+/// so it terminates even when the committed graph already holds a
+/// cycle. When the reachable set reaches `max_reach` before the walk
+/// finishes, the check is refused with `graph_evaluation_incomplete`
+/// rather than answered from a partial walk (DEP-03 §5.3).
+pub fn blocks_reachable_path(
+    edges: &[Edge],
+    from_key: &str,
+    to_key: &str,
+    max_reach: usize,
+) -> Result<Option<Vec<String>>, RelationError> {
+    if from_key == to_key {
+        return Ok(Some(vec![from_key.to_string()]));
+    }
+    let mut adjacency: HashMap<String, Vec<String>> = HashMap::new();
+    for edge in edges {
+        if !edge.gates_readiness() {
+            continue;
+        }
+        adjacency
+            .entry(edge.source.key())
+            .or_default()
+            .push(edge.target.key());
+    }
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut parent: HashMap<String, String> = HashMap::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    visited.insert(from_key.to_string());
+    queue.push_back(from_key.to_string());
+    while let Some(current) = queue.pop_front() {
+        if current == to_key {
+            let mut path = vec![current.clone()];
+            let mut node = current;
+            while let Some(prev) = parent.get(&node) {
+                path.push(prev.clone());
+                node = prev.clone();
+            }
+            path.reverse();
+            return Ok(Some(path));
+        }
+        // The walk did not finish within its bound: refuse, never
+        // assume. The target was not popped, and unexpanded nodes may
+        // remain, so no admission decision may rest on this walk.
+        if visited.len() >= max_reach {
+            return Err(RelationError::GraphEvaluationIncomplete {
+                detail: format!(
+                    "blocks reachability from {from_key:?} hit bound {max_reach} after {} visited",
+                    visited.len(),
+                ),
+            });
+        }
+        if let Some(nexts) = adjacency.get(&current) {
+            for next in nexts {
+                if visited.insert(next.clone()) {
+                    parent.insert(next.clone(), current.clone());
+                    queue.push_back(next.clone());
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The DEP-03 §5.1 insertion predicate for a proposed active hard
+/// `blocks` edge `proposed_source_key → proposed_target_key` against
+/// the committed `edges`. Rejects `u == v` as `self_edge` (the
+/// `WHERE :u <> :v` term) and a closing path `v → … → u` as
+/// `dependency_cycle` carrying the path as evidence; a truncated
+/// walk surfaces `graph_evaluation_incomplete`. Returns `Ok(())`
+/// when the edge may be admitted.
+pub fn check_blocks_insert(
+    edges: &[Edge],
+    proposed_source_key: &str,
+    proposed_target_key: &str,
+    max_reach: usize,
+) -> Result<(), RelationError> {
+    if proposed_source_key == proposed_target_key {
+        return Err(RelationError::SelfEdge {
+            key: proposed_source_key.to_string(),
+        });
+    }
+    match blocks_reachable_path(edges, proposed_target_key, proposed_source_key, max_reach)? {
+        Some(path) => Err(RelationError::DependencyCycle {
+            detail: path.join(" -> "),
+        }),
+        None => Ok(()),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2825,6 +3121,428 @@ mod tests {
         assert!(!blockers_ready(true, 1));
         assert!(!blockers_ready(false, 0));
         assert!(!blockers_ready(false, 2));
+    }
+
+    fn hard_blocks(source_id: &str, target_id: &str) -> Edge {
+        let mut out = edge(Relation::Blocks, work(source_id), work(target_id));
+        out.hardness = Hardness::Hard;
+        out.validate().unwrap();
+        out
+    }
+
+    #[test]
+    fn pmo_dep03_blocks_insert_rejects_closing_path() {
+        // Oracle: DEP-03 §5.1. `u → v` is a cycle iff `u == v` or a
+        // path `v → u` of active hard `blocks` edges exists.
+        let committed = vec![hard_blocks("1", "2"), hard_blocks("2", "3")];
+        // 3 → 1 would close 1 → 2 → 3: refused with the path as evidence.
+        let err = check_blocks_insert(
+            &committed,
+            &work("3").key(),
+            &work("1").key(),
+            BLOCKS_REACH_DEFAULT_BOUND,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "dependency_cycle");
+        let RelationError::DependencyCycle { detail } = err else {
+            panic!("expected dependency_cycle");
+        };
+        assert!(detail.contains(&work("1").key()), "{detail}");
+        assert!(detail.contains(&work("3").key()), "{detail}");
+        // 1 → 3 follows the DAG: admitted.
+        check_blocks_insert(
+            &committed,
+            &work("1").key(),
+            &work("3").key(),
+            BLOCKS_REACH_DEFAULT_BOUND,
+        )
+        .unwrap();
+        // Self edge is refused, not admitted.
+        assert_eq!(
+            check_blocks_insert(
+                &committed,
+                &work("1").key(),
+                &work("1").key(),
+                BLOCKS_REACH_DEFAULT_BOUND,
+            )
+            .unwrap_err()
+            .code(),
+            "self_edge"
+        );
+    }
+
+    #[test]
+    fn pmo_dep03_blocks_walk_ignores_non_gating_edges() {
+        // Oracle: DEP-03 §5.1. Soft, non-`blocks`, resolved and
+        // quarantined edges are not part of the path.
+        let mut soft = edge(Relation::Blocks, work("1"), work("2"));
+        assert_eq!(soft.hardness, Hardness::Soft);
+        let mut related = edge(Relation::RelatedTo, work("2"), work("3"));
+        related.validate().unwrap();
+        let mut resolved_edge = hard_blocks("2", "3");
+        resolved_edge.status = EdgeStatus::Resolved;
+        resolved_edge.resolution = resolved("blocker_satisfied");
+        let committed = vec![soft, related, resolved_edge];
+        assert_eq!(
+            blocks_reachable_path(
+                &committed,
+                &work("1").key(),
+                &work("3").key(),
+                BLOCKS_REACH_DEFAULT_BOUND,
+            )
+            .unwrap(),
+            None
+        );
+        check_blocks_insert(
+            &committed,
+            &work("3").key(),
+            &work("1").key(),
+            BLOCKS_REACH_DEFAULT_BOUND,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn pmo_dep03_blocks_walk_fails_closed_on_bound() {
+        // Oracle: DEP-03 §5.3. An unfinished walk refuses with
+        // `graph_evaluation_incomplete`, never an admission.
+        let committed = vec![hard_blocks("1", "2"), hard_blocks("2", "3")];
+        let err =
+            blocks_reachable_path(&committed, &work("1").key(), &work("9").key(), 1).unwrap_err();
+        assert_eq!(err.code(), "graph_evaluation_incomplete");
+        assert_eq!(
+            check_blocks_insert(&committed, &work("9").key(), &work("4").key(), 1)
+                .unwrap_err()
+                .code(),
+            "graph_evaluation_incomplete"
+        );
+    }
+
+    #[test]
+    fn pmo_dep_github_hierarchy_is_not_hard_blocking() {
+        // Oracle: DEP-04 §6.1 + §3.1. A native `blocked_by` and a native
+        // sub-issue parent stay distinct facts; only an active hard
+        // `blocks` edge gates readiness; closing either end completes
+        // nothing by itself.
+        let parent = work("1");
+        let child_a = work("2");
+        let child_b = work("3");
+        let blocker = issue("a/x", "7", Some("I_7"));
+
+        // blocked_by normalises to blocks; parent_of normalises to
+        // hierarchy: the same ends never collapse the two meanings.
+        let blocks = normalize(&blocker, RelationSpelling::Blocks, &child_b).unwrap();
+        assert_eq!(blocks.relation, Relation::Blocks);
+        let hierarchy = normalize(&parent, RelationSpelling::ParentOf, &child_a).unwrap();
+        assert_eq!(hierarchy.relation, Relation::Hierarchy);
+        assert_ne!(blocks.relation, hierarchy.relation);
+
+        // A hard hierarchy edge is refused rather than silently stored.
+        let mut hard_hierarchy = edge(Relation::Hierarchy, parent.clone(), child_a.clone());
+        hard_hierarchy.validate().unwrap();
+        hard_hierarchy.hardness = Hardness::Hard;
+        assert_eq!(
+            hard_hierarchy.validate().unwrap_err().code(),
+            "relation_not_gating"
+        );
+
+        // Readiness: the parent with only hierarchy edges is ready; the
+        // child with one active hard blocker is not, naming only it.
+        let mut hard_blocks = edge(Relation::Blocks, blocker.clone(), child_b.clone());
+        hard_blocks.hardness = Hardness::Hard;
+        hard_blocks.validate().unwrap();
+        let mut soft_hierarchy = edge(Relation::Hierarchy, parent.clone(), child_b.clone());
+        soft_hierarchy.validate().unwrap();
+        assert!(hard_blocks.gates_readiness());
+        assert!(!soft_hierarchy.gates_readiness());
+        // Resolving the blocker stops it gating; removing never gates.
+        let mut resolved_edge = hard_blocks.clone();
+        resolved_edge.status = EdgeStatus::Resolved;
+        resolved_edge.resolution = resolved("blocker_satisfied");
+        assert!(!resolved_edge.gates_readiness());
+        // Every non-blocks relation never gates, even when active.
+        for relation in [
+            Relation::RelatedTo,
+            Relation::Hierarchy,
+            Relation::Duplicates,
+            Relation::Supersedes,
+        ] {
+            let mut advisory = edge(relation, work("11"), work("12"));
+            if relation == Relation::Duplicates {
+                advisory.role = Some(DuplicateRole::SourceIsDuplicate);
+            }
+            advisory.validate().unwrap();
+            assert!(!advisory.gates_readiness(), "{}", relation.as_str());
+        }
+        let parent_edges = vec![soft_hierarchy.clone()];
+        let child_edges = vec![soft_hierarchy, hard_blocks];
+        assert_eq!(active_hard_blocker_count(&parent_edges), 0);
+        assert_eq!(active_hard_blocker_count(&child_edges), 1);
+        assert!(blockers_ready(
+            true,
+            active_hard_blocker_count(&parent_edges)
+        ));
+        assert!(!blockers_ready(
+            true,
+            active_hard_blocker_count(&child_edges)
+        ));
+
+        // Closing either end completes nothing: there is no `closed`
+        // edge status, and no transition leads to one.
+        assert_eq!(
+            EdgeStatus::parse_field("status", "closed")
+                .unwrap_err()
+                .code(),
+            "invalid_schema"
+        );
+        for status in EdgeStatus::ALL {
+            assert_ne!(status.as_str(), "closed");
+            assert!(transition(Some(*status), *status).is_err());
+        }
+        assert!(transition(None, EdgeStatus::Active).is_ok());
+    }
+
+    #[test]
+    fn pmo_dep_blocker_state_names_why_it_holds() {
+        // Oracle: D8. The blockers view names one reason per holding
+        // edge: quarantined edges are held aside, an override in force
+        // wins over the ends, an unresolved external blocks by
+        // default, and a plain active hard blocker is unsatisfied.
+        let mut plain = edge(Relation::Blocks, issue("a/x", "7", Some("I_7")), work("1"));
+        plain.hardness = Hardness::Hard;
+        plain.validate().unwrap();
+        assert_eq!(blocker_state(&plain), BlockerState::Unsatisfied);
+
+        // Only an imported or migrated edge with certainty uncertain
+        // may keep an end without a provider id; it still gates.
+        let mut unresolved = edge(Relation::Blocks, issue("a/x", "7", None), work("1"));
+        unresolved.hardness = Hardness::Hard;
+        assert_eq!(unresolved.validate().unwrap_err().code(), "unresolved_ref");
+        unresolved.reason_code = EdgeOrigin::Imported;
+        unresolved.certainty = Certainty::Uncertain;
+        unresolved.validate().unwrap();
+        assert!(unresolved.gates_readiness());
+        assert_eq!(blocker_state(&unresolved), BlockerState::UnresolvedExternal);
+
+        // A quarantined edge is held aside even though it is hard blocks.
+        let mut quarantined = unresolved.clone();
+        quarantined.status = EdgeStatus::Quarantined;
+        quarantined.resolution = resolved("imported_cycle_held_aside");
+        quarantined.validate().unwrap();
+        assert!(transition(Some(EdgeStatus::Active), EdgeStatus::Quarantined).is_ok());
+        assert!(!quarantined.gates_readiness());
+        assert_eq!(blocker_state(&quarantined), BlockerState::Quarantined);
+
+        // An override is resolved-only; while in force it names the hold.
+        let mut overridden = unresolved.clone();
+        overridden.status = EdgeStatus::Resolved;
+        overridden.resolution = resolved("owner_override");
+        overridden.resolution.as_mut().unwrap().override_ = true;
+        overridden.validate().unwrap();
+        assert_eq!(blocker_state(&overridden), BlockerState::OverrideActive);
+    }
+
+    #[test]
+    fn pmo_dep_blockers_view_lists_each_hold() {
+        // Oracle: D8. The blockers view lists each active hard `blocks`
+        // edge targeting the work with its `blocker_state`, and reports
+        // ready only when the evaluation is complete and nothing holds.
+        let target = work("1").key();
+        let mut plain = edge(Relation::Blocks, issue("a/x", "7", Some("I_7")), work("1"));
+        plain.hardness = Hardness::Hard;
+        plain.validate().unwrap();
+
+        let mut unresolved = edge(Relation::Blocks, issue("a/x", "9", None), work("1"));
+        unresolved.hardness = Hardness::Hard;
+        unresolved.edge_id = "9".to_string();
+        unresolved.reason_code = EdgeOrigin::Imported;
+        unresolved.certainty = Certainty::Uncertain;
+        unresolved.validate().unwrap();
+
+        // Edges that must not appear: a hard blocker for other work, a
+        // soft `blocks` edge, a hierarchy edge, and a resolved edge.
+        let mut other = edge(Relation::Blocks, issue("a/x", "7", Some("I_7")), work("2"));
+        other.hardness = Hardness::Hard;
+        other.edge_id = "11".to_string();
+
+        let soft = edge(Relation::Blocks, issue("a/x", "7", Some("I_7")), work("1"));
+
+        let hierarchy = edge(Relation::Hierarchy, work("3"), work("1"));
+
+        let mut resolved_edge = edge(Relation::Blocks, issue("a/x", "7", Some("I_7")), work("1"));
+        resolved_edge.hardness = Hardness::Hard;
+        resolved_edge.edge_id = "13".to_string();
+        resolved_edge.status = EdgeStatus::Resolved;
+        resolved_edge.resolution = resolved("blocker_satisfied");
+
+        let edges = vec![plain, unresolved, other, soft, hierarchy, resolved_edge];
+
+        // Complete evaluation with two holders: not ready.
+        let view = blockers(&target, &edges, true);
+        assert_eq!(view.holders.len(), 2);
+        assert_eq!(view.holders[0].edge_id, "7");
+        assert_eq!(view.holders[0].state, BlockerState::Unsatisfied);
+        assert_eq!(view.holders[1].edge_id, "9");
+        assert_eq!(view.holders[1].state, BlockerState::UnresolvedExternal);
+        assert!(!view.ready);
+
+        // Nothing holds: ready follows the evaluation flag.
+        let clear = blockers(&target, &edges[2..], true);
+        assert!(clear.holders.is_empty());
+        assert!(clear.ready);
+        let incomplete = blockers(&target, &edges[2..], false);
+        assert!(incomplete.holders.is_empty());
+        assert!(!incomplete.ready);
+    }
+
+    #[test]
+    fn pmo_dep_native_link_maps_to_one_edge_spec() {
+        // Oracle: DEP-04 §4.1 + §4.2. Each native GitHub link fact
+        // about an issue maps to exactly one imported edge spec, taken
+        // from the side whose Fleet task becomes the target — or to
+        // no edge, for the facts §4.1 imports nothing from. Imported
+        // rows carry reason_code=imported and certainty=verified; a
+        // native blocker is soft in shadow mode and hard in enforce
+        // mode, and off mode imports nothing.
+        let task = work("1");
+        let blocker = issue("a/x", "7", Some("I_7"));
+        let parent = work("2");
+
+        // Native blockedBy, shadow: blocks, blocker -> task, soft.
+        let shadow = native_link_edge_spec(
+            &task,
+            &NativeLink::BlockedBy(blocker.clone()),
+            NativeImportMode::Shadow,
+        )
+        .unwrap()
+        .expect("shadow blockedBy imports one spec");
+        assert_eq!(shadow.canonical.relation, Relation::Blocks);
+        assert_eq!(shadow.canonical.source, blocker);
+        assert_eq!(shadow.canonical.target, task);
+        assert_eq!(shadow.canonical.role, None);
+        assert_eq!(shadow.hardness, Hardness::Soft);
+        assert_eq!(shadow.origin, EdgeOrigin::Imported);
+        assert_eq!(shadow.certainty, Certainty::Verified);
+
+        // Native blockedBy, enforce: the same edge, hard. The spec
+        // builds a valid D4 edge under both modes' hardness.
+        let enforce = native_link_edge_spec(
+            &task,
+            &NativeLink::BlockedBy(issue("a/x", "7", Some("I_7"))),
+            NativeImportMode::Enforce,
+        )
+        .unwrap()
+        .expect("enforce blockedBy imports one spec");
+        assert_eq!(enforce.canonical, shadow.canonical);
+        assert_eq!(enforce.hardness, Hardness::Hard);
+        for spec in [&shadow, &enforce] {
+            let mut imported = edge(
+                spec.canonical.relation,
+                spec.canonical.source.clone(),
+                spec.canonical.target.clone(),
+            );
+            imported.hardness = spec.hardness;
+            imported.reason_code = spec.origin;
+            imported.certainty = spec.certainty;
+            imported.validate().unwrap();
+        }
+
+        // Off mode imports nothing, whatever the fact.
+        assert_eq!(
+            native_link_edge_spec(
+                &task,
+                &NativeLink::BlockedBy(issue("a/x", "7", Some("I_7"))),
+                NativeImportMode::Off,
+            )
+            .unwrap(),
+            None
+        );
+
+        // Native parent: hierarchy, parent -> task, soft in both
+        // importing modes (hierarchy never gates).
+        for mode in [NativeImportMode::Shadow, NativeImportMode::Enforce] {
+            let spec = native_link_edge_spec(&task, &NativeLink::Parent(parent.clone()), mode)
+                .unwrap()
+                .expect("parent imports one spec");
+            assert_eq!(spec.canonical.relation, Relation::Hierarchy);
+            assert_eq!(spec.canonical.source, parent);
+            assert_eq!(spec.canonical.target, task);
+            assert_eq!(spec.hardness, Hardness::Soft);
+            assert_eq!(spec.origin, EdgeOrigin::Imported);
+            assert_eq!(spec.certainty, Certainty::Verified);
+        }
+
+        // Facts §4.1 imports nothing from, from this side: X blocks
+        // D, X has sub-issue C, an unnamed duplicate, and prose.
+        for link in [
+            NativeLink::Blocks(issue("a/x", "8", Some("I_8"))),
+            NativeLink::SubIssue(work("3")),
+            NativeLink::DuplicateUnnamed,
+            NativeLink::ProseOnly,
+        ] {
+            assert_eq!(
+                native_link_edge_spec(&task, &link, NativeImportMode::Enforce).unwrap(),
+                None,
+                "{link:?}"
+            );
+        }
+
+        // Closed as duplicate of a named issue: the §3.3 pair, with
+        // the role naming this issue (the task's) as the duplicate.
+        let dup = native_link_edge_spec(
+            &task,
+            &NativeLink::DuplicateOf(issue("a/x", "9", Some("I_9"))),
+            NativeImportMode::Enforce,
+        )
+        .unwrap()
+        .expect("named duplicate imports one spec");
+        assert_eq!(dup.canonical.relation, Relation::Duplicates);
+        assert_eq!(dup.canonical.source, issue("a/x", "9", Some("I_9")));
+        assert_eq!(dup.canonical.target, task);
+        assert_eq!(dup.canonical.role, Some(DuplicateRole::TargetIsDuplicate));
+        assert_eq!(dup.hardness, Hardness::Soft);
+
+        // The same fact between two work items keeps the role on the
+        // stated copy even when pair order moves it to the source.
+        let dup_pair = native_link_edge_spec(
+            &work("9"),
+            &NativeLink::DuplicateOf(work("5")),
+            NativeImportMode::Shadow,
+        )
+        .unwrap()
+        .expect("named duplicate imports one spec");
+        assert_eq!(dup_pair.canonical.source, work("5"));
+        assert_eq!(dup_pair.canonical.target, work("9"));
+        assert_eq!(
+            dup_pair.canonical.role,
+            Some(DuplicateRole::TargetIsDuplicate)
+        );
+        let dup_pair_swapped = native_link_edge_spec(
+            &work("5"),
+            &NativeLink::DuplicateOf(work("9")),
+            NativeImportMode::Shadow,
+        )
+        .unwrap()
+        .expect("named duplicate imports one spec");
+        assert_eq!(dup_pair_swapped.canonical.source, work("5"));
+        assert_eq!(dup_pair_swapped.canonical.target, work("9"));
+        assert_eq!(
+            dup_pair_swapped.canonical.role,
+            Some(DuplicateRole::SourceIsDuplicate)
+        );
+
+        // A native link from an issue to itself is refused, never
+        // mapped to a near edge.
+        assert_eq!(
+            native_link_edge_spec(
+                &task,
+                &NativeLink::BlockedBy(task.clone()),
+                NativeImportMode::Enforce,
+            )
+            .unwrap_err()
+            .code(),
+            "self_edge"
+        );
     }
 
     fn end_strategy() -> impl Strategy<Value = EdgeEnd> {

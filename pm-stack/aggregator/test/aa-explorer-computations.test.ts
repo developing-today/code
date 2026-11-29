@@ -23,8 +23,16 @@ import {
   costScoreTail,
   resolveLabelMode,
   shouldLabelPoint,
+  resolveLimitMode,
+  passesChartLimit,
+  applyChartLimit,
+  capPointsPerBand,
+  resolveMagnify,
+  magnifyWidth,
   sortRows,
   unpricedScoredPoints,
+  providerFacets,
+  filterByProviders,
 } from "../src/assets/aa-explorer-computations.js";
 
 describe("Cost Explorer browser computations", () => {
@@ -474,5 +482,107 @@ describe("chart point-label modes (#1400 remainder)", () => {
     expect(shouldLabelPoint("all", true, true)).toBe(true);
     expect(shouldLabelPoint("none", false, false)).toBe(false);
     expect(shouldLabelPoint("none", true, true)).toBe(false);
+  });
+});
+
+describe("per-chart third-metric limits + magnification (#1400 remainder)", () => {
+  const rows = [
+    { key: "cheap", score: 80, cost: 0.5, time: 130 },
+    { key: "leader", score: 95, cost: 1, time: 100 },
+    { key: "luna", score: 90, cost: 1.25, time: 150 },
+    { key: "unknown", score: 70, cost: null, time: null },
+  ];
+
+  test("resolveLimitMode keeps the three modes, defaults to unset", () => {
+    expect(resolveLimitMode("atmost")).toBe("atmost");
+    expect(resolveLimitMode("atleast")).toBe("atleast");
+    expect(resolveLimitMode("unset")).toBe("unset");
+    expect(resolveLimitMode("bogus")).toBe("unset");
+    expect(resolveLimitMode(undefined)).toBe("unset");
+  });
+
+  test("passesChartLimit gates one value against a numeric threshold", () => {
+    expect(passesChartLimit(0.5, "atmost", "1")).toBe(true);
+    expect(passesChartLimit(1.25, "atmost", "1")).toBe(false);
+    expect(passesChartLimit(1, "atmost", "1")).toBe(true);
+    expect(passesChartLimit(150, "atleast", "100")).toBe(true);
+    expect(passesChartLimit(90, "atleast", "100")).toBe(false);
+    expect(passesChartLimit(999, "unset", "1")).toBe(true);
+    expect(passesChartLimit(999, "atmost", "")).toBe(true);
+    expect(passesChartLimit(999, "atmost", "abc")).toBe(true);
+    expect(passesChartLimit(null, "atmost", "1")).toBe(false);
+  });
+
+  test("applyChartLimit filters rows on the chart's third metric", () => {
+    const byCost = (p: (typeof rows)[number]) => p.cost;
+    expect(applyChartLimit(rows, byCost, { mode: "atmost", value: "1" }).map((p) => p.key)).toEqual([
+      "cheap",
+      "leader",
+    ]);
+    expect(applyChartLimit(rows, byCost, { mode: "atleast", value: "1" }).map((p) => p.key)).toEqual([
+      "leader",
+      "luna",
+    ]);
+    expect(applyChartLimit(rows, byCost, { mode: "unset", value: "1" }).map((p) => p.key)).toEqual([
+      "cheap",
+      "leader",
+      "luna",
+      "unknown",
+    ]);
+    expect(applyChartLimit(rows, byCost, {}).map((p) => p.key)).toEqual(["cheap", "leader", "luna", "unknown"]);
+  });
+
+  test("capPointsPerBand keeps input order with at most N per band", () => {
+    const bandOf = (p: (typeof rows)[number]) => (p.score >= 90 ? 1 : 0);
+    expect(capPointsPerBand(rows, 1, bandOf).map((p) => p.key)).toEqual(["cheap", "leader"]);
+    expect(capPointsPerBand(rows, 2, bandOf).map((p) => p.key)).toEqual(["cheap", "leader", "luna", "unknown"]);
+    expect(capPointsPerBand(rows, "", bandOf).map((p) => p.key)).toEqual(["cheap", "leader", "luna", "unknown"]);
+    expect(capPointsPerBand(rows, 0, bandOf).map((p) => p.key)).toEqual(["cheap", "leader", "luna", "unknown"]);
+  });
+
+  test("resolveMagnify + magnifyWidth: fit is the default, steps are 150/200", () => {
+    expect(resolveMagnify("150")).toBe("150");
+    expect(resolveMagnify("200")).toBe("200");
+    expect(resolveMagnify("fit")).toBe("fit");
+    expect(resolveMagnify("250")).toBe("fit");
+    expect(resolveMagnify(undefined)).toBe("fit");
+    expect(magnifyWidth("fit")).toBe("");
+    expect(magnifyWidth("150")).toBe("150%");
+    expect(magnifyWidth("200")).toBe("200%");
+    expect(magnifyWidth("bogus")).toBe("");
+  });
+});
+
+describe("provider-level selection/filtering (#9853 item 4)", () => {
+  const rows = [
+    { key: "a1", provider: "anthropic", providerName: "Anthropic" },
+    { key: "o1", provider: "openai", providerName: "OpenAI" },
+    { key: "a2", provider: "anthropic", providerName: "Anthropic" },
+    { key: "x1", provider: "xai", providerName: null },
+    { key: "np", provider: null, providerName: null },
+  ];
+
+  test("providerFacets dedupes, counts, falls back to the id, and sorts by display name", () => {
+    expect(providerFacets(rows)).toEqual([
+      { provider: "anthropic", providerName: "Anthropic", count: 2 },
+      { provider: "openai", providerName: "OpenAI", count: 1 },
+      { provider: "xai", providerName: "xai", count: 1 },
+    ]);
+    expect(providerFacets([])).toEqual([]);
+  });
+
+  test("filterByProviders: empty selection keeps every row (providerAny=false semantics)", () => {
+    const all = ["a1", "o1", "a2", "x1", "np"];
+    expect(filterByProviders(rows, []).map((p) => p.key)).toEqual(all);
+    expect(filterByProviders(rows, null).map((p) => p.key)).toEqual(all);
+    expect(filterByProviders(rows, {}).map((p) => p.key)).toEqual(all);
+  });
+
+  test("filterByProviders: array, Set, and S.providers map selections agree; provider-less rows hide while active", () => {
+    const want = ["a1", "a2"];
+    expect(filterByProviders(rows, ["anthropic"]).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, new Set(["anthropic"])).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, { anthropic: true, openai: false }).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, ["anthropic", "openai"]).map((p) => p.key)).toEqual(["a1", "o1", "a2"]);
   });
 });

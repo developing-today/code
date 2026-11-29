@@ -3,7 +3,11 @@
 #
 # Fails when any production Rust file under pkgs/id exceeds 2,500
 # production lines, where production = lines before the first
-# `#[cfg(test)]` line (the #1078 audit method). Test-only files stay
+# test-module boundary line (the #1078 audit method): a line that is
+# exactly `#[cfg(test)]`, or a `#[cfg(all(test, ...))]` gate — a test
+# module with extra conditions (e.g. world_compile.rs's
+# `#[cfg(all(test, feature = "sandbox"))]` tests, #16632) is test
+# code, not production. Test-only files stay
 # out of scope: the package-root `tests/` tree (cargo integration
 # tests), vendored third-party code, and the module-gated test modules
 # in TEST_ONLY below.
@@ -80,6 +84,10 @@ test_only_reason() {
     printf 'module-gated test module (#[cfg(test)] mod tests in src/cli/mod.rs)'
     return 0
     ;;
+  src/groups/tests.rs)
+    printf 'module-gated test module (#[cfg(test)] mod tests in src/groups/mod.rs)'
+    return 0
+    ;;
   esac
   return 1
 }
@@ -114,7 +122,7 @@ is_skipped_dir() {
 }
 
 prod_lines() {
-  awk 'BEGIN { n = 0 } /^[[:space:]]*#\[cfg\(test\)\]$/ { exit } { n++ } END { print n }' "$1"
+  awk 'BEGIN { n = 0 } /^[[:space:]]*#\[cfg\((test\)\]|all\(test[,\)])/ { exit } { n++ } END { print n }' "$1"
 }
 
 scanned=0

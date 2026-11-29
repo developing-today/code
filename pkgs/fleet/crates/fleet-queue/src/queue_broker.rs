@@ -15,8 +15,16 @@
 //!      or unix://<path> for the secrets broker's socket, #6218),
 //!      QUEUE_BROKER_SECRETS_TOKEN_FILE (default ~/.config/secrets-broker/token),
 //!      QUEUE_BROKER_DOOR_URL + QUEUE_BROKER_DOOR_TOKEN_FILE (optional,
-//!      read-only hosted-door probes at POST /door-health and
-//!      POST /door-list for the CF-2b shadow comparison).
+//!      hosted-door probes at POST /door-health,
+//!      POST /door-list, POST /door-show for per-task rows, the
+//!      POST /door-shadow dual-read comparison,
+//!      POST /door-timeline for per-task event history, and the
+//!      POST /door-enqueue first-write probe in the
+//!      CF-2b shadow comparison.
+//!      The broker live overlay (#14716) is served at
+//!      POST /overlay-report (record one offer liveness report)
+//!      and POST /overlay (the selection read path: one host's
+//!      fresh offers).
 //!
 //! Backend: the queue core on the dedicated Turso DB `fleet-queue`
 //! (crate::turso_queue), at QUEUE_BROKER_TURSO_URL with the token
@@ -24,7 +32,7 @@
 //! the only backend: QUEUE_BROKER_BACKEND may be unset or `turso`;
 //! any other value is a startup config error (exit 3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -36,9 +44,10 @@ struct State {
     secrets_url: String,
     secrets_token: String,
     agent: ureq::Agent,
-    /// Optional, read-only hosted-door probes (#14987 CF-2b shadow
+    /// Optional hosted-door probes (#14987 CF-2b shadow
     /// comparison). Queue traffic continues to use Turso until a later
-    /// cutover explicitly routes verbs through this client.
+    /// cutover explicitly routes verbs through this client; /door-enqueue
+    /// is the first write probe and is diagnostic only.
     hosted_door: Option<HostedQueueDoor>,
     /// Filled by the startup thread once the Turso token resolves and
     /// the schema is ensured (#12247); until then queue verbs answer
@@ -55,6 +64,11 @@ struct State {
     /// slow GitHub pass skips instead of piling a second grant loop
     /// onto the same counters.
     coord_sweep_running: Mutex<bool>,
+    /// The broker live overlay (#14715 store, #14716 wire):
+    /// per-host, per-offer liveness reported over `/overlay-report`
+    /// and served to selection over `/overlay`. Runtime state
+    /// only — never written into the registry file.
+    live_overlay: Mutex<crate::live_overlay::LiveOverlay>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,9 +77,14 @@ struct TrustBundleClientReport {
 }
 
 /// Authenticated client for the hosted queue door. This slice
-/// exposes diagnostic read-only probes (`/door-health`, `/door-list`)
-/// for the CF-2b shadow comparison; it deliberately does not switch
-/// the broker's authoritative store or forward queue writes.
+/// exposes diagnostic probes (`/door-health`,
+/// `/door-list`, `/door-show`, the `/door-shadow` dual-read
+/// comparison, `/door-timeline` per-task event history, and the
+/// `/door-enqueue` first-write probe)
+/// for the CF-2b shadow
+/// comparison; it deliberately does not switch the broker's
+/// authoritative store or forward live queue writes — only explicit
+/// `/door-enqueue` calls reach the door.
 struct HostedQueueDoor {
     base_url: String,
     token: String,
@@ -103,12 +122,14 @@ impl HostedQueueDoor {
         self.forward("health", request)
     }
 
-    /// Forward one read-only verb to the hosted door (#14987 CF-2b):
+    /// Forward one verb to the hosted door (#14987 CF-2b):
     /// POST /v1/queue/<verb> with a Bearer service token and the
     /// original JSON request; the door's broker-envelope response is
     /// returned intact so a shadow comparison can diff it against the
-    /// Turso plane. Only `health` and `list` are exposed as broker
-    /// `/door-*` routes today.
+    /// Turso plane. `health`, `list`, `show`, `shadow`, and
+    /// `timeline` are read-only; `enqueue` is the first write probe,
+    /// exposed as broker `/door-enqueue` only — live `/enqueue`
+    /// traffic still uses Turso.
     fn forward(&self, verb: &str, request: &Value) -> Result<Value, String> {
         let url = format!("{}/v1/queue/{verb}", self.base_url);
         let mut response = self
@@ -121,6 +142,93 @@ impl HostedQueueDoor {
             .body_mut()
             .read_json::<Value>()
             .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))
+    }
+}
+
+/// The ids of one `/list` row set that the other side does not
+/// carry, ascending, capped so a fully diverged plane cannot blow
+/// up the envelope.
+const SHADOW_DIFF_SAMPLE: usize = 25;
+
+/// Compare the two `/list` envelopes a shadow read returns —
+/// local Turso plane first, hosted door second — by task id
+/// (#14987 CF-2b shadow window). Reports the counts each plane
+/// answered, the ids present on exactly one side, and whether the
+/// planes diverge; `complete` is false when either window is
+/// truncated or a row carries no numeric id, so a partial read
+/// can never certify equality. Rows are compared by id only: a
+/// status/payload drift inside the same id set is migration
+/// follow-up, not a cutover blocker at this layer.
+fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
+    let local_rows =
+        crate::client::list_rows(local).map_err(|e| format!("local /list unreadable: {e}"))?;
+    let door_rows =
+        crate::client::list_rows(door).map_err(|e| format!("door /list unreadable: {e}"))?;
+    fn ids(rows: &[Value]) -> (BTreeSet<i64>, usize) {
+        let set: BTreeSet<i64> = rows
+            .iter()
+            .filter_map(|row| row.get("id")?.as_i64())
+            .collect();
+        let unkeyed = rows.len() - set.len();
+        (set, unkeyed)
+    }
+    let (local_ids, unkeyed_local) = ids(&local_rows);
+    let (door_ids, unkeyed_door) = ids(&door_rows);
+    let mut only_in_turso: Vec<i64> = local_ids.difference(&door_ids).copied().collect();
+    let mut only_in_door: Vec<i64> = door_ids.difference(&local_ids).copied().collect();
+    only_in_turso.truncate(SHADOW_DIFF_SAMPLE);
+    only_in_door.truncate(SHADOW_DIFF_SAMPLE);
+    let truncated = |resp: &Value| {
+        resp.get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let complete = !truncated(local) && !truncated(door) && unkeyed_local == 0 && unkeyed_door == 0;
+    // Unkeyed rows cannot be matched across planes, so they count
+    // as divergence: the evidence is insufficient to cut over on.
+    let divergent = !only_in_turso.is_empty()
+        || !only_in_door.is_empty()
+        || unkeyed_local > 0
+        || unkeyed_door > 0;
+    Ok(json!({
+        "divergent": divergent,
+        "complete": complete,
+        "turso_rows": local_rows.len(),
+        "door_rows": door_rows.len(),
+        "turso_total": crate::client::list_total(local),
+        "door_total": crate::client::list_total(door),
+        "only_in_turso": only_in_turso,
+        "only_in_door": only_in_door,
+        "unkeyed_turso_rows": unkeyed_local,
+        "unkeyed_door_rows": unkeyed_door,
+    }))
+}
+
+/// Dual-read shadow comparison for the CF-2b shadow window
+/// (#14987): answer the same `/list` request from the local Turso
+/// plane (the path live traffic uses) and from the hosted door,
+/// and report the divergence the cutover decision needs. Read-only:
+/// neither plane is written, and live traffic keeps using Turso.
+fn door_shadow(st: &State, req: &Value) -> Value {
+    let Some(door) = st.hosted_door.as_ref() else {
+        return fail(3, "hosted queue door is not configured");
+    };
+    let Some(turso) = st.turso.get() else {
+        let why = st
+            .turso_pending
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        return fail(3, format!("queue backend not ready: {why}"));
+    };
+    let local = crate::turso_queue::dispatch(turso, "/list", req);
+    let remote = match door.forward("list", req) {
+        Ok(resp) => resp,
+        Err(e) => return fail(3, e),
+    };
+    match shadow_diff(&local, &remote) {
+        Ok(diff) => ok(diff),
+        Err(e) => fail(3, format!("shadow comparison: {e}")),
     }
 }
 
@@ -1255,6 +1363,76 @@ fn now_unix_seconds() -> u64 {
         .unwrap_or_default()
 }
 
+/// The host id both overlay routes key on: the registry `id`,
+/// required and non-empty — the overlay is keyed by registry id
+/// (#14715), never by a human name, so a report or read under a
+/// name the registry does not know is a caller error, not a
+/// second key space.
+fn overlay_host(req: &Value) -> Result<String, String> {
+    req.get("host")
+        .and_then(Value::as_str)
+        .filter(|host| !host.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "overlay routes need a non-empty \"host\" (the registry id)".to_string())
+}
+
+/// POST /overlay-report (#14716): record one offer liveness
+/// report into the broker overlay. The report's `seen_at`
+/// defaults to the broker's clock; aged-out entries are pruned
+/// on the way in so the store cannot accumulate silence.
+fn overlay_report(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let report = match crate::live_overlay::OfferReport::from_wire(req, now) {
+        Ok(report) => report,
+        Err(e) => return fail(2, e),
+    };
+    let offer = report.offer.clone();
+    let mut overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    overlay.record(&host, report);
+    overlay.prune(now);
+    ok(json!({
+        "host": host,
+        "offer": offer,
+        "hosts": overlay.host_count(),
+    }))
+}
+
+/// POST /overlay (#14716): the selection read path over the
+/// wire — the host's fresh offers at the broker's clock, in
+/// offer-name order, load still optional (unknown is null,
+/// never 0, #13611). An unknown host, or one whose offers have
+/// all aged out, answers an empty `offers` list: absence is the
+/// signal, and it is not an error.
+fn overlay_view(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let offers: Vec<Value> = overlay
+        .selection_view(&host, now)
+        .iter()
+        .map(crate::live_overlay::OfferLiveness::to_wire)
+        .collect();
+    ok(json!({
+        "host": host,
+        "now": now,
+        "ttl_seconds": crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS,
+        "offers": offers,
+    }))
+}
+
 fn dispatch(st: &State, path: &str, req: &Value) -> Value {
     if let Err(e) = validate_durations(path, req) {
         return fail(2, e);
@@ -1269,12 +1447,27 @@ fn dispatch(st: &State, path: &str, req: &Value) -> Value {
             ok(json!({"errors": errors, "warnings": warnings}))
         }
         "/healthz" => ok(queue_broker_health(st)),
+        "/overlay" => overlay_view(st, req),
+        "/overlay-report" => overlay_report(st, req),
         "/door-health" => match &st.hosted_door {
             Some(door) => door.health(req).unwrap_or_else(|e| fail(3, e)),
             None => fail(3, "hosted queue door is not configured"),
         },
         "/door-list" => match &st.hosted_door {
             Some(door) => door.forward("list", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-show" => match &st.hosted_door {
+            Some(door) => door.forward("show", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-shadow" => door_shadow(st, req),
+        "/door-timeline" => match &st.hosted_door {
+            Some(door) => door.forward("timeline", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-enqueue" => match &st.hosted_door {
+            Some(door) => door.forward("enqueue", req).unwrap_or_else(|e| fail(3, e)),
             None => fail(3, "hosted queue door is not configured"),
         },
         _ => {
@@ -1535,6 +1728,7 @@ pub fn run() -> i32 {
         turso_pending: Mutex::new("starting".to_string()),
         trust_bundle_clients: Mutex::new(BTreeMap::new()),
         coord_sweep_running: Mutex::new(false),
+        live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
     });
 
     // #15533: the tailnet address may not exist yet at boot
@@ -1756,6 +1950,78 @@ mod tests {
             turso_pending: Mutex::new("test backend".to_string()),
             trust_bundle_clients: Mutex::new(BTreeMap::new()),
             coord_sweep_running: Mutex::new(false),
+            live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
+        }
+    }
+
+    // Oracle (#14716 acceptance, criterion 1): the overlay is
+    // exposed through the broker wire surface — a report recorded
+    // over /overlay-report is what /overlay serves to selection,
+    // and a stale report ages out of the wire view too.
+    #[test]
+    fn overlay_routes_round_trip_a_report_into_the_selection_view() {
+        let st = test_state();
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        assert_eq!(
+            resp["offers"],
+            json!([]),
+            "unknown host: empty, not an error"
+        );
+
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({"host": "amd-6", "offer": "ssh", "load": 0.25, "healthy": true}),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0]["offer"], "ssh");
+        assert_eq!(offers[0]["load"], json!(0.25));
+        assert_eq!(offers[0]["healthy"], json!(true));
+
+        // A report stamped beyond the TTL never appears.
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({
+                "host": "amd-6",
+                "offer": "commander-door",
+                "seen_at": now_unix_seconds()
+                    - crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS
+                    - 1,
+            }),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1, "stale report aged out: {offers:?}");
+        assert_eq!(offers[0]["offer"], "ssh");
+    }
+
+    // Oracle: the overlay is keyed by registry id; a missing host
+    // or a malformed report is a validation refusal (exit 2),
+    // never a silent write under a wrong key.
+    #[test]
+    fn overlay_routes_require_a_host_and_a_valid_report() {
+        let st = test_state();
+        for (path, req) in [
+            ("/overlay", json!({})),
+            ("/overlay", json!({"host": ""})),
+            ("/overlay-report", json!({"offer": "ssh"})),
+            ("/overlay-report", json!({"host": "amd-6"})),
+            (
+                "/overlay-report",
+                json!({"host": "amd-6", "offer": "ssh", "load": "high"}),
+            ),
+        ] {
+            let resp = dispatch(&st, path, &req);
+            assert_eq!(resp["ok"], json!(false), "{path} {req}: {resp}");
+            assert_eq!(resp["exit"], json!(2), "{path} {req}: {resp}");
         }
     }
 
@@ -2115,6 +2381,111 @@ mod tests {
     }
 
     #[test]
+    fn shadow_diff_reports_id_set_divergence() {
+        // Oracle (#14987 CF-2b shadow window): identical id sets
+        // certify no divergence; an id on exactly one side is
+        // reported on that side; a truncated window or an unkeyed
+        // row withholds the completeness certificate.
+        let local =
+            json!({"ok": true, "rows": [{"id": 1}, {"id": 2}], "total": 2, "truncated": false});
+        let door =
+            json!({"ok": true, "rows": [{"id": 2}, {"id": 3}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&local, &door).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(true));
+        assert_eq!(diff["turso_rows"], json!(2));
+        assert_eq!(diff["door_rows"], json!(2));
+        assert_eq!(diff["only_in_turso"], json!([1]));
+        assert_eq!(diff["only_in_door"], json!([3]));
+
+        let same =
+            json!({"ok": true, "rows": [{"id": 1}, {"id": 2}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&same, &same).unwrap();
+        assert_eq!(diff["divergent"], json!(false));
+        assert_eq!(diff["complete"], json!(true));
+
+        let truncated = json!({"ok": true, "rows": [{"id": 1}], "total": 2, "truncated": true});
+        let diff = shadow_diff(&same, &truncated).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(false));
+
+        let unkeyed = json!({"ok": true, "rows": [{"id": 1}, {"title": "no id"}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&unkeyed, &unkeyed).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(false));
+        assert_eq!(diff["unkeyed_turso_rows"], json!(1));
+
+        assert!(shadow_diff(&json!({"ok": true}), &same).is_err());
+        assert!(shadow_diff(&same, &json!({"ok": true})).is_err());
+    }
+
+    #[test]
+    fn door_shadow_without_door_is_config_error() {
+        // Oracle: POST /door-shadow without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-shadow".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_shadow_without_backend_is_not_ready() {
+        // Oracle: POST /door-shadow with the door configured but
+        // the Turso backend still resolving answers exit 3 without
+        // touching the network — the backend check runs before any
+        // door call.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut state = test_state();
+        state.hosted_door = Some(HostedQueueDoor {
+            base_url: "https://door.invalid".into(),
+            token: "service-token".into(),
+            agent,
+        });
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-shadow".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("backend not ready")
+        );
+    }
+
+    #[test]
     fn door_list_without_door_is_config_error() {
         // Oracle: POST /door-list without QUEUE_BROKER_DOOR_URL
         // configured answers exit 3, mirroring /door-health.
@@ -2122,6 +2493,300 @@ mod tests {
         let request = crate::uds_http::HttpRequest {
             method: "POST".to_string(),
             target: "/door-list".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_timeline_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14942 CF-2 shadow read): the broker forwards a
+        // read-only timeline probe as POST /v1/queue/timeline with a
+        // Bearer service token and the original JSON request; the
+        // door's broker-envelope response is returned intact so a
+        // shadow comparison can diff one task's event history
+        // against the Turso plane.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 23\r\nconnection: close\r\n\r\n{\"ok\":true,\"events\":[]}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .forward("timeline", &json!({"task_id": 23710}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/timeline HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("23710"),
+            "hosted request includes the requested task: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "events": []}));
+    }
+
+    #[test]
+    fn door_timeline_without_door_is_config_error() {
+        // Oracle: POST /door-timeline without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-timeline".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"task_id":23710}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_show_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14942 CF-2b shadow read): the broker forwards a
+        // read-only show probe as POST /v1/queue/show with a Bearer
+        // service token and the original JSON request; the door's
+        // broker-envelope response is returned intact so a shadow
+        // comparison can diff one task row against the Turso plane.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 23\r\nconnection: close\r\n\r\n{\"ok\":true,\"task\":null}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door.forward("show", &json!({"task_id": 23710})).unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/show HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("23710"),
+            "hosted request includes the requested task id: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "task": null}));
+    }
+
+    #[test]
+    fn door_show_without_door_is_config_error() {
+        // Oracle: POST /door-show without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-show".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"task_id":23710}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_enqueue_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14987 CF-2b first write probe): the broker forwards an
+        // enqueue probe as POST /v1/queue/enqueue with a Bearer service
+        // token and the original JSON request; the door's
+        // broker-envelope response is returned intact. Live /enqueue
+        // traffic still uses Turso — only explicit /door-enqueue calls
+        // reach the door.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 26\r\nconnection: close\r\n\r\n{\"ok\":true,\"row\":{\"id\":1}}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .forward("enqueue", &json!({"queue": "repo-health-code-pilot"}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/enqueue HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("repo-health-code-pilot"),
+            "hosted request includes the requested queue: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "row": {"id": 1}}));
+    }
+
+    #[test]
+    fn door_enqueue_without_door_is_config_error() {
+        // Oracle: POST /door-enqueue without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-enqueue".to_string(),
             headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
             body: br#"{"queue":"q"}"#.to_vec(),
             transport: crate::uds_http::RequestTransport {

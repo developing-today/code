@@ -84,6 +84,14 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Adopt a world directory copied into the data root as an asleep
+    /// world (#10697).
+    Adopt {
+        /// The world: the directory's name under the data root.
+        world: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
     /// Pin a world always-live, or unpin it (#10694).
     SetPinned {
         /// The world.
@@ -214,6 +222,9 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
             .map(|()| state_body(&world, LifecycleState::Archived)),
         ControlRequest::Restore { world, actor } => supervisor
             .restore(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
+        ControlRequest::Adopt { world, actor } => supervisor
+            .adopt(&world, &actor)
             .map(|()| state_body(&world, LifecycleState::Asleep)),
         ControlRequest::SetPinned { world, pinned } => supervisor
             .set_pinned(&world, pinned)
@@ -459,6 +470,7 @@ mod tests {
             "stop" => ControlRequest::Stop { world, actor },
             "archive" => ControlRequest::Archive { world, actor },
             "restore" => ControlRequest::Restore { world, actor },
+            "adopt" => ControlRequest::Adopt { world, actor },
             other => panic!("no op {other}"),
         }
     }
@@ -625,6 +637,32 @@ mod tests {
         drop(bind(root.path()).unwrap());
     }
 
+    #[tokio::test]
+    async fn adopt_records_a_copied_in_directory_as_asleep() {
+        let root = data_root_with(&["resident"]);
+        let mut supervisor = Supervisor::open(root.path()).await.unwrap();
+        // A world directory copied into the root after the host opened
+        // it is not recorded until the operator adopts it (#10697).
+        let dir = root.path().join("arrived");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+
+        let adopted = handle(&mut supervisor, act("adopt", "arrived")).await;
+        assert!(adopted.ok, "{adopted:?}");
+        assert_eq!(adopted.body.unwrap()["state"], "asleep");
+        assert_eq!(
+            supervisor.file().worlds["arrived"].state,
+            LifecycleState::Asleep
+        );
+        assert_eq!(supervisor.file().worlds["arrived"].history[0].actor, "ops");
+
+        // Adopting it again is refused and records nothing new.
+        let again = handle(&mut supervisor, act("adopt", "arrived")).await;
+        assert!(!again.ok);
+        assert_eq!(supervisor.file().worlds["arrived"].history.len(), 1);
+        supervisor.shutdown().await.unwrap();
+    }
+
     fn source_hex_of(seed: u8) -> String {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
         crate::world_session::encode_hex(key.verifying_key().as_bytes())
@@ -646,6 +684,9 @@ mod tests {
         assert_eq!(list, ControlRequest::List);
         assert!(parse_source(&source_hex_of(1)).is_ok());
         assert!(parse_source("abc").is_err());
+        let adopt: ControlRequest =
+            serde_json::from_str(r#"{"op":"adopt","world":"w","actor":"ops"}"#).unwrap();
+        assert_eq!(adopt, act("adopt", "w"));
         let wake: ControlRequest =
             serde_json::from_str(r#"{"op":"set_wake","world":"w","wake":"operator"}"#).unwrap();
         assert_eq!(

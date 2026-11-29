@@ -6,6 +6,10 @@ export interface PlacementGuardConfig {
   executable: string;
   policyFile: string;
   quotaCurrentFile: string;
+  /** Steward hard-stop registry (#2732 step 2), consumed by
+   * placement-record exactly as the claim path consumes it (#15851):
+   * a stopped pool refuses the launch before any session is created. */
+  hardStopsFile?: string;
   logError?: (line: string) => void;
 }
 
@@ -44,7 +48,33 @@ const POOL_BY_PROVIDER: Readonly<Record<string, string>> = {
   "opencode.developing-today-0": "opencode-go.developing-today-0",
   "opencode.0x111dev": "opencode-go.0x111dev",
   "cline-pass": "cline-pass",
+  // Ported from serviceIdFor in pm-stack/aggregator/src/quota-gather-map.ts
+  // (#16612 follow-up): the entries where the provider alone names one
+  // pool. _openai is deliberately absent — its pool is credential-split
+  // (openaiPoolServiceId) — and stays skipped. antigravity/_antigravity
+  // are absent here because their pools are per-model splits; they are
+  // resolved by antigravityPoolId below (the antigravityPoolForModel port).
+  _muse: "meta",
+  meta: "meta",
+  opendesign: "opendesign",
+  _commandcode: "_commandcode",
 };
+
+/** Per-model Antigravity pool, ported from antigravityPoolForModel in
+ * pm-stack/aggregator/src/quota-gather-map.ts (#16612 follow-up): the
+ * canonical _antigravity provider splits into _antigravity.gemini /
+ * _antigravity.claude-gpt and the legacy antigravity provider into
+ * antigravity-direct.gemini / antigravity-direct.claude-gpt, split on
+ * whether the model id starts with "gemini". Null for other providers. */
+export function antigravityPoolId(providerID: string, modelId: string): string | null {
+  if (providerID === "_antigravity") {
+    return modelId.startsWith("gemini") ? "_antigravity.gemini" : "_antigravity.claude-gpt";
+  }
+  if (providerID === "antigravity") {
+    return modelId.startsWith("gemini") ? "antigravity-direct.gemini" : "antigravity-direct.claude-gpt";
+  }
+  return null;
+}
 
 /** Resolve an explicit model to its quota serviceId and session provider. */
 export function placementForModel(model: ModelRef | null, activeGoAccountLabel?: string): PlacementGuardResult | null {
@@ -62,6 +92,10 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
       sessionModel: { ...model, providerID: `${providerPrefix}.${activeGoAccountLabel}` },
     };
   }
+  const splitPoolId = antigravityPoolId(model.providerID, model.id);
+  if (splitPoolId) {
+    return { poolId: splitPoolId, sessionModel: model };
+  }
   if (Object.hasOwn(POOL_BY_PROVIDER, model.providerID)) {
     return { poolId: POOL_BY_PROVIDER[model.providerID]!, sessionModel: model };
   }
@@ -70,9 +104,20 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
 
 /**
  * Run placement-record before this dispatch creates an OpenCode session.
- * This first wiring slice covers explicit Go/Zen account routes, a bare Go
- * route resolved to its active account, and ClinePass hints;
- * unknown/default routes remain for the follow-up mapping slice.
+ * This wiring covers explicit Go/Zen account routes, a bare Go route
+ * resolved to its active account, ClinePass hints, the unambiguous
+ * serviceIdFor ports (Meta, OpenDesign, CommandCode), and the per-model
+ * Antigravity split (antigravityPoolId). Credential-split
+ * (_openai) providers, plus unknown/default routes, stay skipped (their seatings carry the
+ * countable skipped trace below, because placement-record truthfully
+ * cannot record a pool-drawn option without naming its pool).
+ *
+ * Every record the helper emits is written to the dispatcher log as a
+ * single `placement-record: {json}` line carrying the #4986 record
+ * fields (option, rule, pool_read_at, supervision) — #16612, the
+ * OpenChamber dispatcher half of #4986 acceptance item 2. A successful
+ * helper run whose record lacks any of those fields fails the launch:
+ * an incomplete record is not a record.
  */
 export function enforcePlacementGuard(
   config: PlacementGuardConfig,
@@ -101,17 +146,19 @@ export function enforcePlacementGuard(
   if (!config.policyFile.trim()) throw new Error("placement-record: policy file is not configured");
   if (!config.quotaCurrentFile.trim()) throw new Error("placement-record: quota-current file is not configured");
 
+  const args = [
+    "--policy",
+    config.policyFile,
+    "--answers",
+    "/dev/stdin",
+    "--quota-current",
+    config.quotaCurrentFile,
+    "--pool",
+    placement.poolId,
+  ];
+  if (config.hardStopsFile?.trim()) args.push("--hard-stops", config.hardStopsFile);
   const command: PlacementCommand = {
-    args: [
-      "--policy",
-      config.policyFile,
-      "--answers",
-      "/dev/stdin",
-      "--quota-current",
-      config.quotaCurrentFile,
-      "--pool",
-      placement.poolId,
-    ],
+    args,
     input: JSON.stringify({
       task: `queue task ${request.taskId} / ${request.repo}`,
       // pm-dispatch runs on the laptop and launches the default R4
@@ -143,6 +190,20 @@ export function enforcePlacementGuard(
   ) {
     throw new Error("placement-record: expected the default R4 opencode-session record");
   }
+  const poolReadAt = (record as { pool_read_at?: unknown }).pool_read_at;
+  const supervision = (record as { supervision?: unknown }).supervision;
+  if (
+    typeof poolReadAt !== "string" ||
+    poolReadAt.trim() === "" ||
+    typeof supervision !== "string" ||
+    supervision.trim() === ""
+  ) {
+    throw new Error("placement-record: record is missing pool_read_at or supervision");
+  }
+  // The record itself lands in the dispatcher log (#16612): the weekly
+  // audit reads option / rule / pool_read_at / supervision from here,
+  // the same fields the claim path logs for its records (#15851).
+  log(`placement-record: ${JSON.stringify(record)}`);
   if ((record as { b4_unknown_read_relied_on?: unknown }).b4_unknown_read_relied_on === true) {
     const b4Line = stderr.startsWith("placement-record: B4")
       ? stderr

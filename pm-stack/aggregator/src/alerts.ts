@@ -23,20 +23,28 @@
 // reinterpreted.
 import type { Config } from "./config.ts";
 import { sendPush, type PushOutcome, type PushTarget } from "./push.ts";
+import { getD1StoreClient } from "./d1-stores.ts";
 import { getTursoStoreClient } from "./turso-stores.ts";
 import {
+  canonicalClass,
   DEFAULT_DELIVERY,
   ensurePushRegistry,
   isPushClient,
+  LEGACY_CLASS_ALIASES,
   MAX_DEVICE_ID_LENGTH,
   MAX_LABEL_LENGTH,
   ItemStageStore,
   mergeDelivery,
+  normalizeClassMap,
   nowIso,
   readDelivery,
+  UnifiedSendStore,
   type DeliveryPrefs,
   type PushClient,
   type PushTransport,
+  type UnifiedSendInput,
+  type UnifiedSendOutcome,
+  type UnifiedSendRow,
 } from "./push-registry.ts";
 import { sqlInt, sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
 import {
@@ -51,6 +59,7 @@ import {
 } from "./notifications.ts";
 import { JsonlNotificationHistory, type NotificationHistoryStore } from "./notification-history.ts";
 import { postCostAnomalyTick, type CostEvidence } from "./cost-anomaly.ts";
+import { runPushSentinelTick } from "./push-sentinel.ts";
 import { getNeedsDrew } from "./needs-drew.ts";
 import { getDecisionSet } from "./decisions.ts";
 import {
@@ -204,27 +213,9 @@ export const MAX_CLASS_KEYS = 16;
  * ("quota-wall"); anything longer is not a class this build knows. */
 export const MAX_CLASS_KEY_LENGTH = 64;
 
-/** Class ids renamed by a ruling, old id → class of record. #14084
- * (Drew, 2026-11-24, comment 7124146989): the answerable class is
- * `needs-user`, not `needs-drew`. A stored map or a caller that still
- * says `needs-drew` means `needs-user`; the old key is never stored
- * again and never reaches the engine. */
-export const LEGACY_CLASS_ALIASES: Readonly<Record<string, string>> = { "needs-drew": "needs-user" };
-
-export const canonicalClass = (cls: string): string =>
-  Object.hasOwn(LEGACY_CLASS_ALIASES, cls) ? LEGACY_CLASS_ALIASES[cls] : cls;
-
-/** Rewrite a class map onto the classes of record. Where a map holds
- * both the old and the new key, the new key's choice wins. */
-export function normalizeClassMap<T>(input: Record<string, T>): Record<string, T> {
-  const out: Record<string, T> = {};
-  for (const [k, v] of Object.entries(input)) {
-    const canonical = canonicalClass(k);
-    if (canonical !== k && Object.hasOwn(input, canonical)) continue;
-    out[canonical] = v;
-  }
-  return out;
-}
+/** Class ids renamed by a ruling — the registry owns the map;
+ * re-exported here so existing importers keep working. */
+export { LEGACY_CLASS_ALIASES, canonicalClass, normalizeClassMap };
 
 export function mergeClasses(input: unknown): Record<string, boolean> {
   const out = { ...DEFAULT_CLASSES };
@@ -545,13 +536,29 @@ export class AlertsStore {
 
   private stages: ItemStageStore | null = null;
 
-  constructor(private readonly db: SqlClient) {}
+  constructor(
+    private readonly db: SqlClient,
+    private readonly registryDb?: SqlClient,
+  ) {}
+
+  /** The push registry connection (CF-5e #15561): the D1 copy when the
+   * backend switch names it, otherwise the ledger connection. Every
+   * push_* table access goes through here; the alerts_* ledger tables
+   * below keep using `db` directly. */
+  private registry(): SqlClient {
+    return this.registryDb ?? this.db;
+  }
 
   /** The staged pipeline for answerable items (#14084 S1), over the
-   * same store connection. */
+   * registry connection. */
   itemStages(): ItemStageStore {
-    if (!this.stages) this.stages = new ItemStageStore(this.db);
+    if (!this.stages) this.stages = new ItemStageStore(this.registry());
     return this.stages;
+  }
+
+  /** The registry connection behind the census and unified ledger. */
+  registryClient(): SqlClient {
+    return this.registry();
   }
 
   private async pendingBatch(
@@ -605,7 +612,7 @@ export class AlertsStore {
 
   private ensureRegistry(): Promise<void> {
     if (!this.registryReady) {
-      const pending = ensurePushRegistry(this.db);
+      const pending = ensurePushRegistry(this.registry());
       this.registryReady = pending;
       pending.catch(() => {
         if (this.registryReady === pending) this.registryReady = null;
@@ -615,7 +622,7 @@ export class AlertsStore {
   }
 
   private async subscriptionByEndpoint(endpoint: string): Promise<PushSubscriptionRow | null> {
-    const rows = await this.db.query<Record<string, unknown>>(
+    const rows = await this.registry().query<Record<string, unknown>>(
       `${SUBSCRIPTION_SELECT} where e.endpoint = ${sqlStr(endpoint)}`,
     );
     return rows[0] ? readSubscriptionRow(rows[0]) : null;
@@ -624,7 +631,7 @@ export class AlertsStore {
   async upsertSubscription(sub: NewSubscription): Promise<PushSubscriptionRow> {
     await this.ensureRegistry();
     const at = sqlStr(nowIso());
-    const endpointRows = await this.db.query<{ id: string }>(
+    const endpointRows = await this.registry().query<{ id: string }>(
       `insert into push_endpoints (id, transport, client, device_id, endpoint, p256dh, auth, label, user_agent, created_at, last_seen_at, gone_count)
        values (${sqlStr(crypto.randomUUID())}, ${sqlStr("webpush")}, ${sqlStr(sub.client ?? "browser")}, ${
          sub.deviceId ? sqlStr(sub.deviceId) : "null"
@@ -641,7 +648,7 @@ export class AlertsStore {
     );
     const endpointId = endpointRows[0]?.id;
     if (!endpointId) throw new Error("push registry upsert returned no endpoint");
-    await this.db.query(
+    await this.registry().query(
       `insert into push_preferences (endpoint_id, classes, quiet, delivery, updated_at)
        values (${sqlStr(endpointId)}, ${sqlJson(sub.classes)}, ${sqlJson(sub.quiet)}, ${sqlJson(
          sub.delivery ?? DEFAULT_DELIVERY,
@@ -659,10 +666,10 @@ export class AlertsStore {
 
   async deleteSubscription(endpoint: string): Promise<boolean> {
     await this.ensureRegistry();
-    await this.db.query(
+    await this.registry().query(
       `delete from push_preferences where endpoint_id in (select id from push_endpoints where endpoint = ${sqlStr(endpoint)})`,
     );
-    const rows = await this.db.query<{ id: string }>(
+    const rows = await this.registry().query<{ id: string }>(
       `delete from push_endpoints where endpoint = ${sqlStr(endpoint)} returning id`,
     );
     return rows.length > 0;
@@ -670,7 +677,9 @@ export class AlertsStore {
 
   async listSubscriptions(): Promise<PushSubscriptionRow[]> {
     await this.ensureRegistry();
-    const rows = await this.db.query<Record<string, unknown>>(`${SUBSCRIPTION_SELECT} order by e.created_at, e.id`);
+    const rows = await this.registry().query<Record<string, unknown>>(
+      `${SUBSCRIPTION_SELECT} order by e.created_at, e.id`,
+    );
     // #3702 decision 3: old stored prefs are not rewritten, but must not
     // be reinterpreted on read. Apply the same per-field fallbacks used at
     // intake so delivery and the prefs page see safe values.
@@ -682,7 +691,7 @@ export class AlertsStore {
    * upsert path resets it too, on re-subscribe). */
   async noteSubscriptionGone(endpoint: string): Promise<"marked" | "pruned"> {
     await this.ensureRegistry();
-    const rows = await this.db.query<{ gone_count: number }>(
+    const rows = await this.registry().query<{ gone_count: number }>(
       `update push_endpoints set gone_count = gone_count + 1 where endpoint = ${sqlStr(endpoint)} returning gone_count`,
     );
     const count = rows[0]?.gone_count ?? 0;
@@ -695,7 +704,7 @@ export class AlertsStore {
 
   async noteSubscriptionAlive(endpoint: string): Promise<void> {
     await this.ensureRegistry();
-    await this.db.query(
+    await this.registry().query(
       `update push_endpoints set gone_count = 0, last_seen_at = ${sqlStr(nowIso())} where endpoint = ${sqlStr(
         endpoint,
       )} and gone_count <> 0`,
@@ -791,6 +800,9 @@ export class AlertsStore {
       await this.db.query(
         `update alerts.notification_sends set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
       );
+      // #14084 S2: the unified ledger's acted_on_at rides the same
+      // exactly-once transition.
+      await this.unifiedSends().markActedByIncident(id);
       return { incident: rows[0], transitioned: true };
     }
     return { incident: await this.getIncident(id), transitioned: false };
@@ -881,17 +893,60 @@ export class AlertsStore {
     outcome: "sent" | "suppressed-quiet" | "suppressed-dedupe" | "gone" | "error";
     /** #14419: injectable for tests; defaults to now. */
     sentAt?: string;
+    /** Registry endpoint id, when the attempt targeted one endpoint. */
+    endpointId?: string;
+    /** Push-service detail for this attempt (status code / reason). */
+    pushStatus?: string;
+    /** The digest delivery a grouped send rode in, if any. */
+    groupRef?: string;
   }): Promise<void> {
     // #14419: stamp sent_at explicitly in ISO-8601 UTC on every row.
     // Relying on the created_at column default left live rows in a
     // format the reader could not parse, so every send was excluded
     // from the measurement roll-up.
     const sentAt = entry.sentAt ?? new Date().toISOString();
+    const cls = canonicalClass(entry.class);
     await this.db.query(
       `insert into alerts.notification_sends (class, object_ref, incident_id, outcome, sent_at)
-       values (${sqlStr(entry.class)}, ${sqlStr(entry.objectRef)}, ${
+       values (${sqlStr(cls)}, ${sqlStr(entry.objectRef)}, ${
          entry.incidentId ? sqlStr(entry.incidentId) : "null"
        }, ${sqlStr(entry.outcome)}, ${sqlStr(sentAt)})`,
+    );
+    // #14084 S2: dual-write the unified ledger. The legacy row above
+    // stays byte-for-byte the shape #14061's backfill expects; the
+    // unified row is the roll-up's input from cutover.
+    await this.unifiedSends().log({
+      endpointId: entry.endpointId,
+      class: cls,
+      objectRef: entry.objectRef,
+      incidentId: entry.incidentId,
+      outcome: entry.outcome,
+      pushStatus: entry.pushStatus,
+      sentAt,
+      groupRef: entry.groupRef,
+    });
+  }
+
+  /** The unified sends ledger (#14084 S2), over the registry connection. */
+  unifiedSends(): UnifiedSendStore {
+    return new UnifiedSendStore(this.registry());
+  }
+
+  /** One unified attempt outside the legacy dual-write (grouped sends:
+   * each candidate in a digest delivery is its own attempt). */
+  async logUnifiedSend(entry: UnifiedSendInput): Promise<void> {
+    await this.unifiedSends().log(entry);
+  }
+
+  /** Every unified send-ledger row (#14084 S2 roll-up input). */
+  async listUnifiedSends(): Promise<UnifiedSendRow[]> {
+    return this.unifiedSends().list();
+  }
+
+  /** Open incidents for the dead-push sentinel (status + delivery state). */
+  async listOpenIncidents(): Promise<{ status: string; delivered_at: string | null }[]> {
+    return this.db.query<{ status: string; delivered_at: string | null }>(
+      `select status, delivered_at from alerts.incidents where status = ${sqlStr("open")}`,
     );
   }
 
@@ -967,15 +1022,15 @@ export async function sendClassTestPush(
     const outcome = await send(target, payload);
     if (outcome.ok) {
       summary.sent += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "sent" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "sent", endpointId: sub.id });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
       summary.gone += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "gone" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "gone", endpointId: sub.id });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
       summary.errors += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "error" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "error", endpointId: sub.id });
     }
   }
   return summary;
@@ -1023,33 +1078,68 @@ export async function sendTestPush(
     const outcome = await send(target, payload);
     if (outcome.ok) {
       summary.sent += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "sent" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "sent", endpointId: sub.id });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
       summary.gone += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "gone" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "gone", endpointId: sub.id });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
       summary.errors += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "error" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "error", endpointId: sub.id });
     }
   }
   return summary;
 }
 
 /**
+ * Push registry backend switch (CF-5e #15561 slice 1). `d1` routes the
+ * five push_* registry tables and the stage pipeline to the D1
+ * fleet-platform copy through getD1StoreClient; anything else keeps the
+ * Turso registry. The alerts_* ledger tables always stay on getClient.
+ * Rollback is unsetting the variable. The D1 copy landed in slice 2
+ * (PR #16444, hash-verified); install.sh renders this variable as `d1`
+ * in the production env — that render is the flip, and the
+ * refresh-at-flip copy plus live verification are the deploy-time
+ * steps recorded on #15561.
+ */
+export const PUSH_REGISTRY_BACKEND_ENV = "PM_PUSH_REGISTRY_BACKEND";
+
+export type PushRegistryBackend = "turso" | "d1";
+
+export function pushRegistryBackend(env: NodeJS.ProcessEnv = process.env): PushRegistryBackend {
+  return env[PUSH_REGISTRY_BACKEND_ENV]?.trim().toLowerCase() === "d1" ? "d1" : "turso";
+}
+
+/**
  * Create the shared store resolver. Keep the in-flight attempt and successful
  * store cached, but clear null/rejected attempts so a later call can recover.
  * Lazy-init contract (success-only memoization): README "Lazy-initialization contract" (#3879).
+ *
+ * Fail-closed: with the D1 registry backend requested but no D1 client
+ * available, the getter rejects instead of silently serving the registry
+ * from Turso — a split-brain write would diverge the two copies. The
+ * rejection clears like any other, so a later call retries.
  */
 export function createAlertsStoreGetter(
   getClient: () => Promise<SqlClient | null> = getTursoStoreClient,
+  getRegistryClient: () => Promise<SqlClient | null> = getD1StoreClient,
+  env: NodeJS.ProcessEnv = process.env,
 ): () => Promise<AlertsStore | null> {
   let storePromise: Promise<AlertsStore | null> | null = null;
 
   return function getAlertsStore(): Promise<AlertsStore | null> {
     if (!storePromise) {
-      const pending = getClient().then((db) => (db ? new AlertsStore(db) : null));
+      const pending = (async () => {
+        const db = await getClient();
+        if (!db) return null;
+        if (pushRegistryBackend(env) === "d1") {
+          const registry = await getRegistryClient();
+          if (!registry) throw new Error("D1 push registry unavailable");
+          return new AlertsStore(db, registry);
+        }
+        return new AlertsStore(db);
+      })();
       storePromise = pending;
       void pending.then(
         (store) => {
@@ -1098,6 +1188,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "sent",
+        endpointId: sub.id,
       });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
@@ -1107,6 +1198,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "gone",
+        endpointId: sub.id,
       });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
@@ -1116,6 +1208,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "error",
+        endpointId: sub.id,
       });
     }
   }
@@ -1351,7 +1444,7 @@ async function runDashboardNotificationTick(
       };
       await append(entry);
       subHistory.push(entry);
-      await store.logSend({ class: candidate.class, objectRef: candidate.objectRef, outcome });
+      await store.logSend({ class: candidate.class, objectRef: candidate.objectRef, outcome, endpointId: sub.id });
       if (result.ok) await store.noteSubscriptionAlive(sub.endpoint);
       else if (result.gone) await store.noteSubscriptionGone(sub.endpoint);
     }
@@ -1429,7 +1522,22 @@ async function runDashboardNotificationTick(
         pending.delete(key);
       }
     }
-    await store.logSend({ class: "digest", objectRef: payload.objectRef, outcome });
+    await store.logSend({ class: "digest", objectRef: payload.objectRef, outcome, endpointId: sub.id });
+    // #14084 S2: each grouped send is its own unified attempt under
+    // the candidate's class (of record), tied to this digest delivery
+    // by group_ref. The legacy ledger keeps the single digest row
+    // above — its shape is #14061's territory, not this slice's. The
+    // optional call keeps hand-rolled legacy-surface fakes working;
+    // the real store always implements the unified ledger.
+    for (const candidate of digestCandidates) {
+      await store.logUnifiedSend?.({
+        endpointId: sub.id,
+        class: candidate.class,
+        objectRef: candidate.objectRef,
+        outcome,
+        groupRef: payload.objectRef,
+      });
+    }
     if (result.ok) await store.noteSubscriptionAlive(sub.endpoint);
     else if (isGone) await store.noteSubscriptionGone(sub.endpoint);
   }
@@ -1498,6 +1606,10 @@ export async function runAlertTick(
     }
   }
   await runDashboardNotificationTick(cfg, store, subs, push, options);
+  // #14084 S2: the dead-push sentinel. Fail-soft by construction (the
+  // tick helper never throws): a sentinel failure must not break
+  // delivery, escalation, or the dashboard tick.
+  await runPushSentinelTick(store, new Date(options.now ?? Date.now()));
 }
 
 let engineStarted = false;

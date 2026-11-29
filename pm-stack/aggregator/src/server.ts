@@ -41,7 +41,15 @@ import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
 import { resolveBwsSecret } from "./secrets.ts";
-import { openMetadataStore, type EpicSlugMap, type IngestionItem } from "./metadata-ingestion.ts";
+import {
+  buildEpicSlugMap,
+  isConfirmedParentAbsent,
+  openMetadataStore,
+  parseNativeParentResponse,
+  type EpicSlugMap,
+  type IngestionItem,
+  type NativeParentLookup,
+} from "./metadata-ingestion.ts";
 import { fleetMetadataDbPath } from "./metadata-db.ts";
 import { createMetadataWebhookHandler } from "./webhook-listener.ts";
 import { requireHome } from "./home.ts";
@@ -113,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
 import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
@@ -244,6 +253,9 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
   secret: () => resolveBwsSecret("pm-aggregator.github-webhook-secret"),
   db: metadataDb,
   epicSlugs: async (item: IngestionItem): Promise<EpicSlugMap> => {
+    // #16011: server-side kind/epic filtering, so the catalog covers all
+    // matching epics instead of filtering after an unfiltered 1000-item
+    // scan window.
     const output = await runMetadataFleet([
       "gh",
       "issue",
@@ -252,6 +264,8 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
       item.repo,
       "--state",
       "all",
+      "--label",
+      "kind/epic",
       "--limit",
       "1000",
       "--json",
@@ -259,17 +273,25 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
     ]);
     const rows: unknown = JSON.parse(output);
     if (!Array.isArray(rows)) throw new Error(`unexpected epic list shape for ${item.repo}`);
-    const slugs: EpicSlugMap = new Map();
-    for (const row of rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[]) {
-      if (!Number.isSafeInteger(row.number) || (row.number as number) < 1) continue;
-      const labels = (row.labels ?? []).map((label) => (typeof label === "string" ? label : String(label.name ?? "")));
-      if (!labels.includes("kind/epic")) continue;
-      for (const label of labels) {
-        const slug = /^epic\/(.+)$/.exec(label)?.[1]?.trim().toLowerCase();
-        if (slug && !slugs.has(slug)) slugs.set(slug, { repo: item.repo, number: row.number as number });
-      }
+    return buildEpicSlugMap(rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[], item.repo);
+  },
+  resolveNativeParent: async (item: { repo: string; number: number }): Promise<NativeParentLookup> => {
+    // #16011: same authoritative contract as the sweeper — a confirmed
+    // 404 means no native parent (null); anything else is retryable
+    // (undefined) and the handler answers non-2xx without writes.
+    let stdout: string;
+    try {
+      stdout = await runMetadataFleet([
+        "gh",
+        "api",
+        `repos/${item.repo}/issues/${item.number}/parent`,
+        "--jq",
+        "{number: .number, repo_url: .repository_url}",
+      ]);
+    } catch (error) {
+      return isConfirmedParentAbsent(error) ? null : undefined;
     }
-    return slugs;
+    return parseNativeParentResponse(stdout);
   },
   writeBack: async (item, body) => {
     await withMetadataTempFile("pm-metadata-webhook-", body, async (path) => {
@@ -366,6 +388,14 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
     });
   },
 });
+
+/** #14084 S2: the census read behind /api/push-census.json and the
+ * /api/health pushCensus field. Null store reads as unavailable. */
+async function readPushCensusForHealth(): Promise<unknown> {
+  const store = await getAlertsStore();
+  if (!store) return { available: false };
+  return readPushCensus(store.registryClient(), store.itemStages());
+}
 
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
@@ -1764,8 +1794,8 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #14062: the top-level status follows the degraded flag below.
     const body: Record<string, unknown> = { status: view.status, source: prov(), version: view.version };
     body.hostHealth = hostHealth
-      ? { host: hostHealth.host, backup: hostHealth.backup }
-      : { host: null, backup: null, state: "unavailable" };
+      ? { host: hostHealth.host, backup: hostHealth.backup, opencode: hostHealth.opencode }
+      : { host: null, backup: null, opencode: null, state: "unavailable" };
     const diag = source.diagnostics?.();
     if (diag) body.sections = diag;
     body.services = view.services.map((s) => ({
@@ -1792,8 +1822,27 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #3976: push health (journal + reconciler state) reaches the
     // machine surface too, from the same assembly /health renders.
     body.push = view.push;
+    // #14084 S2: the push census (live endpoints by transport/client,
+    // last successful send, needs-user backlog) rides the same machine
+    // surface. Fail-soft: a store failure reports unavailable, never a
+    // 500 for the whole health read.
+    try {
+      body.pushCensus = await readPushCensusForHealth();
+    } catch {
+      body.pushCensus = { available: false };
+    }
     body.degraded = view.degraded;
     return json(body);
+  }
+
+  if (path === "/api/push-census.json") {
+    // #14084 S2: the one census read — endpoints by transport/client,
+    // last successful send, needs-user backlog with blocked-by totals.
+    try {
+      return json(await readPushCensusForHealth());
+    } catch {
+      return json({ available: false, error: "push registry unavailable" }, 503);
+    }
   }
 
   const itemJsonMatch = /^\/api\/item\/(.+)\.json$/.exec(path);

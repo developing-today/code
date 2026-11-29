@@ -1041,6 +1041,38 @@ impl IdentityStore {
         Ok(out)
     }
 
+    /// Pending claims registered against one account, oldest claim
+    /// first — the approval surface's work list (#16655).
+    pub fn pending_for_account(&self, account_id: &str) -> Result<Vec<IdentityRow>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider, subject, account_id, status, linked_at, unlinked_at, claimed_via, claimed_at
+                 FROM identities WHERE account_id = ?1 AND status = 'pending'
+                 ORDER BY claimed_at ASC, provider, subject",
+            )
+            .map_err(|e| format!("pending claims query failed: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params![account_id], |row| {
+                Ok(IdentityRow {
+                    provider: row.get(0)?,
+                    subject: row.get(1)?,
+                    account_id: row.get(2)?,
+                    status: row.get(3)?,
+                    linked_at: row.get(4)?,
+                    unlinked_at: row.get(5)?,
+                    claimed_via: row.get(6)?,
+                    claimed_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| format!("pending claims query failed: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("pending claim read failed: {e}"))?);
+        }
+        Ok(out)
+    }
+
     /// The full append-only event history, in order.
     pub fn events(&self) -> Result<Vec<IdentityEvent>, String> {
         let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;

@@ -22,7 +22,6 @@
   coldStoreRehydratorDeploy,
   labOpsHubDeploy,
   cfContainerHelloDeploy,
-  queueTransportAlertDeploy,
   messageBridgeDeploy,
   agentInboxDeploy,
   webhookGatewayDeploy,
@@ -30,6 +29,8 @@
   pmAggregator,
   pmProjector,
   pmTunnel,
+  irohRelay,
+  irohDnsServer,
   readyForAgent,
 }:
 {
@@ -299,22 +300,6 @@
     class = "cloudflare";
   };
 
-  # code#6369: probes the broker's public route every 10 minutes from a
-  # Cloudflare cron and files/closes a GitHub incident on an outage.
-  queue-transport-alert = {
-    package = queueTransportAlertDeploy;
-    entryPoint = "bin/queue-transport-alert-deploy";
-    args = [ ];
-    environment = { };
-    secrets = [ ]; # resolved by the deploy app itself at deploy time
-    user = "user";
-    ports = [ ];
-    restart = "no";
-    healthCheck = null;
-    targets = [ "cloudflare" ];
-    class = "cloudflare";
-  };
-
   # Remote MCP connector for Claude that sends and receives messages,
   # with a history page; one SQLite Durable Object holds the messages.
   message-bridge = {
@@ -526,6 +511,75 @@
     # connection (the pm-tunnel watchdog reads the same endpoint).
     healthCheck = "http://127.0.0.1:20242/ready";
     targets = [ "laptop" ];
+    class = "systemd";
+  };
+
+  # Self-hosted iroh relay, tunnel mode - issue #14719, slice 1:
+  # the first deployable service for the fleet-transport pilot
+  # (#13752 §2.5). Tunnel mode (setup A in the connectivity
+  # design): cloudflared terminates TLS at the edge and forwards to
+  # the relay's plain HTTP origin on loopback, so the relay needs no
+  # certificate and no inbound port; QUIC address discovery stays off
+  # (the Tunnel carries no UDP). The tunnel-mode config rides inside
+  # the package (iroh-relay.nix bundles the relay kit's tunnel.toml),
+  # so the generic renderer deploys this target from the entry alone.
+  # Registration only: activation (unit install, the iroh-relay
+  # user, the tunnel hostname) is a later slice.
+  # Slice 2 carries the kit unit's stop behavior into the rendered
+  # unit: KillSignal=SIGINT (the relay ignores SIGTERM and exits
+  # cleanly on SIGINT) and RestartSec=3. No live DNS or secret values
+  # are touched here: the relay holds no keys and sees no plaintext
+  # (design §2.4).
+  iroh-relay = {
+    package = irohRelay;
+    entryPoint = "bin/iroh-relay";
+    args = [ ];
+    environment = {
+      RUST_LOG = "info"; # the kit unit's Environment
+    };
+    secrets = [ ];
+    user = "iroh-relay"; # the kit unit's User; created at activation time
+    ports = [
+      3340 # relay HTTP origin, loopback (tunnel.toml http_bind_addr)
+      9090 # metrics, loopback (tunnel.toml metrics_bind_addr)
+    ];
+    restart = "always"; # the kit unit's Restart
+    restartDelaySec = 3; # the kit unit's RestartSec
+    killSignal = "SIGINT"; # the kit unit's KillSignal
+    healthCheck = "http://127.0.0.1:3340/ping"; # the relay's own ping route
+    targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
+    class = "systemd";
+  };
+
+  # Self-hosted pkarr/DNS server - issue #14719, slice 3: the
+  # discovery half of the fleet-transport pilot (#13752 §2.2/§2.5).
+  # iroh-dns-server serves the pkarr signed packets NodeIds publish
+  # (HTTP /pkarr + /dns-query) and answers for them over DNS, so a
+  # seat can resolve a NodeId without n0's public instance. The
+  # bundled config (iroh-dns-server.nix) binds both planes to
+  # loopback only: the public door (DNS delegation + the pkarr
+  # hostname under our zones) is #14717's publication slice, and
+  # activation (unit install, the iroh-dns-server user, the zone
+  # names in the bundled config) is a later slice, exactly as the
+  # relay's slice 1 registered before activating. Registration
+  # only. The server holds only signed public packets - no keys,
+  # no plaintext, no secrets (design §2.4).
+  iroh-dns-server = {
+    package = irohDnsServer;
+    entryPoint = "bin/iroh-dns-server";
+    args = [ ];
+    environment = {
+      RUST_LOG = "info";
+    };
+    secrets = [ ];
+    user = "iroh-dns-server"; # created at activation time
+    ports = [
+      5300 # DNS, loopback (bundled config dns.port)
+      8080 # pkarr HTTP relay + DoH, loopback (bundled config http.port)
+    ];
+    restart = "on-failure";
+    healthCheck = null; # no bare health route; its HTTP routes are /pkarr and /dns-query
+    targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
     class = "systemd";
   };
 

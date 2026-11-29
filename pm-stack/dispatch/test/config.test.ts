@@ -96,11 +96,14 @@ describe("fleet config", () => {
       PM_DISPATCH_PLACEMENT_GUARD: "true",
       PM_DISPATCH_PLACEMENT_RECORD: "/nix/bin/placement-record",
       PM_DISPATCH_PLACEMENT_POLICY: "/nix/share/placement-policy.yaml",
+      PM_DISPATCH_PLACEMENT_HARD_STOPS: "/state/hard-stops.json",
       QUOTA_CURRENT_PATH: "/state/quota-current.json",
     });
     expect(configured.placementGuardEnabled).toBe(true);
     expect(configured.placementRecordExecutable).toBe("/nix/bin/placement-record");
     expect(configured.placementPolicyFile).toBe("/nix/share/placement-policy.yaml");
+    expect(configured.placementHardStopsFile).toBe("/state/hard-stops.json");
+    expect(loadConfig({}).placementHardStopsFile).toBe("");
     expect(configured.quotaCurrentFile).toBe("/state/quota-current.json");
   });
 });

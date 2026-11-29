@@ -141,6 +141,9 @@ usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [
 - **`--required-budget-minutes`:** for a `capacity` wait the broker defaults it from the packet's `timebox_minutes` when the flag is absent.
 - **Person-wait guard (FDR-0013):** a park whose ready-condition kind is `person_answer`, or whose reason text names the owner as the release, is refused client-side (exit 2, before broker contact) unless it is a valid hands item; a valid hands item is stamped into `progress.hands = {kind, action}`. See the full guard under `block` below.
 - Park stamps `last_checked_at = now`, resets `check_outcome`, and the **park revalidation sweeper** later records `check_outcome` ∈ `confirmed` (condition unmet; park untouched), `released` (condition met → status `queued`, `not_before` null, `park_released` event), or `stale` (cannot verify).
+- **Revalidation mode (#16006):** the scheduled sweep runs LIVE by default — a satisfied broker-condition park (`task_terminal`, `task_status`, `event_seen`) is released to `queued` with a `park_released` event. Pass `observe_only=true` for a non-mutating observe cycle (releases logged as `would_release`). The home-manager sweeper opts out by writing `observe` to `~/.config/queue-broker/revalidator-mode`; an absent file (or `enabled`) keeps the live default. `person_answer` parks never release via the sweeper — they still require the person's `/wake`.
+- **Live verification, 2026-11-28 (lane oc-code-08, #16006 criterion 4):** manual live `/sweep {"revalidate":true,"observe_only":false,"min_age_seconds":86400,"limit":40}` (expire/prune/dep/quarantine riders off; those run on their own timers) against the deployed broker. Observe pass first: 163 checked → 21 `would_release`, 0 mutations. Live passes: 63 checked → 5 `released` (tasks 24407, 25348, 25428, 25539, 25461 — every one from the observe `would_release` set). Within minutes 24407/25539 were claimed, 25348/25461 reached done, and 25428 was claimed then re-parked with a new wait: resumed work, not stranded rows. Parked census 319 → 306 across the run; every departure is attributed (5 sweeper releases, 1 external claim, other-lane dispositions in the window; 7 new parks by other lanes). The sweep mutated no unrelated row. Caveats: the laptop's installed `fleet-queue-sweeper` generation still sends explicit `observe_only=true` (mode file absent, pre-#16006 script) — the scheduled 05:17 path goes live on the next home-manager switch, deliberately not run from this lane. Four satisfied parks (23023, 21693, 23789, 21659) remain parked with freshly stamped `last_checked_at` and await the next live cycle.
+- **Follow-up census, 2026-11-28 (lane code-g, #16006 criterion 4):** read-only observe `/sweep {"expire":false,"revalidate":true,"observe_only":true,"min_age_seconds":86400,"limit":40,"dep_recheck":false}` → 2 checked, both `stale`, 0 mutations. The four parks named above as awaiting the next live cycle have all moved without a second live sweep: 23789 was released by the oc-code-08 live run and is now done (lane code-h; `progress.park_revalidation.outcome=released at 2026-11-28T03:41:46Z`); 21693 is claimed by lane code-j (lease to 08:11Z); 23023 and 21659 remain parked with active lanes (oc-code-04, `not_before` 06:37Z; oc-code-02, S5a+S5b landed as PR #16433). Installed `fleet-queue-sweeper` generation verified still pre-#16006 (defaults `mode="observe"`, mode file absent) — the scheduled 05:17 path goes live on the next home-manager switch, a hands step deliberately not run from this lane.
 - Output: row (or `{task, lane_ledger[, follow_on_task_id]}`); a park closes the session binding window on the timeline.
 
 Exit codes: 0 parked · 2 usage / missing `--reason` / both delay flags / bad ready-condition / person-wait refusal · 3 transport · 4 broker store failure · 5 no matching claimed row.
@@ -508,3 +511,36 @@ inventory, so `fleet queue --help` shows it.
 
 Exit codes: 0 success · 2 usage (including a missing or unresolvable
 priority).
+
+## fleet queue resume-update
+
+```text
+usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag               | Argument  | Default                           | Meaning                                                                                                                                          |
+| ------------------ | --------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<task-id>`        | task id   | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                             |
+| `--session`        | session id | unset                            | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                |
+| `--clear`          | —         | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                  |
+| `--worker`         | worker id | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session`  | session id | unset                            | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.  |
+| `--operator`       | —         | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                              |
+| `--reason`         | text      | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                |
+
+**Behaviour.** Calls the broker's `POST /resume-update` (#9178 §1
+criterion 2, update half; the enqueue half landed with the storage
+and claim-wire slices). The broker authorizes the caller as the
+task creator (the actor on the task's `enqueued` event), the
+currently bound worker or session, or a reasoned operator action,
+and refuses everyone else — the refusal is itself recorded as a
+`resume_update_refused` event. A successful change updates the
+row's `resume_session_id` under a compare-and-swap guard and
+records a `resume_updated` event carrying actor, prior value, new
+value, reason, and the authorizing path. Setting the value the row
+already carries is a no-op (`changed: false`, no event). Prints
+the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including a blank/non-string
+`--session`, `--session` with `--clear`, a terminal task, an
+unauthorized caller, or a concurrent change to retry).

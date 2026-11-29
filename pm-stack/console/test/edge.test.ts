@@ -1241,6 +1241,7 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
     act: async (r) => (!net.hostUp && !net.silent ? "unreached" : askHost(r)),
     publicHost: HOST,
     version: "test",
+    deployedAt: null,
     later: (work) => later.push(work),
     now: clock,
   };
@@ -1302,6 +1303,7 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
   const makeLink = () =>
     new EdgeLink({
       version: "0123abcd4567",
+      tree: "a".repeat(40),
       ...(machineSays.now ? { machine: () => machineSays.now as { name: string; actions: string[] } } : {}),
       ...(adopts.now ? { adopt: adopts.now } : {}),
       apk: async () => {
@@ -1499,6 +1501,7 @@ describe("before the host's first report", () => {
       github: { answers: 0, unchanged: 0, since: w.now.t, kept: 0, quiet: { core: null, search: null } },
       hostSeen: null,
       hostVersion: null,
+      hostTree: null,
       listening: 0,
       machineSettingsDiffer: null,
       settingsInForce: PLATFORM_SETTING_NAMES.map((name) => ({ name, source: "repository", since: null })),
@@ -1508,6 +1511,8 @@ describe("before the host's first report", () => {
       answered: 0,
       deferred: 0,
       version: "test",
+      deployedAt: null,
+      ageSeconds: null,
       woke: w.now.t,
       workerChecks: null,
       clock: { wanted: false, next: null },
@@ -1522,6 +1527,23 @@ describe("before the host's first report", () => {
     // And the host still refuses a stranger itself.
     expect((await w.browse("/console/api/me", { token: null })).status).toBe(401);
     expect(w.hostSaw).toEqual(["GET /console/api/me", "GET /console/api/me"]);
+  });
+
+  test("health says when this Worker was deployed, and how long ago that was", async () => {
+    const w = await setup();
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+    // Nothing stamped this test Worker: no age to report.
+    expect(await health()).toMatchObject({ deployedAt: null, ageSeconds: null });
+    // Stamped twelve seconds ago: the age is said in seconds.
+    w.io.deployedAt = new Date(w.now.t - 12_000).toISOString();
+    expect(await health()).toMatchObject({ deployedAt: w.io.deployedAt, ageSeconds: 12 });
+    // A stamp from the future, or one that is not a time, says nothing.
+    w.now.t += 1_000;
+    w.io.deployedAt = new Date(w.now.t + 60_000).toISOString();
+    expect(await health()).toMatchObject({ deployedAt: null, ageSeconds: null });
+    w.io.deployedAt = "not a time";
+    expect(await health()).toMatchObject({ deployedAt: null, ageSeconds: null });
   });
 
   test("route state: a flip on the internal channel is what health says, and it is kept (#14944)", async () => {
@@ -1567,10 +1589,12 @@ describe("before the host's first report", () => {
     await w.hostReads();
     await w.link.now.once();
     expect((await health()).hostVersion).toBe("0123abcd4567");
+    expect((await health()).hostTree).toBe("a".repeat(40));
     // It is remembered across the edge's own restarts.
     w.edge.now = w.makeEdge();
     expect((await health()).hostVersion).toBe("0123abcd4567");
-    // Anything that is not a commit's name is not repeated to the public.
+    expect((await health()).hostTree).toBe("a".repeat(40));
+    // Anything that is not a commit's name or a full tree OID is not repeated to the public.
     const kept = JSON.parse(w.keys.text() as string) as { privateJwk: JsonWebKey };
     w.now.t += 1_000;
     const body = new TextEncoder().encode(
@@ -1578,6 +1602,7 @@ describe("before the host's first report", () => {
         v: 1,
         at: w.now.t,
         version: "<b>not a commit</b>",
+        tree: "<b>not a tree</b>",
         config: w.edgeConfig,
         sections: [],
         have: {},
@@ -1598,6 +1623,7 @@ describe("before the host's first report", () => {
     );
     expect(res.status).toBe(200);
     expect((await health()).hostVersion).toBeNull();
+    expect((await health()).hostTree).toBeNull();
   });
 
   // The platform's own settings are the repository's (src/settings.ts),
@@ -2302,6 +2328,7 @@ describe("actions", () => {
         seen: w.now.t,
         quiet: false,
         version: "0123abcd4567",
+        tree: "a".repeat(40),
         // What it said it can do: the kinds of action it has, and every section it reads.
         actions: [
           "agent.mint-credential",
@@ -2425,6 +2452,7 @@ describe("actions", () => {
         seen: w.now.t,
         quiet: false,
         version: "0123abcd4567",
+        tree: "a".repeat(40),
         actions: [],
         sections: [],
         settingsRev: null,

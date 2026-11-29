@@ -82,6 +82,30 @@
 //! the request may have landed, and repeating it could double-post.
 //! Reads repeat on any failure class.
 //!
+//! `fleet git-credential` (a root built-in routed to this module,
+//! code#16577) gives plain git the same failover: it implements the
+//! git credential protocol (`get`/`store`/`erase`) over this
+//! rotation. Upstream `gh auth git-credential` offers the single
+//! credential gh resolves as active, with no rotation and no repo
+//! check — on the laptop that was an App installation token that
+//! cannot see Drew's personal repos, and every plain `git fetch`
+//! died with "Repository not found" while `fleet gh` worked. The
+//! fleet helper instead walks the rotation in order and, when the
+//! credential query names the target repo (the `path` attribute,
+//! sent when git is configured with `credential.useHttpPath`),
+//! skips a candidate whose token provably cannot see that repo
+//! (the repos API answers 404 for it) and offers the next one.
+//! A candidate is skipped only on that proof: an inconclusive
+//! check (transport error, rate limit, 5xx) never skips — the
+//! candidate is offered, as before this helper existed. When no
+//! candidate can be proven to see the repo, the first resolvable
+//! credential is offered anyway, so git surfaces its own truthful
+//! error rather than a fleet invention. `store` and `erase` are
+//! no-ops: fleet keeps no credential store of its own — every
+//! `get` resolves fresh from the rotation. Non-github.com hosts
+//! are declined silently (empty answer), so the helper can sit in
+//! a global git config without disturbing other hosts.
+//!
 //! Tokens are never printed, logged, or written to a file: provider
 //! errors name the source and stage only, never values. Attempts
 //! are silent by default — the final attempt's stdout, stderr and
@@ -935,6 +959,47 @@ fn add_dynamic_hint_sources(
             })
             .unwrap_or(sources.len());
         sources.insert(insert_at, source);
+    }
+    sources
+}
+
+/// The effective rotation for one call: the configured order for
+/// the owners `hint_args` name, expanded — when no explicit order
+/// is configured — with live installations for a hinted owner
+/// outside an App's configured set. Shared by the passthrough
+/// runner and `fleet git-credential`, so plain git and `fleet gh`
+/// walk the same sources in the same order.
+fn rotation_sources(
+    config: &Config,
+    provider: &mut FleetTokenProvider,
+    hint_args: &[String],
+) -> Vec<TokenSource> {
+    let mut sources = rotation(hint_args, config);
+    // An explicit rotation is authoritative. Otherwise, when a call
+    // names an owner outside an App's configured set, consult that
+    // App's cached live installations and add its leg if present.
+    if config.gh_rotation_order().is_none() {
+        if let Some(hint) = owner_hint(hint_args) {
+            let owners_env = Owners::from_config(config);
+            let mut discovered = Vec::new();
+            for app in all_apps(config) {
+                if owners_env
+                    .for_app(&app, config)
+                    .iter()
+                    .any(|owner| owner.eq_ignore_ascii_case(&hint))
+                {
+                    continue;
+                }
+                match provider.installation_owners(&app) {
+                    Ok(owners) => discovered.push((app, owners)),
+                    Err(error) => eprintln!(
+                        "fleet gh: could not check {} installations for owner hint: {error}",
+                        app.slug()
+                    ),
+                }
+            }
+            sources = add_dynamic_hint_sources(sources, hint_args, &discovered);
+        }
     }
     sources
 }
@@ -1919,6 +1984,20 @@ fn closure_binding(
     gh_closure::Binding::from_resolved_session_id(resolved_session_id)
 }
 
+// ---------------------------------------------------------------------------
+// `fleet git-credential` — the git credential helper (code#16577), in
+// the `git_credential` submodule (split for the production-line guard,
+// #16255 slice 14). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
+
+mod git_credential;
+
+pub use git_credential::run_git_credential;
+pub(crate) use git_credential::{
+    CredQuery, CredSelection, HttpRepoVisibility, RepoVisibility, RepoVisibilityCheck, cred_answer,
+    cred_repo, parse_cred_query, select_credential,
+};
+
 pub fn run(config: &Config, args: &[String]) -> i32 {
     // Cache flags come first: leading `--cache-addr` (repeatable)
     // and `--no-cache` are fleet's own, stripped before anything
@@ -2072,33 +2151,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     }
     let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
     let mut provider = FleetTokenProvider::new(config, cache_addrs(config, &flags));
-    let mut sources = rotation(&call_args, config);
-    // An explicit rotation is authoritative. Otherwise, when a call
-    // names an owner outside an App's configured set, consult that
-    // App's cached live installations and add its leg if present.
-    if config.gh_rotation_order().is_none() {
-        if let Some(hint) = owner_hint(&call_args) {
-            let owners_env = Owners::from_config(config);
-            let mut discovered = Vec::new();
-            for app in all_apps(config) {
-                if owners_env
-                    .for_app(&app, config)
-                    .iter()
-                    .any(|owner| owner.eq_ignore_ascii_case(&hint))
-                {
-                    continue;
-                }
-                match provider.installation_owners(&app) {
-                    Ok(owners) => discovered.push((app, owners)),
-                    Err(error) => eprintln!(
-                        "fleet gh: could not check {} installations for owner hint: {error}",
-                        app.slug()
-                    ),
-                }
-            }
-            sources = add_dynamic_hint_sources(sources, &call_args, &discovered);
-        }
-    }
+    let sources = rotation_sources(config, &mut provider, &call_args);
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
     let (code, final_stdout) = run_with_provider_capturing(
         &mut provider,
@@ -2232,212 +2285,17 @@ fn run_closures(tail: &[String]) -> i32 {
     EXIT_OK
 }
 
-/// Leading cache flags (code#10742): `--cache-addr <addr>`
-/// (repeatable, also `--cache-addr=<addr>`) and `--no-cache`.
-/// Parsing stops at the first non-flag, which with everything
-/// after it belongs to `gh` (the `--raw` rule).
-struct CacheFlags {
-    addrs: Vec<String>,
-    no_cache: bool,
-    rest: Vec<String>,
-}
+// ---------------------------------------------------------------------------
+// Cache flags + `cache-serve` / `cache-status` (code#10742), in the
+// `cache_serve` submodule (split for the production-line guard,
+// #16255 slice 14). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
 
-fn split_cache_flags(args: &[String]) -> Result<CacheFlags, String> {
-    let mut addrs = Vec::new();
-    let mut no_cache = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--no-cache" => {
-                no_cache = true;
-                i += 1;
-            }
-            "--cache-addr" => {
-                i += 1;
-                let value = args
-                    .get(i)
-                    .ok_or_else(|| "--cache-addr needs an address".to_string())?;
-                if value.trim().is_empty() {
-                    return Err("--cache-addr must not be empty".to_string());
-                }
-                addrs.push(value.clone());
-                i += 1;
-            }
-            arg if arg.starts_with("--cache-addr=") => {
-                let value = arg["--cache-addr=".len()..].to_string();
-                if value.trim().is_empty() {
-                    return Err("--cache-addr must not be empty".to_string());
-                }
-                addrs.push(value);
-                i += 1;
-            }
-            _ => break,
-        }
-    }
-    Ok(CacheFlags {
-        addrs,
-        no_cache,
-        rest: args[i..].to_vec(),
-    })
-}
+mod cache_serve;
 
-/// Daemon addresses for one call (code#10742 precedence):
-/// `--cache-addr` flag beats `FLEET_GH_CACHE` beats config beats
-/// defaults (the env/config/default legs live in
-/// [`Config::gh_cache_addrs`]). `--no-cache` empties the route:
-/// in-process resolution only.
-fn cache_addrs(config: &Config, flags: &CacheFlags) -> Vec<String> {
-    if flags.no_cache {
-        return Vec::new();
-    }
-    if !flags.addrs.is_empty() {
-        return flags
-            .addrs
-            .iter()
-            .map(|a| Config::with_default_port(a))
-            .collect();
-    }
-    config.gh_cache_addrs()
-}
-
-const CACHE_SERVE_USAGE: &str = "\
-Usage: fleet gh cache-serve [--bind <addr>]
-
-Run the gh credential/token cache daemon in the foreground (code#10742):
-secret resolutions, App JWTs, installation tokens and per-App
-installation lists, memory-only with single-flight minting. Nothing is
-written to disk; a restart is a cold cache, never a stale one.
-
-The bind address defaults to 127.0.0.1:4802 (FLEET_GH_CACHE_BIND beats
-the default; --bind beats both; a bind without a port gets 4802).";
-
-/// `fleet gh cache-serve`: the cache daemon role. The bind leaf
-/// takes only `--bind` (or help); anything else is a usage error,
-/// never something silently dropped before the socket is bound.
-fn run_cache_serve(config: &Config, tail: &[String]) -> i32 {
-    let mut bind: Option<String> = None;
-    let mut i = 0;
-    while i < tail.len() {
-        match tail[i].as_str() {
-            "--help" | "-h" => {
-                println!("{CACHE_SERVE_USAGE}");
-                return EXIT_OK;
-            }
-            "--bind" => {
-                i += 1;
-                match tail.get(i) {
-                    Some(v) if !v.trim().is_empty() => bind = Some(v.clone()),
-                    _ => {
-                        return usage_error(&format!(
-                            "'--bind' needs an address\n\n{CACHE_SERVE_USAGE}"
-                        ));
-                    }
-                }
-            }
-            arg if arg.starts_with("--bind=") => {
-                let value = arg["--bind=".len()..].to_string();
-                if value.trim().is_empty() {
-                    return usage_error(&format!(
-                        "'--bind' must not be empty\n\n{CACHE_SERVE_USAGE}"
-                    ));
-                }
-                bind = Some(value);
-            }
-            other => {
-                return usage_error(&format!(
-                    "unexpected argument '{other}' for 'fleet gh cache-serve'\n\n{CACHE_SERVE_USAGE}"
-                ));
-            }
-        }
-        i += 1;
-    }
-    let raw = bind
-        .or_else(|| {
-            std::env::var("FLEET_GH_CACHE_BIND")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-        })
-        .unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_GH_CACHE_PORT}"));
-    let bind = Config::with_default_port(&raw);
-    eprintln!("fleet gh cache-serve: listening on {bind}");
-    gh_cache::serve(RawMinter::new(config), &bind)
-}
-
-const CACHE_STATUS_USAGE: &str = "\
-Usage: fleet gh cache-status
-
-Probe the configured cache daemons (code#10742) and print each one's
-snapshot: entry counts by kind, hit/miss counters, and the soonest
-expiry. Key names and values never leave the daemon — counts only.
-Exits 3 when no daemon answered.";
-
-fn run_cache_status(tail: &[String], addrs: &[String]) -> i32 {
-    if tail.first().is_some_and(|a| a == "--help" || a == "-h") {
-        println!("{CACHE_STATUS_USAGE}");
-        return EXIT_OK;
-    }
-    if let Some(extra) = tail.first() {
-        return usage_error(&format!(
-            "unexpected argument '{extra}' for 'fleet gh cache-status'\n\n{CACHE_STATUS_USAGE}"
-        ));
-    }
-    let req = gh_cache::request("status", None, None, None);
-    let mut any_up = false;
-    for addr in addrs {
-        match gh_cache::fetch_one(addr, &req, gh_cache::CONNECT_TIMEOUT) {
-            Ok(resp) => {
-                if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    any_up = true;
-                    println!("{addr}\tUP\t{}", summarize_status(&resp));
-                } else {
-                    let e = resp
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("reported failure");
-                    println!("{addr}\tDOWN\t{e}");
-                }
-            }
-            Err(e) => println!("{addr}\tDOWN\t{e}"),
-        }
-    }
-    if addrs.is_empty() {
-        println!("no cache daemon configured (--no-cache); nothing to probe");
-    }
-    if any_up { EXIT_OK } else { EXIT_UNRESOLVED }
-}
-
-/// One daemon's status object as a single tab-separated line:
-/// counts by kind, hits/misses, soonest expiry — nothing keyed by
-/// name, per the kind-only status rule.
-fn summarize_status(resp: &serde_json::Value) -> String {
-    let status = &resp["status"];
-    let kinds = status
-        .get("kinds")
-        .and_then(|k| k.as_object())
-        .map(|m| {
-            let mut rows: Vec<String> = m.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            rows.sort();
-            rows.join(" ")
-        })
-        .unwrap_or_default();
-    format!(
-        "entries={} kinds:[{kinds}] hits={} misses={} min_ttl={}s uptime={}s",
-        status
-            .get("live_entries")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        status.get("hits").and_then(|v| v.as_u64()).unwrap_or(0),
-        status.get("misses").and_then(|v| v.as_u64()).unwrap_or(0),
-        status
-            .get("min_ttl_secs")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        status
-            .get("uptime_secs")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-    )
-}
+pub(crate) use cache_serve::{
+    CacheFlags, cache_addrs, run_cache_serve, run_cache_status, split_cache_flags,
+};
 
 // ---------------------------------------------------------------------------
 // Tests. Every test names its oracle (fleet testing doctrine,
@@ -3690,6 +3548,233 @@ mod tests {
         assert_eq!(code, 0);
         let calls = std::fs::read_to_string(&log2).unwrap();
         assert_eq!(calls.lines().count(), 2, "both tokens attempted: {calls}");
+    }
+
+    /// Fake repo-visibility for the credential-helper tests:
+    /// keyed on the fake token strings FakeProvider mints
+    /// (`tok-<label>`), so a test names exactly which identities
+    /// cannot see the target repo. Unlisted tokens are Visible;
+    /// `unknown` tokens answer Unknown (an inconclusive check).
+    struct FakeVisibility {
+        not_visible: Vec<String>,
+        unknown: Vec<String>,
+        calls: usize,
+    }
+
+    impl FakeVisibility {
+        fn new(not_visible: &[&str]) -> Self {
+            FakeVisibility {
+                not_visible: not_visible.iter().map(|s| s.to_string()).collect(),
+                unknown: Vec::new(),
+                calls: 0,
+            }
+        }
+    }
+
+    impl RepoVisibilityCheck for FakeVisibility {
+        fn visibility(&mut self, token: &str, _owner: &str, _repo: &str) -> RepoVisibility {
+            self.calls += 1;
+            if self.unknown.iter().any(|t| t == token) {
+                RepoVisibility::Unknown
+            } else if self.not_visible.iter().any(|t| t == token) {
+                RepoVisibility::NotVisible
+            } else {
+                RepoVisibility::Visible
+            }
+        }
+    }
+
+    // oracle: the git credential protocol as git sends it
+    // (gitcredentials(7)): key=value lines, a blank-line
+    // terminator, `path` present only with useHttpPath, and a
+    // `url` attribute standing in for the components.
+    #[test]
+    fn cred_query_parse_and_repo() {
+        let q = parse_cred_query(
+            b"protocol=https\nhost=github.com\npath=dezren39/hatch-personal.git\n\n",
+        );
+        assert!(q.is_github());
+        assert_eq!(
+            cred_repo(&q),
+            Some(("dezren39".to_string(), "hatch-personal".to_string()))
+        );
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\n\n");
+        assert!(q.is_github());
+        assert_eq!(cred_repo(&q), None);
+        let q = parse_cred_query(b"url=https://github.com/developing-today/code.git\n\n");
+        assert!(q.is_github());
+        assert_eq!(
+            cred_repo(&q),
+            Some(("developing-today".to_string(), "code".to_string()))
+        );
+        let q = parse_cred_query(b"protocol=https\nhost=example.com\npath=o/r\n\n");
+        assert!(!q.is_github());
+        // CRLF line endings and a missing blank-line terminator.
+        let q = parse_cred_query(b"protocol=https\r\nhost=github.com\r\npath=o/r");
+        assert_eq!(cred_repo(&q), Some(("o".to_string(), "r".to_string())));
+        // A path that is not a plain owner/repo is not checkable.
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\npath=ow ner/re po\n\n");
+        assert_eq!(cred_repo(&q), None);
+    }
+
+    // oracle: code#16577's invariant — a credential that cannot
+    // see the target repo is never the one offered while a later
+    // candidate can see it. The rotation order is the fleet's
+    // standing one (App installations first, personal last).
+    #[test]
+    fn git_credential_skips_credential_that_cannot_see_the_repo() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        // The developing-today installation token cannot see
+        // dezren39/hatch-personal (the laptop failure); the
+        // dezren39 installation token can.
+        let mut visibility = FakeVisibility::new(&["tok-app:developing-today"]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::app(GhApp::Fleet, "dezren39"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Chosen { label, token } => {
+                assert_eq!(label, "app:dezren39");
+                assert_eq!(token, "tok-app:dezren39");
+            }
+            _ => panic!("expected the dezren39 installation to be chosen"),
+        }
+        assert_eq!(
+            visibility.calls, 2,
+            "checked until the first that can see it"
+        );
+    }
+
+    // oracle: code#16577 — without a repo in the query there is
+    // nothing to check: the first resolvable credential is
+    // offered and the visibility check never runs.
+    #[test]
+    fn git_credential_without_repo_offers_first_resolvable() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        match select_credential(&mut provider, &mut visibility, &sources, None, false) {
+            CredSelection::Chosen { label, .. } => {
+                assert_eq!(label, "app:developing-today")
+            }
+            _ => panic!("expected the first source to be chosen"),
+        }
+        assert_eq!(visibility.calls, 0);
+    }
+
+    // oracle: code#16577 — an inconclusive visibility check
+    // (transport error, rate limit) never skips a credential:
+    // the candidate is offered on the evidence available.
+    #[test]
+    fn git_credential_inconclusive_check_never_skips() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        visibility.unknown = vec!["tok-app:developing-today".to_string()];
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Chosen { label, .. } => {
+                assert_eq!(label, "app:developing-today")
+            }
+            _ => panic!("expected the first source to be offered despite the inconclusive check"),
+        }
+    }
+
+    // oracle: code#16577 — when every candidate provably cannot
+    // see the repo, the first resolvable credential is the
+    // fallback answer, so git surfaces the refusal itself
+    // instead of the helper inventing an error.
+    #[test]
+    fn git_credential_all_invisible_falls_back_to_first_resolvable() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&["tok-app:developing-today", "tok-personal"]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Fallback { label, token } => {
+                assert_eq!(label, "app:developing-today");
+                assert_eq!(token, "tok-app:developing-today");
+            }
+            _ => panic!("expected the fallback answer"),
+        }
+    }
+
+    // oracle: code#16577 — a source that cannot even resolve is
+    // skipped like the passthrough runner skips it; when none
+    // resolve, the selection is Unresolved with the provider
+    // errors, never an invented credential.
+    #[test]
+    fn git_credential_unresolved_when_no_source_resolves() {
+        let mut provider = FakeProvider {
+            fail_sources: vec!["app:developing-today".to_string(), "personal".to_string()],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Unresolved { errors } => assert_eq!(errors.len(), 2),
+            _ => panic!("expected Unresolved"),
+        }
+    }
+
+    // oracle: the credential answer's shape — the chosen token
+    // travels as the password under `x-access-token`, with the
+    // query's protocol and host echoed, blank-line terminated
+    // (gitcredentials(7); the username shape is upstream gh's
+    // environment-token answer).
+    #[test]
+    fn cred_answer_shape() {
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\npath=o/r\n\n");
+        assert_eq!(
+            cred_answer(&q, "tok-fake"),
+            "protocol=https\nhost=github.com\nusername=x-access-token\npassword=tok-fake\n\n"
+        );
     }
 
     // oracle: Drew's 2026-11-14 raw-mode contract — a LEADING

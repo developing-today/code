@@ -86,6 +86,16 @@ use id_store::talk_page::{
 };
 use p2panda_core::Hash;
 
+mod notes;
+pub use notes::{
+    NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, NoteCheckpointSnapshot, NoteSnapshotError, note_session_key,
+};
+use notes::{
+    NoteChangelogRecord, NoteGrantError, mint_checkpoint_event_id, parse_note_doc_id,
+    parse_note_hash, restore_changelogs, unix_millis, write_note_snapshot_file,
+    write_note_snapshot_file_with_parent_sync,
+};
+
 /// Message type tags for the wire protocol.
 mod msg {
     pub const INIT: u8 = 0;
@@ -486,270 +496,6 @@ impl From<ChainError> for SessionEntryError {
     fn from(err: ChainError) -> Self {
         Self::Chain(err)
     }
-}
-
-/// The file name of the persisted note checkpoint snapshot (#3819):
-/// the serving host keeps it beside the identity store
-/// (`.identity.redb`), the node's other durable local state.
-pub const NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME: &str = ".note-checkpoints.json";
-
-/// The durable snapshot of the note checkpoint log (#3819): the
-/// applied events and the per-note policies in one document — the
-/// form a host persists across a restart. The events alone rebuild
-/// every note as public; the policies are what keep a scoped note
-/// scoped, so the two are always written and read together.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NoteCheckpointSnapshot {
-    /// The applied note events, in the order they were recorded.
-    pub events: Vec<AppliedNote>,
-    /// The effective policy of every note in the log, in note ID order.
-    pub policies: Vec<NotePolicyRecord>,
-    /// Every note's changelog (#14272), in note ID order. Absent from
-    /// snapshots written before changelogs existed, and from snapshots
-    /// with none, so those read and write exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changelogs: Vec<NoteChangelogRecord>,
-    /// The node's selective-sharing grants (#14790): every grant,
-    /// revocation and served `snapshot_once` grant, in the grants
-    /// model's own stored form. Absent from snapshots written before
-    /// grants were stored, and from snapshots with none, so those read
-    /// and write exactly as before. Grants are node-local here;
-    /// replicating them as signed events is #5800.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grants: Option<GrantSetSnapshot>,
-}
-
-/// One note's changelog in the persisted snapshot (#14272): its
-/// entries' canonical bytes, in chain order. A restore decodes them
-/// and verifies the chain end to end from its first entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NoteChangelogRecord {
-    /// The note the changelog belongs to.
-    pub note: Hash,
-    /// The entries' canonical bytes, in chain order.
-    pub entries: Vec<Vec<u8>>,
-}
-
-/// Why restoring a persisted note checkpoint snapshot failed (#3819).
-#[derive(Debug)]
-pub enum NoteSnapshotError {
-    /// The snapshot file could not be read or written.
-    Io {
-        /// The snapshot's path.
-        path: PathBuf,
-        /// The underlying I/O failure.
-        source: std::io::Error,
-    },
-    /// The snapshot file is not a well-formed snapshot.
-    Corrupt {
-        /// The snapshot's path.
-        path: PathBuf,
-        /// The underlying decoding failure.
-        source: serde_json::Error,
-    },
-    /// The snapshot's events or policies were refused by the
-    /// checkpoint core: the events do not fold, or a policy names
-    /// an unknown note or the wrong owner.
-    Checkpoint(CheckpointError),
-    /// A note's changelog in the snapshot does not decode, or does not
-    /// verify end to end (#14272).
-    Changelog(SessionEntryError),
-    /// The snapshot's grants do not load: a grant fails the grants
-    /// model's checks, a delegation is wider than its parent, or a
-    /// revocation names no grant (#14790).
-    Grants(LoadError),
-}
-
-impl std::fmt::Display for NoteSnapshotError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io { path, source } => {
-                write!(
-                    f,
-                    "note checkpoint snapshot at {}: {source}",
-                    path.display()
-                )
-            }
-            Self::Corrupt { path, source } => write!(
-                f,
-                "note checkpoint snapshot at {} is corrupt: {source}",
-                path.display()
-            ),
-            Self::Checkpoint(err) => write!(f, "{err}"),
-            Self::Changelog(err) => write!(f, "note changelog: {err}"),
-            Self::Grants(err) => write!(f, "note grants: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for NoteSnapshotError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            Self::Corrupt { source, .. } => Some(source),
-            Self::Checkpoint(err) => Some(err),
-            Self::Changelog(err) => Some(err),
-            Self::Grants(err) => Some(err),
-        }
-    }
-}
-
-impl From<CheckpointError> for NoteSnapshotError {
-    fn from(err: CheckpointError) -> Self {
-        Self::Checkpoint(err)
-    }
-}
-
-impl From<SessionEntryError> for NoteSnapshotError {
-    fn from(err: SessionEntryError) -> Self {
-        Self::Changelog(err)
-    }
-}
-
-impl From<LoadError> for NoteSnapshotError {
-    fn from(err: LoadError) -> Self {
-        Self::Grants(err)
-    }
-}
-
-/// Why the node refused to issue or revoke a note grant (#14790).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoteGrantError {
-    /// The grant's issuer is not the account issuing it.
-    NotIssuer,
-    /// The grant covers something other than notes: only
-    /// object-scoped grants naming notes are stored here.
-    NotANote,
-    /// A note the grant covers is not one the issuer owns. Unknown
-    /// notes get the same answer, so a refusal never confirms that a
-    /// note exists.
-    NotOwner,
-    /// No grant with that id was issued by this account.
-    UnknownGrant,
-    /// The grants model refused the grant (an invalid grant, a
-    /// duplicate id, or a parent on a root grant).
-    Grant(GrantError),
-}
-
-impl std::fmt::Display for NoteGrantError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotIssuer => write!(f, "the grant's issuer is not the account issuing it"),
-            Self::NotANote => write!(f, "the grant covers something other than notes"),
-            Self::NotOwner => write!(f, "the grant covers a note the issuer does not own"),
-            Self::UnknownGrant => write!(f, "no such grant issued by this account"),
-            Self::Grant(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for NoteGrantError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Grant(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-/// Parses a note id written exactly as [`Hash::to_hex`] writes it:
-/// 64 lowercase hex characters. Any other spelling is refused, because
-/// the read check matches grant scopes against that exact form.
-fn parse_note_hash(id: &str) -> Option<Hash> {
-    let hash: Hash = id.parse().ok()?;
-    (hash.to_hex() == id).then_some(hash)
-}
-
-/// Decodes the changelogs of a persisted snapshot (#14272), verifying
-/// each chain end to end from its first entry. A note named twice is
-/// refused: a snapshot holds one chain per note.
-fn restore_changelogs(
-    records: Vec<NoteChangelogRecord>,
-) -> Result<HashMap<Hash, Vec<ChangelogEntry>>, SessionEntryError> {
-    let mut changelogs = HashMap::new();
-    for record in records {
-        let entries = record
-            .entries
-            .iter()
-            .map(|bytes| ChangelogEntry::from_canonical_bytes(bytes))
-            .collect::<Result<Vec<_>, _>>()?;
-        verify_chain(record.note.as_bytes(), None, &entries)?;
-        if changelogs.insert(record.note, entries).is_some() {
-            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
-                "a snapshot holds one changelog per note",
-            )));
-        }
-    }
-    Ok(changelogs)
-}
-
-/// Writes a snapshot to `path` atomically: the new document lands
-/// under a temporary name in the same directory and is renamed over
-/// the old one, so a crash mid-write leaves the previous snapshot
-/// (or none), never a torn one for the next restart to read.
-fn write_note_snapshot_file(
-    path: &std::path::Path,
-    snapshot: &NoteCheckpointSnapshot,
-) -> Result<(), NoteSnapshotError> {
-    let bytes =
-        serde_json::to_vec_pretty(snapshot).map_err(|source| NoteSnapshotError::Corrupt {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    let mut tmp_os = path.as_os_str().to_owned();
-    tmp_os.push(".tmp");
-    let tmp = PathBuf::from(tmp_os);
-    std::fs::write(&tmp, bytes).map_err(|source| NoteSnapshotError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    std::fs::rename(&tmp, path).map_err(|source| NoteSnapshotError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    Ok(())
-}
-
-/// Mints the event ID for a checkpoint published from a live session:
-/// a digest of everything the revision is — its note, its author, the
-/// heads it builds on, its content, and the session version that
-/// produced it — so two saves of identical bytes at different versions
-/// are still distinct events, and the same save replayed is the same
-/// event.
-fn mint_checkpoint_event_id(
-    note: &Hash,
-    author: &AuthorKey,
-    heads: &[Hash],
-    content: &DocumentRef,
-    version: u64,
-) -> Hash {
-    Hash::digest(format!("{note}:{author:?}:{heads:?}:{}:{version}", content.content).as_bytes())
-}
-
-/// Now, in milliseconds since the Unix epoch: the receipt time a
-/// session's changelog entry is stamped with.
-fn unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-/// A `doc_id` naming a note session over the wire: the
-/// [`note_session_key`] form, `note:<note id hex>` (#3819 slice 2).
-/// Anything else is a filename, exactly as before.
-fn parse_note_doc_id(doc_id: &str) -> Option<Hash> {
-    doc_id.strip_prefix("note:")?.parse().ok()
-}
-
-/// The session key for a note: its stable ID under a `note:`
-/// prefix, so a note session can never alias a filename session
-/// (#3819). The ID is the note's `note.create` event ID
-/// (`id_store::notes`), independent of any filename or alias.
-#[must_use]
-pub fn note_session_key(note_id: &Hash) -> String {
-    format!("note:{note_id}")
 }
 
 /// State for all collaborative editing sessions.
@@ -2715,6 +2461,226 @@ mod tests {
 
     #[allow(clippy::unwrap_used, clippy::panic)]
     #[tokio::test]
+    async fn test_apply_steps_rejects_slice_content_outside_editor_schema() {
+        // Oracle: web/src/editor.ts content expressions — a `table`
+        // holds `table_row+`, a cell holds `paragraph+`, a `paragraph`
+        // holds inline nodes only. A slice violating any of them is
+        // refused before storage, like the list_item case above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph"}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 0, "to": 0,
+            "slice": {"content": [{"type": "table", "content": [{
+                "type": "table_cell", "content": [{"type": "text", "text": "bad"}]
+            }]}]}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("table"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        assert!(updates.try_recv().is_err());
+
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 0, "to": 0,
+            "slice": {"content": [{"type": "table", "content": [{
+                "type": "table_row", "content": [{
+                    "type": "table_cell", "content": [{"type": "paragraph", "content": [
+                        {"type": "text", "text": "ok"}
+                    ]}]
+                }]
+            }]}]}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_slice_with_unopenable_depths() {
+        // Oracle: prosemirror-model's `Slice` contract — an open
+        // depth requires that many openable (non-leaf) nodes on that
+        // side of the fragment. A lone text node claiming
+        // `openStart: 1` fits the size check but is a slice no cut
+        // can produce; `replace` throws for it on every client, so
+        // it is refused before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph"}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 0, "to": 0,
+            "slice": {"content": [{"type": "text", "text": "bad"}], "openStart": 1}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("openStart"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control at exactly the openable bound: an empty paragraph
+        // opens one level on each side (the paragraph-split shape).
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 0, "to": 0,
+            "slice": {"content": [{"type": "paragraph"}], "openStart": 1, "openEnd": 1}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_link_mark_without_href() {
+        // Oracle: prosemirror-schema-basic gives the link mark's
+        // `href` attr no default, so a link mark without a string
+        // `href` throws in `Mark.fromJSON` on every client. It is
+        // refused before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6, "mark": {"type": "link"}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("href"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string href is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com"}}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_link_mark_with_non_string_title() {
+        // Oracle: prosemirror-schema-basic gives the link mark's
+        // `title` attr `validate: "string|null"`, so a link mark
+        // whose `title` is present but neither a string nor null
+        // throws in `Mark.fromJSON` on every client. It is refused
+        // before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com", "title": 42}}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("title"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string title is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com", "title": "Example"}}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_image_without_src() {
+        // Oracle: `editor.ts` gives the image node's `src` attr no
+        // default, so an image without a string `src` throws in
+        // `Node.fromJSON` on every client. It is refused before
+        // storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "image"}]}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("src"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string src is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "image", "attrs": {"src": "https://example.com/x.png"}}]}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_non_numeric_heading_level() {
+        // Oracle: prosemirror-schema-basic gives the heading node's
+        // `level` attr `validate: "number"`, so a heading whose
+        // `level` is not a number throws in `Node.fromJSON` on every
+        // client. It is refused before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "heading", "attrs": {"level": "2"}}]}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("level"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a numeric level is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
     async fn test_apply_steps_accepts_small_batch_and_broadcasts_update() {
         let doc = Document::new();
         let mut updates = doc.broadcast.subscribe();
@@ -3882,6 +3848,69 @@ mod tests {
 
         let fresh = CollabState::new().with_note_snapshot_path(dir.path().join("absent.json"));
         assert!(!fresh.restore_persisted_note_snapshot().await.unwrap());
+    }
+
+    #[test]
+    fn test_note_snapshot_file_write_round_trips_and_leaves_no_temp() {
+        // #16358: the persist half of the snapshot round-trip — what
+        // write_note_snapshot_file lands at the path parses back as
+        // the same snapshot, a rewrite replaces it, and no temp file
+        // is left behind.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".note-checkpoints.json");
+        let snapshot = NoteCheckpointSnapshot {
+            events: Vec::new(),
+            policies: Vec::new(),
+            changelogs: Vec::new(),
+            grants: None,
+        };
+
+        write_note_snapshot_file(&path, &snapshot).unwrap();
+        let persisted: NoteCheckpointSnapshot =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted, snapshot);
+
+        write_note_snapshot_file(&path, &snapshot).unwrap();
+        let persisted: NoteCheckpointSnapshot =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted, snapshot);
+
+        let mut tmp_os = path.as_os_str().to_owned();
+        tmp_os.push(".tmp");
+        assert!(!PathBuf::from(tmp_os).exists());
+    }
+
+    #[test]
+    fn test_note_snapshot_parent_sync_failure_is_an_error_not_success() {
+        // #16358: a post-rename parent-directory sync failure must
+        // surface as an error — reporting success would claim a
+        // durability the rename does not have. The new file is
+        // already installed at that point (the AfterRename stage);
+        // the error is how the caller learns the install is not yet
+        // durable.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".note-checkpoints.json");
+        let snapshot = NoteCheckpointSnapshot {
+            events: Vec::new(),
+            policies: Vec::new(),
+            changelogs: Vec::new(),
+            grants: None,
+        };
+
+        let err = write_note_snapshot_file_with_parent_sync(&path, &snapshot, |_| {
+            Err(std::io::Error::other("injected parent sync failure"))
+        })
+        .unwrap_err();
+
+        assert!(
+            matches!(err, NoteSnapshotError::Io { .. }),
+            "a parent sync failure is an I/O error, not success: {err}"
+        );
+        assert!(
+            err.to_string().contains("AfterRename"),
+            "the error names the post-rename stage: {err}"
+        );
+        assert!(path.exists(), "the rename already installed the file");
     }
 
     /// A note owned by `owner`, scoped so nobody else reads it, in a

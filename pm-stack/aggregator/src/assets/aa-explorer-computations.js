@@ -366,6 +366,57 @@ export function applyDominanceFilters(rows, opts) {
   return out;
 }
 
+// --- provider-level selection/filtering (#9853 item 4) ---------------------
+// Provider multi-select for the plan/model tables, as pure computations
+// so the Muse Spaces (AI Benchmarks / AI Plans & Usage) run exactly the
+// code the PM-stack views run (#9852 item 4 shipped provider selection
+// only inside render.ts's inline browser script, which no other surface
+// can import). Semantics mirror that implementation: a row carries a
+// `provider` id and a display `providerName`; an empty selection means
+// "all providers" (the providerAny=false state); once a selection is
+// active, a row survives only when its provider id is selected, so a
+// row with no provider id is hidden while a selection is active.
+
+// providerFacets(rows): the selectable provider list for a row set —
+// one entry per distinct provider id, with its display name (falling
+// back to the id) and row count, sorted by display name then id so
+// every surface renders the same chip order.
+export function providerFacets(rows) {
+  var seen = {};
+  var out = [];
+  (rows || []).forEach(function (p) {
+    if (!p || p.provider == null || p.provider === "") return;
+    var id = String(p.provider);
+    if (!seen[id]) {
+      seen[id] = { provider: id, providerName: p.providerName ? String(p.providerName) : id, count: 0 };
+      out.push(seen[id]);
+    }
+    seen[id].count++;
+  });
+  out.sort(function (a, b) {
+    return a.providerName < b.providerName ? -1 : a.providerName > b.providerName ? 1
+      : a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0;
+  });
+  return out;
+}
+
+// filterByProviders(rows, selected): `selected` is the selected provider
+// ids as an array, a Set, or a { id: truthy } map (the S.providers
+// shape). Null/undefined/empty selection returns every row (a copy);
+// otherwise only rows whose provider id is selected, in input order.
+export function filterByProviders(rows, selected) {
+  var set = {};
+  var n = 0;
+  if (selected) {
+    var ids = typeof selected.forEach === "function" && !Array.isArray(selected)
+      ? Array.from(selected)
+      : Array.isArray(selected) ? selected : Object.keys(selected).filter(function (k) { return selected[k]; });
+    ids.forEach(function (id) { set[String(id)] = true; n++; });
+  }
+  if (!n) return rows.slice();
+  return rows.filter(function (p) { return p && p.provider != null && !!set[String(p.provider)]; });
+}
+
 // --- /aa chart zoom/pan viewBox behavior (#9581) ---------------------------
 // Pure, DOM-free chart-view math shared by the browser enhancer in
 // render.ts (which delegates to these functions — no inline copies)
@@ -554,4 +605,71 @@ export function shouldLabelPoint(mode, onFrontier, isSelected) {
   if (m === "all") return true;
   if (m === "none") return false;
   return !!(onFrontier || isSelected);
+}
+
+// Per-chart third-metric limits + magnification (#1400 remainder). Each of
+// the three scatter charts (xpl-c1/c2/c3) sizes its dots by a third metric
+// (c1: cost, c2: time, c3: score — the chart's sizeMetric). A per-chart
+// limit gates dots on that metric: "unset" keeps everything (the
+// historical behavior, kept as the default), "atmost"/"atleast" keep only
+// dots at or under/over a numeric threshold. The threshold follows the
+// inequality-filter convention: empty or non-numeric means inactive. A dot
+// whose third metric is unmeasured cannot satisfy an active limit, so it
+// is hidden — same rule as applyInequalityFilters. "Per-band limits" cap
+// the plotted dots per score band (at most N kept, in visible order), so a
+// dense band cannot drown the chart. Limit state lives per chart id on the
+// page (S.limitBy[id] = { mode, value, perBand }); magnification state
+// lives alongside it (S.magBy[id] = "fit" | "150" | "200"). These helpers
+// normalize the raw stored values so Bun tests exercise exactly the code
+// the browser runs.
+export function resolveLimitMode(mode) {
+  if (mode === "atmost" || mode === "atleast") return mode;
+  return "unset";
+}
+
+export function limitThreshold(raw) {
+  if (raw === "" || raw == null) return null;
+  var t = Number(raw);
+  return isFinite(t) ? t : null;
+}
+
+export function passesChartLimit(value, mode, threshold) {
+  var m = resolveLimitMode(mode);
+  var t = limitThreshold(threshold);
+  if (m === "unset" || t == null) return true;
+  if (value == null) return false;
+  var v = Number(value);
+  if (!isFinite(v)) return false;
+  return m === "atmost" ? v <= t : v >= t;
+}
+
+export function applyChartLimit(rows, get, spec) {
+  spec = spec || {};
+  var m = resolveLimitMode(spec.mode);
+  var t = limitThreshold(spec.value);
+  if (m === "unset" || t == null) return rows;
+  return rows.filter(function (p) { return passesChartLimit(get(p), m, t); });
+}
+
+export function capPointsPerBand(rows, maxPer, bandOf) {
+  var n = Math.floor(Number(maxPer));
+  if (!(n >= 1)) return rows;
+  var seen = {};
+  return rows.filter(function (p) {
+    var b = "b" + bandOf(p);
+    seen[b] = seen[b] || 0;
+    if (seen[b] >= n) return false;
+    seen[b]++;
+    return true;
+  });
+}
+
+export function resolveMagnify(mag) {
+  if (mag === "150" || mag === "200") return mag;
+  return "fit";
+}
+
+export function magnifyWidth(mag) {
+  var m = resolveMagnify(mag);
+  return m === "fit" ? "" : m + "%";
 }

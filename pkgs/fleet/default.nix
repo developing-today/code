@@ -38,7 +38,6 @@
   lib,
   rustPlatform,
   pkgsStatic,
-  openssl,
   binutils,
   python3,
   bash,
@@ -46,6 +45,8 @@
   callPackage,
   craneLib ? null,
   doCheck ? true,
+  openssl,
+  pkgconf,
   sourceRev ? "unknown",
   # The derived per-app version (#8566), computed by the release
   # tooling where the git history exists (the nix build source has
@@ -73,12 +74,9 @@ let
 
   # The search serve role (#5604) consumes atlas-core / atlas-embed /
   # atlas-proto by relative path (../atlas-search/crates/*, untouched),
-  # so the build source holds the pkgs/ tree with both workspaces and
+  # so the build source is the pkgs/ tree holding both workspaces and
   # cargo runs from pkgs/fleet inside it. The fleet Cargo.lock covers
-  # the atlas crates' external dependencies. The root is the repo root
-  # (not pkgs/) because fleet-transport's contract test include_str!s
-  # the language-neutral registry at config/transport-adapters/
-  # (code#16152: the check phase compiles lib tests workspace-wide).
+  # the atlas crates' external dependencies.
   fleetSrc = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -88,33 +86,19 @@ let
       # atlas-core include_str!s the stage DDL from schema/ (stage.rs);
       # without it the fleet build fails on the missing .sql files.
       ../atlas-search/schema
-      # fleet-transport's registry test include_str!s the shared
-      # language-neutral adapter contract (see above).
-      ../../config/transport-adapters
+      # atlas-core tests include_str! id_projection_rows.json from
+      # fixtures/ (#16152 follow-on: same missing-file class).
+      ../atlas-search/fixtures
+      # fleet-transport's registry-deserialize test include_str!s the
+      # shared language-neutral contract at the repo-root config/
+      # (#16152 follow-on: the PR-branch static re-dispatch failed on
+      # this file missing from the pkgs-rooted source, not on OpenSSL).
+      ../../config/transport-adapters/registry.json
     ];
   };
 
   # D7 hard gate for the runs-anywhere connect binary.
   connectMaxBytes = 2 * 1024 * 1024; # 2097152
-
-  # OpenSSL the openssl-sys build script can link (code#16152):
-  # fleet-cert's PKCS#12 boundary made `openssl` a mandatory
-  # workspace dependency, so every leg that compiles the workspace
-  # (build and check phases alike) needs one. Explicit
-  # DIR/LIB_DIR/INCLUDE_DIR so no pkg-config program is required in
-  # any build env; the musl legs take the static-only archives with
-  # OPENSSL_STATIC selecting them.
-  nativeOpensslEnv = {
-    OPENSSL_DIR = "${openssl.dev}";
-    OPENSSL_LIB_DIR = "${openssl.out}/lib";
-    OPENSSL_INCLUDE_DIR = "${openssl.dev}/include";
-  };
-  staticOpensslEnv = {
-    OPENSSL_STATIC = "1";
-    OPENSSL_DIR = "${pkgsStatic.openssl.dev}";
-    OPENSSL_LIB_DIR = "${pkgsStatic.openssl.out}/lib";
-    OPENSSL_INCLUDE_DIR = "${pkgsStatic.openssl.dev}/include";
-  };
 
   mkFleet =
     {
@@ -212,7 +196,7 @@ let
           version = "0.1.0";
           src = fleetSrc;
           sourceRoot = "${fleetSrc.name}/pkgs/fleet";
-          # The workspace root is the fleet/ subdir of the source,
+          # The workspace root is the pkgs/fleet/ subdir of the source,
           # and so is its lockfile; crane vendors from the lockfile
           # path it is given, not from the source root.
           cargoLock = ./Cargo.lock;
@@ -221,11 +205,15 @@ let
           # buildDepsOnly also builds test targets unless this is forwarded.
           # Runtime NixOS packages skip those; checked package outputs keep them.
           inherit doCheck;
-          # The native OpenSSL for openssl-sys (code#16152); the
-          # crane legs compile the workspace's dependency closure for
-          # glibc, which includes fleet-cert's mandatory `openssl`.
+          # fleet-queue pulls fleet-cert, whose `openssl` crate needs
+          # openssl-sys to find a system OpenSSL (#16152: the PKCS#12
+          # slice 9344ea8b282 put openssl-sys in every variant's
+          # graph). The sandbox has no system OpenSSL, so provide
+          # nixpkgs' (pkg-config discovery via the standard hooks),
+          # following the pkgs/id/default.nix pattern.
           buildInputs = [ openssl ];
-          env = envAttrs // nativeOpensslEnv;
+          nativeBuildInputs = [ pkgconf ];
+          env = envAttrs;
         };
 
         # The dependency layer for this variant's feature set.
@@ -284,24 +272,29 @@ let
         cargoBuildFlags = cargoFlags;
         inherit doCheck;
 
-        # Static (musl) builds need an OpenSSL the openssl-sys build
-        # script can link: fleet-cert's PKCS#12 boundary made
-        # `openssl` a mandatory workspace dependency, and the static
-        # variants' workspace-wide check phase compiles it for
-        # x86_64-unknown-linux-musl (code#16152). The same holds for
-        # the native monolithic path (used when no craneLib is
-        # passed), against the glibc OpenSSL.
-        nativeBuildInputs = lib.optionals static [ pkgsStatic.openssl ];
-        buildInputs = lib.optionals static [ pkgsStatic.openssl ]
-          ++ lib.optionals (!static) [ openssl ];
-
         # Same check-phase HOME fix as the crane path above (#6400).
         preCheck = ''
           export HOME="$TMPDIR/fleet-check-home"
           mkdir -p "$HOME"
         '';
 
-        env = envAttrs // (if static then staticOpensslEnv else nativeOpensslEnv);
+        # The static (pkgsStatic) variants link fleet-cert in the full
+        # profile, whose `openssl` crate needs openssl-sys to find a
+        # musl OpenSSL: pkgsStatic's stdenv provides no pkg-config
+        # search path for it, so the build died with "Could not find
+        # directory of OpenSSL installation" (#16152, the fleet-smoke
+        # static-leg failure). Point openssl-sys at the pkgsStatic
+        # OpenSSL explicitly, following the pkgs/id/default.nix
+        # pattern, and require the static archive.
+        env =
+          envAttrs
+          // lib.optionalAttrs static {
+            OPENSSL_DIR = "${pkgsStatic.openssl.dev}";
+            OPENSSL_LIB_DIR = "${pkgsStatic.openssl.out}/lib";
+            OPENSSL_INCLUDE_DIR = "${pkgsStatic.openssl.dev}/include";
+            OPENSSL_STATIC = "1";
+            OPENSSL_NO_VENDOR = "1";
+          };
 
         inherit postInstall postFixup;
 
@@ -357,11 +350,6 @@ in
       "--features"
       "client,queue-broker,secrets-broker"
     ];
-
-    # Native OpenSSL for openssl-sys (code#16152): fleet-queue links
-    # fleet-cert, whose PKCS#12 boundary made `openssl` mandatory.
-    buildInputs = [ openssl ];
-    env = nativeOpensslEnv;
 
     # Same explicit full strip as mkFleet (nixpkgs fixup leaves the
     # symbol table in).

@@ -1,0 +1,175 @@
+//! Account-management sessions (#13972 §4, #16655): the minimal
+//! authenticated session layer the provider has deliberately
+//! avoided until now, scoped to exactly one job — account
+//! management acts (pending-claim approvals today; passkey and
+//! factor-policy ceremonies build on it later).
+//!
+//! A session is established by completing a door login with an
+//! `active` identity (the local door, or a federated door): the
+//! login's redirect response carries the session as an HttpOnly
+//! cookie bound to the account the identity resolved to. It is a
+//! short-lived, provider-issued, account-bound credential — NOT a
+//! general-purpose login session for relying parties; tokens for
+//! apps remain the authorization-code + PKCE flow.
+//!
+//! Sessions live in memory, like authorization codes: a provider
+//! restart ends every session, and re-establishing one is just
+//! another door login. Establishment is rate-limited per identity
+//! (see [`SESSION_ESTABLISH_LIMIT`]) so a stolen door credential
+//! cannot mint sessions unboundedly; the account surface applies
+//! its own limit on top (see `account.rs`).
+
+use crate::registry::{now_unix, random_b64url};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Cookie carrying the account session token.
+pub const ACCOUNT_SESSION_COOKIE: &str = "idp_account_session";
+/// Sessions are short-lived: ten minutes is ample for an approval
+/// act and bounds the value of a leaked cookie.
+pub const SESSION_TTL_SECS: i64 = 600;
+/// Session establishments allowed per identity per window.
+pub const SESSION_ESTABLISH_LIMIT: u32 = 10;
+pub const SESSION_ESTABLISH_WINDOW_SECS: i64 = 60;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    /// The account this session acts for — the account the
+    /// establishing identity resolved to at login time.
+    pub account_id: String,
+    /// The identity (`provider:subject`) that established the
+    /// session by completing a door login as `active`.
+    pub identity_key: String,
+    pub expires_at: i64,
+}
+
+/// In-memory session store. Poisoned locks fail closed: lookups
+/// miss and creation returns `None`, so a broken store denies the
+/// account surface rather than waving it through.
+#[derive(Default)]
+pub struct SessionStore {
+    sessions: Mutex<HashMap<String, Session>>,
+}
+
+impl SessionStore {
+    pub fn new() -> Self {
+        SessionStore {
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Mint a session for `account_id`, established by
+    /// `identity_key`. Returns the bearer token, or `None` when the
+    /// store is unavailable.
+    pub fn create(&self, account_id: &str, identity_key: &str) -> Option<String> {
+        self.create_with_ttl(account_id, identity_key, SESSION_TTL_SECS)
+    }
+
+    fn create_with_ttl(
+        &self,
+        account_id: &str,
+        identity_key: &str,
+        ttl_secs: i64,
+    ) -> Option<String> {
+        let token = random_b64url(32);
+        let mut map = self.sessions.lock().ok()?;
+        let now = now_unix();
+        map.retain(|_, s| s.expires_at >= now);
+        map.insert(
+            token.clone(),
+            Session {
+                account_id: account_id.to_string(),
+                identity_key: identity_key.to_string(),
+                expires_at: now + ttl_secs,
+            },
+        );
+        Some(token)
+    }
+
+    /// Resolve a bearer token to its session; expired sessions are
+    /// pruned and resolve to `None`.
+    pub fn get(&self, token: &str) -> Option<Session> {
+        let mut map = self.sessions.lock().ok()?;
+        let session = map.get(token).cloned()?;
+        if session.expires_at < now_unix() {
+            map.remove(token);
+            return None;
+        }
+        Some(session)
+    }
+
+    /// End a session (logout / revocation).
+    pub fn revoke(&self, token: &str) {
+        if let Ok(mut map) = self.sessions.lock() {
+            map.remove(token);
+        }
+    }
+}
+
+/// The `Set-Cookie` header value carrying a fresh session token.
+/// Scoped to `/account` so the credential is only ever presented
+/// to the account-management surface.
+pub fn session_cookie_header(token: &str) -> String {
+    format!(
+        "{ACCOUNT_SESSION_COOKIE}={token}; HttpOnly; Path=/account; SameSite=Lax; Max-Age={SESSION_TTL_SECS}"
+    )
+}
+
+/// Extract the session token from a `Cookie` header value.
+pub fn session_token_from_cookie(cookie_header: &str) -> Option<String> {
+    for part in cookie_header.split(';') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix(&format!("{ACCOUNT_SESSION_COOKIE}=")) {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_round_trip_and_revoke() {
+        // Oracle: #16655 acceptance — a session binds the account
+        // and the establishing identity until revoked or expired.
+        let store = SessionStore::new();
+        let token = store.create("drew", "google:sub-1").expect("create");
+        let session = store.get(&token).expect("resolves");
+        assert_eq!(session.account_id, "drew");
+        assert_eq!(session.identity_key, "google:sub-1");
+        store.revoke(&token);
+        assert!(store.get(&token).is_none());
+    }
+
+    #[test]
+    fn expired_session_does_not_resolve() {
+        let store = SessionStore::new();
+        let token = store
+            .create_with_ttl("drew", "google:sub-1", -1)
+            .expect("create");
+        assert!(store.get(&token).is_none());
+    }
+
+    #[test]
+    fn unknown_token_does_not_resolve() {
+        let store = SessionStore::new();
+        assert!(store.get("no-such-token").is_none());
+    }
+
+    #[test]
+    fn cookie_header_round_trip() {
+        let header = session_cookie_header("tok123");
+        assert!(header.starts_with("idp_account_session=tok123;"));
+        assert!(header.contains("HttpOnly"));
+        let parsed = session_token_from_cookie("other=1; idp_account_session=tok123; x=2")
+            .expect("token parses out of a cookie header");
+        assert_eq!(parsed, "tok123");
+        assert!(session_token_from_cookie("other=1").is_none());
+        assert!(session_token_from_cookie("idp_account_session=").is_none());
+    }
+}

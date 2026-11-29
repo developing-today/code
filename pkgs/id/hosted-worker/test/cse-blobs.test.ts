@@ -112,7 +112,11 @@ test("client-encrypted blobs dedupe only per user (§5.1/§7 oracle)", async () 
   assert.ok(bucket.objects.has(`cse/${B}/${hash}`));
 
   const putA2 = await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
-  assert.equal(((await putA2.json()) as { deduped: boolean }).deduped, true, "A's own re-upload dedupes within A's scope");
+  assert.equal(
+    ((await putA2.json()) as { deduped: boolean }).deduped,
+    true,
+    "A's own re-upload dedupes within A's scope",
+  );
   assert.equal(bucket.objects.size, 2);
 
   assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 200);
@@ -183,7 +187,15 @@ test("state and export report the bound CSE choice", async () => {
 
 // --- the front door: caller context in, client copies stripped ---
 
-function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>) {
+// The authenticated caller for binding A (#15479): front() presents
+// this token; the record names no CSE choice unless a test says so.
+const CALLER_TOKEN = "cse-test-caller";
+const CALLERS_NO_CSE = JSON.stringify([{ token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" }]);
+const CALLERS_WITH_CSE = JSON.stringify([
+  { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us", clientSideEncryption: true },
+]);
+
+function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>, callers: string = CALLERS_NO_CSE) {
   const userDO = new UserDO(
     {
       id: { name: A },
@@ -216,20 +228,23 @@ function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>) {
       };
     },
   };
-  return { USERS: ns, TENANCY_DB };
+  return { USERS: ns, TENANCY_DB, FRONT_DOOR_CALLERS: callers };
 }
 
 function front(path: string, init: RequestInit = {}): Request {
   const headers = new Headers(init.headers);
   headers.set("x-binding-id", A);
   headers.set("x-jurisdiction", "us");
+  headers.set("authorization", `Bearer ${CALLER_TOKEN}`);
   return new Request("https://hosted.example" + path, { ...init, headers });
 }
 
 test("front door forwards the caller's CSE context to the DO", async () => {
   const bucket = fakeBucket();
-  const env = makeFrontEnv(bucket);
-  const res = await worker.fetch(front("/v1/state", { headers: { "x-client-side-encryption": "1" } }), env as never);
+  // The CSE choice now resolves from the authenticated caller record
+  // (#15479), not from a client header.
+  const env = makeFrontEnv(bucket, CALLERS_WITH_CSE);
+  const res = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(res.status, 200);
   assert.equal(((await res.json()) as { client_side_encryption: boolean }).client_side_encryption, true);
 });

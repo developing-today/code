@@ -79,7 +79,11 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   shows at once. `/console/health` says, to anyone, which release of the
   Android app this side knows of (`androidRelease`), beside the copy of
   the laptop's build (`androidBuild`): that is how either arriving here
-  is checked from outside.
+  is checked from outside. Beside them it says which commit this Worker
+  was deployed from (`version`, the full commit id the release stamps as
+  the `VERSION` var) and when (`deployedAt`, the `DEPLOYED_AT` var the
+  release stamps with the deploy; `ageSeconds` counts the seconds since,
+  so a stale copy cannot pass the deploy's health gate as this one).
 - **No class keeps the platform's `fetch` itself.** In the Worker
   runtime `fetch` refuses to be called as a method of another object
   ("Illegal invocation"), and bun does not mind, so no test under bun
@@ -93,8 +97,16 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   (`androidReleaseTrouble`).
 - **The laptop reports** to `POST /console/edge/sync`: the sections of
   state that changed, how current each unchanged one is, and what became
-  of anything held for it. The answer says whether anyone is looking, and
-  carries the actions the owner took while it was away.
+  of anything held for it. `version` is the running commit and `tree` is
+  the full 40-character Git tree object ID from the active release's
+  immutable `.release` metadata. `tree` is absent on older hosts and
+  checkout/dev runs. The edge validates the full tree ID and exposes the
+  last accepted value as `hostTree` in `/console/health` and each machine
+  row in `/console/api/machines`; it is `null` until a valid report.
+  Worker-side tree comparison and a sustained-divergence warning in the
+  Machines screen are a follow-on, not part of this reporting contract.
+  The answer says whether anyone is looking, and carries the actions the
+  owner took while it was away.
 - **The signed Android build travels in a report**, once per build, when
   the edge says it lacks it, and is kept only if it matches its
   fingerprint. It never stands in the way of the reports themselves,
@@ -458,7 +470,8 @@ which drive this Worker's routing and state against the laptop's real
 handler; a bundle; a run of that bundle in the Worker runtime itself
 (`scripts/edge-smoke.ts`, below), because the tests run under bun and
 the two do not behave alike everywhere; the release; then a check that
-the deployed Worker answers its health check as that commit.
+the deployed Worker answers its health check as that commit, with a
+truthful deployed age.
 
 The release is [`release.mjs`](release.mjs), and it starts from whatever
 is there, including nothing:
@@ -507,29 +520,64 @@ git revert <merge>                                       # and the next push dep
 
 ### Queue transport notification rollout (#13503)
 
-This additive slice keeps `queue-transport-alert`, its queue and its incident
-handling in service. The console reads its `/status` on the existing five-minute
-trigger; after deployment, `/console/health` must include `queueTransport` with a
-non-null `checkedAt` from a subsequent tick before the slice is merged.
+Slice 1 (additive) made the console the notifier: it read
+`queue-transport-alert`'s `/status` over a service binding on the
+five-minute trigger and told the owner itself, while the alert Worker
+stayed the probe and kept its GitHub incident, Telegram and enqueue
+handling.
 
-The known-good deployment before this rollout is Actions run
-[45986510807](https://github.com/developing-today/code/actions/runs/45986510807),
-commit `bc173425a00f`, Worker version
-`8746c273-6f08-43c1-bb56-86c74b64c7f6`. To restore it through Actions:
+### Queue transport retirement rollout (#13503 slice 2, #16242)
 
-```bash
-gh workflow run pm-console-edge-deploy.yml --ref bc173425a00f1a4e25b59d153fbe10f042f903b6 -f rollback_version=8746c273-6f08-43c1-bb56-86c74b64c7f6
-```
+This slice retires the alert Worker: the object probes the broker
+itself on the same five-minute trigger (`queue-transport.ts` ports
+the Worker's probe, state machine, incident and recovery-enqueue
+semantics; telling the owner stays the console's own notifications).
+The probe asks the broker's public `/healthz` through Cloudflare
+Access with a service token the console holds as its own Worker
+secrets (`QUEUE_BROKER_ACCESS_ID` / `QUEUE_BROKER_ACCESS_SECRET`),
+provisioned by name from the vault by `infra/pm-cloudflare`'s apply
+(repository secrets `PMCF_BROKER_ACCESS_ID` / `PMCF_BROKER_ACCESS_SECRET`,
+holding the same named Access token the retired Worker's deploy
+used — `cloudflare.access.queue-broker-client-id` /
+`cloudflare.access.queue-broker-client-secret` — provisioned by
+name, never copied off the retiring Worker). Without the pair the
+probe is skipped, never an alert. Incidents are filed and commented
+with the console's own GitHub token, and the recovery triage task is
+enqueued through the console's own queue door with the same
+repo-task/v1 packet and dedupe key the Worker used.
 
-Follow that run to success, then check
-`https://pm-console-edge.developing-today.workers.dev/console/health` answers
-`ok: true`, `edge: true`, `version: "bc173425a00f"`. The rollout adds storage
-keys only, with no Durable Object migration or deletion; the previous version
-ignores those keys. Cron Triggers are applied separately after version deployment;
-rolling back a version leaves the five-minute trigger in place. The older
-version already handles the scheduled Worker checks. The original alert Worker continues GitHub incident,
-Telegram and enqueue handling even after this rollback. Retirement requires a
-later slice preserving those semantics; it is not part of this deploy.
+Deploy-before-merge gate, as slice 1: deploy this change from
+Actions on its branch, then `/console/health` must include
+`queueTransport` with a non-null `checkedAt` from a subsequent tick
+— the console's own probe, not the retired Worker's `/status` —
+before the slice is merged. The retired Worker's Cloudflare script
+is deleted only after the merged deploy on main is seen answering
+with a fresh `queueTransport`: until then it stays in service as
+the rollback's probe (the two implementations dedupe onto one
+incident by title prefix, so an overlap files nothing twice).
+
+Rollback, quickest first:
+
+1. While the alert Worker still exists: put back the console version
+   that was serving before this rollout (the version the health
+   answer named before the branch deploy) with
+   `gh workflow run pm-console-edge-deploy.yml -f rollback_version=<version id>`.
+   That version reads the alert Worker's `/status` over the binding
+   this slice removes from `wrangler.jsonc` — the binding is only
+   gone from the new version's upload, and the alert Worker is
+   untouched, so the slice-1 path resumes whole.
+2. After the alert Worker is deleted: redeploy this slice's version
+   (the probe is self-contained; its state starts afresh in the
+   object and incidents dedupe by title prefix), or `git revert` the
+   merge and let the next push deploy the revert — a revert restores
+   the Worker's source and registry row in the repository, and its
+   deploy workflow stands it back up.
+
+The rollout adds storage keys only (`queue-transport-probe` beside
+the slice-1 keys), with no Durable Object migration or deletion;
+the previous version ignores those keys. Cron Triggers are applied
+separately after version deployment; rolling back a version leaves
+the five-minute trigger in place.
 
 ## Run it here
 
