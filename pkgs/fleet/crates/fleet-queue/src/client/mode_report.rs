@@ -18,12 +18,14 @@
 //! - The database leg is the queue broker's store: up when the
 //!   broker served the verb, down when the call failed into the
 //!   fallback switch.
-//! - The replica leg names a client-held local replica. This
-//!   client holds none today — `SqliteReplica` (#8583) is not
-//!   wired into the client — so a dead store selects
+//! - The replica leg names a client-held local replica. The
+//!   client can now hold one (`client::replica` — the #8583
+//!   seam: path, open, snapshot population), but no verb serves
+//!   through it yet, so a dead store still selects
 //!   `github-markers`, exactly the route the fallback switch
 //!   hands the work to. Filling `replica: true` here before a
-//!   replica is actually wired would report a route no verb took.
+//!   verb actually takes that route would report a route no
+//!   verb took.
 //! - The GitHub legs are what the verb itself observed: claim's
 //!   #6741 fallback guard reads GitHub on every served claim, so a
 //!   guard read failure is a real gh-read observation; verbs that
@@ -51,8 +53,8 @@ fn contract_verb(path_or_verb: &str) -> &str {
 /// answered. `github_write` / `github_read` are the legs the verb
 /// itself observed while serving (claim's fallback guard is the
 /// standing gh-read probe). The replica leg is filled false: it
-/// is consulted only when the database is down, and this client
-/// holds no replica (see the module docs).
+/// is consulted only when the database is down, and no verb
+/// serves through the replica yet (see the module docs).
 pub(super) fn legs_served(github_write: bool, github_read: bool) -> LegAvailability {
     LegAvailability {
         database: true,
@@ -62,10 +64,10 @@ pub(super) fn legs_served(github_write: bool, github_read: bool) -> LegAvailabil
     }
 }
 
-/// Legs for the fallback switch: the database leg failed and the
-/// client holds no local replica, so `route_for`'s order lands
-/// on the GitHub-marker fallback — the route the switch hands
-/// the work to. The GitHub legs are filled unobserved (up):
+/// Legs for the fallback switch: the database leg failed and no
+/// verb serves through the local replica yet, so `route_for`'s
+/// order lands on the GitHub-marker fallback — the route the
+/// switch hands the work to. The GitHub legs are filled unobserved (up):
 /// `route_for` does not consult them once the database leg is
 /// down, because the selected route is the database-degraded one.
 pub(super) fn legs_store_down() -> LegAvailability {
@@ -103,8 +105,9 @@ pub(super) fn attach_mode_line(out: &mut Value, verb: &str, legs: LegAvailabilit
 }
 
 /// Served-path row for a task verb the broker just served (#8581):
-/// the database leg answered and this client holds no replica, so
-/// the GitHub legs are unobserved (up) and `route_for` selects
+/// the database leg answered and no verb serves through the
+/// replica yet, so the GitHub legs are unobserved (up) and
+/// `route_for` selects
 /// normal/cloud. Used by every task-row lifecycle verb whose
 /// served path prints the broker's row (release, lane, bind, park,
 /// wake, block, unblock, dep-recheck, quarantine-recheck, cancel,
