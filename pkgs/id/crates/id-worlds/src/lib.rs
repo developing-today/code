@@ -25,6 +25,10 @@
 //!   per-world publication state, join/run aggregate counts and
 //!   moderation queue counts, rebuilt from journals, records and the
 //!   review queue, counts only (#16615).
+//! - [`creator_endpoint`]: public-endpoint serving of the author's
+//!   dashboard — v1 author authentication and role checks, per-world
+//!   author opt-out, the node's own rows and no endpoint-only
+//!   metrics (#16616).
 //! - [`creator_growth`]: growth and retention views — day-bucketed
 //!   join series and returning-key counts with minimum-bucket
 //!   suppression, rebuilt from journals, counts only (#16618).
@@ -81,6 +85,7 @@ pub mod blob_gate;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_dashboard;
+pub mod creator_endpoint;
 pub mod creator_growth;
 pub mod creator_index;
 pub mod creator_org_views;
