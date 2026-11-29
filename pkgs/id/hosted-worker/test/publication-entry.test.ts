@@ -24,7 +24,18 @@ import { PublicPlaneDO, HDR_PUBLICATION_PUBLISHER } from "../src/public-plane-do
 import { BLOBS_BINDING_FOR_JURISDICTION, publicPlaneStub, type Jurisdiction } from "../src/routing.ts";
 import { ReferenceStore, type Partition } from "../src/references.ts";
 import { R2ObjectPlaneAdapter, type R2ListableBucket } from "../src/object-plane-r2.ts";
-import { verifyReadCapability, type ObjectReadCapability } from "../src/object-plane.ts";
+import {
+  sha256Hex,
+  verifyReadCapability,
+  type AdapterCapabilityMatrix,
+  type DeleteFence,
+  type ObjectHead,
+  type ObjectPlaneAdapter,
+  type ObjectReadCapability,
+  type ReadResult,
+  type StagingReceipt,
+  type VerifyExpectation,
+} from "../src/object-plane.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
 const PUBLISHER = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -82,6 +93,71 @@ function asR2Bucket(backend: MapBackend): R2ListableBucket {
   };
 }
 
+/** A functional in-memory adapter declaring a CDN-eligible
+ * replica class — the class the R2 adapter does not declare, so
+ * the CDN-path wiring is exercised through the PublicPlaneDO
+ * adapter seam (PublicPlaneOverrides) with this fake while the R2
+ * plane's own cdn_not_eligible refusal is pinned separately. */
+class CdnFakeAdapter implements ObjectPlaneAdapter {
+  readonly partition: Partition;
+  readonly objects = new Map<string, Uint8Array>();
+  private staged = new Map<string, Uint8Array>();
+  constructor(partition: Partition) {
+    this.partition = partition;
+  }
+  capabilities(): AdapterCapabilityMatrix {
+    return {
+      provider: "fake-cdn",
+      conditionalWrite: "if-none-match",
+      rangeReads: "client-slice",
+      multipart: { supported: false },
+      replicaClasses: ["standard", "cdn-edge"],
+      cdnEligible: true,
+      readAfterWrite: true,
+      stagingTtlSeconds: 86400,
+      notes: [],
+    };
+  }
+  async putStaged(bytes: Uint8Array, opts?: { now?: string }): Promise<StagingReceipt> {
+    const contentId = await sha256Hex(bytes);
+    const stagingId = `stg-${contentId}`;
+    this.staged.set(stagingId, bytes.slice());
+    return { stagingId, contentId, sizeBytes: bytes.length, sha256: contentId, stagedAt: opts?.now ?? T0 };
+  }
+  async verify(stagingId: string, expected: VerifyExpectation): Promise<StagingReceipt> {
+    const bytes = this.staged.get(stagingId);
+    if (!bytes || bytes.length !== expected.sizeBytes || (await sha256Hex(bytes)) !== expected.sha256) {
+      throw new Error("staged bytes do not match the expectation");
+    }
+    return { stagingId, contentId: expected.sha256, sizeBytes: bytes.length, sha256: expected.sha256, stagedAt: T0 };
+  }
+  async publish(stagingId: string, contentId: string): Promise<ObjectHead> {
+    const bytes = this.staged.get(stagingId);
+    if (!bytes || (await sha256Hex(bytes)) !== contentId) throw new Error("staged bytes do not match the content id");
+    this.objects.set(contentId, bytes);
+    this.staged.delete(stagingId);
+    return { contentId, sizeBytes: bytes.length, servedFromReplica: 0 };
+  }
+  async head(contentId: string): Promise<ObjectHead | null> {
+    const bytes = this.objects.get(contentId);
+    return bytes ? { contentId, sizeBytes: bytes.length, servedFromReplica: 0 } : null;
+  }
+  async read(contentId: string, capability: ObjectReadCapability, opts?: { now?: string }): Promise<ReadResult> {
+    await verifyReadCapability(KEY, contentId, this.partition, capability, opts?.now ?? new Date().toISOString());
+    const bytes = this.objects.get(contentId);
+    if (!bytes) throw new Error("no replica");
+    return { bytes: bytes.slice(), head: { contentId, sizeBytes: bytes.length, servedFromReplica: 0 } };
+  }
+  async deleteReplica(contentId: string, _fence: DeleteFence): Promise<{ deleted: boolean }> {
+    return { deleted: this.objects.delete(contentId) };
+  }
+  async reapStaging(): Promise<{ reaped: number }> {
+    const n = this.staged.size;
+    this.staged.clear();
+    return { reaped: n };
+  }
+}
+
 function fakeSql(db: DatabaseSync) {
   return {
     exec(query: string, ...params: unknown[]) {
@@ -136,6 +212,7 @@ function publicPlaneWorld() {
   const backends = new Map<string, MapBackend>();
   const dbs = new Map<string, DatabaseSync>();
   const planes = new Map<string, PublicPlaneDO>();
+  const adapters = new Map<string, ObjectPlaneAdapter>();
   const backendFor = (jurisdiction: string): MapBackend => {
     let backend = backends.get(jurisdiction);
     if (!backend) {
@@ -151,6 +228,7 @@ function publicPlaneWorld() {
       dbs.set(jurisdiction, db);
       const env: Record<string, unknown> = { PUBLICATION_CAPABILITY_KEY: KEY_STR };
       env[BLOBS_BINDING_FOR_JURISDICTION[jurisdiction as Jurisdiction]] = asR2Bucket(backendFor(jurisdiction));
+      const adapter = adapters.get(jurisdiction);
       plane = new PublicPlaneDO(
         {
           id: { name: jurisdiction },
@@ -158,6 +236,7 @@ function publicPlaneWorld() {
           blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
         } as never,
         env as never,
+        adapter === undefined ? {} : { adapter },
       );
       planes.set(jurisdiction, plane);
     }
@@ -171,7 +250,16 @@ function publicPlaneWorld() {
       return { fetch: (r: Request) => plane.fetch(r) };
     },
   });
-  return { ns: scoped("us"), backends, dbs, backendFor, planeFor };
+  return {
+    ns: scoped("us"),
+    backends,
+    dbs,
+    backendFor,
+    planeFor,
+    /** Install a caller-constructed adapter for a jurisdiction's
+     * plane (must be called before the plane is constructed). */
+    setAdapter: (jurisdiction: string, adapter: ObjectPlaneAdapter) => adapters.set(jurisdiction, adapter),
+  };
 }
 
 function workerEnv(world: ReturnType<typeof publicPlaneWorld>, withPlane = true) {
@@ -255,13 +343,13 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   assert.equal(readRes.status, 200);
   assert.deepEqual(new Uint8Array(await readRes.arrayBuffer()), PAYLOAD);
 
-  // CDN path through the route, verified through the route.
+  // The R2 adapter declares no CDN-eligible replica class, so the
+  // CDN-path route on this plane refuses explicitly (409) — the
+  // fail-closed contract until a CDN-eligible replica class
+  // exists. The eligible-adapter flow is pinned in the next test.
   const cdnRes = await call(env, "/v1/publications/cdn-path", { body: { content_id: contentId } });
-  assert.equal(cdnRes.status, 200, await cdnRes.clone().text());
-  const cdn = (await cdnRes.json()) as { url: string; epoch: number };
-  assert.equal(cdn.epoch, 0);
-  const verifyRes = await call(env, "/v1/publications/verify-cdn", { body: { url: cdn.url } });
-  assert.equal(verifyRes.status, 200, await verifyRes.clone().text());
+  assert.equal(cdnRes.status, 409, await cdnRes.clone().text());
+  assert.equal(((await cdnRes.json()) as { error: string }).error, "cdn_not_eligible");
 
   // Unpublish through the route: new minting stops at once.
   const unpublishRes = await call(env, "/v1/publications/unpublish", {
@@ -273,8 +361,53 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   assert.equal(remintRes.status, 403);
   assert.equal(((await remintRes.json()) as { error: string }).error, "not_published");
 
-  // The GC sweep schedule advances the CDN epoch; the path minted
-  // in epoch 0 is now stale.
+  // The GC sweep schedule runs a sweep epoch and advances the CDN
+  // epoch with it (the stale-path consequence is pinned in the
+  // CDN-eligible test below).
+  await worker.scheduled({ cron: "23 */6 * * *" }, env);
+  const epochRow = world
+    .dbs.get("us")!
+    .prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1")
+    .get() as { epoch: number };
+  assert.equal(epochRow.epoch, 1);
+});
+
+test("CDN path through the entry point, staled by the GC sweep schedule (#12807)", async () => {
+  const world = publicPlaneWorld();
+  const adapter = new CdnFakeAdapter(US_PUBLIC);
+  world.setAdapter("us", adapter);
+  const env = workerEnv(world);
+
+  const receipt = await adapter.putStaged(PAYLOAD, { now: T0 });
+  await adapter.publish(receipt.stagingId, receipt.contentId, { now: T0 });
+  world.planeFor("us");
+  const seeder = new ReferenceStore(fakeSql(world.dbs.get("us")!), {
+    dbId: "public-us",
+    partition: US_PUBLIC,
+    isPublicDb: true,
+  });
+  seeder.ensureSchema();
+  seeder.createReference({ contentId: receipt.contentId, refClass: "standard", createdBy: PUBLISHER, now: T0 });
+
+  const publishRes = await call(env, "/v1/publications/publish", { body: { content_id: receipt.contentId } });
+  assert.equal(publishRes.status, 201, await publishRes.clone().text());
+  const published = (await publishRes.json()) as { publication_id: string };
+
+  // CDN path minted in epoch 0 and verified through the route.
+  const cdnRes = await call(env, "/v1/publications/cdn-path", { body: { content_id: receipt.contentId } });
+  assert.equal(cdnRes.status, 200, await cdnRes.clone().text());
+  const cdn = (await cdnRes.json()) as { url: string; epoch: number };
+  assert.equal(cdn.epoch, 0);
+  const verifyRes = await call(env, "/v1/publications/verify-cdn", { body: { url: cdn.url } });
+  assert.equal(verifyRes.status, 200, await verifyRes.clone().text());
+  assert.equal(((await verifyRes.json()) as { content_id: string }).content_id, receipt.contentId);
+
+  // Unpublish, then the scheduled sweep advances the CDN epoch:
+  // the epoch-0 path is refused as stale.
+  const unpublishRes = await call(env, "/v1/publications/unpublish", {
+    body: { publication_id: published.publication_id },
+  });
+  assert.equal(unpublishRes.status, 200, await unpublishRes.clone().text());
   await worker.scheduled({ cron: "23 */6 * * *" }, env);
   const epochRow = world
     .dbs.get("us")!

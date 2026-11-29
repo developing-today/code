@@ -52,6 +52,7 @@ import { ReferenceIndex } from "./reference-index.ts";
 import { GcSweeper } from "./gc-sweep.ts";
 import { PublicationService } from "./publication.ts";
 import { R2ObjectPlaneAdapter, type R2ListableBucket } from "./object-plane-r2.ts";
+import type { ObjectPlaneAdapter } from "./object-plane.ts";
 
 /** The authenticated publisher (a binding id), minted by the front
  *  door from the registry-checked binding context — the same trust
@@ -74,6 +75,16 @@ export interface PublicPlaneEnv extends BlobsEnv {
    *  be vacuous. */
   PUBLICATION_CAPABILITY_KEY?: string;
   PUBLICATION_CDN_KEY?: string;
+}
+
+/** Caller-constructed ports for the plane (the
+ * migration-coordinator ports shape). Production passes nothing:
+ * the R2 adapter is built from the jurisdiction's bucket binding.
+ * Tests pass a fake adapter — in particular a CDN-eligible one,
+ * a replica class the R2 adapter does not declare (its CDN paths
+ * fail closed 409 until a CDN-eligible replica class exists). */
+export interface PublicPlaneOverrides {
+  adapter?: ObjectPlaneAdapter;
 }
 
 interface SqlStorage {
@@ -172,7 +183,7 @@ export class PublicPlaneDO {
    *  re-thrown per request so the object stays constructible. */
   private unavailable: FailClosed | null = null;
 
-  constructor(state: DOState, env: PublicPlaneEnv) {
+  constructor(state: DOState, env: PublicPlaneEnv, overrides: PublicPlaneOverrides = {}) {
     this.state = state;
     this.env = env;
     try {
@@ -194,8 +205,21 @@ export class PublicPlaneDO {
             "PUBLICATION_CAPABILITY_KEY is not provisioned; the public plane fails closed",
           );
         }
-        const bucket = blobsBindingFor(env, this.jurisdiction) as R2ListableBucket;
-        const adapter = new R2ObjectPlaneAdapter({ bucket, partition, capabilityKey });
+        let adapter: ObjectPlaneAdapter;
+        if (overrides.adapter !== undefined) {
+          const supplied = overrides.adapter.partition;
+          if (supplied.jurisdiction !== partition.jurisdiction || supplied.tier !== partition.tier) {
+            throw new FailClosed(
+              503,
+              "publication_unavailable",
+              "the supplied object-plane adapter serves a different partition; failing closed",
+            );
+          }
+          adapter = overrides.adapter;
+        } else {
+          const bucket = blobsBindingFor(env, this.jurisdiction) as R2ListableBucket;
+          adapter = new R2ObjectPlaneAdapter({ bucket, partition, capabilityKey });
+        }
         const publicDb = new ReferenceStore(sql, { dbId: `public-${this.jurisdiction}`, partition, isPublicDb: true });
         publicDb.ensureSchema();
         const index = new ReferenceIndex(sql, { partition });
