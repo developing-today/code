@@ -3765,7 +3765,11 @@ mod bt2_secrets_tls {
                 name: "secrets-broker".into(),
                 common_name: None,
                 dns_names: vec!["secrets-broker.internal".into()],
-                ip_addresses: vec!["127.0.0.1".parse().unwrap()],
+                // The broker-server profile's issuance policy
+                // requires tailnet IP SANs; the leaf is served on
+                // loopback and validation keys off the DNS name
+                // (the house estate pattern).
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
                 csr: Some(csr_path),
                 key_algorithm: None,
                 issuer_algorithm: Some(AlgorithmId::P256),

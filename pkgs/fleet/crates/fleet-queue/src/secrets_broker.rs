@@ -1892,7 +1892,9 @@ mod tests {
                 name: "secrets-broker".into(),
                 common_name: None,
                 dns_names: vec!["secrets-broker.internal".into()],
-                ip_addresses: vec!["127.0.0.1".parse().unwrap()],
+                // broker-server issuance policy requires tailnet
+                // IP SANs; served on loopback, validated by name.
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
                 csr: Some(csr_path),
                 key_algorithm: None,
                 issuer_algorithm: Some(AlgorithmId::P256),
