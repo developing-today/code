@@ -144,11 +144,15 @@ adds, after those:
 `migrations/20261129_0003_agg_alerts.up.sql` (#1744, Move 1 step 2)
 adds, after those:
 
-| Table                                  | Holds                                                                                              |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `public.agg_alerts_incidents`          | alert incidents (the Incident record), at most one non-closed incident per (source, incident_key)  |
-| `public.agg_alerts_incident_events`    | the incident lifecycle ledger (opened / duplicate_suppressed / delivered / escalated / acked / closed / reopened) |
-| `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition) |
+| Table                        | Holds                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `public.agg_incidents`       | alert-throat incidents (the Incident record), at most one non-closed per (source, incident_key) |
+| `public.agg_notification_sends` | the send ledger (the NotificationSendRow record): one row per send attempt, ack-stamped        |
+
+The third alerts store, `incident_events`, gets no table: per the
+shared-schema map it lands on `public.shared_events` (kind carries
+the incident-event kind, ref carries the incident id) when the
+execution slice wires the writer.
 
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
@@ -164,10 +168,11 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments`, roadmap-annotation, `agg_views` and alerts contracts. It
-does **not** finish the remaining `agg_*` / `shared_*` contracts
-(the projector's `pmp_*` groups), decide the projector's P1 location,
-or complete P1 / Move 1; #1744 acceptance criterion 3 remains unchecked.
+`shared_comments`, roadmap-annotation, `agg_views` and alerts
+contracts. It does **not** finish the remaining `agg_*` / `shared_*`
+contracts (the projector's `pmp_*` groups), decide the projector's P1
+location, or complete P1 / Move 1; #1744 acceptance criterion 3
+remains unchecked.
 
 ## Disposable test
 
