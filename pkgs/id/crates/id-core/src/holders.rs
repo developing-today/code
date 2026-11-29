@@ -415,6 +415,42 @@ mod tests {
     }
 
     #[test]
+    fn announcement_json_with_ranges_survives_apply() {
+        // Oracle: issue #2262 — a partial holder's announced held-ranges
+        // summary is what the provider table must record. An announcement
+        // carrying `ranges` on the wire must not degrade to Unknown.
+        let n = node(40);
+        let hash = h(7);
+        let ann = HolderAnnouncement::new(n, Some("public".into()), vec![hash], 1);
+        let mut wire = serde_json::to_value(&ann).expect("announcement serializes");
+        wire["ranges"] = serde_json::json!([[hash, { "Ranges": [[0, 10]] }]]);
+        let decoded: HolderAnnouncement =
+            serde_json::from_value(wire).expect("announcement with ranges parses");
+        let t = ProviderTable::new();
+        t.apply_announcement(&decoded, Instant::now());
+        let hs = t.holders(Some("public"), &hash);
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].ranges, HeldRanges::Ranges(vec![(0, 10)]));
+    }
+
+    #[test]
+    fn announcement_json_without_ranges_records_unknown() {
+        // Oracle: pre-#2262 payloads carry no `ranges` field; they must
+        // still parse and record Unknown, exactly as before.
+        let n = node(41);
+        let hash = h(8);
+        let ann = HolderAnnouncement::new(n, Some("public".into()), vec![hash], 1);
+        let wire = serde_json::to_value(&ann).expect("announcement serializes");
+        let decoded: HolderAnnouncement =
+            serde_json::from_value(wire).expect("legacy announcement parses");
+        let t = ProviderTable::new();
+        t.apply_announcement(&decoded, Instant::now());
+        let hs = t.holders(Some("public"), &hash);
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].ranges, HeldRanges::Unknown);
+    }
+
+    #[test]
     fn truncated_cap() {
         let n = node(4);
         let many: Vec<Hash> = (0..300u16).map(|x| h(x as u8)).collect();
