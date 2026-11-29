@@ -309,12 +309,12 @@ fn hot_version(
         // is a packing error; `pack` reports it before the ground
         // truth is ever compared, so a missing span contributes
         // nothing here.
-        let span = spans.get(*span_ref).cloned().unwrap_or_default();
+        let span = spans.get(span_ref).cloned().unwrap_or_default();
         bytes.extend_from_slice(&span);
         span_bytes.push(span);
         if !seen.contains(&span_ref.as_str()) {
             seen.push(span_ref.as_str());
-            if let Some(vector) = vectors.get(*span_ref) {
+            if let Some(vector) = vectors.get(span_ref) {
                 version_vectors.push((span_ref.to_string(), vector.clone()));
             }
         }
