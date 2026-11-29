@@ -2835,14 +2835,27 @@ mod tests {
         let reason = refused_in_doc(&doc, step);
         assert!(reason.contains("overwrite"), "{reason}");
         // Controls: an empty range, and the valley between the two
-        // paragraphs of `two_para_doc` (position 2 closes the
-        // first paragraph; position 3 opens the second).
+        // paragraphs of `two_para_doc` — the close token spans
+        // 2..3 and the open token 3..4, so the valley range is
+        // 2..4: its ends resolve inside the two paragraphs (depth
+        // 1 on both sides), and splicing out the two tokens merges
+        // the paragraphs.
         let step = json!({"stepType": "replace", "from": 6, "to": 6,
                           "structure": true, "slice": {}});
         accepted_in_doc(&doc, step);
-        let step = json!({"stepType": "replace", "from": 2, "to": 3,
+        let step = json!({"stepType": "replace", "from": 2, "to": 4,
                           "structure": true, "slice": {}});
         accepted_in_doc(&two_para_doc(), step);
+        // The half-valley 2..3 spans only the close token: its
+        // `from` resolves inside the first paragraph (depth 1)
+        // while its `to` resolves at the document level (depth
+        // 0), so `StepResult.fromReplace` refuses it as
+        // inconsistent open depths — not as an overwrite, since
+        // the range still contains no content.
+        let step = json!({"stepType": "replace", "from": 2, "to": 3,
+                          "structure": true, "slice": {}});
+        let reason = refused_in_doc(&two_para_doc(), step);
+        assert!(reason.contains("inconsistent"), "{reason}");
         let step = json!({"stepType": "replace", "from": 0, "to": 3,
                           "structure": true, "slice": {}});
         let reason = refused_in_doc(&two_para_doc(), step);
