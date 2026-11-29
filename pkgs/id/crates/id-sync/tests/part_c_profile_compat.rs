@@ -184,7 +184,8 @@ fn envelope_id_is_outside_the_signed_preimage() {
     expected.extend_from_slice(&envelope.body.canonical_bytes().unwrap());
     assert_eq!(preimage, expected);
 
-    let id_digest = envelope.id(RAW).unwrap().content_id().digest();
+    let envelope_id = envelope.id(RAW).unwrap();
+    let id_digest = envelope_id.content_id().digest();
     assert!(!contains(&preimage, id_digest));
 
     // A different signature over the same body yields a different
