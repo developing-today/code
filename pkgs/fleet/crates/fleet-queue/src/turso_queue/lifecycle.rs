@@ -3110,30 +3110,28 @@ mod task_history_tests {
     #[test]
     fn verb_complete_records_completion_telemetry_16904() {
         let (t, _) = fake_backend();
-        let disposition = || {
-            json!({
-                "checked_at": now_iso(), "source": "oracle",
-                "issue": {"number": 16904, "state": "closed", "closed_at": now_iso()},
-                "pulls": [{"number": 16925, "state": "closed", "merged_at": now_iso()}],
-                "verdict": "merged_verified"
-            })
-        };
         let run_scenario = |queue: &str,
-                            key: &str,
+                            issue_no: i64,
                             claim: Value,
                             mut result: Value|
          -> (Value, Value) {
+            let disposition = json!({
+                "checked_at": now_iso(), "source": "oracle",
+                "issue": {"number": issue_no, "state": "closed", "closed_at": now_iso()},
+                "pulls": [{"number": 16925, "state": "closed", "merged_at": now_iso()}],
+                "verdict": "merged_verified"
+            });
             let enq = verb_enqueue(
                 &t,
                 &json!({"queue": queue, "packet": {
                     "title": "telemetry oracle", "priority": 90,
-                    "dedupe_key": key,
+                    "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{issue_no}"),
                     "payload": {
                         "schema": "repo-task/v1", "kind": "small_fix",
                         "repo": "developing-today/code", "problem": "p", "priority_reason": "r",
                         "evidence": ["e"], "acceptance": ["a"], "tests": ["t"], "context_refs": [],
                         "scope": {"include": ["x"], "exclude": ["y"]}, "risk": {"level": "low", "flags": []},
-                        "timebox_minutes": 45, "issue": {"number": 16904},
+                        "timebox_minutes": 45, "issue": {"number": issue_no},
                         "dedupe": {"checked_at": "2026-11-29T00:00:00Z", "basis": "test"}
                     }
                 }}),
@@ -3147,7 +3145,7 @@ mod task_history_tests {
             let c = verb_claim(&t, &claim_req);
             assert_eq!(c["ok"], true, "{c}");
             result["evidence"] = json!("https://github.com/developing-today/code/pull/16925");
-            result["disposition"] = disposition();
+            result["disposition"] = disposition;
             let done = verb_complete(
                 &t,
                 &json!({"task_id": id, "worker": "oracle-w", "result": result}),
@@ -3164,7 +3162,7 @@ mod task_history_tests {
         // and effort; pool and cost stay honestly null.
         let (stored, event_tel) = run_scenario(
             "tel-a",
-            "repo-health:v1:fix:developing-today/code:issue:16904:a",
+            16904,
             json!({"session_id": "ses_a", "model_provider": "anthropic",
                    "model_id": "claude-sonnet-5-5", "model_variant": "high"}),
             json!({}),
@@ -3183,7 +3181,7 @@ mod task_history_tests {
         // id), never the model; a "default" variant is no effort.
         let (stored, event_tel) = run_scenario(
             "tel-b",
-            "repo-health:v1:fix:developing-today/code:issue:16904:b",
+            16905,
             json!({"session_id": "ses_b", "model_provider": "opencode-route",
                    "model_id": "workhorse", "model_variant": "default"}),
             json!({}),
@@ -3203,7 +3201,7 @@ mod task_history_tests {
         // a number) is sanitized to the honest value.
         let (stored, event_tel) = run_scenario(
             "tel-c",
-            "repo-health:v1:fix:developing-today/code:issue:16904:c",
+            16906,
             json!({"session_id": "ses_c", "model_provider": "anthropic",
                    "model_id": "claim-model", "model_variant": "low"}),
             json!({"model": "caller-model", "cost_usd": 2.5, "pool": 42}),
