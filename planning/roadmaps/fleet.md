@@ -12,7 +12,6 @@ Written on 2026-11-23 from the programme's epics. A row's status is read from it
 | Unification slice 3: the verb contract v2                        | in-progress | Every verb says its routes and what it does in a degraded mode, in the tool and not in each caller.                                   | #8581        |
 | Unification slice 5: a local coordination replica                | in-progress | Work goes on when the database cannot be reached.                                                                                     | #8583        |
 | Queue fleet reliability                                          | in-progress | A lane worker for every queue and certified shift reports, so the fleet runs for a week at a time without an operator's repairs.      | #1233        |
-| Every lane on the intake ladder                                  | in-progress | Every lane takes its work by the same intake ladder.                                                                                  | #12236       |
 | Ready pull requests are merged                                   | in-progress | A pull request that is ready is merged by the sweep, not left standing.                                                               | #12280       |
 | Closure records                                                  | in-progress | Every close carries its reason, so the audit trail is there by construction.                                                          | #9221        |
 
