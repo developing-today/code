@@ -36,7 +36,9 @@ namespaced-table decision or the #3142 storage choice.
   does not apply it to `muse-dev2`. The roadmap-annotations group now
   has its contract too (`migrations/20261129_0001_roadmap_annotations`:
   `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
-  pattern). P1 remains open for the other
+  pattern), and the views group followed the same way
+  (`migrations/20261129_0002_agg_views`: `agg_views`). P1 remains open
+  for the other
   `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
   (recorded in the move-2 slice).
 
