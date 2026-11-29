@@ -44,22 +44,26 @@ describe("priority mapping", () => {
   });
 
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (let v = 10; v <= 90; v++) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of [10, 15, 20, 25, 30, 40, 50, 70, 90]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
     for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-scale integers in range snap to the nearest standard scale value", () => {
-    // Ratified band values (15, 25) are preserved losslessly and excluded as
-    // snap targets so nothing aliases onto them (#9452 DST-02).
-    expect(resolvePriority(16)).toBe(20);
-    expect(resolvePriority(24)).toBe(20); // tie between 20 and 30 -> down
-    expect(resolvePriority(26)).toBe(30);
-    expect(resolvePriority(45)).toBe(40); // tie -> down
-    expect(resolvePriority(60)).toBe(50); // tie -> down
-    expect(resolvePriority(80)).toBe(70); // tie -> down
-    expect(resolvePriority(89)).toBe(90);
+  test("off-profile integers are rejected, never snapped (fleet.queue v1 shared contract)", () => {
+    // #16859 / #9199: one contract at every producer boundary. The
+    // fleet.queue v1 profile rejects off-profile values
+    // (PriorityError::OffProfile, pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
+    // and the packet validator rejects them identically
+    // (pkgs/fleet/crates/fleet-queue/src/validate.rs). This dispatch
+    // adapter pins the same contract: rejection, never silent snapping.
+    // (16 is the survey case from #16859: it used to snap to 20 here while
+    // both Rust boundaries rejected it.)
+    for (const v of [16, 24, 26, 45, 60, 80, 89]) {
+      expect(() => resolvePriority(v)).toThrow(ValidationError);
+      expect(() => resolvePriority(v)).toThrow(/not on the fleet\.queue v1 profile scale/);
+      expect(() => resolvePriority(String(v))).toThrow(ValidationError);
+    }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
