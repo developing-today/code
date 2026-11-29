@@ -1616,8 +1616,9 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// serving leaf (the route actually used inside each binding
 /// window) the tasks, windows and provider calls. Needs the
 /// broker build whose /events-list makes task_id optional;
-/// against an older broker it says so and exits 3. The window
-/// clamps to the store's 30-day event retention.
+/// against an older broker (whose verb errors the task-less
+/// call, so the envelope check fails) it says so and exits 3.
+/// The window clamps to the store's 30-day event retention.
 /// `placement-load` (#15900): the read-only front door for the
 /// broker coordinator's `/placement-load` view (#13765) — observed
 /// GitHub load, active claims, and sweep freshness per owner,
@@ -1636,6 +1637,25 @@ pub(super) fn cmd_placement_load(rest: &[String]) -> i32 {
     print!("{out}");
     eprint(&err);
     code
+}
+
+/// The rows of one /events-list response, or None when the
+/// broker did not answer with the verb's envelope. Oracle: the
+/// broker contract — `verb_events_list` answers
+/// `{"ok": true, "row": {"rows": [...], "task_id": ...}}`, the
+/// shape `cmd_timeline` and `cmd_show` read (pinned broker-side
+/// by the `events_list_cross_task_window` source test). An older
+/// broker that hard-requires task_id errors the task-less call,
+/// so a non-ok envelope or a missing row.rows means the widened
+/// read is not live on the served broker yet.
+pub(super) fn events_list_rows(resp: &Value) -> Option<Vec<Value>> {
+    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    resp.get("row")
+        .and_then(|r| r.get("rows"))
+        .and_then(Value::as_array)
+        .cloned()
 }
 
 pub(super) fn cmd_models(rest: &[String]) -> i32 {
@@ -1664,12 +1684,13 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
             "/events-list",
             &json!({"kind": kind, "since": since, "limit": 50_000}),
         );
-        // The broker answers /events-list with a flat
-        // {"events": [...]} (the shape cmd_timeline reads). Any
-        // other envelope — an old broker's error for the
-        // task-less call, say — means the widened read is not
-        // live yet; say so instead of printing an empty rollup.
-        let Some(rows) = resp.get("events").and_then(|r| r.as_array()).cloned() else {
+        // The broker answers /events-list with the standard
+        // verb envelope {"row": {"rows": [...]}} (the shape
+        // cmd_timeline reads). Any other envelope — an old
+        // broker's error for the task-less call, say — means the
+        // widened read is not live yet; say so instead of
+        // printing an empty rollup.
+        let Some(rows) = events_list_rows(&resp) else {
             eprint(
                 "repo-queue models: this broker does not serve cross-task \
                  /events-list yet — the rollup activates with the broker \

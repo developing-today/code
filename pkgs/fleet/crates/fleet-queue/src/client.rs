@@ -523,6 +523,36 @@ mod tests {
     }
 
     #[test]
+    fn events_list_rows_reads_the_broker_envelope() {
+        // #16904 item 3 oracle: the broker's verb_events_list
+        // envelope — {"ok": true, "row": {"rows": [...],
+        // "task_id": ...}} — is the only shape cmd_models may
+        // read. A flat {"events": [...]} body is not a broker
+        // shape (it was the stale read that made `fleet queue
+        // models` report every broker as not serving the
+        // cross-task read), and an error envelope from an older
+        // broker that hard-requires task_id must stay None so
+        // cmd_models keeps its not-served exit.
+        let resp = json!({
+            "ok": true,
+            "row": {"rows": [
+                {"id": 7, "task_id": 42, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"},
+                {"id": 8, "task_id": 43, "kind": "completed", "detail": "{}", "created_at": "2026-11-14T17:14:09Z"},
+            ], "task_id": null},
+        });
+        let rows = events_list_rows(&resp).expect("broker envelope parses");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("task_id").and_then(|v| v.as_i64()), Some(42));
+
+        let flat = json!({"events": [{"id": 7, "task_id": 42}]});
+        assert!(events_list_rows(&flat).is_none());
+        let err = json!({"ok": false, "error": "task_id is required"});
+        assert!(events_list_rows(&err).is_none());
+        let no_rows = json!({"ok": true, "row": {"task_id": null}});
+        assert!(events_list_rows(&no_rows).is_none());
+    }
+
+    #[test]
     fn rollup_models_counts_tasks_once_per_model() {
         let ev = |task: i64, sid: Option<&str>, p: &str, m: &str| RollupEvent {
             task_id: task,
