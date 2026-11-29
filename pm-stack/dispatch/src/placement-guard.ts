@@ -54,10 +54,10 @@ const POOL_BY_PROVIDER: Readonly<Record<string, string>> = {
   // (openaiPoolServiceId) — and stays skipped. antigravity/_antigravity
   // are absent here because their pools are per-model splits; they are
   // resolved by antigravityPoolId below (the antigravityPoolForModel port).
-  "_muse": "meta",
+  _muse: "meta",
   meta: "meta",
   opendesign: "opendesign",
-  "_commandcode": "_commandcode",
+  _commandcode: "_commandcode",
 };
 
 /** Per-model Antigravity pool, ported from antigravityPoolForModel in
