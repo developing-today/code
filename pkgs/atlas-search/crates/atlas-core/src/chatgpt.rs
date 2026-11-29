@@ -357,9 +357,13 @@ mod tests {
         assert_eq!(meta["client"], "chatgpt");
         assert_eq!(meta["session_id"], "conv-1");
         assert_eq!(meta["sequence"], 0);
+        let expected_source = dir
+            .join("conversations-1.json")
+            .to_string_lossy()
+            .into_owned();
         assert_eq!(
-            meta["session_source"],
-            dir.join("conversations-1.json").to_string_lossy()
+            meta["session_source"].as_str(),
+            Some(expected_source.as_str())
         );
 
         let replay = ingest_chatgpt_root(&mut conn, "unit-1", &dir, "later").unwrap();
