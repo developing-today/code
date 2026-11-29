@@ -68,6 +68,16 @@ use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PRIORITY_SCALE: [i64; 7] = [10, 20, 30, 40, 50, 70, 90];
+/// The full `fleet.queue` v1 profile step set (#16857): the design
+/// scale plus Drew's ratified #7030 bands 15 (expedite) and 25
+/// (next-up), exactly as `work::priority::PriorityProfile::queue_v1`
+/// states them. Packets still state values from PRIORITY_SCALE (the
+/// bands are derived from labels at enqueue), but a reprioritize
+/// target resolves against this profile: 15 and 25 are legitimate
+/// stored values, and a verb that cannot set them — while its label
+/// write-back re-projects them — silently destroys the expedite /
+/// next-up signal.
+pub const PRIORITY_PROFILE: [i64; 9] = [10, 15, 20, 25, 30, 40, 50, 70, 90];
 /// The numeric→category mapping for #14100 (from the issue spec's
 /// table, derived from the scale, the label descriptions, and the
 /// 2026-11-12 census bands): 10 → critical; 20/30 (and stored
@@ -102,11 +112,44 @@ pub fn label_for_priority(n: i64) -> Option<&'static str> {
     }
 }
 
-/// Resolve a user-supplied reprioritize target (#14100): an integer
-/// on PRIORITY_SCALE (numeric strings are accepted and parsed).
-/// Off-scale is rejected with the existing scale error; category
-/// names are not accepted — the CLI takes a number, and the
-/// category is derived from it.
+/// The band label a stored queue priority projects to on GitHub
+/// (#16857; canonical mapping in `doc/agents/priority-model.md`):
+/// the ratified bands project to their own labels — 15 →
+/// `expedite`, 25 → `next-up` — and every other profile step
+/// projects by category (10/20/40/70 → critical/high/normal/low;
+/// the unnamed steps 30/50/90 → high/normal/low by the same ranges
+/// as `category_for_priority`). This is the projection the
+/// reprioritize write-back must use: projecting 15/25 through
+/// `label_for_priority` rewrites an expedite task's GitHub record
+/// to `priority/high` and erases the band Drew ratified (#7030).
+pub fn band_label_for_priority(n: i64) -> Option<&'static str> {
+    match n {
+        EXPEDITE_PRIORITY => Some("expedite"),
+        NEXT_UP_PRIORITY => Some("next-up"),
+        _ => label_for_priority(n),
+    }
+}
+
+/// The GitHub labels that name a queue band: the four
+/// `priority/*` categories plus the two ratified band labels. The
+/// reprioritize sync owns exactly this set — it removes any of
+/// them that names a different band than the task's current one
+/// and never removes the one that names it (#16857).
+pub const BAND_LABELS: [&str; 6] = [
+    "priority/critical",
+    "priority/high",
+    "priority/normal",
+    "priority/low",
+    "expedite",
+    "next-up",
+];
+
+/// Resolve a user-supplied reprioritize target (#14100, #16857):
+/// an integer on the `fleet.queue` v1 profile (PRIORITY_PROFILE —
+/// the design scale plus the ratified 15/25 bands; numeric strings
+/// are accepted and parsed). Off-profile is rejected with the
+/// profile error; category names are not accepted — the CLI takes
+/// a number, and the category is derived from it.
 pub fn resolve_priority(input: &serde_json::Value, field: &str) -> Result<i64, String> {
     let n = match input {
         serde_json::Value::Number(n) => n.as_i64(),
@@ -114,14 +157,14 @@ pub fn resolve_priority(input: &serde_json::Value, field: &str) -> Result<i64, S
         _ => None,
     };
     match n {
-        Some(v) if PRIORITY_SCALE.contains(&v) => Ok(v),
+        Some(v) if PRIORITY_PROFILE.contains(&v) => Ok(v),
         Some(v) => Err(format!(
-            "{field}: {v} is not on the design scale {:?}",
-            PRIORITY_SCALE
+            "{field}: {v} is not on the fleet.queue v1 profile {:?}",
+            PRIORITY_PROFILE
         )),
         None => Err(format!(
-            "{field}: must be an integer on the design scale {:?} (10, 20, 30, 40, 50, 70, 90)",
-            PRIORITY_SCALE
+            "{field}: must be an integer on the fleet.queue v1 profile {:?} (10, 15, 20, 25, 30, 40, 50, 70, 90)",
+            PRIORITY_PROFILE
         )),
     }
 }
@@ -1933,17 +1976,34 @@ mod tests {
             assert_eq!(category_for_priority(n), Some("low"), "{n}");
             assert_eq!(label_for_priority(n), Some("priority/low"), "{n}");
         }
-        // Stored off-scale values resolve to their band (high).
+        // The ratified bands keep their category (high) for range
+        // consumers, but they project to their own band labels and —
+        // since #16857 — they are valid reprioritize targets: the
+        // profile, not the packet scale, governs the verb.
         for n in [15, 25] {
             assert_eq!(category_for_priority(n), Some("high"), "{n}");
             assert_eq!(label_for_priority(n), Some("priority/high"), "{n}");
-            assert!(
-                resolve_priority(&json!(n), "priority").is_err(),
-                "{n} is stored-only, never a valid target"
+            assert_eq!(resolve_priority(&json!(n), "priority").unwrap(), n);
+            assert_eq!(
+                resolve_priority(&json!(n.to_string()), "priority").unwrap(),
+                n
             );
         }
-        // Every scale number resolves; off-scale numbers are refused
-        // with the scale error; non-numeric input is refused.
+        assert_eq!(band_label_for_priority(15), Some("expedite"));
+        assert_eq!(band_label_for_priority(25), Some("next-up"));
+        // Named steps and the unnamed steps project by category.
+        assert_eq!(band_label_for_priority(10), Some("priority/critical"));
+        assert_eq!(band_label_for_priority(20), Some("priority/high"));
+        assert_eq!(band_label_for_priority(30), Some("priority/high"));
+        assert_eq!(band_label_for_priority(40), Some("priority/normal"));
+        assert_eq!(band_label_for_priority(50), Some("priority/normal"));
+        assert_eq!(band_label_for_priority(70), Some("priority/low"));
+        assert_eq!(band_label_for_priority(90), Some("priority/low"));
+        // The profile the verb resolves against is exactly the
+        // queue_v1 profile's step set.
+        assert_eq!(PRIORITY_PROFILE, [10, 15, 20, 25, 30, 40, 50, 70, 90]);
+        // Every scale number resolves; off-profile numbers are
+        // refused with the profile error; non-numeric input refused.
         for n in PRIORITY_SCALE {
             assert_eq!(resolve_priority(&json!(n), "priority").unwrap(), n);
             assert_eq!(
@@ -1951,7 +2011,7 @@ mod tests {
                 n
             );
         }
-        for bad in [5, 15, 25, 60, 80, 100] {
+        for bad in [5, 60, 80, 100] {
             assert!(resolve_priority(&json!(bad), "priority").is_err(), "{bad}");
         }
         assert!(resolve_priority(&json!("high"), "priority").is_err());

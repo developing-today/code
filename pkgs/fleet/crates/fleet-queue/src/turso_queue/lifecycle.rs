@@ -91,7 +91,7 @@ pub(crate) fn verb_reprioritize(t: &TursoBackend, req: &Value) -> Value {
             // Persist the external side-effect intent in the same
             // transaction. Queue-only tasks have no linked issue and
             // intentionally produce no sync row.
-            ("INSERT INTO reprioritize_sync_outbox (task_id, repo, issue, category, label, state, attempts, available_at, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ? WHERE changes() = 1 AND ? IS NOT NULL AND ? > 0", vec![Arg::Int(id), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null), Arg::Text(category.to_owned()), Arg::Text(crate::validate::label_for_priority(to).unwrap_or("priority/unknown").to_owned()), Arg::Text(now_iso()), Arg::Text(now_iso()), Arg::Text(now_iso()), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null)]),
+            ("INSERT INTO reprioritize_sync_outbox (task_id, repo, issue, category, label, state, attempts, available_at, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ? WHERE changes() = 1 AND ? IS NOT NULL AND ? > 0", vec![Arg::Int(id), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null), Arg::Text(category.to_owned()), Arg::Text(crate::validate::band_label_for_priority(to).unwrap_or("priority/unknown").to_owned()), Arg::Text(now_iso()), Arg::Text(now_iso()), Arg::Text(now_iso()), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null)]),
             ("COMMIT", vec![]),
         ]).map_err(|e| e)?;
         if update.get(1).map(|r| r.affected).unwrap_or(0) != 1 {
@@ -2195,7 +2195,7 @@ pub(crate) fn verb_checkpoint(t: &TursoBackend, req: &Value) -> Value {
 // real SQL semantics, so the guarded CAS UPDATE, the claim order,
 // and the lease/worker/attempts invariance are exercised, not
 // mimicked). GitHub itself is not touched: the sync leg's contract
-// (queue-first, priority/*-only labels, durable outbox + visible
+// (queue-first, band-labels-only writes, durable outbox + visible
 // pending marker) is covered through the rows the verb commits
 // atomically and the broker source pins in queue_broker.rs.
 // ---------------------------------------------------------------------------
@@ -2484,17 +2484,19 @@ mod reprioritize_tests {
         }
     }
 
-    /// T6b: off-scale targets are refused with the scale error.
+    /// T6b: off-profile targets are refused with the profile error.
+    /// The ratified bands 15/25 are on the profile since #16857 and
+    /// are covered by `ratified_band_targets_round_trip` below.
     #[test]
     fn off_scale_targets_are_refused() {
         let (t, _) = fake_backend();
         let id = seed_task(&t, "queued", 90, json!({}), None);
-        for bad in [json!(15), json!(25), json!(5), json!(99), json!("high")] {
+        for bad in [json!(5), json!(99), json!("high")] {
             let out =
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"].as_str().unwrap_or("").contains("design scale"),
+                out["error"].as_str().unwrap_or("").contains("fleet.queue v1 profile"),
                 "{bad}: {out}"
             );
         }
@@ -2502,6 +2504,42 @@ mod reprioritize_tests {
         let row = get_task(&t, id).unwrap().unwrap();
         assert_eq!(row["priority"], 90);
         assert!(events_for(&t, id, "reprioritized").is_empty());
+    }
+
+    /// #16857: the ratified bands are settable targets, and the
+    /// sync intent the verb commits projects them faithfully —
+    /// 15 → the `expedite` label, 25 → `next-up`, never
+    /// `priority/high`. The stored row, the packet mirror and the
+    /// outbox label all carry the band the operator asked for.
+    #[test]
+    fn ratified_band_targets_round_trip() {
+        let (t, _) = fake_backend();
+        let id = seed_task(
+            &t,
+            "queued",
+            40,
+            json!({"priority": 40, "repo": "developing-today/code", "issue": {"number": 7030}}),
+            None,
+        );
+        for (target, label) in [(15, "expedite"), (25, "next-up"), (10, "priority/critical")] {
+            let out = verb_reprioritize(
+                &t,
+                &json!({"task_id": id, "priority": target, "worker": "w"}),
+            );
+            assert_eq!(out["ok"], true, "{target}: {out}");
+            let row = get_task(&t, id).unwrap().unwrap();
+            assert_eq!(row["priority"], target);
+            assert_eq!(row["payload"]["priority"], target);
+            let outbox = t
+                .query_objs(
+                    "SELECT label FROM reprioritize_sync_outbox WHERE task_id = ? AND state = 'pending' ORDER BY id DESC LIMIT 1",
+                    &[Arg::Int(id)],
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(outbox.len(), 1, "{target}: {outbox:?}");
+            assert_eq!(outbox[0]["label"], label, "{target}");
+        }
     }
 
     /// T2: the reprioritized event carries from/to/category/actor and
