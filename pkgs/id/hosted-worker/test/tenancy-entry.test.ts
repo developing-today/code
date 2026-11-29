@@ -126,13 +126,19 @@ function makeEnv(tenancyDb: TenancyDatabase = registryDb()) {
     },
   };
   const { ns, calls } = tenantOpsNs(tenancyDb);
-  return { env: { USERS: users, TENANCY_DB: tenancyDb, TENANT_OPS: ns }, calls, usersCalls };
+  return { env: { USERS: users, TENANCY_DB: tenancyDb, TENANT_OPS: ns, FRONT_DOOR_CALLERS: CALLERS }, calls, usersCalls };
 }
+
+// The authenticated caller for binding A (#15479): front() presents
+// this token so tenancy routes exercise the authenticated edge.
+const CALLER_TOKEN = "tenancy-entry-test-caller";
+const CALLERS = JSON.stringify([{ token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" }]);
 
 function front(path: string, init: RequestInit = {}): Request {
   const headers = new Headers(init.headers);
   headers.set("x-binding-id", A);
   headers.set("x-jurisdiction", "us");
+  headers.set("authorization", `Bearer ${CALLER_TOKEN}`);
   return new Request("https://hosted.example" + path, { ...init, headers, duplex: "half" } as RequestInit);
 }
 
