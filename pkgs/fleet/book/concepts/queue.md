@@ -67,6 +67,45 @@ default `--queue` to `repo-health-code-shadow` via the same environment
 variable, but `claim` and `list` are _unscoped_ when neither flag nor env is
 present: the broker works across the one fleet queue.
 
+## Priority: urgency, importance, and pressure
+
+A task's stored `priority` is its **intrinsic urgency** — how soon
+it must move — under the versioned profile `fleet.queue` v1. The
+profile has nine steps (lower = sooner): 10 critical, 15 expedite,
+20 high, 25 next-up, 30, 40 normal (the default), 50, 70 low, 90.
+The named steps are the GitHub bands projected by name — `priority/critical`
+→ 10, `expedite` → 15, `priority/high` → 20, `next-up` → 25,
+`priority/normal` → 40, `priority/low` → 70 — and the two ratified
+bands (15, 25, #7030) are stored exactly, never snapped to the
+packet scale. A NULL priority means explicitly untriaged and sorts
+last; no read path may substitute a default for it.
+
+Priority is not one number, and the other two axes are not stored
+in the task row:
+
+- **Importance** — impact or value, a separate axis. In the queue
+  contract it is a nullable, non-numeric assessment (level, source,
+  evidence); it is never derived from urgency.
+- **Effective pressure** — derived from intrinsic urgency plus
+  hard-dependency position, verified deadlines, and temporary
+  opportunity boosts. A hard blocker inherits pressure from its
+  dependents, discounted by its effort and their actionability,
+  and inheritance alone never manufactures critical or expedite.
+  Pressure is computed against a pinned snapshot and explained; it
+  never rewrites the stored urgency.
+
+The full model — band definitions, the pressure rule and its caps,
+who may set what (including Drew's protected expedite set), and
+the honest implementation status — is
+[`doc/agents/priority-model.md`](https://github.com/developing-today/code/blob/main/doc/agents/priority-model.md)
+in this repository; the design of record is #9199 / #9200. As of
+2026-11-29 the profile, comparator, protected-write gate, and
+aging/boost evaluation exist as a pure contract module
+(`crates/fleet-queue/src/work/priority.rs`) that the broker's live
+claim path does not yet call, and dependency pressure (PRI-04,
+#9480) is not implemented — the claim pick below is the live
+behaviour.
+
 ## States and transitions
 
 Live states: `queued`, `claimed`, `parked`, `blocked`, `needs_review`.
