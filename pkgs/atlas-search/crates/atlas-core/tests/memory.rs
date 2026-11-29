@@ -488,7 +488,8 @@ fn write_fixture_store(path: &Path) {
         Field::new("createdAt", DataType::Float64, true),
         Field::new("agentId", DataType::Utf8, true),
     ]));
-    let values = lance::deps::arrow_array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
+    let values =
+        lance::deps::arrow_array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
     let vectors = FixedSizeListArray::new(vec_field, 3, Arc::new(values), None);
     let batch = RecordBatch::try_new(
         schema.clone(),

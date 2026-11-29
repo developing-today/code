@@ -54,10 +54,10 @@ const POOL_BY_PROVIDER: Readonly<Record<string, string>> = {
   // (openaiPoolServiceId) — and antigravity/_antigravity are absent —
   // their pools are per-model splits (antigravityPoolForModel); both
   // classes stay skipped until a split-aware port lands.
-  "_muse": "meta",
+  _muse: "meta",
   meta: "meta",
   opendesign: "opendesign",
-  "_commandcode": "_commandcode",
+  _commandcode: "_commandcode",
 };
 
 /** Resolve an explicit model to its quota serviceId and session provider. */

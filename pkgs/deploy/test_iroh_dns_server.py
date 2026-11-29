@@ -73,14 +73,10 @@ class RegistrationWiringTests(unittest.TestCase):
         cls.wrapper = read(os.path.join(HERE, "iroh-dns-server.nix"))
         with open(os.path.join(HERE, "iroh-dns-server.toml"), "rb") as fh:
             cls.config = tomllib.load(fh)
-        cls.lib_default = read(
-            os.path.join(REPO_ROOT, "lib", "default.nix")
-        )
+        cls.lib_default = read(os.path.join(REPO_ROOT, "lib", "default.nix"))
 
     def entry_block(self):
-        match = re.search(
-            r"\n  iroh-dns-server = \{(.*?)\n  \};", self.services, re.S
-        )
+        match = re.search(r"\n  iroh-dns-server = \{(.*?)\n  \};", self.services, re.S)
         self.assertIsNotNone(match, "services.nix has no iroh-dns-server entry")
         return match.group(1)
 
@@ -99,17 +95,13 @@ class RegistrationWiringTests(unittest.TestCase):
         registry_ports = sorted(
             int(p) for p in re.findall(r"\b(\d{2,5})\b", ports_block)
         )
-        config_ports = sorted(
-            [self.config["dns"]["port"], self.config["http"]["port"]]
-        )
+        config_ports = sorted([self.config["dns"]["port"], self.config["http"]["port"]])
         self.assertEqual(registry_ports, config_ports)
 
     def test_wrapper_bundles_config_and_passes_it(self):
         self.assertIn("./iroh-dns-server.toml", self.wrapper)
         self.assertIn("--add-flags --config", self.wrapper)
-        self.assertIn(
-            "${irohDnsServerPkg}/bin/iroh-dns-server", self.wrapper
-        )
+        self.assertIn("${irohDnsServerPkg}/bin/iroh-dns-server", self.wrapper)
 
     def test_deploy_default_builds_wrapper_from_nixpkgs_binary(self):
         self.assertIn("irohDnsServerPkg,", self.deploy_default)

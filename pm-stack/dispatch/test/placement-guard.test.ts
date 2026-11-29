@@ -21,7 +21,8 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
         calls.push(command);
         return {
           status: 0,
-          stdout: '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}\n',
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}\n',
           stderr: "",
         };
       },
@@ -89,7 +90,8 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
         calls.push(command);
         return {
           status: 0,
-          stdout: '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
           stderr: "",
         };
       },

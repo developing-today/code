@@ -78,9 +78,9 @@ from the broker: tasks 25375, 25671, 25673, 25700, 26056, 26198, 26220, 26316,
 ## Acceptance mapping (#16613)
 
 - [x] One production weekly sample taken from real placement records (claim
-  path) and published as this dated record, linked from #4986.
+      path) and published as this dated record, linked from #4986.
 - [x] Every sampled placement checked against the decision table; mismatches
-  listed with the rule that should have fired (F1: E1; F2: R6; F3: E3).
+      listed with the rule that should have fired (F1: E1; F2: R6; F3: E3).
 - [x] Every exception placement listed with its exception id — the 2 recorded
-  exceptions carry E1-2026-11-27-8187 / E1-2026-11-28-8187; the 8 unrecorded
-  exception placements are listed individually above, which is itself F1.
+      exceptions carry E1-2026-11-27-8187 / E1-2026-11-28-8187; the 8 unrecorded
+      exception placements are listed individually above, which is itself F1.
