@@ -209,7 +209,7 @@ fn pb_fields(buf: &[u8]) -> Vec<(u64, u64, &[u8])> {
                     break;
                 };
                 index = next;
-                fields.push((field_no, wire_type, &[]));
+                fields.push((field_no, wire_type, &buf[0..0]));
             }
             2 => {
                 let Some((len, next)) = varint(buf, index) else {
