@@ -145,8 +145,9 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 | `splice`  | Relay a raw TCP stream through the proxy.                                                                           |
 | `get`     | Copy a remote laptop path to a local destination.                                                                   |
 | `put`     | Copy a local file or stdin to a remote laptop path.                                                                 |
+| `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote relays through this host, local-to-local is refused. |
 
-`connect`, `get`, and `put` have argument-specific help. File transfers support mode and resume controls; see the leaf usage before scripting them.
+`connect`, `get`, `put`, and `copy` have argument-specific help. File transfers support mode and resume controls; see the leaf usage before scripting them.
 
 ## `dispatch` and `dispatch-test`
 
@@ -291,6 +292,7 @@ with that App's JWT and follows every Link page. OAuth-token
 | `fleet search QUERY` or `fleet search search QUERY` | Search the Atlas corpus using its filters and output modes.                         |
 | `fleet search get-chunk ...`                        | Fetch a chunk from the Atlas corpus.                                                |
 | `fleet search serve`                                | Start the search service role; prefer the equivalent `fleet serve search` spelling. |
+| `fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]` | Run the daily Atlas DB backup (the atlas-backup routine, #14129): consistent snapshot, deterministic gzip, filed to laptop + R2 + Google Drive with sha256 verification, manifest, and rotation. |
 
 The `atlas-search` executable alias is supported. `init` and `fetch-model` belong to the standalone `atlas-search` artifact, not the Fleet client.
 
@@ -349,6 +351,28 @@ under the same name.
 0 ok · 1 service-job/backend failure surfaced without a fallback ·
 2 usage/validation · 3 routing unavailable (no service and no
 standalone artifact).
+
+## `cert` — PKI / X.509 (`fleet pki`)
+
+`fleet cert <group> <verb> [options]` (alias `fleet pki`) is the CLI over the library-first `fleet-cert` API: CA hierarchy material, leaf certificates, chains, bundles, and read-only inventory. Signing never discovers keys from ambient locations — root and issuer creation name their key destination/source explicitly. Unknown groups, verbs, options, or malformed values are usage errors (exit 2); operational, validation, and policy failures exit 1. `--json` emits one JSON value instead of text.
+
+| Group        | Verbs                    | Purpose                                                                                                                              |
+| ------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                               |
+| `issuer`     | create, inspect, list    | Issuer sets under a named root.                                                                                                      |
+| `leaf`       | issue, inspect, list     | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                             |
+| `ocsp`       | sign, inspect, test      | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                               |
+| `chain`      | build, test              | Signature-verified certificate paths under selected trust sets.                                                                      |
+| `bundle`     | inspect                  | Verify and read a bundle manifest and its indexed artifacts.                                                                         |
+| `inventory`  | list, show, search, audit | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
+| `key`        | generate, inspect        | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                |
+| `publish`    | plan, verify             | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                 |
+| `profile`    | list, show               | The built-in profiles.                                                                                                               |
+| `algorithms` | list, describe           | Supported signature algorithms.                                                                                                      |
+| `explain`    | [topic]                  | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                           |
+| `doctor`     | —                        | Distinguish implemented capabilities from deferred ones.                                                                             |
+
+Full contract: [`fleet cert`](../book/reference/cert.md).
 
 ## `kv` — key/value bytes, local first
 
