@@ -159,6 +159,15 @@ describe("POST /v1/agent-wake", () => {
         expect.stringContaining("fleet agent next --agent agent-next-20-local"),
       );
       expect(sendPrompt.mock.calls[0]?.[1]).not.toContain("bridge summary that must not become a task prompt");
+      // #16811: an empty draw must start the keep-scanning ladder, never
+      // end the session — the prompt carries the shortlist/scan procedure
+      // and no stop-on-empty instruction.
+      const prompt = sendPrompt.mock.calls[0]?.[1] ?? "";
+      expect(prompt).not.toContain("report that and stop");
+      expect(prompt).toContain("never a reason to stop");
+      expect(prompt).toContain("fleet agent shortlist fill");
+      expect(prompt).toContain("200 at a time");
+      expect(prompt).toContain("at least 3 real-work PRs");
     } finally {
       createSession.mockRestore();
       sendPrompt.mockRestore();
