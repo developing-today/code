@@ -33,7 +33,10 @@ namespaced-table decision or the #3142 storage choice.
   group now has a column contract and reversible, locally tested DDL for
   `public.agg_actions` and action outcomes in `public.shared_events`
   ([contract](shared-schema/README.md)). This specifies the target but
-  does not apply it to `muse-dev2`. P1 remains open for the other
+  does not apply it to `muse-dev2`. The roadmap-annotations group now
+  has its contract too (`migrations/20261129_0001_roadmap_annotations`:
+  `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
+  pattern). P1 remains open for the other
   `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
   (recorded in the move-2 slice).
 
