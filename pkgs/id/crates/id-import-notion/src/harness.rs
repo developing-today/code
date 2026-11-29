@@ -619,7 +619,7 @@ fn check_multi_source(manifest: &Manifest) -> HarnessCheck {
         for (source_id, claims) in &claims_by_source {
             for claim in claims {
                 if let Some(other) = seen_property_ids.insert(&claim.property_id, source_id) {
-                    if other != source_id {
+                    if other != *source_id {
                         return fail(
                             8,
                             NAME,
