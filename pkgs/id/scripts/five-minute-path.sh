@@ -202,6 +202,16 @@ trap cleanup EXIT
 die() {
   printf '%s: FAIL: %s\n' "$PROG" "$1" >&2
   printf '%s: run directory kept at %s (serve log: %s)\n' "$PROG" "$run_dir" "$serve_log" >&2
+  # Echo the serve log into this script's own output. Callers that
+  # keep only the script's output (CI and fleet-command run records)
+  # otherwise lose the one artifact that explains a serve failure:
+  # the run directory stays behind on the runner. Bounded to the
+  # last 50 lines; the full log remains at the path named above.
+  if [ -n "${serve_log:-}" ] && [ -s "$serve_log" ]; then
+    printf '%s: --- serve log (last 50 lines) ---\n' "$PROG" >&2
+    tail -n 50 "$serve_log" >&2
+    printf '%s: --- end serve log ---\n' "$PROG" >&2
+  fi
   exit 1
 }
 
