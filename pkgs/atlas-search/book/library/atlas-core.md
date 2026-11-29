@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 61 public modules, grouped by job
+## The 62 public modules, grouped by job
 
-`lib.rs` declares 61 public modules. Grouped by the job they do:
+`lib.rs` declares 62 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -104,6 +104,7 @@ fixtures recorded from the production Python module.
 | `c8_first_observed` | The C8-E first-observed search (follow-on #16674): searches retained telemetry occurrences for the first observed occurrence of an exact error fingerprint — authorized scopes first (excluded records are invisible, never counted), the search window and retention floor stated on every result, and first-observed vs earliest-retained labelling delegated to the fingerprint core |
 | `c8_profile`     | The C8 report and page metadata profile: source and page records, typed links and URL sanitising. Likewise seam-independent                                                                                                                                                                                                                                                                                     |
 | `c8_provenance`  | The C8-E provenance join: derives evidenced commit → PR → issue links and queue/session context, preserving exact and inferred edges with provenance and confidence, and recording missing links as gaps                                                                                                                                                                                                            |
+| `c8_unpushed`    | The C8-E unpushed-final-commit feed: derives the step-5 check from authoritative worktree/session state reports — found only when a source itself reports an unpushed commit, none-found only when every in-scope report states its push state, and silent reports preserved as gaps, never converted into negative facts                                                                                                                   |
 | `remediation`    | The secret-bearing remediation inventory and destination verifier (#8479, #12406): the read-only, no-write half of the classification-model remediation order — inventories reported chunks, maps source to destination with checksums, and verifies the secret-tier destination's content and vectors before any visibility switch; anything unverified is reported explicitly, never treated as safe to purge |
 | `label_migration` | The stage-3 published-label migration for the sensitivity-ladder rename (#13506): rewrites the rung-typed published labels (`chunks` / `session_labels` `sensitivity`) between the legacy and canonical spellings inside one transaction, refusing a database whose labels belong to neither spelling set; reversible via the inverse map, driven by `atlas-stage migrate-labels` |
 
