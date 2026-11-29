@@ -252,19 +252,64 @@ impl Petnames {
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
+        self.commit_with_parent_sync(record, |dir| {
+            std::fs::File::open(dir)?.sync_all()
+        })
+    }
+
+    /// [`Self::commit`] with the parent-directory sync step supplied by
+    /// the caller, so a test can inject the post-create sync failure that
+    /// must be reported instead of acknowledged as durable.
+    fn commit_with_parent_sync(
+        &mut self,
+        record: Record,
+        sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<()> {
         if let Some(path) = &self.journal {
-            let mut line = serde_json::to_vec(&record)?;
-            line.push(b'\n');
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)?;
-            file.write_all(&line)?;
-            file.sync_data()?;
+            append_with_parent_sync(path, &record, sync_parent)?;
         }
         self.apply(record, None)?;
         Ok(())
     }
+}
+
+/// Appends one record as a line, and syncs it to disk. Appends to an
+/// existing journal are durable once the file data is synced, but a
+/// freshly created journal is a new directory entry: without a parent
+/// sync after creation, a crash can lose the whole journal even though
+/// the append reported success — and [`Petnames::open`] treats the
+/// missing file as an empty store, so the record would disappear. The
+/// creation path therefore syncs the parent and propagates a failure,
+/// which also keeps the in-memory store unchanged (callers apply only
+/// after this returns).
+fn append_with_parent_sync(
+    path: &Path,
+    record: &Record,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    let created = !path.exists();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(&line)?;
+    file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn ensure_has(petnames: &Petnames, owner: &str, account: &str) -> Result<()> {
@@ -631,6 +676,78 @@ mod tests {
         let store = Petnames::open(&path).unwrap();
         assert!(store.get(OWNER, ALICE).is_none());
         assert_eq!(store.get(OWNER, BOB), Some("Robert"));
+    }
+
+    // Oracle (#16715): creating petnames.jsonl is a new directory entry
+    // and needs a parent-directory sync after the file sync; appending
+    // to an existing journal does not (the file-data sync covers it).
+    #[test]
+    fn commit_syncs_the_parent_only_when_it_creates_the_journal() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("petnames.jsonl");
+        let mut store = Petnames::open(&path).unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        store
+            .commit_with_parent_sync(
+                Record::Set {
+                    owner: OWNER.to_owned(),
+                    account: ALICE.to_owned(),
+                    name: "Ali".to_owned(),
+                },
+                |synced_dir| {
+                    assert_eq!(synced_dir, dir.path());
+                    assert!(path.exists(), "sync ran before the file was created");
+                    syncs.set(syncs.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        store
+            .commit_with_parent_sync(
+                Record::Set {
+                    owner: OWNER.to_owned(),
+                    account: BOB.to_owned(),
+                    name: "Bobby".to_owned(),
+                },
+                |_| {
+                    syncs.set(syncs.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing journal must not re-sync");
+
+        let store = Petnames::open(&path).unwrap();
+        assert_eq!(store.get(OWNER, ALICE), Some("Ali"));
+        assert_eq!(store.get(OWNER, BOB), Some("Bobby"));
+    }
+
+    // Oracle (#16715): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record — and the in-memory store stays unchanged.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("petnames.jsonl");
+        let mut store = Petnames::open(&path).unwrap();
+        let error = store
+            .commit_with_parent_sync(
+                Record::Set {
+                    owner: OWNER.to_owned(),
+                    account: ALICE.to_owned(),
+                    name: "Ali".to_owned(),
+                },
+                |_| Err(std::io::Error::other("injected directory sync failure")),
+            )
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "the caller must see the sync failure: {error:#}"
+        );
+        assert!(store.get(OWNER, ALICE).is_none());
     }
 
     #[test]
