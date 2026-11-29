@@ -1,26 +1,43 @@
-// agy-lane-keeper.mjs — keeps the Antigravity ACP lane pool at its target.
+// agy-lane-keeper.mjs — keeps the direct Antigravity lane pool at its
+// target. DIRECT EDITION (2026-11-29 design change): the keeper no
+// longer launches or counts OpenCode sessions. It tops up DIRECT agy
+// lanes (bin/agy-lane-launch.mjs, native ACP) and reads lane state
+// from ~/.local/state/fleet/agy-lanes/. It also treats live
+// Antigravity-automation slot claims (agy-lane-fire.mjs) as occupying
+// their slots, so the two mechanisms never double-launch a slot while
+// both exist.
+//
+// Drew's first choice for scheduling is Antigravity's own scheduled
+// tasks (bin/agy-lane-automations.mjs). This keeper + the systemd
+// agy-lane-keeper.timer is the fallback scheduler — "systemd timer for
+// now" — and the top-up driver if the scheduled-tasks API cannot
+// carry the lanes. If automations are carrying the pool, disable this
+// timer; the slot-claim check above keeps a stray run harmless anyway.
 //
 // Target: ~/.config/fleet/agy-lanes-target (one integer; default 8).
 // Drew changes it by editing that file (or asking the fleet to). The
 // keeper tops the pool up when below target and NEVER kills a lane:
 // lowering the target only stops new launches; running lanes finish
-// their 3-PR bar. A lane occupies a slot until its final message
-// carries the "LANE COMPLETE" marker (or it is 12h old).
+// their 3-PR bar. A lane occupies its slot until its state reads
+// complete/ended/failed, its process dies, or it is 12h old.
 //
 // Runs on the laptop (systemd user timer, every ~5 min; also runnable
 // by hand: `node agy-lane-keeper.mjs [--dry-run]`).
-import http from "node:http";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, openSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
-import { execFileSync } from "node:child_process";
 
 const HOME = homedir();
-const SERVER = { host: "127.0.0.1", port: 13420 };
+const HERE = dirname(new URL(import.meta.url).pathname);
 const TARGET_FILE = join(HOME, ".config/fleet/agy-lanes-target");
-const STATE_FILE = join(HOME, ".local/state/fleet/agy-lane-keeper-state.json");
+const KEEPER_STATE = join(HOME, ".local/state/fleet/agy-lane-keeper-state.json");
 const LOG_FILE = join(HOME, ".local/state/fleet/agy-lane-keeper.log");
-const BRIEF_TEMPLATE = join(dirname(new URL(import.meta.url).pathname), "lane-brief-template.txt");
+const LANE_DIR = join(HOME, ".local/state/fleet/agy-lanes");
+const LAUNCHER = join(HERE, "agy-lane-launch.mjs");
+const SLOT_MAX_AGE_MS = 12 * 3600 * 1000;
 const DRY = process.argv.includes("--dry-run");
 
 function log(...a) {
@@ -32,45 +49,6 @@ function log(...a) {
   } catch {}
 }
 
-function serverAuth() {
-  const p = join(HOME, ".local/state/opencode/service-prod.json");
-  const obj = JSON.parse(readFileSync(p, "utf8"));
-  let password = null;
-  const walk = (o) => {
-    if (!o || typeof o !== "object") return;
-    for (const [k, v] of Object.entries(o)) {
-      if (typeof v === "string" && /pass/i.test(k) && !password) password = v;
-      else walk(v);
-    }
-  };
-  walk(obj);
-  if (!password) throw new Error("no password field in service-prod.json");
-  return "Basic " + Buffer.from("opencode:" + password).toString("base64");
-}
-
-function api(method, path, body, auth, timeoutMs = 30000) {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: SERVER.host, port: SERVER.port, path, method,
-        headers: { authorization: auth, "content-type": "application/json" },
-        timeout: timeoutMs },
-      (res) => {
-        let data = "";
-        res.on("data", (d) => (data += d));
-        res.on("end", () => {
-          let parsed = null;
-          try { parsed = JSON.parse(data); } catch {}
-          resolve({ status: res.statusCode, body: parsed, raw: data });
-        });
-      },
-    );
-    req.on("timeout", () => { req.destroy(new Error("api timeout")); });
-    req.on("error", reject);
-    if (body) req.write(JSON.stringify(body));
-    req.end();
-  });
-}
-
 function readTarget() {
   try {
     const n = parseInt(readFileSync(TARGET_FILE, "utf8").trim(), 10);
@@ -78,16 +56,14 @@ function readTarget() {
   } catch {}
   return 8;
 }
-
 function readState() {
-  try { return JSON.parse(readFileSync(STATE_FILE, "utf8")); }
+  try { return JSON.parse(readFileSync(KEEPER_STATE, "utf8")); }
   catch { return { date: "", launchedToday: 0 }; }
 }
 function writeState(s) {
-  mkdirSync(dirname(STATE_FILE), { recursive: true });
-  writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
+  mkdirSync(dirname(KEEPER_STATE), { recursive: true });
+  writeFileSync(KEEPER_STATE, JSON.stringify(s, null, 2));
 }
-
 function cstHHMM() {
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", hour12: false,
@@ -100,81 +76,73 @@ function cstHHMM() {
 function cstDate() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
 }
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
 
-async function lastAssistantText(auth, sessionId) {
-  const r = await api("GET", `/session/${sessionId}/message`, null, auth);
-  if (!Array.isArray(r.body)) return "";
-  for (let i = r.body.length - 1; i >= 0; i--) {
-    const m = r.body[i];
-    if (m.info && m.info.role === "assistant") {
-      return (m.parts || []).filter((p) => p.type === "text").map((p) => p.text || "").join("\n");
+// Occupied slots: from direct-lane state files (status running, pid
+// alive, < 12h) and from automation slot claims (not ended, < 12h).
+function occupiedSlots() {
+  const now = Date.now();
+  const occ = new Map(); // slot -> description
+  let files = [];
+  try { files = readdirSync(LANE_DIR); } catch {}
+  for (const f of files) {
+    if (!f.endsWith(".json")) continue;
+    let s;
+    try { s = JSON.parse(readFileSync(join(LANE_DIR, f), "utf8")); } catch { continue; }
+    if (f.startsWith("slot-")) {
+      if (!s.endedAt && now - Date.parse(s.claimedAt) < SLOT_MAX_AGE_MS) {
+        occ.set(s.slot, `automation ${s.key}`);
+      }
+      continue;
+    }
+    if (s.status === "running" && now - Date.parse(s.startedAt) < SLOT_MAX_AGE_MS && pidAlive(s.pid)) {
+      occ.set(s.slot, `acp lane ${s.key}`);
     }
   }
-  return "";
+  return occ;
 }
 
 async function main() {
   const target = readTarget();
-  const auth = serverAuth();
-  const sessRes = await api("GET", "/session", null, auth);
-  if (!Array.isArray(sessRes.body)) throw new Error("session list failed: " + sessRes.status);
-  const lanes = sessRes.body.filter(
-    (s) => s.title && s.title.startsWith("AGY-LANE "),
-  );
-  const now = Date.now();
-  let occupying = 0;
-  const details = [];
-  for (const s of lanes) {
-    const created = s.time && s.time.created ? s.time.created : 0;
-    if (now - created > 12 * 3600 * 1000) { details.push(`${s.title}: aged-out`); continue; }
-    const last = await lastAssistantText(auth, s.id).catch(() => "");
-    if (last.includes("LANE COMPLETE")) { details.push(`${s.title}: complete`); continue; }
-    occupying++;
-    details.push(`${s.title}: occupying`);
-  }
-  log(`target=${target} lanes=${lanes.length} occupying=${occupying} [${details.join("; ")}]`);
-  if (occupying >= target) { log("no top-up needed"); return; }
+  const occ = occupiedSlots();
+  const details = [...occ.entries()].map(([s, d]) => `slot ${s}: ${d}`);
+  log(`target=${target} occupying=${occ.size} [${details.join("; ") || "none"}]`);
+  if (occ.size >= target) { log("no top-up needed"); return; }
 
   const state = readState();
   const today = cstDate();
   if (state.date !== today) { state.date = today; state.launchedToday = 0; }
-  const brief = readFileSync(BRIEF_TEMPLATE, "utf8");
-  const need = target - occupying;
-  for (let i = 0; i < need; i++) {
-    const idx = state.launchedToday;
-    const letter = String.fromCharCode(65 + (idx % 26));
-    const key = `${cstHHMM()}-${letter}`;
-    const slot = occupying + i;
+
+  for (let slot = 0; slot < target; slot++) {
+    if (occ.has(slot)) continue;
+    const letter = String.fromCharCode(65 + (slot % 26));
+    const key = `${cstHHMM()}-${letter}${state.launchedToday > 25 ? "-" + state.launchedToday : ""}`;
     const effort = slot < Math.ceil(target * 0.6) ? "medium" : "low";
     const isFailureLane = slot === target - 1;
-    const worktree = join(HOME, "git", `wt-agy-lane-${letter.toLowerCase()}`);
-    if (!existsSync(worktree)) {
-      execFileSync("git", ["-C", join(HOME, "git/code"), "worktree", "add", worktree, "origin/main"], { stdio: "pipe" });
-      log("created worktree", worktree);
+    const args = [
+      LAUNCHER,
+      "--slot", String(slot),
+      "--letter", letter,
+      "--key", key,
+      "--effort", effort,
+    ];
+    if (isFailureLane) args.push("--failure-lane");
+    if (DRY) {
+      log("dry-run would launch", key, `slot ${slot}`, effort, isFailureLane ? "(failure lane)" : "");
+      state.launchedToday++;
+      continue;
     }
-    const role = isFailureLane
-      ? "\nROLE: you are this run's FAILURE LANE. Before drawing fresh items, re-verify stalled work: open PRs in the four fleet repos with no activity in 48+ hours and issues whose last agent note reports a blocker — re-check each blocker against live state, merge what now verifies, and post a dated re-check note on each item you touch. Then draw fresh work as normal to reach the bar.\n"
-      : "";
-    const text = brief
-      .replaceAll("{{KEY}}", key)
-      .replaceAll("{{LETTER}}", letter)
-      .replaceAll("{{WORKTREE}}", worktree)
-      .replaceAll("{{EFFORT}}", effort)
-      .replaceAll("{{ROLE_SECTION}}", role);
-    const title = `AGY-LANE ${key} ${effort}`;
-    if (DRY) { log("dry-run would launch", title, worktree); state.launchedToday++; continue; }
-    const created = await api("POST", `/session?directory=${encodeURIComponent(worktree)}`, { title }, auth);
-    const sid = created.body && created.body.id;
-    if (!sid) { log("launch FAILED (create)", title, created.status, String(created.raw).slice(0, 200)); continue; }
-    // Fire the first prompt without blocking the keeper on the lane's turn.
-    api("POST", `/session/${sid}/prompt_async?directory=${encodeURIComponent(worktree)}`,
-      { model: { providerID: "antigravity-acp", modelID: `gemini-4-hydrogen-${effort}` },
-        parts: [{ type: "text", text }] }, auth, 15000)
-      .then((r) => { if (r.status >= 400) log("prompt_async status", sid, r.status); })
-      .catch((e) => log("prompt_async error (lane may still start via message)", sid, e.message));
+    mkdirSync(LANE_DIR, { recursive: true });
+    const out = openSync(join(LANE_DIR, `${key}.stdout.log`), "a");
+    const child = spawn(process.execPath, args, {
+      detached: true, stdio: ["ignore", out, out],
+    });
+    child.unref();
     state.launchedToday++;
-    log("launched", title, sid, worktree);
-    // Give the server a breath between launches.
+    log("launched", key, `slot ${slot}`, effort, "pid", child.pid, isFailureLane ? "(failure lane)" : "");
     await new Promise((r) => setTimeout(r, 3000));
   }
   writeState(state);
