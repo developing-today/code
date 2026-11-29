@@ -70,6 +70,13 @@ export function sortRows<T extends { key: string }>(
 export function applyDominanceFilters<
   T extends { key: string; score?: number | null; cost?: number | null; time?: number | null },
 >(rows: T[], opts: { dominated?: boolean; slower?: boolean; dumber?: boolean; pricier?: boolean }): T[];
+export function providerFacets<T extends { provider?: string | null; providerName?: string | null }>(
+  rows: T[],
+): Array<{ provider: string; providerName: string; count: number }>;
+export function filterByProviders<T extends { provider?: string | null }>(
+  rows: T[],
+  selected: string[] | Set<string> | Record<string, unknown> | null | undefined,
+): T[];
 export function unpricedScoredPoints<
   T extends { score?: number | null; cost?: number | null; family?: string; effort?: string | null },
 >(points: T[]): T[];
