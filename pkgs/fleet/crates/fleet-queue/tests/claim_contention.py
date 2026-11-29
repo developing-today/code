@@ -17,6 +17,7 @@ import pathlib
 import re
 import sqlite3
 import statistics
+import subprocess
 import tempfile
 import threading
 import time
@@ -185,6 +186,20 @@ def benchmark(repeats):
     ]
 
 
+def source_sha():
+    """Best-effort HEAD sha for the report. The oracle itself is
+    git-free (the content fingerprint below identifies the source
+    exactly), and the nix build sandbox has neither a git binary nor
+    a .git directory — report null there instead of failing (#16875)."""
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=SRC, text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -205,9 +220,7 @@ def main():
     print(
         json.dumps(
             {
-                "source_sha": __import__("subprocess")
-                .check_output(["git", "rev-parse", "HEAD"], cwd=SRC, text=True)
-                .strip(),
+                "source_sha": source_sha(),
                 "source_fingerprint_sha256": source_fingerprint(),
                 "protocol": "one temporary SQLite file per sample using extracted production tasks DDL and tasks_claim_scan index; one connection per caller opened before a barrier; worker operations are SELECT then conditional UPDATE in autocommit; busy timeout 20s; lock/busy retries re-pick and are not grants; fixture rows are completed and eligible rows queued",
                 "throughput_denominator": "wall-clock seconds from immediately before starting worker threads through all joins; includes thread scheduling and SELECT/conditional-UPDATE contention; excludes fixture creation and connection setup",
