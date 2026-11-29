@@ -268,7 +268,7 @@ refresh_npm() {
     return 1
   fi
   local count
-  count="$(grep -cE "^[[:space:]]*${attr}[[:space:]]*=[[:space:]]*\"sha256-" "$cfile" || true)"
+  count="$(grep -cE "${attr}[[:space:]]*=[[:space:]]*\"sha256-" "$cfile" || true)"
   if [[ $count -ne 1 ]]; then
     echo "::error::Refresh MANUAL for $dir: expected exactly one ${attr} assignment in $companion, found $count; not guessing." >&2
     return 1

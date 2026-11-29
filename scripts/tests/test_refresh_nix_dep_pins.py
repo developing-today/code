@@ -108,7 +108,7 @@ def fake_prefetch(repo, hash_value=FAKE_HASH):
         "fake-prefetch",
         'echo "$@" >> "${FAKE_ARGS_FILE:-/dev/null}"\n'
         'echo "prefetching $1" >&2\n'
-        "printf '%s\\n' '%s'\n" % hash_value,
+        "printf '%%s\\n' '%s'\n" % hash_value,
     )
 
 
