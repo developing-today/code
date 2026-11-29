@@ -368,7 +368,9 @@ pub fn owner_load_coverage_json(ctx: &Ctx) -> Value {
 // `Gh` is re-exported here so `&dyn Gh` paths are unchanged.
 mod gh;
 pub use gh::Gh;
-pub(crate) use gh::{RealGh, first_token, home_dir, hosts_yml_token};
+pub(crate) use gh::{
+    RealGh, first_token, home_dir, hosts_yml_token, is_app_installation_token, pick_user_token,
+};
 
 // ---------------------------------------------------------------- registry
 
@@ -3778,6 +3780,45 @@ mod tests {
         // An empty value and a file without the line are misses.
         assert_eq!(hosts_yml_token("oauth_token:\n"), None);
         assert_eq!(hosts_yml_token("github.com:\n    user: someone\n"), None);
+    }
+
+    #[test]
+    fn app_installation_tokens_are_not_user_tokens() {
+        // Oracle: GitHub's token-kind prefixes. `ghs_` (and the
+        // legacy `v1.` shape) are App installation/server-to-server
+        // tokens; the user kinds are OAuth `gho_`, user-to-server
+        // `ghu_`, classic PAT `ghp_` and fine-grained
+        // `github_pat_`.
+        assert!(is_app_installation_token("ghs_abc123"));
+        assert!(is_app_installation_token("v1.abcdef"));
+        assert!(!is_app_installation_token("gho_abc123"));
+        assert!(!is_app_installation_token("ghu_abc123"));
+        assert!(!is_app_installation_token("ghp_abc123"));
+        assert!(!is_app_installation_token("github_pat_abc123"));
+        assert!(!is_app_installation_token("plain-token"));
+    }
+
+    #[test]
+    fn pick_user_token_falls_through_an_installation_token() {
+        // Oracle: #16824 item 2 — a user-token chain whose first
+        // lookup holds an App installation token (a seat whose
+        // GH_TOKEN slot carries one) must fall through to the next
+        // real user credential instead of dispatching as the App;
+        // a chain with only installation tokens yields None, so the
+        // surface reports ineligible rather than 403ing.
+        let installation = || Some("ghs_installation\n".to_string());
+        let user = || Some(" gho_user \n".to_string());
+        let none = || None;
+        assert_eq!(
+            pick_user_token(&[&installation, &user]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(
+            pick_user_token(&[&user, &installation]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(pick_user_token(&[&installation, &none]), None);
+        assert_eq!(pick_user_token(&[&none]), None);
     }
 
     #[test]
