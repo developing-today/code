@@ -167,6 +167,14 @@ tables hold no rows until the Move 2 execution slice wires the
 projector's dual-write; `projector.db` remains the live backend and
 the rollback target.
 
+`migrations/20261129_0005_agg_quota_current.up.sql` (#1744, Move 1 step 3)
+adds, after those:
+
+| Table                               | Holds                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `public.agg_quota_current_entries`  | the quota gatherer's latest measured state per (service, provider), with the snapshot stamp  |
+| `public.agg_quota_current_windows`  | per-entry named quota windows, with the reader's ingest gates (state list, non-negative value) as checks |
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -181,10 +189,11 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments`, roadmap-annotation, `agg_views`, alerts and
-shared items/links contracts, and records the projector's P1
-location decision. It does **not** finish the remaining `agg_*`
-contracts, complete P1 / Move 1, or land the Move 2 execution slice;
+`shared_comments`, roadmap-annotation, `agg_views`, alerts,
+shared items/links and quota-current contracts, and records the
+projector's P1 location decision. It does **not** finish the
+remaining `agg_*` contracts (feed, identity registry, coverage),
+complete P1 / Move 1, or land the Move 2 execution slice;
 #1744 acceptance criterion 3 remains unchecked.
 
 ## Disposable test
@@ -198,7 +207,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments, roadmap-annotation, agg_views, alerts and shared items/links constraints),
+and the #1744 shared_comments, roadmap-annotation, agg_views, alerts, shared items/links and quota-current constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose
