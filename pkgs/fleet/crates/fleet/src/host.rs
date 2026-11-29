@@ -17,7 +17,10 @@
 //! overlay (1b, #14715) feeds fresh per-offer health/load into host
 //! selection: stale or unhealthy offers are excluded, and measured
 //! load is consumed by the pool's least-loaded strategy. Missing load
-//! remains unknown (#13611).
+//! remains unknown (#13611). The run path below fetches that overlay
+//! live from the queue broker's `/overlay` route (#14716); the fetch
+//! is best-effort, so a broker that does not answer leaves `fleet
+//! host` behaving exactly as it did before the wire existed.
 //!
 //! `fleet laptop` is the N=1 legacy spelling: the name `laptop`
 //! resolves to the `amd` record here, exactly as the tiered
@@ -269,6 +272,42 @@ fn usage_error(message: &str) -> i32 {
     2
 }
 
+/// How long `fleet host` waits for the broker's overlay before
+/// deciding without it. The fetch is best-effort: selection must
+/// never block on, or fail because of, the broker (#14716).
+const OVERLAY_FETCH_BUDGET: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+fn unix_now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// The overlay the run path resolves against, rebuilt from the
+/// broker's wire selection view. `None` — decide without the
+/// overlay — when the view is empty: until producers report, the
+/// overlay has nothing to say, and an empty view must not exclude
+/// every offer the registry offers.
+fn overlay_from_view(
+    host_id: &str,
+    view: Vec<fleet_queue::live_overlay::OfferLiveness>,
+) -> Option<LiveOverlay> {
+    if view.is_empty() {
+        return None;
+    }
+    Some(LiveOverlay::from_view(host_id, view))
+}
+
+/// Best-effort live overlay for one registry host: the broker's
+/// `/overlay` view over the bounded roundtrip. Any failure is
+/// `None` — `fleet host` with the broker down behaves exactly as
+/// it did before the wire existed.
+fn fetch_live_overlay(host_id: &str) -> Option<LiveOverlay> {
+    let view = fleet_queue::client::overlay_view(host_id, OVERLAY_FETCH_BUDGET)?;
+    overlay_from_view(host_id, view)
+}
+
 /// `fleet host …` — argument handling is strict: a name, an optional
 /// `--class`, `--help`, and nothing else.
 pub fn run(args: &[String]) -> i32 {
@@ -303,7 +342,20 @@ pub fn run(args: &[String]) -> i32 {
     let Some(name) = name else {
         return usage_error("a host name is required");
     };
-    match resolve(name, agent_class, 0) {
+    // #14716: when the broker answers with a live overlay for the
+    // record, selection runs against it (freshness judged on this
+    // machine's clock); otherwise resolution is the pre-wire call,
+    // unchanged.
+    let resolution = match host_record(name) {
+        Some(record) => match fetch_live_overlay(record.id) {
+            Some(overlay) => {
+                resolve_with_overlay(name, agent_class, unix_now_seconds(), Some(&overlay))
+            }
+            None => resolve(name, agent_class, 0),
+        },
+        None => resolve(name, agent_class, 0),
+    };
+    match resolution {
         Some(resolution) => {
             println!("host: {} ({})", name, resolution.host_id);
             for candidate in &resolution.candidates {
@@ -442,6 +494,38 @@ mod tests {
         );
         assert_eq!(resolution.selected.offer, "laptop-agent-cf");
         assert!(resolution.decision.contains("strategy=least-loaded"));
+    }
+
+    // Oracle (#14716 run-path wiring): an empty wire view means
+    // the overlay has nothing to say — the run path decides
+    // without it. A non-empty view becomes the store selection
+    // consumes, so offers the broker did not report fresh are
+    // excluded exactly as with a locally recorded overlay.
+    #[test]
+    fn overlay_from_view_applies_only_a_nonempty_view() {
+        use fleet_queue::live_overlay::OfferLiveness;
+
+        assert!(overlay_from_view("amd-6", Vec::new()).is_none());
+
+        let overlay = overlay_from_view(
+            "amd-6",
+            vec![OfferLiveness {
+                offer: "ssh".to_owned(),
+                last_seen: 1_000,
+                load: Some(0.1),
+                healthy: Some(true),
+            }],
+        )
+        .expect("a non-empty view applies");
+        let resolution = resolve_with_overlay("amd", "muse-seats", 1_000, Some(&overlay))
+            .expect("the one reported offer remains selectable");
+        assert!(
+            resolution
+                .candidates
+                .iter()
+                .all(|candidate| candidate.offer == "ssh")
+        );
+        assert_eq!(resolution.selected.offer, "ssh");
     }
 
     #[test]

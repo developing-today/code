@@ -39,6 +39,11 @@ import {
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
 const PUBLISHER = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CALLER_TOKEN = "publication-entry-caller-token";
+/** The front-door caller directory (#15479): the test caller
+ * authenticates with CALLER_TOKEN and resolves to the PUBLISHER
+ * binding in the us jurisdiction. */
+const CALLERS = JSON.stringify([{ token: CALLER_TOKEN, bindingId: PUBLISHER, jurisdiction: "us" }]);
 const KEY_STR = "publication-entry-test-key";
 const KEY = new TextEncoder().encode(KEY_STR);
 const US_PUBLIC: Partition = { jurisdiction: "us", tier: "public" };
@@ -267,6 +272,7 @@ function workerEnv(world: ReturnType<typeof publicPlaneWorld>, withPlane = true)
     USERS: deadNs(),
     TENANT_OPS: deadNs(),
     TENANCY_DB: registryDb(),
+    FRONT_DOOR_CALLERS: CALLERS,
     ...(withPlane ? { PUBLIC_PLANE: world.ns } : {}),
   } as never;
 }
@@ -277,6 +283,7 @@ function call(env: never, path: string, init: { method?: string; body?: unknown 
       method: init.method ?? "POST",
       headers: {
         "content-type": "application/json",
+        authorization: `Bearer ${CALLER_TOKEN}`,
         "x-binding-id": PUBLISHER,
         "x-jurisdiction": "us",
       },
@@ -427,6 +434,19 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
   const bogus = await call(env, "/v1/publications/bogus", { body: {} });
   assert.equal(bogus.status, 404);
   assert.equal(((await bogus.json()) as { error: string }).error, "not_found");
+
+  // No caller credential: the front door refuses before any
+  // publication routing (#15479).
+  const unauthenticated = await worker.fetch(
+    new Request("https://hosted.test/v1/publications/mint", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content_id: "ab".repeat(32) }),
+    }),
+    env,
+  );
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(((await unauthenticated.json()) as { error: string }).error, "invalid_caller_credential");
 
   const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", { body: { content_id: "ab".repeat(32) } });
   assert.equal(unconfigured.status, 503);

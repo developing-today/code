@@ -1,20 +1,25 @@
 // Hosted data-plane front door (#5199) with owner-scoped tenancy
 // routes (#15481) and public-plane publication routes (#12807).
 //
-// Resolves an already-authenticated account/binding to its per-user
-// Durable Object. Authentication and the binding ceremony live upstream
-// (pkgs/id/src/hosted_binding.rs); this worker consumes their result as
-// the resolved context headers X-Binding-Id and X-Jurisdiction, which
-// in deployment are set by the authenticated internal caller — the same
-// trust posture as the design's "route context is internal/
-// authenticated, never client-controlled". It strips every client-
-// supplied internal header, validates the resolved context, and routes
-// only through the jurisdiction-restricted namespace (routing.ts).
+// Authenticates the caller and resolves its account/binding to its
+// per-user Durable Object. Caller authentication lives HERE (#15479,
+// front-door-auth.ts): the request's bearer credential is resolved
+// server-side, through the caller directory, to the one binding and
+// jurisdiction it may act for, and routing uses only that resolved
+// record — the central tenancy registry then decides whether that
+// binding/account exists and is active. The binding ceremony itself
+// lives upstream (pkgs/id/src/hosted_binding.rs). Client-supplied
+// X-Binding-Id / X-Jurisdiction grant nothing on their own and are
+// refused when they disagree with the resolved record. This door
+// strips every client-supplied internal header (and the credential
+// itself), and routes only through the jurisdiction-restricted
+// namespace (routing.ts).
 // No Iroh QUIC runs inside the Worker (issue excludes).
 //
-// Tenancy routes (/v1/tenant/*) ride the same authenticated edge: the
-// central registry check above gates them, and the entry point mints
-// the TenantOpsDO owner actor from the authenticated binding —
+// Tenancy routes (/v1/tenant/*) ride the same authenticated edge:
+// caller authentication (#15479) and the central registry check
+// gate them, and the entry point mints the TenantOpsDO owner actor
+// from the authenticated binding —
 // operator and platform roles are not minted here (their auth story
 // is #13710), so control-plane writes beyond owner scope fail closed
 // inside the DO's own role check.
@@ -22,8 +27,6 @@
 import {
   FailClosed,
   SUPPORTED_JURISDICTIONS,
-  parseBindingId,
-  parseJurisdiction,
   publicPlaneStub,
   tenantOpsStub,
   userStub,
@@ -31,6 +34,7 @@ import {
   type ObjectNamespaceLike,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
+import { authenticateFrontDoor, frontDoorCallersFromEnv } from "./front-door-auth.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
@@ -75,6 +79,11 @@ interface Env extends BlobsEnv {
   TENANCY_DB?: TenancyDatabase;
   /** Transitional route projection; consulted only for migration state. */
   HOSTED_DIRECTORY?: HostedDirectoryDatabase;
+  /** The front-door caller directory (#15479): a JSON array of
+   * `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }`
+   * records. Absent means NO callers are admitted — the front door
+   * fails closed for every non-operator request. */
+  FRONT_DOOR_CALLERS?: string;
   USER_CEILING_BYTES?: string;
 }
 
@@ -106,6 +115,9 @@ async function tenantOpsFetch(
   const headers = new Headers(req.headers);
   headers.delete("x-binding-id");
   headers.delete("x-jurisdiction");
+  // The caller credential (#15479) is consumed at this door; it is
+  // never forwarded into the tenant's object.
+  headers.delete("authorization");
   headers.delete(HDR_ACTOR_ROLE);
   headers.delete(HDR_ACTOR_ID);
   headers.delete(HDR_TRIGGER);
@@ -139,6 +151,9 @@ async function publicationFetch(
   const headers = new Headers(req.headers);
   headers.delete("x-binding-id");
   headers.delete("x-jurisdiction");
+  // The caller credential (#15479) is consumed at this door; it is
+  // never forwarded into the public plane object.
+  headers.delete("authorization");
   headers.delete(HDR_PUBLICATION_PUBLISHER);
   headers.delete(HDR_PUBLICATION_SWEEP);
   headers.set(HDR_PUBLICATION_PUBLISHER, bindingId);
@@ -166,8 +181,15 @@ export default {
         const ports = workerMigrationPorts(env.USERS, env, directory);
         return await handleMigrationOperatorRequest(req, env, ports);
       }
-      const bindingId = parseBindingId(req.headers.get("x-binding-id"));
-      const jurisdiction = parseJurisdiction(req.headers.get("x-jurisdiction"));
+      // Authenticate first (#15479): the credential resolves
+      // server-side to the caller's own binding and jurisdiction,
+      // and those resolved values — never client headers — are the
+      // routing input for everything below. The migration-operator
+      // branch above is exempt: it carries its own dedicated
+      // operator credential (MIGRATION_OPERATOR_TOKEN).
+      const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
+      const bindingId = caller.bindingId;
+      const jurisdiction = caller.jurisdiction;
       const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
       if (binding === null) {
         throw new FailClosed(403, "registry_binding_missing", "no central binding record exists; failing closed");
@@ -247,11 +269,12 @@ export default {
         }
         return await tenantOpsFetch(env.TENANT_OPS, bindingId, jurisdiction, req, hasBody);
       }
-      // Publication routes ride the same authenticated edge: the
-      // registry check above already gated them, and the publisher
-      // is minted from the authenticated binding in
-      // publicationFetch. This branches before userStub so
-      // publication calls never touch the data-plane namespace.
+      // Publication routes ride the same authenticated edge: caller
+      // authentication (#15479) and the registry check above
+      // already gated them, and the publisher is minted from the
+      // authenticated binding in publicationFetch. This branches
+      // before userStub so publication calls never touch the
+      // data-plane namespace.
       if (url.pathname === "/v1/publications" || url.pathname.startsWith("/v1/publications/")) {
         if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
           throw new FailClosed(
@@ -266,24 +289,29 @@ export default {
       const headers = new Headers(req.headers);
       headers.delete("x-binding-id");
       headers.delete("x-jurisdiction");
-      // The bound ID key (#3818): consumed from the internal
-      // caller like the binding context, stripped of any
-      // client-supplied copy, and re-set as an internal header.
-      // Absent stays absent — the bridge routes fail closed on it.
-      const irohId = req.headers.get("x-iroh-id");
+      // The caller credential (#15479) is consumed at this door;
+      // it is never forwarded into the user's object.
+      headers.delete("authorization");
+      // The bound ID key (#3818): resolved from the authenticated
+      // caller record like the binding context (#15479), stripped
+      // of any client-supplied copy, and re-set as an internal
+      // header. Absent stays absent — the bridge routes fail
+      // closed on it.
       headers.delete("x-iroh-id");
       headers.delete(HDR_IROH);
-      if (irohId !== null) headers.set(HDR_IROH, irohId);
+      if (caller.irohId !== undefined) headers.set(HDR_IROH, caller.irohId);
       // The binding's client-side-encryption choice (§7 of the
-      // #2258 spec): consumed from the internal caller like the
-      // ID key — the binding record is its source — stripped of
-      // any client-supplied copy under either name, and re-set
-      // as an internal header. Absent stays absent; the DO binds
-      // its persisted default and fails closed on disagreement.
-      const cse = req.headers.get("x-client-side-encryption");
+      // #2258 spec): resolved from the authenticated caller record
+      // like the ID key (#15479) — the record is its source —
+      // stripped of any client-supplied copy under either name,
+      // and re-set as an internal header. Absent stays absent; the
+      // DO binds its persisted default and fails closed on
+      // disagreement.
       headers.delete("x-client-side-encryption");
       headers.delete(HDR_CSE);
-      if (cse !== null) headers.set(HDR_CSE, cse);
+      if (caller.clientSideEncryption !== undefined) {
+        headers.set(HDR_CSE, caller.clientSideEncryption ? "1" : "0");
+      }
       // The migration principal (#3404) is set only by the migration
       // coordinator on its own stub calls, never through this door.
       headers.delete(HDR_MIGRATION);
