@@ -433,13 +433,17 @@ fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the
-    // repair fixtures exercise). The dedupe KEY must likewise be a
-    // design-pattern key (repo-health:v1:...): the claim guard
-    // revalidates the stored row through validate_packet, and a
-    // free-form key is quarantined before any claim lands — the
-    // original asg:16909:* seed keys failed exactly that check and
-    // left the #16909 oracle tests red without exercising the
-    // assignment code at all (lane 0640-DG, run 46311934644).
+    // repair fixtures exercise). The dedupe KEY must likewise pass
+    // validate_packet's cross-checks, which the claim guard reruns
+    // on the stored row: a repo-health:v1 design pattern whose
+    // family is allowed for the payload kind (small_fix -> fix),
+    // whose repo matches payload.repo, and whose issue number
+    // matches payload.issue.number (7709) — distinct rows differ
+    // only by the :dispatch:<hex> suffix. A free-form key is
+    // quarantined before any claim lands: the original
+    // asg:16909:* seed keys failed the pattern check and left the
+    // #16909 oracle tests red without exercising the assignment
+    // code at all (lane 0640-DG, run 46311934644).
     let mut payload = defect_payload();
     payload["dedupe"] = json!({"checked_at": "2026-11-29T00:00:00Z", "basis": "16909 broker test"});
     let c = direct(d);
@@ -506,7 +510,7 @@ fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
             seed_claimable(
                 &d,
                 &format!(
-                    "repo-health:v1:slice:developing-today/code:issue:16909:slice-{}",
+                    "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:1690900{}",
                     i + 1
                 ),
             )
@@ -563,7 +567,7 @@ fn native_session_claim_mints_no_assignment_16909() {
     let d = start("asg-native", Fault::None);
     let id = seed_claimable(
         &d,
-        "repo-health:v1:slice:developing-today/code:issue:16909:slice-4",
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909004",
     );
     let b = backend(&d);
     let out = verb_claim(
@@ -591,7 +595,7 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
     let d = start("asg-bind", Fault::None);
     let id = seed_claimable(
         &d,
-        "repo-health:v1:slice:developing-today/code:issue:16909:slice-5",
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909005",
     );
     let b = backend(&d);
     let claimed = claim_by_id(
