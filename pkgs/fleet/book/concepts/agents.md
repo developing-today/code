@@ -163,8 +163,10 @@ queue claim.
 4. **Priority** — the highest-priority open issue straight from GitHub.
    Label queries run soonest-first over the priority label family
    (`priority/critical`, then `priority/high`, … — the same ordering as the
-   shortlist ranks below); candidates are filtered (owner-parked labels —
-   the `user/owned`, `user/review`, `user/escalated` class — are kept out),
+   shortlist ranks below); candidates are filtered (true holds — `held`,
+   `user/owned`, `do-not-auto-edit` — are kept out; `user/escalated` and
+   `status/blocked` candidates are handed out with decide-and-proceed
+   instructions, and `user/review` is intake, not a stop),
    and the winner is **reserved into the shortlist file** as it is handed
    out, so two seats on one host do not take the same issue.
 
