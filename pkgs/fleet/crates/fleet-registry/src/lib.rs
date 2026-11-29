@@ -315,6 +315,8 @@ pub const DOMAINS: &[Domain] = &[
             "heartbeat",
             "checkpoint",
             "reprioritize",
+            "resume-update",
+            "manual-only-update",
             "park",
             "wake",
             "block",

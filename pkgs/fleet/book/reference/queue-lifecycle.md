@@ -544,3 +544,39 @@ the served task row as JSON.
 Exit codes: 0 success · 2 usage (including a blank/non-string
 `--session`, `--session` with `--clear`, a terminal task, an
 unauthorized caller, or a concurrent change to retry).
+
+## fleet queue manual-only-update
+
+```text
+usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag               | Argument  | Default                           | Meaning                                                                                                                                          |
+| ------------------ | --------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<task-id>`        | task id   | required                          | The live task whose `manual_only` flag changes. Terminal tasks are refused.                                                                        |
+| `--set`            | —         | off                               | Mark the task manual-only: automatic pick paths skip it; it can still be claimed by id. Mutually exclusive with `--clear`.                          |
+| `--clear`          | —         | off                               | Clear the flag: the task returns to the automatic pick paths.                                                                                      |
+| `--worker`         | worker id | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session`  | session id | unset                            | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.  |
+| `--operator`       | —         | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                              |
+| `--reason`         | text      | unset                             | Why the flag changed; recorded in the audit event. Required on the operator path.                                                                |
+
+**Behaviour.** Calls the broker's `POST /manual-only-update`
+(#9178 §4 criterion 1, update half; #16666). Enqueue could already
+set the flag and both automatic pick paths honor it, but this is
+the first production path that changes it on a live task — the
+§4 migration's parked-for-manual conversions run through it. The
+broker authorizes the caller as the task creator (the actor on
+the task's `enqueued` event), the currently bound worker or
+session, or a reasoned operator action, and refuses everyone
+else — the refusal is itself recorded as a
+`manual_only_update_refused` event. A successful change updates
+the row's `manual_only` under a compare-and-swap guard and
+records a `manual_only_updated` event carrying actor, prior
+value, new value, reason, and the authorizing path. Setting the
+value the row already carries is a no-op (`changed: false`, no
+event). Prints the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including `--set` with
+`--clear`, neither flag, a terminal task, an unauthorized
+caller, or a concurrent change to retry).
