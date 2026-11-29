@@ -446,7 +446,7 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
     env,
   );
   assert.equal(unauthenticated.status, 401);
-  assert.equal(((await unauthenticated.json()) as { error: string }).error, "invalid_caller_credential");
+  assert.equal(((await unauthenticated.json()) as { error: string }).error, "unauthenticated_caller");
 
   const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", { body: { content_id: "ab".repeat(32) } });
   assert.equal(unconfigured.status, 503);
