@@ -652,8 +652,7 @@ impl Directory {
             std::fs::File::open(dir)?.sync_all()
         })
     }
-
-/// Install the boundary gate for the signup/login surface (#7787).
+    /// Install the boundary gate for the signup/login surface (#7787).
     /// Until one is installed, account creation and login are unchecked:
     /// no boundary is in force for this directory.
     pub fn set_boundary_gate(&mut self, gate: Arc<dyn BoundaryGate>) {
