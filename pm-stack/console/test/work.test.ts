@@ -753,7 +753,7 @@ describe("what is in progress and what is next", () => {
     expect(await run("sideways", 30)).toEqual({ out: 400, writes: [] });
     const w = world({});
     for (const [task, priority] of [
-      [1, 25],
+      [1, 26],
       [1, 0],
       ["1; DROP", 10],
       [-1, 10],
