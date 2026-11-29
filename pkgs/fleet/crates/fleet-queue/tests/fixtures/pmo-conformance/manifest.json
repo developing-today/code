@@ -46,10 +46,16 @@
     },
     {
       "id": "receipt",
-      "status": "gated",
+      "status": "landed",
       "contract_owner": "REL-03 (#9513)",
-      "gating_issue": 9513,
-      "tests": []
+      "fixtures": "receipt/",
+      "tests": [
+        "test_adapter_conformance_receipt_first_acceptance_stores_the_golden_identity",
+        "test_adapter_conformance_receipt_replay_writes_nothing",
+        "test_adapter_conformance_receipt_conflict_and_dry_runs_write_nothing",
+        "test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key",
+        "test_adapter_conformance_receipt_identity_block_is_byte_stable"
+      ]
     },
     {
       "id": "cursor",
