@@ -2424,6 +2424,60 @@ mod tests {
     }
 
     #[test]
+    fn shadow_diff_reports_row_content_drift() {
+        // Oracle (#14987 CF-2b shadow window, content layer): the
+        // id-set comparison alone certifies membership, not parity —
+        // two planes can carry the same ids while a shared row's
+        // content has drifted (the CF-2 evidence baseline was rows
+        // agreeing, not just ids present). A shared row whose stable
+        // base-projection fields differ is reported as drift, with
+        // the per-field counts the cutover evidence needs.
+        let local = json!({"ok": true, "rows": [
+            {"id": 1, "queue": "q", "title": "a", "priority": "high", "status": "queued",
+             "dedupe_key": "k1", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"},
+            {"id": 2, "queue": "q", "title": "b", "priority": "normal", "status": "done",
+             "dedupe_key": "k2", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"}
+        ], "total": 2, "truncated": false});
+        let door = json!({"ok": true, "rows": [
+            {"id": 1, "queue": "q", "title": "a", "priority": "high", "status": "claimed",
+             "dedupe_key": "k1", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"},
+            {"id": 2, "queue": "q", "title": "b", "priority": "normal", "status": "done",
+             "dedupe_key": "k2", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"}
+        ], "total": 2, "truncated": false});
+        let diff = shadow_diff(&local, &door).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(true));
+        assert_eq!(diff["only_in_turso"], json!([]));
+        assert_eq!(diff["only_in_door"], json!([]));
+        assert_eq!(diff["drifted_rows"], json!(1));
+        assert_eq!(diff["drifted"], json!([1]));
+        assert_eq!(diff["drift_fields"], json!({"status": 1}));
+
+        // Identical content on both planes: no drift, no divergence.
+        let diff = shadow_diff(&local, &local).unwrap();
+        assert_eq!(diff["divergent"], json!(false));
+        assert_eq!(diff["drifted_rows"], json!(0));
+        assert_eq!(diff["drifted"], json!([]));
+        assert_eq!(diff["drift_fields"], json!({}));
+
+        // A field present on only one side is a projection gap, not
+        // row drift: the comparison covers the fields both rows
+        // carry. Volatile rich fields (lease_until) move under live
+        // traffic by design and are never compared.
+        let sparse = json!({"ok": true, "rows": [
+            {"id": 1, "status": "queued", "lease_until": "2026-11-29T00:00:00Z"},
+            {"id": 2, "status": "done", "lease_until": "2026-11-29T00:00:00Z"}
+        ], "total": 2, "truncated": false});
+        let diff = shadow_diff(&sparse, &local).unwrap();
+        assert_eq!(diff["drifted_rows"], json!(0));
+        assert_eq!(diff["divergent"], json!(false));
+    }
+
+    #[test]
     fn door_shadow_without_door_is_config_error() {
         // Oracle: POST /door-shadow without QUEUE_BROKER_DOOR_URL
         // configured answers exit 3, mirroring /door-health and
