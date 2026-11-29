@@ -708,6 +708,9 @@ export function parseArgs(argv) {
         `${token} requires a value that is not another flag (got ${value === undefined ? "nothing" : JSON.stringify(value)})`,
       );
     }
+    if (Object.hasOwn(values, token)) {
+      usageError(`${token} was passed more than once; pass it once with the value to use`);
+    }
     values[token] = value;
     i++; // consume the value: no token is read twice
   }
