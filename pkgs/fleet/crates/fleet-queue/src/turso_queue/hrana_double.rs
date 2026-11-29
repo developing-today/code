@@ -617,6 +617,74 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
 }
 
 #[test]
+fn diag_16909_claim_path() {
+    // TEMPORARY diagnostic (lane 0640-DG): dump why the claim path
+    // refuses the seeded claimable row. Removed with the fix.
+    use super::claim::{by_id_claimable, claim_guard_reason};
+    use super::core::{Arg, TASK_COLS, TASK_JSON_COLS};
+    let d = start("diag16909", Fault::None);
+    let id = seed_claimable(&d, "asg:16909:diag");
+    let b = backend(&d);
+    let rows = b
+        .query_objs(
+            &format!("SELECT {TASK_COLS} FROM tasks WHERE id = ?"),
+            &[Arg::Int(id)],
+            &TASK_JSON_COLS,
+        )
+        .expect("read row via backend");
+    let row = rows.into_iter().next().expect("row exists");
+    let mut dump = String::new();
+    dump.push_str(&format!("ROW: {row}\n"));
+    dump.push_str(&format!("GUARD: {:?}\n", claim_guard_reason(&row)));
+    dump.push_str(&format!(
+        "BY_ID_CLAIMABLE: {}\n",
+        by_id_claimable(&row, "2026-11-29T00:00:00Z")
+    ));
+    let out = verb_claim(
+        &b,
+        &json!({"worker": "diag-worker", "queue": "repo", "lease_seconds": 3600}),
+    );
+    dump.push_str(&format!("VERB_CLAIM OUT: {out}\n"));
+    let byid = claim_by_id(
+        &b,
+        id,
+        Some("repo"),
+        "diag-worker",
+        &None,
+        3600,
+        None,
+        &None,
+        None,
+        None,
+        &None,
+        None,
+    );
+    dump.push_str(&format!("CLAIM_BY_ID: {byid:?}\n"));
+    let c = direct(&d);
+    let (status, last_error): (String, Option<String>) = c
+        .query_row(
+            "SELECT status, last_error FROM tasks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("task state");
+    dump.push_str(&format!("AFTER: status={status} last_error={last_error:?}\n"));
+    let log = d.log.lock().unwrap();
+    let mut shown = 0;
+    for (i, s) in log.iter().enumerate() {
+        if s.contains("tasks") || s.contains("worker_session") || s.contains("leases") {
+            let flat: String = s.replace('\n', " ").chars().take(280).collect();
+            dump.push_str(&format!("SQL[{i}]: {flat}\n"));
+            shown += 1;
+            if shown >= 90 {
+                break;
+            }
+        }
+    }
+    panic!("DIAG16909\n{dump}");
+}
+
+#[test]
 fn open_stream_holds_the_writer_until_ended_13579() {
     // Rows 4-5: while a repair stream is open, a concurrent writer
     // on another connection is refused; ending the stream frees it.
