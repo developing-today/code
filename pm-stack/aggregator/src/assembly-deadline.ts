@@ -45,6 +45,19 @@ export const BOUNDED_DASHBOARD_PATHS: ReadonlySet<string> = new Set([
   // run 369 measured an unbounded 17.83 s first pass on this route
   // while every bounded route at least answered stale-or-503.
   "/api/program.json",
+  // #5082 (2026-11-29): the quota assembly joins the bounded set. At
+  // this issue's filing the quota path answered in ~0.03 s and was
+  // deliberately left unbounded, but steward runs 444/449/450/453
+  // (2026-11-17) measured /api/quota.json and /quota themselves
+  // stalling past a 25 s client cap with zero bytes — the same
+  // empty-reply family as the board/overview routes. The handlers
+  // fail soft per facet (.catch to an empty view) but nothing bounds
+  // a facet read that never settles, and /api/quota.json awaits its
+  // facets with no catch at all. Bounded, a stalled quota assembly
+  // degrades to the marked-stale last good or a 503 with a body,
+  // never an empty reply.
+  "/quota",
+  "/api/quota.json",
 ]);
 
 interface CachedResponse {
