@@ -199,24 +199,27 @@ impl ProviderTable {
         // must remain until a complete snapshot or stale cleanup removes them.
         // Replacement removes exactly the announcer's indexed hashes rather
         // than scanning every hash in the world (Bolt, #16659).
-        if !ann.truncated {
-            if let Some(previous) = guard.by_holder.remove(&(ann.world.clone(), ann.node_id)) {
-                let world_map = guard.worlds.entry(ann.world.clone()).or_default();
-                // Drop only the hash maps this removal emptied — a
-                // retain over the whole world would keep the pass
-                // O(hashes in world) and defeat the index.
-                let mut emptied: Vec<Hash> = Vec::new();
-                for hash in &previous {
-                    if let Some(hash_map) = world_map.get_mut(hash) {
-                        hash_map.remove(&ann.node_id);
-                        if hash_map.is_empty() {
-                            emptied.push(*hash);
-                        }
+        let previous = if ann.truncated {
+            None
+        } else {
+            guard.by_holder.remove(&(ann.world.clone(), ann.node_id))
+        };
+        if let Some(previous) = previous {
+            let world_map = guard.worlds.entry(ann.world.clone()).or_default();
+            // Drop only the hash maps this removal emptied — a
+            // retain over the whole world would keep the pass
+            // O(hashes in world) and defeat the index.
+            let mut emptied: Vec<Hash> = Vec::new();
+            for hash in &previous {
+                if let Some(hash_map) = world_map.get_mut(hash) {
+                    hash_map.remove(&ann.node_id);
+                    if hash_map.is_empty() {
+                        emptied.push(*hash);
                     }
                 }
-                for hash in emptied {
-                    world_map.remove(&hash);
-                }
+            }
+            for hash in emptied {
+                world_map.remove(&hash);
             }
         }
 
