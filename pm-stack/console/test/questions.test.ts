@@ -1,12 +1,15 @@
-// Questions discovery at the edge (#13491, slice 2): the edge reads
-// the decision sets the decision-events Worker holds — GET /sets,
-// then each set's GET /sets/<setId>/state — and serves them as the
+// Questions discovery at the edge (#13491, slices 2–4): the edge
+// reads the decision sets the decision-events Worker holds —
+// GET /sets, then each set's GET /sets/<setId>/state and
+// GET /sets/<setId>/definitions — and serves them as the
 // questionSets section, with no laptop report in the path.
 //
-// Oracle: the displayed discovery's rows are exactly the set IDs the
-// Worker enumerated, in its order, each carrying the state the
-// Worker returned for it; the section says plainly that question
-// definitions and answers still need the laptop.
+// Oracle: the displayed discovery's rows are exactly the set IDs
+// the Worker enumerated, in its order, each carrying the state the
+// Worker returned for it and the definitions it stored for it; the
+// section says plainly that answering still needs the laptop, and
+// a set the Worker holds no definitions for reads as activity
+// only, never as an error.
 import { describe, expect, test } from "bun:test";
 import { Edge, type KV } from "../edge/src/edge.ts";
 import { readQuestionSets } from "../edge/src/questions.ts";
@@ -58,11 +61,49 @@ const STATES: Record<string, unknown> = {
   },
 };
 
+const DEFINITIONS: Record<string, unknown> = {
+  "set-a": {
+    setId: "set-a",
+    title: "Decisions for the fleet",
+    createdAt: "2026-11-26T09:00:00Z",
+    publishedAt: "2026-11-26T11:30:00Z",
+    storedAt: "2026-11-26T11:30:05Z",
+    items: [
+      {
+        ledgerId: "ledger-1",
+        title: "First item",
+        group: "Issue rulings",
+        links: [],
+        questions: [
+          {
+            qid: "ledger-1#1",
+            question: "Ship it?",
+            options: [
+              { id: "yes", label: "Yes" },
+              { id: "no", label: "No" },
+            ],
+            recommendedOptionIds: ["yes"],
+          },
+          {
+            qid: "ledger-1#2",
+            question: "Name it?",
+            options: [{ id: "a", label: "Alpha" }],
+            resolution: { kind: "answered", optionId: "a", optionLabel: "Alpha", at: "2026-11-26T11:00:00Z" },
+          },
+        ],
+      },
+    ],
+  },
+};
+
 /** The decision-events Worker, fixture-backed: it records how it was
  * asked (the secret must travel as a Bearer token) and answers the
- * enumeration and per-set state above. `failState` names a set whose
- * state read fails; `failList` fails the enumeration itself. */
-function workerFetch(options: { failState?: string; failList?: boolean } = {}) {
+ * enumeration, per-set state and per-set definitions above.
+ * `failState` names a set whose state read fails; `failList` fails
+ * the enumeration itself; `withDefinitions` serves the definitions
+ * document for the sets named (any other set's definitions read is
+ * the Worker's 404: not published). */
+function workerFetch(options: { failState?: string; failList?: boolean; withDefinitions?: string[] } = {}) {
   const asked: { url: string; authorization?: string }[] = [];
   const fetchImpl = (async (url: string, init?: { headers?: Record<string, string> }) => {
     asked.push({ url, authorization: init?.headers?.Authorization });
@@ -70,11 +111,19 @@ function workerFetch(options: { failState?: string; failList?: boolean } = {}) {
       if (options.failList) return { ok: false, status: 401, json: async () => ({ error: "unauthorized" }) };
       return { ok: true, status: 200, json: async () => ({ count: SETS.length, sets: SETS }) };
     }
-    const match = /^https:\/\/decision-events\.test\/sets\/([^/]+)\/state$/.exec(url);
-    if (match) {
-      const setId = decodeURIComponent(match[1] as string);
+    const stateMatch = /^https:\/\/decision-events\.test\/sets\/([^/]+)\/state$/.exec(url);
+    if (stateMatch) {
+      const setId = decodeURIComponent(stateMatch[1] as string);
       if (setId === options.failState) return { ok: false, status: 500, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => STATES[setId] };
+    }
+    const defsMatch = /^https:\/\/decision-events\.test\/sets\/([^/]+)\/definitions$/.exec(url);
+    if (defsMatch) {
+      const setId = decodeURIComponent(defsMatch[1] as string);
+      if (options.withDefinitions?.includes(setId)) {
+        return { ok: true, status: 200, json: async () => DEFINITIONS[setId] };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: "no definitions stored for this set" }) };
     }
     throw new Error(`unexpected fetch ${url}`);
   }) as never;
@@ -89,9 +138,11 @@ describe("readQuestionSets", () => {
     const found = await readQuestionSets(SOURCE, fetchImpl);
     expect(found.source).toBe("decision-events");
     expect(found.laptopRequired).toBe(false);
-    // Definitions and the answer path are not this section's to give.
+    // This fixture's Worker holds no definitions: the section is
+    // activity only, and says the questions still need the laptop.
     expect(found.definitions).toBe("unavailable");
     expect(found.note).toContain("still need the laptop");
+    expect(found.sets.map((s) => s.definitions)).toEqual([null, null]);
     expect(found.sets.map((s) => s.setId)).toEqual(["set-a", "set-b"]);
     expect(found.sets[0]).toMatchObject({ events: 3, lastType: "answer", lastEventId: "e3" });
     expect(found.sets[0]?.state).toEqual({
@@ -109,7 +160,29 @@ describe("readQuestionSets", () => {
       "Bearer de-test-secret",
       "Bearer de-test-secret",
       "Bearer de-test-secret",
+      "Bearer de-test-secret",
+      "Bearer de-test-secret",
     ]);
+  });
+
+  test("a set's published definitions are carried: its questions, readable with no machine", async () => {
+    const { fetchImpl } = workerFetch({ withDefinitions: ["set-a"] });
+    const found = await readQuestionSets(SOURCE, fetchImpl);
+    expect(found.definitions).toBe("worker");
+    expect(found.note).toContain("answering one still needs the laptop");
+    const withDefs = found.sets[0]?.definitions;
+    expect(withDefs?.title).toBe("Decisions for the fleet");
+    expect(withDefs?.items[0]?.questions.map((q) => q.question)).toEqual(["Ship it?", "Name it?"]);
+    expect(withDefs?.items[0]?.questions[0]?.recommendedOptionIds).toEqual(["yes"]);
+    expect(withDefs?.items[0]?.questions[1]?.resolution).toEqual({
+      kind: "answered",
+      optionId: "a",
+      optionLabel: "Alpha",
+      at: "2026-11-26T11:00:00Z",
+    });
+    // The unpublished set reads as activity only — null, no error.
+    expect(found.sets[1]?.definitions).toBeNull();
+    expect(found.sets[1]?.definitionsError).toBeUndefined();
   });
 
   test("one set's failed state read keeps the set listed, with the reason", async () => {
@@ -211,7 +284,9 @@ describe("the edge, with the laptop away", () => {
     expect(asked.map((a) => a.url)).toEqual([
       "https://decision-events.test/sets",
       "https://decision-events.test/sets/set-a/state",
+      "https://decision-events.test/sets/set-a/definitions",
       "https://decision-events.test/sets/set-b/state",
+      "https://decision-events.test/sets/set-b/definitions",
     ]);
     const health = edge.docs.snapshot().find((s) => s.name === "questionSets");
     expect(health?.error).toBeNull();
