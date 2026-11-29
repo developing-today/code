@@ -796,4 +796,23 @@ mod tests {
         req.spans[0].bytes = vec![0u8; CEILING_BYTES];
         assert!(pack(&req).is_err());
     }
+
+    // Gate (#8230, design §10 follow-on 4): the writer's test
+    // suite gates on the standalone §7 verifier — the shared
+    // sample corpus must pass `cold-roundtrip-verify` end to end
+    // (this writer's pack, the importer's restore, the §7
+    // comparisons). Oracle: design §7.
+    #[test]
+    fn writer_suite_gates_on_cold_roundtrip_verify() {
+        let req = crate::cold_roundtrip::sample_pack_request("none");
+        let run = crate::cold_roundtrip::RoundtripRun {
+            restore_run_id: "writer-gate".to_string(),
+            restored_at: "2026-11-27T00:00:00Z".to_string(),
+            current_vector_model: req.vector_model.clone(),
+        };
+        let report = crate::cold_roundtrip::cold_roundtrip_verify(&req, &run)
+            .expect("the writer's output must pass the §7 verifier");
+        assert_eq!(report.versions.len(), req.versions.len());
+        assert!(report.spans_checked() > 0);
+    }
 }
