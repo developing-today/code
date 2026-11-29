@@ -113,7 +113,7 @@ func TestPoolRefusesSelfConnectionByIdentity(t *testing.T) {
 
 func TestPoolRefusesUnixSocketSelfConnection(t *testing.T) {
 	u := &selfUpstream{instance: pool.OwnInstanceID}
-	socket := filepath.Join(t.TempDir(), "self.sock")
+	socket := filepath.Join(testsupport.SocketDir(t), "self.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
