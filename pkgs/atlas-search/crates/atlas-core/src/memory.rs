@@ -458,9 +458,16 @@ pub struct SyncReport {
 /// A missing required column or an empty id/text is a loud error.
 #[cfg(feature = "lancedb")]
 pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
-    use arrow::array::{Array, ArrayRef, RecordBatch};
-    use arrow::compute::cast;
-    use arrow::datatypes::DataType;
+    // The lance crate pins arrow 58 while this crate builds on arrow 60
+    // (#16596): a lance scan batch is an arrow-58 RecordBatch and can
+    // never convert to an arrow-60 one, so columns are extracted to
+    // plain values here, in lance's own arrow world (lance::deps),
+    // before any arrow-60 type is involved.
+    use lance::deps::arrow_array::{
+        Array, Float32Array, Float64Array, Int32Array, Int64Array, LargeStringArray, StringArray,
+        UInt32Array, UInt64Array,
+    };
+    use lance::deps::arrow_schema::DataType;
 
     let uri = path
         .to_str()
@@ -468,58 +475,137 @@ pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
     let dataset = lance::Dataset::open(uri)
         .await
         .map_err(|e| Error::backend(format!("memory connector: opening {uri}: {e}")))?;
-    let batch: RecordBatch = dataset
+    let batch = dataset
         .scan()
         .try_into_batch()
         .await
         .map_err(|e| Error::backend(format!("memory connector: scanning {uri}: {e}")))?;
 
-    let column = |name: &str| -> Result<Option<ArrayRef>> {
-        match batch.column_by_name(name) {
-            None => Ok(None),
-            Some(col) => cast(col, &DataType::Utf8)
-                .map(Some)
-                .map_err(|e| Error::fatal(format!("memory connector: column `{name}`: {e}"))),
-        }
+    let str_column = |name: &str| -> Result<Option<Vec<Option<String>>>> {
+        let Some(col) = batch.column_by_name(name) else {
+            return Ok(None);
+        };
+        let bad_type = || {
+            Error::fatal(format!(
+                "memory connector: column `{name}`: expected a string column, found {}",
+                col.data_type()
+            ))
+        };
+        let values: Vec<Option<String>> = match col.data_type() {
+            DataType::Utf8 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i).to_string()))
+                    .collect()
+            }
+            DataType::LargeUtf8 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<LargeStringArray>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i).to_string()))
+                    .collect()
+            }
+            _ => return Err(bad_type()),
+        };
+        Ok(Some(values))
     };
-    let numbers = |name: &str| -> Result<Option<ArrayRef>> {
-        match batch.column_by_name(name) {
-            None => Ok(None),
-            Some(col) => cast(col, &DataType::Float64)
-                .map(Some)
-                .map_err(|e| Error::fatal(format!("memory connector: column `{name}`: {e}"))),
-        }
+    let num_column = |name: &str| -> Result<Option<Vec<Option<f64>>>> {
+        let Some(col) = batch.column_by_name(name) else {
+            return Ok(None);
+        };
+        let bad_type = || {
+            Error::fatal(format!(
+                "memory connector: column `{name}`: expected a numeric column, found {}",
+                col.data_type()
+            ))
+        };
+        let values: Vec<Option<f64>> = match col.data_type() {
+            DataType::Float64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i)))
+                    .collect()
+            }
+            DataType::Float32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Float32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            DataType::Int64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i) as f64))
+                    .collect()
+            }
+            DataType::Int32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Int32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            DataType::UInt64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<UInt64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i) as f64))
+                    .collect()
+            }
+            DataType::UInt32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<UInt32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            _ => return Err(bad_type()),
+        };
+        Ok(Some(values))
     };
-    let id =
-        column("id")?.ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
-    let text = column("text")?
-        .ok_or_else(|| Error::fatal("memory connector: store has no `text` column"))?;
-    let agent = column("agentId")?;
-    let category = column("category")?;
-    let importance = numbers("importance")?;
-    let created = numbers("createdAt")?;
 
-    fn str_at(col: &Option<ArrayRef>, i: usize) -> Option<String> {
-        let arr = col
-            .as_ref()?
-            .as_any()
-            .downcast_ref::<arrow::array::StringArray>()?;
-        (!arr.is_null(i)).then(|| arr.value(i).to_string())
+    let id =
+        str_column("id")?.ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
+    let text = str_column("text")?
+        .ok_or_else(|| Error::fatal("memory connector: store has no `text` column"))?;
+    let agent = str_column("agentId")?;
+    let category = str_column("category")?;
+    let importance = num_column("importance")?;
+    let created = num_column("createdAt")?;
+
+    fn str_at(col: &Option<Vec<Option<String>>>, i: usize) -> Option<String> {
+        col.as_ref().and_then(|values| values[i].clone())
     }
-    fn num_at(col: &Option<ArrayRef>, i: usize) -> Option<f64> {
-        let arr = col
-            .as_ref()?
-            .as_any()
-            .downcast_ref::<arrow::array::Float64Array>()?;
-        (!arr.is_null(i)).then(|| arr.value(i))
+    fn num_at(col: &Option<Vec<Option<f64>>>, i: usize) -> Option<f64> {
+        col.as_ref().and_then(|values| values[i])
     }
 
     let mut out = Vec::with_capacity(batch.num_rows());
     for i in 0..batch.num_rows() {
-        let row_id = str_at(&Some(id.clone()), i)
+        let row_id = id[i].clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {i} has no `id`")))?;
-        let row_text = str_at(&Some(text.clone()), i)
+        let row_text = text[i].clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {row_id} has no `text`")))?;
         out.push(MemoryEntry {
