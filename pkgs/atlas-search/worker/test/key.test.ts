@@ -21,18 +21,18 @@ describe("queryKey", () => {
     // field by field — a drift in key.ts's field order, names, or
     // pinned constants fails this test.
     const canonical =
-      `{"v":3,"q":"alpha beta","ceiling":"${CEILING}","context":"${CONTEXT}",` +
+      `{"v":4,"q":"alpha beta","ceiling":"${CEILING}","context":"${CONTEXT}","corpora":[],` +
       `"model_rev":"${MODEL_REV}","vec_table":"${VEC_TABLE}","k":10}`;
-    expect(keyMaterial({ q: "alpha beta", k: 10, ceiling: CEILING, context: CONTEXT })).toBe(canonical);
+    expect(keyMaterial({ q: "alpha beta", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] })).toBe(canonical);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
     const expected = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    expect(await queryKey({ q: "alpha beta", k: 10, ceiling: CEILING, context: CONTEXT })).toBe(expected);
+    expect(await queryKey({ q: "alpha beta", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] })).toBe(expected);
   });
 
   it("differs across query and across k (no cross-config serving)", async () => {
-    const a = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT });
-    const b = await queryKey({ q: "beta", k: 10, ceiling: CEILING, context: CONTEXT });
-    const c = await queryKey({ q: "alpha", k: 5, ceiling: CEILING, context: CONTEXT });
+    const a = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] });
+    const b = await queryKey({ q: "beta", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] });
+    const c = await queryKey({ q: "alpha", k: 5, ceiling: CEILING, context: CONTEXT, corpora: [] });
     expect(a).not.toBe(b);
     expect(a).not.toBe(c);
   });
@@ -66,7 +66,7 @@ describe("queryKey", () => {
       if (next() < 0.5) q = pick(spaces) + q;
       if (next() < 0.5) q = q + pick(spaces);
       const k = 1 + Math.floor(next() * 50);
-      const keys = await Promise.all(contexts.map((context) => queryKey({ q, k, ceiling: CEILING, context })));
+      const keys = await Promise.all(contexts.map((context) => queryKey({ q, k, ceiling: CEILING, context, corpora: [] })));
       expect(new Set(keys).size).toBe(contexts.length);
     }
   });
@@ -75,9 +75,9 @@ describe("queryKey", () => {
     // disclosure context must never be served to a request
     // resolved to another. The Durable Object's name IS the
     // key, so keys that differ only in context must differ.
-    const hosted = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "hosted-per-user" });
-    const internal = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "fleet-internal" });
-    const pub = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "public-surface" });
+    const hosted = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "hosted-per-user", corpora: [] });
+    const internal = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "fleet-internal", corpora: [] });
+    const pub = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: "public-surface", corpora: [] });
     expect(hosted).not.toBe(internal);
     expect(hosted).not.toBe(pub);
     expect(internal).not.toBe(pub);
@@ -89,9 +89,44 @@ describe("queryKey", () => {
     // ceiling. The Durable Object's name IS the key, so keys
     // that differ only in ceiling must differ, and an unknown
     // ceiling is refused before any key is derived.
-    const personal = await queryKey({ q: "alpha", k: 10, ceiling: "personal", context: CONTEXT });
-    const shareable = await queryKey({ q: "alpha", k: 10, ceiling: "shareable", context: CONTEXT });
+    const personal = await queryKey({ q: "alpha", k: 10, ceiling: "personal", context: CONTEXT, corpora: [] });
+    const shareable = await queryKey({ q: "alpha", k: 10, ceiling: "shareable", context: CONTEXT, corpora: [] });
     expect(personal).not.toBe(shareable);
-    await expect(queryKey({ q: "alpha", k: 10, ceiling: "everyone" as never, context: CONTEXT })).rejects.toThrow();
+    await expect(queryKey({ q: "alpha", k: 10, ceiling: "everyone" as never, context: CONTEXT, corpora: [] })).rejects.toThrow();
+  });
+
+  it("differs across corpus scopes (no cross-scope serving, #16880)", async () => {
+    // Oracle: #16880 acceptance — a payload cached for one corpus
+    // scope must never be served to a caller scoped differently;
+    // a wider scope's entry must never serve a narrower scope.
+    const unscoped = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] });
+    const one = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT, corpora: ["agent-memory"] });
+    const other = await queryKey({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT, corpora: ["fleet-memory"] });
+    const both = await queryKey({
+      q: "alpha",
+      k: 10,
+      ceiling: CEILING,
+      context: CONTEXT,
+      corpora: ["agent-memory", "fleet-memory"],
+    });
+    expect(new Set([unscoped, one, other, both]).size).toBe(4);
+  });
+
+  it("canonicalizes the scope (order and duplicates carry no meaning)", async () => {
+    const a = await queryKey({
+      q: "alpha",
+      k: 10,
+      ceiling: CEILING,
+      context: CONTEXT,
+      corpora: ["fleet-memory", "agent-memory"],
+    });
+    const b = await queryKey({
+      q: "alpha",
+      k: 10,
+      ceiling: CEILING,
+      context: CONTEXT,
+      corpora: ["agent-memory", "fleet-memory", "agent-memory"],
+    });
+    expect(a).toBe(b);
   });
 });

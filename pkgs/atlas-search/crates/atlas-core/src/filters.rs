@@ -174,6 +174,13 @@ pub struct Filters {
     /// Phase 3, slice 2), in dimension-name order. Empty for every
     /// pre-generic caller, so named-field result sets are unchanged.
     pub generic: Vec<GenericFilter>,
+    /// Corpus scope (#16880): the corpora (staging-unit ids) this
+    /// query may draw from. Empty = unscoped, the pre-corpus
+    /// behavior. Non-empty is enforced at shard selection in the
+    /// fan-out (pre-ranking, beside the ceiling); branch paths that
+    /// cannot scope by corpus fail closed on a non-empty scope
+    /// rather than serving unscoped results.
+    pub corpora: Vec<String>,
 }
 
 impl Filters {
@@ -236,6 +243,7 @@ impl Filters {
             until,
             until_exclusive,
             generic: Vec::new(),
+            corpora: Vec::new(),
         })
     }
 

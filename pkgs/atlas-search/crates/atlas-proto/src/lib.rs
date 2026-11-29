@@ -577,12 +577,14 @@ impl SearchParametersV1 {
         query: &str,
         snapshot_id: &str,
         ceiling: &str,
+        corpora: &[String],
         expand: usize,
         group_by_session: bool,
         with_message: bool,
     ) -> String {
         let material = format!(
-            "atlas-result-cache/v1|query={query}|snapshot={snapshot_id}|ceiling={ceiling}|{}",
+            "atlas-result-cache/v1|query={query}|snapshot={snapshot_id}|ceiling={ceiling}|corpora={}|{}",
+            normalize_corpora(corpora).join(","),
             self.canonical_key_material(expand, group_by_session, with_message)
         );
         let digest = Sha256::digest(material.as_bytes());
@@ -606,6 +608,17 @@ pub struct SearchRequest {
     /// spelling is accepted (#13506).
     #[serde(default, deserialize_with = "deserialize_ceiling")]
     pub ceiling: Sensitivity,
+    /// The corpus scope (#16880): the corpora (staging-unit ids)
+    /// this search may draw from. Empty = unscoped, the
+    /// pre-corpus behavior. A non-empty scope is enforced inside
+    /// the branch queries (at shard selection, pre-ranking) and
+    /// reported back as the page's `effective_corpora`; branch
+    /// paths that cannot scope by corpus fail the job rather than
+    /// serving unscoped results. Like the ceiling, the scope is
+    /// part of the result-cache key material, so a result computed
+    /// for a wider scope can never serve a narrower one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corpora: Vec<String>,
     /// Final result entries to compute (flat results, or sessions
     /// when `group_by_session` is set).
     #[serde(default = "default_k")]
@@ -656,6 +669,7 @@ impl Default for SearchRequest {
             mode: SearchMode::default(),
             filters: FilterSpec::default(),
             ceiling: Sensitivity::default(),
+            corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
             group_by_session: false,
@@ -670,6 +684,17 @@ impl Default for SearchRequest {
             context: None,
         }
     }
+}
+
+/// The canonical form of a corpus scope (#16880): sorted,
+/// deduplicated. Scopes are sets — order and repetition in a
+/// request carry no meaning — so every comparison, cache key, and
+/// effective-scope report uses this form.
+pub fn normalize_corpora(corpora: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = corpora.to_vec();
+    out.sort();
+    out.dedup();
+    out
 }
 
 impl SearchRequest {
@@ -691,6 +716,10 @@ pub struct JobCreated {
     pub job_token: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope the job runs under (#16880), in canonical
+    /// (sorted, deduplicated) form; empty = unscoped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     /// Jobs ahead of / including this job in the bounded FIFO
     /// execution queue at response time (0 when it started
     /// immediately). Queueing is a protocol property: agent
@@ -752,6 +781,10 @@ pub struct JobStatusResponse {
     pub status: JobStatus,
     pub branch_states: BranchStates,
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope the job runs under (#16880), canonical
+    /// form; empty = unscoped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     /// The requested per-branch pool actually used by the job.
     pub pool: usize,
     #[serde(default)]
@@ -781,6 +814,12 @@ pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope this page was computed under (#16880),
+    /// canonical form; empty = unscoped. Callers that requested a
+    /// scope verify this equals it before serving or caching the
+    /// page — the same rule as `effective_ceiling`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,
@@ -1060,10 +1099,35 @@ mod tests {
     }
 
     #[test]
+    fn corpus_scope_changes_the_result_cache_key() {
+        // Oracle (#16880): the corpus scope is key material — a
+        // result computed for a wider scope can never serve a
+        // narrower one — and the scope is a set: order and
+        // repetition do not change the key.
+        let p = SearchParametersV1::default();
+        let key = |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, 0, false, false);
+        let a = vec!["agent-memory".to_string()];
+        let ab = vec!["agent-memory".to_string(), "fleet-memory".to_string()];
+        let ba = vec!["fleet-memory".to_string(), "agent-memory".to_string()];
+        assert_ne!(key(&[]), key(&a));
+        assert_ne!(key(&a), key(&ab));
+        assert_eq!(key(&ab), key(&ba), "scope is a set: order is not material");
+        assert_eq!(
+            key(&ab),
+            key(&["agent-memory".into(), "agent-memory".into(), "fleet-memory".into()]),
+            "scope is a set: repetition is not material"
+        );
+        assert_eq!(
+            normalize_corpora(&ba),
+            vec!["agent-memory".to_string(), "fleet-memory".to_string()]
+        );
+    }
+
+    #[test]
     fn every_flag_changes_the_result_cache_key() {
         let base = SearchParametersV1::default();
         let key = |p: &SearchParametersV1, expand: usize, group: bool, wm: bool| {
-            p.result_cache_key("query", "snap1", "personal", expand, group, wm)
+            p.result_cache_key("query", "snap1", "personal", &[], expand, group, wm)
         };
         let base_key = key(&base, 0, false, false);
         // Deterministic: same inputs, same key.
@@ -1072,15 +1136,15 @@ mod tests {
         // Query / snapshot / ceiling sensitivity.
         assert_ne!(
             base_key,
-            base.result_cache_key("other", "snap1", "personal", 0, false, false)
+            base.result_cache_key("other", "snap1", "personal", &[], 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap2", "personal", 0, false, false)
+            base.result_cache_key("query", "snap2", "personal", &[], 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap1", "local-only", 0, false, false)
+            base.result_cache_key("query", "snap1", "local-only", &[], 0, false, false)
         );
         // Each slice-2 flag, flipped one at a time.
         let mut p = base.clone();
@@ -1156,19 +1220,19 @@ mod tests {
             p.wait = wait;
             p.hydrate = hydrate;
             p.raw_mode = modes[raw_mode_idx];
-            let k1 = p.result_cache_key("q", "s", "personal", expand, group, false);
-            let k2 = p.result_cache_key("q", "s", "personal", expand, group, false);
+            let k1 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
+            let k2 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
             proptest::prop_assert_eq!(&k1, &k2);
             // Flip exactly one component: the key must move.
             let mut q = p.clone();
             q.no_cache = !q.no_cache;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
             let mut q = p.clone();
             q.hydrate += 1;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
             let mut q = p.clone();
             q.raw_mode = modes[(raw_mode_idx + 1) % 3];
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
         }
     }
 

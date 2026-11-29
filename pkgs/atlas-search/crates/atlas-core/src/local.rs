@@ -626,6 +626,17 @@ impl SearchBackend for LocalBackend {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        // Corpus scoping (#16880) is enforced at shard selection in
+        // the fan-out; this single-store backend carries no
+        // per-corpus branch filter, so a scoped query fails closed
+        // here rather than serving unscoped results.
+        if !filters.corpora.is_empty() {
+            return Err(Error::fatal(
+                "corpus scoping is unavailable on the single-store backend: its branch \
+                 queries carry no per-corpus filter; corpus scopes are served by the \
+                 shard fan-out (#16880)",
+            ));
+        }
         let mut pools = BranchPools::default();
         if let Some(me) = &q.match_expr {
             let rows = self.execute(&fts_stmt(LOCAL_SHAPE, filters, me, q.pool))?;

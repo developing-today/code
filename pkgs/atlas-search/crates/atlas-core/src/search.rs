@@ -1247,6 +1247,7 @@ mod trace_tests {
                     dist: Some(0.25),
                 }],
                 candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1444,6 +1445,7 @@ mod jaccard_tests {
                 ],
                 vector: vec![],
                 candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {

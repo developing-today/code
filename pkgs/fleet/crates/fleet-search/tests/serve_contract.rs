@@ -459,6 +459,85 @@ fn dedupe_is_keyed_by_the_effective_request_not_the_spelled_one() {
     );
 }
 
+// ------------------------------------------------ corpus scope (#16880) --
+
+#[test]
+fn corpus_scope_is_echoed_canonical_and_separates_dedupe() {
+    let h = start();
+    let addr = h.handle.addr;
+    // The scope is echoed in canonical (sorted, deduplicated) form
+    // on the created job, its status, and its result page — the
+    // report the Worker verifies before serving or caching.
+    let created = submit(
+        addr,
+        PERSONAL_TOKEN,
+        json!({"query": "alpha", "corpora": ["fleet-memory", "agent-memory", "fleet-memory"]}),
+    );
+    assert_eq!(created.status, 202, "{}", created.body);
+    assert_eq!(
+        created.body["effective_corpora"],
+        json!(["agent-memory", "fleet-memory"]),
+        "{}",
+        created.body
+    );
+    let id = created.body["job_id"].as_str().unwrap().to_string();
+    let jt = created.body["job_token"].as_str().unwrap().to_string();
+    wait_done(addr, &id, &jt);
+    let status = http(addr, "GET", &format!("/v1/search/jobs/{id}"), Some(&jt), None);
+    assert_eq!(
+        status.body["effective_corpora"],
+        json!(["agent-memory", "fleet-memory"]),
+        "{}",
+        status.body
+    );
+    let page = http(
+        addr,
+        "GET",
+        &format!("/v1/search/jobs/{id}/results"),
+        Some(&jt),
+        None,
+    );
+    assert_eq!(
+        page.body["effective_corpora"],
+        json!(["agent-memory", "fleet-memory"]),
+        "{}",
+        page.body
+    );
+    let after_scoped = h.backend_calls.load(Ordering::SeqCst);
+
+    // The same scope spelled differently coalesces onto the run.
+    let again = submit(
+        addr,
+        PERSONAL_TOKEN,
+        json!({"query": "alpha", "corpora": ["agent-memory", "fleet-memory"]}),
+    );
+    assert_eq!(again.status, 202);
+    assert_eq!(again.body["status"], "done");
+    assert_eq!(h.backend_calls.load(Ordering::SeqCst), after_scoped);
+
+    // A narrower scope never shares the wider scope's run, and an
+    // unscoped request never shares a scoped one.
+    run_job(addr, PERSONAL_TOKEN, json!({"query": "alpha", "corpora": ["agent-memory"]}));
+    assert!(
+        h.backend_calls.load(Ordering::SeqCst) > after_scoped,
+        "a different corpus scope must execute afresh"
+    );
+    let after_narrow = h.backend_calls.load(Ordering::SeqCst);
+    run_job(addr, PERSONAL_TOKEN, json!({"query": "alpha"}));
+    assert!(
+        h.backend_calls.load(Ordering::SeqCst) > after_narrow,
+        "an unscoped request must not share a scoped run"
+    );
+
+    // A malformed corpus id is a bad request, never a search.
+    let bad = submit(
+        addr,
+        PERSONAL_TOKEN,
+        json!({"query": "alpha", "corpora": ["not a corpus"]}),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.body);
+}
+
 // --------------------------------------------------- recovery listing --
 
 #[test]

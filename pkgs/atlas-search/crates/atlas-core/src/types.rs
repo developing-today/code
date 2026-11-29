@@ -117,6 +117,13 @@ pub struct BranchPools {
     /// and trace as null (the trace module's null-until-known
     /// convention), never an invented value.
     pub candidate_models: std::collections::HashMap<i64, String>,
+    /// Per-candidate corpus provenance (#16880): chunk id -> the
+    /// `source_unit` recorded in the manifest of the shard that
+    /// produced the candidate, copied at fan-out time — the
+    /// branch-level corpus record, mirroring `candidate_models`.
+    /// Empty for monolith-served pools (no shard provenance) and
+    /// for candidates from unattributed shards.
+    pub candidate_corpora: std::collections::HashMap<i64, String>,
 }
 
 /// The branch inputs, mirroring `run_search`'s per-mode state.

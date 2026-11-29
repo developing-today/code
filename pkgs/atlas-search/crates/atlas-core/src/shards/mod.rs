@@ -418,6 +418,12 @@ pub struct Manifest {
     /// written before the key existed); discovery refuses `None`
     /// in strict mode (#7646).
     pub embedding_model: Option<String>,
+    /// The `source_unit` key: the staging unit (corpus) whose
+    /// promotion wrote this shard (#16880). `None` when the key is
+    /// absent — a shard no promotion stamped is unattributed, and
+    /// corpus scoping treats unattributed as outside every scope
+    /// (fail closed), never as part of all of them.
+    pub source_unit: Option<String>,
 }
 
 impl Manifest {
@@ -439,6 +445,7 @@ impl Manifest {
             expected_chunks: pairs.get("expected_chunks").and_then(|p| p.parse().ok()),
             metric: need("metric")?,
             embedding_model: pairs.get("embedding_model").cloned(),
+            source_unit: pairs.get("source_unit").cloned(),
         })
     }
 
@@ -471,6 +478,11 @@ pub struct ShardInfo {
     pub expected_chunks: Option<u64>,
     /// The shard's validated `embedding_model` identity (#7646).
     pub embedding_model: String,
+    /// The corpus (staging unit) whose promotion wrote this shard,
+    /// from the manifest's `source_unit` key (#16880). `None` =
+    /// unattributed: corpus scoping excludes such shards whenever
+    /// a scope is present.
+    pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
     pub endpoint: ShardEndpoint,
@@ -524,6 +536,25 @@ impl ShardSet {
         ceiling: TierCeiling,
         topics: Option<&[String]>,
     ) -> Result<Vec<&ShardInfo>> {
+        self.select_scoped(ceiling, topics, None)
+    }
+
+    /// [`ShardSet::select`] with a corpus scope (#16880): when
+    /// `corpora` is present, only shards whose recorded
+    /// `source_unit` names one of the scoped corpora are selected.
+    /// The scope applies here — at shard selection, before any
+    /// branch query runs — exactly where the ceiling applies, so a
+    /// scoped caller's branches never touch an out-of-scope shard.
+    /// A shard with no `source_unit` is unattributed and is
+    /// excluded under any scope: unknown provenance is not
+    /// membership (fail closed, the same rule discovery applies to
+    /// a missing `embedding_model`).
+    pub fn select_scoped(
+        &self,
+        ceiling: TierCeiling,
+        topics: Option<&[String]>,
+        corpora: Option<&[String]>,
+    ) -> Result<Vec<&ShardInfo>> {
         if !self.discovery_ceiling.admits(ceiling.0) {
             return Err(Error::fatal(format!(
                 "shard fan-out: ceiling `{}` is above what this consumer was opened for \
@@ -536,6 +567,9 @@ impl ShardSet {
             .iter()
             .filter(|s| ceiling.admits(s.tier))
             .filter(|s| topics.is_none_or(|ts| ts.iter().any(|t| t == &s.topic)))
+            .filter(|s| {
+                corpora.is_none_or(|cs| s.source_unit.as_ref().is_some_and(|u| cs.contains(u)))
+            })
             .collect())
     }
 
@@ -546,7 +580,15 @@ impl ShardSet {
         let mut lines: Vec<String> = self
             .shards
             .iter()
-            .map(|s| format!("{}\t{}\t{}", s.name, s.tier, s.chunks))
+            .map(|s| {
+                format!(
+                    "{}\t{}\t{}\t{}",
+                    s.name,
+                    s.tier,
+                    s.chunks,
+                    s.source_unit.as_deref().unwrap_or("")
+                )
+            })
             .collect();
         lines.sort();
         lines.join("\n")
@@ -662,6 +704,7 @@ fn probe(
             part: m.part.unwrap_or(c.part),
             expected_chunks: m.expected_chunks,
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
+            source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
             endpoint: c.endpoint.clone(),
         },

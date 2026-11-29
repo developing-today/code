@@ -1,6 +1,6 @@
 /**
  * Per-agent query ceilings for the MCP surface (#8625 slice:
- * ceilings; corpus scoping is the named follow-on).
+ * ceilings; corpus scoping landed as #16880).
  *
  * AGENT_POLICY is an optional JSON object mapping stable agent ids
  * (the same ids AGENT_TOKENS in mcp_auth.ts authenticates) to a
@@ -15,16 +15,29 @@
  * back to the pin and the verification in service.ts would then
  * refuse every answer. An agent with no entry defaults to the pin.
  *
- * Corpus scoping is deliberately NOT part of this table. There is
- * no corpus dimension on indexed chunks and no corpus selector in
- * the service's branch queries yet, so an allowlist here would be
- * unenforced intent — worse than no allowlist. Scoping lands with
- * the backend corpus-dimension slice, which will extend this table.
+ * An entry may also carry `corpora`: the corpus allowlist the
+ * agent's searches are scoped to, enforced inside the search
+ * service's branch queries (#16880 — at shard selection,
+ * pre-ranking, from the `source_unit` each promoted shard's
+ * manifest records):
+ *
+ *   {"muse-lane": {"ceiling": "personal", "corpora": ["agent-memory"]}}
+ *
+ * The allowlist is a non-empty array of corpus ids; anything else
+ * (non-array, empty array, a malformed id) is malformed config
+ * and fails closed, like a bad ceiling. An agent with no
+ * `corpora` is unscoped. The scope travels with the request (key
+ * material, DO body, service call) and the service's reported
+ * `effective_corpora` is verified before an answer is served or
+ * cached, exactly like the ceiling.
  */
-import { CEILING, type Ceiling } from "./space";
+import { CEILING, isCorpusId, normalizeCorpora, type Ceiling } from "./space";
 
 export interface AgentPolicy {
   ceiling: Ceiling;
+  /** The agent's corpus allowlist (#16880), canonical form.
+   * Absent = unscoped. */
+  corpora?: readonly string[];
 }
 
 export type AgentPolicyTable = Record<string, AgentPolicy>;
@@ -47,9 +60,20 @@ export function parseAgentPolicy(raw: string): AgentPolicyTable | null {
   for (const [agentId, policy] of Object.entries(value as Record<string, unknown>)) {
     if (!AGENT_ID.test(agentId) || agentId === "__proto__") return null;
     if (typeof policy !== "object" || policy === null || Array.isArray(policy)) return null;
-    const { ceiling } = policy as { ceiling?: unknown };
+    const { ceiling, corpora } = policy as { ceiling?: unknown; corpora?: unknown };
     if (typeof ceiling !== "string" || !(POLICY_CEILINGS as readonly string[]).includes(ceiling)) return null;
-    table[agentId] = { ceiling: ceiling as Ceiling };
+    const entry: AgentPolicy = { ceiling: ceiling as Ceiling };
+    if (corpora !== undefined) {
+      // Fail closed on a malformed allowlist: not an array, an
+      // empty array (a scope naming nothing is a config error,
+      // not a lockdown — the parse failing closes the surface,
+      // per this module's rule), or any entry that is not a
+      // well-formed corpus id.
+      if (!Array.isArray(corpora) || corpora.length === 0 || corpora.length > 64) return null;
+      if (!corpora.every((c) => isCorpusId(c))) return null;
+      entry.corpora = normalizeCorpora(corpora as string[]);
+    }
+    table[agentId] = entry;
   }
   return table;
 }
@@ -63,4 +87,15 @@ export function parseAgentPolicy(raw: string): AgentPolicyTable | null {
  */
 export function ceilingForAgent(table: AgentPolicyTable, agentId: string): Ceiling {
   return table[agentId]?.ceiling ?? CEILING;
+}
+
+/**
+ * The corpus scope one query runs under: the agent's policy
+ * allowlist, or undefined when the agent has none (unscoped —
+ * the pre-#16880 behavior). Like the ceiling, the scope travels
+ * with the request so the branch queries enforce it and the
+ * cache can never serve across scopes.
+ */
+export function corporaForAgent(table: AgentPolicyTable, agentId: string): readonly string[] | undefined {
+  return table[agentId]?.corpora;
 }
