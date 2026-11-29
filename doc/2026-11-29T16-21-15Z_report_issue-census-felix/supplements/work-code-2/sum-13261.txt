@@ -1,0 +1,21 @@
+=== ISSUE 13261 ===
+TITLE: C4.5 — Forecast push alerts (downtime + wall predictions to push notifications)
+STATE: open  ID: 6559478232
+LABELS: status:in-review, kind/feature, priority/normal, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Component of #9572 (C4 quota forecasting), per its design record (doc/2026-11-13T15-12-00Z_design_reporting-architecture-event-driven/c4-forecasting-design.md).
+
+Scope: S2.12 C4 half — push notifications carrying C4 predictions: predicted complete-downtime windows, predicted workhorse full-wall, and reset-duration ranges, in the design's rendered formats. Delivery precedent is the S5 anomaly path (alerts ledger via postIncident, source named); dedupe/threshold rules per the design (not every wall/reset alerts — S3.15's selectivity applies to pushes too).
+
+Acceptance:
+- [ ] Alerts fire for predicted downtime windows and workhorse full-wall predictions meeting the design's thresholds, with the prediction record id attached.
+- [ ] Repeat ticks do not re-alert the same prediction (dedupe keyed on the prediction record).
+- [ ] Alert text uses the design's range formats verbatim from the record, never re-derived at send time.
+
+--- COMMENTS (last 4) ---
+2026-11-24T18:52:45Z dezren39: <!-- agent-note:v1 state=completed task=22295 -->  Triage verdict (lane oc-code-02, task 22295): issue stays open on the gather-tick wiring remainder. Slice 1 (evaluation module + 12 tests) is merged via #13276 and prese
+2026-11-24T19:57:40Z dezren39: Slice 2 (gather-tick wiring) merged: PR #14575 (merge commit 96078f4a8d6ba42fc646c0e331e40b2a600f55a3, 2026-11-24T19:52:33Z).  What now runs every tick: - gather-quota reads the C4 prediction log (`quota-predictions.json
+2026-11-26T23:29:28Z developing-today-fleet[bot]: ## Triage verdict — oc-code-07, 2026-11-26  **Verdict: still open; the C4.5 consumer is implemented, but the workhorse full-wall producer is not.**  Fresh verification: - PR #13276 (alert evaluation) and PR #14575 (gathe
+2026-11-28T02:21:24Z developing-today-fleet[bot]: C4.5 producer slice done (queue task 25141): PR #16399 adds the `pool_exhaustion` producer + gather-tick wiring + tests.  - `src/quota-pool-exhaustion.ts`: `derivePoolExhaustionRecords` wraps the S1 product — one record 
+--- BLOCKED_BY ---

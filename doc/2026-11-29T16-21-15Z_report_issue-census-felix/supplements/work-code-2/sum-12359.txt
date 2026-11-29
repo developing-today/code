@@ -1,0 +1,26 @@
+=== ISSUE 12359 ===
+TITLE: ruleset: verify protection for dezren39/HB-DRM-free-bulk-downloader-helper
+STATE: open  ID: 6537888277
+LABELS: status/needs-triage, priority/low, queue/queued, kind/infrastructure, epic/github-dynamic-compute, primary-parent/github-dynamic-compute, stray-work
+ASSIGNEES: 
+BODY:
+Per-repository follow-up from #8445 / audit #7010.
+
+## Scope
+Only `dezren39/HB-DRM-free-bulk-downloader-helper`. Add separate active `non_fast_forward` and `deletion` rulesets targeting `~DEFAULT_BRANCH`, with admins exempt via bypass actors; preserve existing settings and read back exact post-state.
+
+## Fresh pre-state (2026-11-22)
+- Repository is public, active, user-owned (`dezren39`), default branch `master`; acting identity has admin permission.
+- Rulesets GET returned an empty list.
+- Classic branch-protection GET returned HTTP 403 “Resource not accessible by integration”; state unknown, not changed.
+
+## Queue disposition
+Parent task 20281 handles #8445 one repository at a time. This follow-up is being processed under that claimed task; no second task will be claimed.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T11:43:07Z dezren39: Lane code-i triage verdict (queue task 23043, 2026-11-24). Fresh read: GET /repos/dezren39/HB-DRM-free-bulk-downloader-helper/rulesets still returns an empty list, and the repo is public, unarchived, default branch maste
+2026-11-25T15:34:49Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 23043 — live claimed task in repo-health-code-pilot - **Found via:** monitor reconciliation - **Task:** Reverse claim
+2026-11-26T12:31:31Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 06:14 CST; task 23043 - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair: the 
+2026-11-29T14:27:11Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **Decided exception — not actionable work:** `dezren39/HB-DRM-free-bulk-downloader-helper` is public and user-owned; its rulese
+--- BLOCKED_BY ---

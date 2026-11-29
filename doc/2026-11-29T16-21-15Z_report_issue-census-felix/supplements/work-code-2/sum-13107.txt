@@ -1,0 +1,19 @@
+=== ISSUE 13107 ===
+TITLE: impl(atlas): D1 hot-cache measurement report for the storage-economics prototype
+STATE: open  ID: 6555059433
+LABELS: status:in-review, kind/feature, priority/normal, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Implementation follow-on 6 of 6 under #9134 (Atlas D1 tenant hot cache design, doc/2026-11-23T08-06-00Z_design_atlas_d1_tenant_hot_cache/2026-11-23T08-06-00Z_design_atlas_d1_tenant_hot_cache.md, merged via PR #13098).
+
+Scope (§7, §8 item 6 of the design): measurement — the counters (hits, skips, revalidations per class and tenant; stale-serves with expected value zero; estimated Turso cost avoided as skips x recorded fill cost, labelled an estimate with its method; D1 write/storage bytes per tenant vs quota) surfaced as a report the #9098 embed-storage economics prototype consumes, plus the first tuning round: after two weeks of counters (estimate cadence), re-set TTL_B, the heavy-query threshold, and tier weights from measured hit/skip ratios and record the new values on this issue.
+
+Acceptance: report renders from live counters; tuning round recorded with before/after values and the measurements that drove them.
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T14:42:52Z dezren39: Progress: measurement report slice landed as PR #13381 (branch `xaltha/13107-atlas-measurement`, commits 831871780 + e15a51cf8).  After this PR, `npm test` in `pkgs/atlas-search/worker` shows the §7 report rendering from
+2026-11-24T08:10:26Z dezren39: Triage (oc-code-07, task 22287), state checked 2026-11-24.  Measurement report slice merged as #13381 (2026-11-24T00:19:20Z). Remaining acceptance is the first tuning round: re-set TTL_B, the heavy-query threshold and ti
+2026-11-29T12:47:56Z dezren39: Claim — lane 0647-L09 (Xaltha seat, 2026-11-29): picking up the first tuning round remainder. Premise-checking the tuning inputs first (what live counter data exists via the #13105 read-path slice 1, PR #14361 merged 202
+2026-11-29T12:50:42Z dezren39: ## Tuning round 1 — premise check (lane 0647-L09, Xaltha seat, 2026-11-29)  The first tuning round cannot be run yet: **no measured counters exist**, and none can exist yet. Evidence, all read from current main (d6f82079
+--- BLOCKED_BY ---

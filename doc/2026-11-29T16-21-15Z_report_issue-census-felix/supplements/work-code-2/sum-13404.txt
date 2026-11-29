@@ -1,0 +1,71 @@
+=== ISSUE 13404 ===
+TITLE: Self-hosted Desktop Commander MCP endpoint (OAuth 2.1 front door, laptop bridge)
+STATE: open  ID: 6562755906
+LABELS: status:in-review, kind/feature, status/needs-triage, priority/normal, queue/queued, stray-work, stray/needs-parent
+ASSIGNEES: 
+BODY:
+# Self-hosted Desktop Commander MCP endpoint (OAuth 2.1 front door, laptop bridge)
+
+Build a self-hosted replacement for the vendor's metered Remote Desktop Commander relay, following the fleet's existing Worker patterns (atlas-search Worker, id-mail publish/promote).
+
+## Shape
+
+- **Worker** `desktop-commander` in `pkgs/desktop-commander/worker/` (atlas-search worker layout: `wrangler.toml` + `cloudflare.config.ts` + `src/`): a transparent streamable-HTTP MCP proxy. `workers_dev` is off; the custom hostname is the only public door. `/mcp` uses the OAuth 2.1 / machine-bearer gate, while Access remains on `/authorize`.
+- **Deploys**: Cloudflare version deployments with the `cf` binary (`cf workers versions create`), driven by GitHub Actions publish + promote workflows modeled on `id-mail-worker-publish.yml` / `id-mail-worker-promote.yml` (upload version with provenance artifact; promote the verified upload to 100%).
+- **Public door**: `commander.security.cab` — OAuth 2.1 front door (PR #13488, merged 2026-11-23). Discovery and registration are public; `/authorize` is the only path behind Cloudflare Access and verifies the owner's Google identity. `/mcp` accepts an OAuth access token or the configured `MACHINE_BEARER` Worker secret. The original whole-hostname Access design and public-door service token are retired.
+- **Bridge door**: `commander-link.security.cab` — Access app, service-token-only (the atlas-search pattern), token held by the Worker as version secrets. Ingress added to the existing sandbox-link tunnel -> `http://localhost:8931` on amd.
+- **Laptop bridge**: the packaged Desktop Commander (`pkgs/desktop-commander`, stdio) wrapped by supergateway in streamable-HTTP mode on `127.0.0.1:8931`, run as a systemd user service; the service definition is added to the Nix home config in the same change so it survives rebuilds.
+- **Secrets**: by name only, in fleet secrets / GitHub environment secrets; values never in the repo or logs. The bridge uses `cloudflare.access.desktop-commander-client-id` / `-client-secret`; the public `/mcp` machine fallback uses `desktop-commander.machine-bearer`; OAuth client registrations live in `OAUTH_KV`; deploys use `cloudflare.api-token-desktop-commander-worker`.
+
+## Acceptance
+
+- `POST https://commander.security.cab/mcp` with an OAuth access token or the configured `MACHINE_BEARER` completes an MCP `initialize` + `tools/list` against the real Desktop Commander on amd.
+- The same `/mcp` URL without credentials returns 401 with the OAuth resource-metadata pointer; Cloudflare Access is used only on `/authorize`, where the owner authorizes a client.
+- A publish run uploads a new Worker version without promoting it; a promote run moves exactly that version to 100%.
+- mcpx on the laptop consumes the endpoint as a remote server (first verified client).
+- The vendor device agent (`desktop-commander-remote.service`) is left running until this endpoint is verified, then stood down as a separate recorded step.
+
+## Non-goals
+
+- No use of the vendor's hosted relay or its pairing.
+- No changes to the local stdio Desktop Commander wiring in mcpx (that path stays as-is).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T15:31:25Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:53:23Z developing-today-fleet[bot]: ## Triage verdict (lane code-i, 2026-11-26)  Fresh state: **open**. Core build merged and verified live just now from the laptop:  - `GET /.well-known/oauth-protected-resource` -> 200 (resource + authorization-server poi
+2026-11-26T23:18:18Z developing-today-fleet[bot]: Task 24467 completed: added `.mcpx.json` entry `desktop-commander-self-hosted` at `https://commander.security.cab/mcp`, using bearer auth through the non-secret placeholder `${DESKTOP_COMMANDER_MACHINE_BEARER}`. Loaded t
+2026-11-27T00:19:19Z developing-today[bot]: 🤖 **Triage verdict — task 25202 (code-g), 2026-11-27**  Freshly reviewed the open issue and current `origin/main`:  - Core endpoint/OAuth build and deploy verification are recorded in the issue (PRs #13427, #13443, #1344
+2026-11-27T01:06:05Z developing-today-fleet[bot]: Current-state correction recorded for the Fleet book disagreement register (#13964, F1): this issue body now describes the merged OAuth 2.1 public front door (PR #13488), with Cloudflare Access only on `/authorize` and O
+--- BLOCKED_BY ---

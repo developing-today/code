@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete design context (companion to #2294, shared state model); priority/normal, kind/enhancement present.
+GAPS: none material.
+FIXES I APPLIED: none needed — status/blocked is accurate and the native blocked_by edge to #2294 (open) is in place.
+REMAINS: implement after #2294's state model lands; no Drewry decision needed.

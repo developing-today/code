@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: correctly held as a hands item — on-site inventory of the non-core machines plus model/serial/SMART/firmware for the 8 boxed HDDs; Drewry has deferred it until the Threadrippers/cluster exist (ledger lab-hdds-smart-1096; re-verified 2026-11-27, task 25463).
+GAPS: carried NO status/* label, unlike its siblings #1095/#1097.
+FIXES I APPLIED: added status/blocked for family consistency.
+REMAINS: FOR DREWRY / hands — the on-site pass, on the deferred schedule recorded above.

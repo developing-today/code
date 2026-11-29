@@ -1,0 +1,99 @@
+=== ISSUE 13240 ===
+TITLE: ID program — full investigation, design completion & build-out (program tracking)
+STATE: open  ID: 6558875088
+LABELS: status:in-review, priority/low, kind/tracker, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+# ID program — full investigation, design completion & build-out (program tracking)
+
+Drew's directive (2026-11-23): run a program-scale investigation of the **full ID project** —
+purpose, current and planned capabilities, short- and long-term roadmap, key designs (completed,
+in progress, planned), dependency and blocker map — and use it to review and organize **all**
+designs, improve every design, and **create new designs for the obvious next steps**: v1 ideas
+taken to a fully featured platform, not an MVP.
+
+## Ground truth (verified 2026-11-23)
+
+- Epics: #2056 (27/29 closed; open #2036 messaging/relay, #2039 match attestation) and #9106
+  (Parts A/B/C). No single charter doc exists — designs live in the repo-root `doc/` archive.
+- 16 crates under `pkgs/id/crates/`; root `id` is the only public surface.
+- Shipped: Iroh P2P file CLI + REPL + web UI, `id walk` skeleton, hosted Cloudflare Worker, MCP
+  bridge + `mcp_policy::PolicySession` (#7916 closed, #7917 open), Roc guest apps
+  (tic-tac-toe + 13 examples), Bevy native shell step 2a (#12657).
+- Scale (#6304): frame cost FLAT ≈958,616 fuel at 10k/100k/1M (#13085); memory ≈18–22 KB/world
+  (#13086 closed). Codified 256-participant cap vs 320/3,200 tier targets (#13083).
+- Census: 208 open `app/id`, 191 `epic/id-program`, 36 `epic/id-platform`; 44 blocked, 41 design.
+
+## Research threads (Drew's list)
+
+Falcor/BLAS; app platforms; new interfaces and I/O equivalencies across platforms; Roc (incl.
+Luke Boswell's roc-ray / roc-tui / roc-gui / roc-native-android work); Rust + Roc libraries for
+the id binary and id-as-a-library; a standard capability set tied to Roc libraries; pure vs
+impure app definitions; a generic token trading/market system with tokens tied to app fuel and
+in-app items; sprites and basic text/2D games (Dwarf Fortress, Space Invaders, Dig Dug), basic
+simulations, sketching, mind mapping; visualizing/searching the ID object graph; embeddings for
+search (the Atlas project baked in); Bevy platform support + ECS; cleaner server/client
+capability separation; full OCapN + CRDT support; major components distinguished (pure rendering
+clients, content-addressed storage, signing, iroh-native approach); text/property objects as
+structured data; binary formats (images/video); MCP and using each part as a library in other
+apps; one distributed federated graph where servers and clients are technically the same with
+different platforms/capabilities.
+
+## Deliverables
+
+1. A comprehensive document series in **book form** (bookwright method), published on the
+   existing code-repo Pages site under `/code/id/`, with a DOC-01-style docs-sync contract.
+2. **An issue-by-issue map of ALL id issues**, prioritized in best working order, with all
+   blockers marked on the issues and in the list.
+3. Many designs — existing ones reviewed/improved, new ones for the obvious next steps — landed
+   by PR in the `doc/` archive.
+4. Many PRs merged — implementation slices wherever unblocked, in dependency order.
+5. Core architecture diagrams (mermaid/SVG/graphviz) and mockups of the current system and
+   next steps.
+
+## Operating rule
+
+The prompt (posted as the first comment on this issue, and added to the repo by the starter PR)
+is a **starting point, not a stopping point**: expand until everything possible is done, review,
+repeat. Many parallel agents across analyze/research/design/document/implement workstreams.
+
+Related: #2056, #9106, #6304, #6062, #9109.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T12:04:42Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T12:57:19Z dezren39: ## Triage verdict (lane code-i)  **Verdict:** Needs real implementation work — not a small fix.  This is a program-scale effort (priority/normal) — the ID program: full investigation, design completion & build-out. It is
+2026-11-26T23:19:53Z developing-today-fleet[bot]: ## Triage verdict (lane GE, queue task 24599)  **Verdict: Needs real implementation work — not a small fix. Confirms the prior triage (task 23934, 2026-11-26 12:57 UTC); no material change since.**  - Premise/ownership c
+2026-11-26T23:58:52Z developing-today-fleet[bot]: 🤖 **Agent note** (lane code-j, 2026-11-26, triage task 25097): **programme tracker — needs real implementation work, no small-fix packet.**  - Fresh readback: OPEN, sole label status/in-review. Concurs with the 2026-11-2
+2026-11-27T01:46:44Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-05 state=triaged task=25857 at=2026-11-27T01:46Z -->  Coverage-reconciliation triage (task 25857): #13240 remains the open ID program tracker, not a small-fix work i
+--- BLOCKED_BY ---

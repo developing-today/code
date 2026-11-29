@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: exact scope (durable D1-backed reply-threading index) with the dependency named.
+GAPS: none material.
+FIXES I APPLIED: none needed — the native blocked_by edge to #9568 (open) is verified in place; priority/normal was added by the parallel census pass today. I did not add a kind/* label: the issue spans design and implementation and no single existing kind label is unambiguous.
+REMAINS: implementation after #9568; no Drewry decision needed.

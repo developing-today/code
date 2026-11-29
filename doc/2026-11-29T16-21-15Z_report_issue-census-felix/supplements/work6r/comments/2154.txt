@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass, concurring with the parallel census note already on this thread.
+
+STRENGTHS: the defect is pinned precisely — the digest's queue join still reads the frozen legacy Turso DB.
+GAPS: none material.
+FIXES I APPLIED: none needed — priority/high (added by the parallel census pass) is right for a live-data correctness bug.
+REMAINS: repoint the digest queue join at the live broker; no Drewry decision needed.

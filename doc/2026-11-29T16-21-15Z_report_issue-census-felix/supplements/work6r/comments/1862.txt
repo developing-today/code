@@ -1,0 +1,5 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: the culprit is settled (macOS dirhelper) and the code fix landed in dezren39/nix — the diagnosis half is fully documented.
+FIXES I APPLIED: none needed — labels accurate.
+REMAINS: FOR DREWRY (hands) — the sudo home-manager rebuild on the Mac and the laptop that applies the landed fix. Part of the #12234 hands set.

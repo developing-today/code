@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete record — the code fix merged via PR #2212; the remainder is named precisely.
+GAPS: carried a stale status/in-review alongside status/blocked (nothing is in review; the remainder is physical).
+FIXES I APPLIED: removed status/in-review; status/blocked stands.
+REMAINS: FOR DREWRY / hands — the physical inventory step in Osseo (part of the #12234 hands set; siblings #1095/#1097/#1099/#1101). No agent-actionable slice until then.

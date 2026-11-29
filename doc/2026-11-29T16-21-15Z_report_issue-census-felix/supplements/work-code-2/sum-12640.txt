@@ -1,0 +1,24 @@
+=== ISSUE 12640 ===
+TITLE: id: implement runtime feature-object library attachment (v-next, per #6003 design note)
+STATE: open  ID: 6545525053
+LABELS: priority/normal, status:to-do, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+Implementation follow-on to #6003, filed by the #12234 owner-parks sweep (archer, lane S) when the adoption decision landed.
+
+The design note on #6003 (delivered 2026-11-10, task 13815) recommends, and the 2026-11-22 decision record on #6003 adopts, runtime feature-object attachment as a v-next mechanism for the worlds program (#5955), on these terms:
+
+- Attach/detach at tick boundaries, by the entity owner or world author holding an explicit attach capability.
+- Capability composition is intersection-only, checked at attach time: borrowing a library never borrows its author's privileges.
+- Library state is namespaced per (entity, library, major version) and kept inert on detach or version change.
+
+Scope: implement the mechanism in pkgs/id against those semantics, with tests covering attach-time capability intersection, in-flight invocation behaviour at detach, and state handling on version change. Out of scope: compile-time composition and unrestricted attach (both rejected in the design note, with reasons).
+
+Parent: #5955. Design source: #6003 and its design note.
+
+--- COMMENTS (last 4) ---
+2026-11-27T00:13:15Z developing-today[bot]: Progress (2026-11-27): the registry core (#12896) and TickSnapshot dispatch seam (#14485) are merged. The next implementation slice is now queued as task 25583: wire live world invocation dispatch through `AttachmentDisp
+2026-11-27T01:48:33Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-07 task=25583 state=pr-opened at=2026-11-27T01:50Z -->  🤖 **Agent note · progress — live dispatch slice PR open (oc-code-07, task 25583)** - **Slice:** live library 
+2026-11-27T01:49:36Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-07 task=25583 state=merged at=2026-11-27T01:51Z -->  🤖 **Agent note · merged — live dispatch slice landed (oc-code-07, task 25583)** - **Merged:** https://github.com
+2026-11-27T18:33:24Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=code-h state=slice-pr-open --> **Slice PR open: #16273 (manifest-declared migrations).**  The registry modelled a declared minor-upgrade migration as state carried live, but nothing declared one 
+--- BLOCKED_BY ---

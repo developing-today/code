@@ -1,0 +1,75 @@
+=== ISSUE 13657 ===
+TITLE: mcpx: public endpoint at mcpx.security.cab with OAuth/Google-SSO front door and machine bearer
+STATE: open  ID: 6567384988
+LABELS: kind/feature, status/in-progress, priority/normal, app/mcpx, effort/s
+ASSIGNEES: 
+BODY:
+## Spec (Drew, 2026-11-23)
+
+mcpx gets a public front door at **mcpx.security.cab**, mirroring the proven Desktop Commander build (#13404, PR #13488):
+
+- `https://mcpx.security.cab/mcp` and the bare `https://mcpx.security.cab/` behave identically — both reach the MCP surface.
+- **OAuth front door** (same implementation shape as the desktop-commander Worker): discovery documents, RFC 7591 dynamic client registration, `/authorize`, `/token` (opaque access tokens, rotating refresh, hashed at rest in KV).
+- **Google SSO**: the `/authorize` leg rides Cloudflare Access; the Access identity is Google-backed (Google OAuth client for Access exists, #12417). Owner-only policy on the authorize app.
+- **Machine bearer**: a static bearer accepted at `/mcp` alongside OAuth tokens, for agent/lane use. Secret by name: `mcpx.machine-bearer`.
+
+## Architecture (mirror of #13404)
+
+client → `https://mcpx.security.cab/mcp` → Worker (OAuth/bearer gate + transparent proxy) → bridge door hostname (Cloudflare Access app, service-token-only) → tunnel → laptop mcpx surface (direct HTTP if the daemon speaks streamable-HTTP MCP, else a supergateway-style bridge like Commander's).
+
+Cloudflare: Developing.today account (zone security.cab). Scoped deploy token by name `cloudflare.api-token-mcpx-worker`. GitHub environment `mcpx-production`. Pipeline: `cf` binary versions publish/promote via GitHub Actions, like the other Workers. Secrets by name only, always.
+
+## Acceptance
+
+- [ ] Discovery documents served and correct at the standard well-known paths.
+- [ ] `POST /register` issues a client (RFC 7591).
+- [ ] `/authorize` redirects to Cloudflare Access; owner-only policy; Google identity.
+- [ ] `POST /token` issues/rotates correctly and rejects bad grants.
+- [ ] `/mcp` with the machine bearer returns mcpx's real tool list from outside.
+- [ ] `/mcp` and `/` behave identically.
+- [ ] Unauthenticated `/mcp` returns 401 with the `resource_metadata` pointer.
+- [ ] Bridge door is service-token-only at Access (no public path to the laptop surface).
+- [ ] Publish/promote pipeline proven end to end via GitHub Actions (cf versions flow).
+
+## Drew's one step (at the end)
+
+Add `https://mcpx.security.cab/mcp` as a connector in Claude/ChatGPT and approve on the Access page (the interactive Google consent leg is his click, as with Commander).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T19:42:36Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T20:53:13Z dezren39: ## READY TO MERGE — mcpx front-door Worker PR #13697 (not merging per brief)  **PR:** https://github.com/developing-today/code/pull/13697 - Branch `lane-mcpx-door-20261123` from `origin/main` @ `0a6ca03ccca7125a495ea0366
+2026-11-23T21:11:13Z dezren39: ## COMPLETE — mcpx front door is live at https://mcpx.security.cab/mcp (2026-11-23)  **Live state** - Worker `mcpx` (id `2661826ee8b8406684ea37aa25a8d735`), active deployment `06b5c30b-fcc3-49ef-9e34-5a15720a595e`, versi
+2026-11-24T10:46:17Z dezren39: Triage (oc-code-01, 2026-11-24): the front-door Worker with OAuth and selector enforcement is merged (#13697), and its book chapter and build record are merged (#13906, #14011). What is left is the Cloudflare side (the m
+2026-11-29T14:56:50Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13657 (mcpx public endpoint at mcpx.security.cab).  Strengths: complete spec and architecture mirroring #13404; an Acceptance checklist is present; secrets named by name only; 
+--- BLOCKED_BY ---

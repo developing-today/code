@@ -1,0 +1,20 @@
+=== ISSUE 13262 ===
+TITLE: C4.6 — Downtime-window demonstration against a known wall (Sunday-evening reopening set)
+STATE: open  ID: 6559478822
+LABELS: kind/feature, priority/normal, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Component of #9572 (C4 quota forecasting) — its acceptance item 3. Depends on C4.1 (downtime-window prediction, #13257).
+
+Scope: demonstrate the downtime-window prediction against a known wall — the canonical case is a Sunday-evening reopening set (pools walled over the weekend reopening on reset). Replay the snapshot store through the C4.1 predictor as of a chosen known-wall moment, compare the predicted window against the realized reopening, and publish the error in the accuracy record.
+
+Acceptance:
+- [ ] A named historical complete-downtime episode is selected and its realized window established from the store.
+- [ ] The predictor, run as-of before the episode, produces a downtime_window record for it.
+- [ ] Predicted-vs-realized error (start/end/overlap) is published in the accuracy ledger and linked from #9572.
+
+--- COMMENTS (last 4) ---
+2026-11-23T12:37:40Z developing-today[bot]: [CODE-4837](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/uewj50mlcv4ckihzv4b3k05u)
+2026-11-23T12:43:40Z dezren39: <!-- agent-note:v1 agent=archer lane=lane-wg --> 🤖 **Lane WG stand-down note (archer)** — the queue shortlist served #13262 to this lane, but its stated dependency C4.1 (#13257, the downtime-window predictor this demonst
+2026-11-24T10:37:10Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=item-work-57 state=verdict -->  🤖 **Triage verdict — NOT resolved; the named dependency has landed in substance, demonstration slice routed (task 23150, see below).**  Fresh verificat
+--- BLOCKED_BY ---

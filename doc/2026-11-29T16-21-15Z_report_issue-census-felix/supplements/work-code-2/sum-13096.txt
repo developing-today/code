@@ -1,0 +1,24 @@
+=== ISSUE 13096 ===
+TITLE: impl(id): board view builder — topic/comment tree projection (per #9128 design)
+STATE: open  ID: 6555000894
+LABELS: status:in-review, kind/feature, priority/normal, queue/parked, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+Parent: #9128 (social app reference model design, §5 + §9). Program #9106, epic #9107. Builds on #9127 (append-list protocol) and #9130 (moderation/tombstones).
+
+Implement the board view builder in `pkgs/id`: given a board object, project its `topics` append-list and each topic's `comments` append-list into the thread tree view:
+
+- Tree shape from comment parent_ref, order from append sequence (#9127 server order); pending entries never appear (#9127 §6).
+- Tombstoned entries (#9130) filtered per the view's policy state, without renumbering.
+- Each rendered subtree carries its freshness token (§6 of the #9128 record) so collapsed subtrees re-check via the nothing-new path instead of refetching.
+- View pages bounded per §7 defaults, continued by cursor.
+
+Acceptance: tests over fixture append-lists — nested comments render in append order at each level; a tombstoned comment hides without disturbing sibling order or sequences; a folded subtree's token checks nothing-new against unchanged lists and delta after a new comment lands. Oracle: §5 board semantics in the design record.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:22:24Z developing-today-fleet[bot]: ## Triage verdict — queue task 24601 (oc-code-03, 2026-11-26)  **Verdict: still live; slice 1 is landed, remaining design work needs implementation.** Fresh readback confirms PR #14577 merged the forest projection core, 
+2026-11-27T00:04:29Z developing-today[bot]: <!-- agent-note:v1 state=triaged task=25130 body_fp=aed8dc2f8715177a -->  🤖 **Triage (oc-code-05, task 25130; 2026-11-26):** `still_live`, already queue-covered. Fresh checks confirm #14577 merged the forest projection, 
+2026-11-27T03:13:15Z developing-today-fleet[bot]: Implementation slice 2 is up as PR #15884: tombstoned topics/comments are hidden, visible nested replies whose parent is tombstoned are retained as flagged orphan roots, and original append sequences/order are preserved.
+2026-11-27T05:10:18Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=25120 -->  Task 25120 recheck: PR #15884 remains OPEN and mergeable; PR #15935 remains OPEN and mergeable, stacked on #15894. Fleet run [45940696424](https://github.com/developing-tod
+--- BLOCKED_BY ---

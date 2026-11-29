@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: actively landing slices — the S3c tap-relay landed today (PR #16630, merged 2026-11-29); this issue is also the named gate for #1826 and #795.
+PRIORITY VALIDATION: single band verified; as a hard blocker for #795/#1826 it inherits their pressure under the #9199 model, but both dependents are themselves low/normal band, so no escalation is warranted.
+FIXES I APPLIED: none needed.
+REMAINS: the remaining S3 slices; the phone leg proof feeds #795. No Drewry decision needed.

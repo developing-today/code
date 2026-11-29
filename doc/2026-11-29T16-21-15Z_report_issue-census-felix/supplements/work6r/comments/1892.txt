@@ -1,0 +1,7 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: clear two-half state — the testing-strategy half is fully closed; the docs half is open via #1888/#1890/#1900.
+PRIORITY VALIDATION: priority/low present, single, and correct for a docs/testing-strategy design item.
+GAPS: carried NO kind/* label, though the issue is unambiguously a design task ("design a comprehensive docs and testing strategy").
+FIXES I APPLIED: added kind/design.
+REMAINS: the docs-strategy half via its children; no Drewry decision needed.

@@ -1,0 +1,72 @@
+=== ISSUE 13793 ===
+TITLE: SAML S1 — core: samael module, signed metadata + Web Browser SSO on the minimal IdP
+STATE: open  ID: 6569551917
+LABELS: kind/feature, priority/normal
+ASSIGNEES: 
+BODY:
+Build slice S1 from the SAML design record for the minimal IdP (story #13658, design issue #13687, record merged in PR #13792: `doc/2026-11-23T21-48-44Z_design_idp_saml/`).
+
+## Scope (record §§2–5)
+
+- Add a `saml` module to `pkgs/idp-provider` on **samael** (pinned exact version; all samael types stay inside the module). The provider's Nix packaging gains the libxmlsec native dependency samael's default `xmlsec` feature needs.
+- Provider config gains SP registrations: entityID, ACS URL(s), optional request-signing certificate, attribute release set, require-signed-requests flag. Static config only — no dynamic metadata fetching.
+- Endpoints: `GET /saml/metadata` (IdP metadata generated from live config, **signed with the Slice 2 SAML key**, serial 1002, loaded via `IDP_PROVIDER_SAML_KEY` + the existing vault-passphrase path) and `GET|POST /saml/sso` — AuthnRequest via HTTP-Redirect binding in, Response via HTTP-POST binding out.
+- Authentication at the SSO endpoint reuses the provider's existing local-door login (same credential check); the assertion names the one account row. Deny-by-default holds: unregistered SP, non-allowlisted identity, or `unlinked` link state (#13415) → denial + audit record, no assertion.
+- Assertion discipline per the record: signed assertion **and** response (RSA-SHA256), persistent NameID = account_id, attributes `roles` (multi-valued, #1253 strings) + `displayName` per the SP's release set, 5-minute conditions window, `InResponseTo` echo, Audience = SP entityID, Recipient = registered ACS, assertion-ID replay cache.
+
+## Acceptance
+
+- The record's §6 step-1 suite, as integration tests: a local test SP built on samael's SP side completes SP-initiated SSO against the provider; the `roles` attribute arrives intact; negative tests pass — signature-wrapping attempt rejected, replayed assertion rejected, expired assertion rejected, wrong-ACS request rejected, unregistered SP denied and audited.
+- Audit events for SAML issuance and denials land in the existing append-only audit log with the record's reason codes.
+- Existing OIDC tests and behavior unchanged; full crate test suite green.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T21:51:00Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+## Incremental S1 delivery
+
+- [x] S1.2 static SP registrations: entityID, ACS allowlist, optional PEM request-signing certificate, attribute release and signed-request policy, with fail-closed config validation and properties — PR #14640. Its Fleet full-crate test command passed at `c3c365e7530e7da3f9c238157209f135013631b0`; the overall run reached terminal SUCCESS, with all 27 tests passing (https://github.com/developing-today-forks/fleet/actions/runs/45504332282). PR #14640 merged after terminal run evidence was collected.
+
+The full SSO/negative/audit acceptance above is not complete; this registration-only slice does not claim it.
+
+## Queue link
+
+Refs #14625
+
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:58:42Z developing-today-fleet[bot]: Refs #14625 — draft PR for the signed SAML metadata slice. It does not complete the remaining Redirect→POST SSO flow or local-SP acceptance; #13793 remains open for that implementation.
+2026-11-27T01:47:48Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-06 state=triaged task=25789 --> Triage re-verification (queue task 25789, lane oc-code-06, 2026-11-27): **open, not a small fix — returned to the queue as real work.
+2026-11-28T01:17:52Z developing-today-fleet[bot]: agent-note:v1 Agent: any-o (scheduled Fleet lane, task 26042 claim, rung: queue) State: slice-3 confirmed unowned, re-parked for a funded implementation worker  Fresh check 2026-11-28T01:15Z against origin/main @ b35538e
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---

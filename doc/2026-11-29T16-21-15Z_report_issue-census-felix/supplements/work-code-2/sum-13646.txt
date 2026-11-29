@@ -1,0 +1,33 @@
+=== ISSUE 13646 ===
+TITLE: id: embedded presenter slice — e-paper presenter (M5Paper class): refresh discipline and ambient-first cards on monochrome e-paper
+STATE: open  ID: 6567185766
+LABELS: kind/feature, status/blocked, priority/normal, priority/low, app/id, effort/l, epic/id-program, roadmap/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+## Origin
+
+Filed from the #13630 supported-device roster pass (2026-11-23). Drewry's roster for the embedded display tier names a monochrome e-paper e-reader device — **identified by Drewry (2026-11-23) as the M5Stack Paper (M5Paper)**: Paper v1.1, SKU K049-B — ESP32-D0WDQ6-V3, 4.7″ ED047TC1 e-paper at 540×960 with 16-level grayscale via the IT8951E driver, GT911 two-point capacitive touch, 8 MB PSRAM, rotary switch, BM8563 RTC. The ESP32-S3 successors in the same line (PaperS3; the newer PaperMono) share the presenter form this slice defines and are variant targets, not separate slices. Neither existing slice covers e-paper: #13632 is an LCD round panel, #13643 is Tanmatsu-class LCD. E-paper's refresh physics change the presenter contract itself, so this is its own slice.
+
+**Not enqueued as a pilot task:** the shortlist is operator-managed (the #13342 pattern) — Felix/Drewry draw slices deliberately. This slice additionally waits on the physical device being on the desk.
+
+## Scope
+
+ESP-IDF presenter firmware for M5Paper-class hardware (ESP32 or ESP32-S3 + PSRAM, monochrome e-paper, capacitive touch), bridge track as in #13632, with the e-paper presenter form:
+
+1. **Panel + touch bring-up.** IT8951E-class e-paper driver with both waveforms exposed (full refresh and partial refresh), GT911 touch over I2C, LVGL 9 with an e-paper-aware flush path (no flush-per-frame assumption anywhere in the stack).
+2. **Refresh discipline.** Dirty-region partial updates as the normal path; a scheduled full-refresh cadence that bounds ghosting (count- and time-based, recorded); every refresh decision logged with its kind and duration. Full refresh is seconds-scale and user-visible — it is a designed event, never a surprise.
+3. **Ambient-first presenter form.** The research's §5.4 ambient/display-only posture becomes the primary mode, not the idle fallback: the current card persists at zero power; updates coalesce (a burst of world changes becomes one refresh); the six-verb touch vocabulary (§5.3) still applies, but verb handling is refresh-aware — an alert takeover cannot flash a backlight that does not exist, so alerts use inverse video + a full-refresh event instead.
+4. **Batch-first feed.** §13's batch/offline mode is the default posture (sleep between updates, RTC/touch wake); live mode is opportunistic while awake. The M5Paper's side rotary switch is a stepped-input carrier — it follows the knob slice's verb mapping (its own issue) and is out of scope here beyond not precluding it.
+5. **Power posture.** Deep sleep between updates with touch-interrupt and RTC wake; measured current in sleep and per-refresh energy recorded as acceptance data.
+
+## Acceptance
+
+On-hardware evidence recorded on this issue: a card update via partial refresh with its measured duration; the full-refresh cadence firing and visibly clearing ghosting; wake from sleep on touch; sleep current measured. Timings and the refresh log are part of the record, in the #13632 evidence manner.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:46:07Z dezren39: Triage verdict (code-h, 2026-11-24): open, not resolved in substance. Checked fresh: the issue is OPEN (updated 2026-11-23), and no M5Paper or e-paper presenter firmware exists in the repo beyond docs and research notes.
+2026-11-26T22:44:38Z developing-today-fleet[bot]: Triage refresh (OpenChamber lane oc-code-03, task 23184; 2026-11-26): verified fresh through Fleet GitHub readback — issue remains OPEN with no labels and no new implementation evidence. The existing code-h verdict remai
+2026-11-27T02:30:47Z developing-today[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-03 state=triaged task=23184 origin=openchamber-scheduled-lane -->  **Triage re-verification (task 23184, lane oc-code-03, 2026-11-27): open, not resolved; large and 
+2026-11-29T14:52:35Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13646 (embedded presenter slice, e-paper / M5Paper class).  Strengths: precise hardware identification (M5Stack Paper v1.1, SKU K049-B, IT8951E, GT911); clear rationale for a s
+--- BLOCKED_BY ---

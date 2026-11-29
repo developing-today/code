@@ -1,0 +1,30 @@
+=== ISSUE 13458 ===
+TITLE: impl(backups): mesh leg — D1 exports → Turso backup home (fleet-queue-backup D1 first)
+STATE: open  ID: 6563984402
+LABELS: kind/feature, task/small-fix, status/parked, priority/high, queue/parked, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+The reverse-direction leg for Cloudflare D1: scheduled D1 exports land in a dedicated Turso database as their backup home, per the design's appropriateness line (§6) — D1 is SQL-shaped, small, and its native export is a SQL file, so a Turso home gives it PITR + the mesh's restic coverage for free. First tenant: the `fleet-queue-backup` D1 database created under #8584. The #8584 export timer (fleet-queue Turso → D1) is the opposite direction and is untouched by this leg; this leg protects the D1 side itself.
+
+## Terms (from the design)
+- Cadence: weekly export of each in-scope D1 database, imported into its own Turso home DB (`d1-backup-<name>`), replacing the prior import wholesale (the Turso home is a backup target, never a live read path).
+- An export whose import fails leaves the previous import intact and is named in the run record.
+- Out of scope by the appropriateness line: D1 databases that are themselves pure replicas of a Turso source (their source's mesh coverage is their backup) — each exclusion is recorded by name on this issue when the leg is implemented.
+
+## Acceptance
+- [ ] `fleet-queue-backup` D1 exported and imported into its Turso home on the weekly schedule; import record (row counts per table) posted on this issue.
+- [ ] **Restore verification:** the D1 database is rebuilt from its Turso home into a scratch D1 (or local SQLite equivalent) and table row counts match the export. Recorded on this issue.
+- [ ] The appropriateness line is applied explicitly: every D1 database in the account is listed on this issue as in-scope or excluded-with-reason.
+- [ ] Schedule registry row updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T08:24:58Z dezren39: Re-triage confirmation (queue task 22700, follow-on of task 22316, 2026-11-24): no change since the 08:11Z triage pass. PR #13539 is MERGED (2026-11-23T17:59:59Z); queue task 21385 already closed as delivered by it; no q
+2026-11-25T10:31:53Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=iw309 transition=evidence --> Evidence for this leg's remaining step, recorded during the #14302 fix (2026-11-25):  - The weekly d1-home units are now installed from the dedicated ser
+2026-11-26T22:57:30Z developing-today-fleet[bot]: Triage recheck (2026-11-26, task 24336): #13458 remains OPEN. Code acceptance for the first leg is already in merged PR #13539 (weekly D1→Turso-home pipeline, restore drill, and registry row); the timer was subsequently 
+2026-11-29T15:02:02Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

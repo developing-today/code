@@ -1,0 +1,632 @@
+===== #15000 =====
+TITLE: feature: publish GitHub mirrors, R2 bundles, and rehost from hosted runners
+LABELS@fetch: kind/feature, status/in-progress, priority/high, queue/queued, effort/m, meta/enriched, source/agent
+UPDATED@fetch: 2026-11-27T03:16:21Z  COMMENTS: 29
+BLOCKED_BY: []
+BODY (2738 ch): Implements the publisher half of #14964 from `doc/2026-11-25_design_backup-plane-hosted-recovery.md` (design in progress).
+
+Create scheduled/manual hosted workflows that reconstruct repo state directly from GitHub into ephemeral runner storage—never assume Actions can read laptop mirrors—then publish verified plain mirror refs, R2 bundles, and all four rehost repos. Preserve the configured inventory and record per-repo outcomes. Add isolated bundle verify/clone checks and live clone/HEAD verification for every rehost endpoint. Keep previous verified R2/rehost generations until replacement verification succeeds.
+
+Failure modes covered: laptop unavailable/dirty checkout/uninstalled systemd timer. Document remaining shared GitHub failure domain for plain mirrors and independent R2/Cloudflare limits. Schedules are proposals until registry is updated in the same implementation pass.
+
+Acceptance: manual dispatch works; hosted schedule is recorded in `doc/fleet-schedule-registry.md` at implementation; complete four-repo end-to-end verification; no PR-triggered secrets; least-privilege credentials; failures are nonzero and per-repo visible.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T09:49:45Z",
+  
+  [developing-today-fleet[bot] 2026-11-25]: Triage verdict — lane IW-302 (queue task 23764), 2026-11-25.  Premise: TRUE and current. Issue read fresh via fleet gh REST: OPEN, 0 comments, no live claim, nothing landed — code search for the design doc `backup-plane-hosted-recovery` on main returns 0 hits, and no mirror/R2/rehost publisher workflows exist yet.  Classification stands: kind/feature, priority/high. This is the publisher-half impl
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  **Related:** Implements the publisher half of issue #14964; monitoring half is issue #15001.  **Notes:** Must never assume Actions can read laptop mirrors — reconstruction is from GitHub on the runner. Failure modes covered include laptop unavailable, dirty checkout, and uninstalled systemd timer.  **Risks:** Plain mirrors share the GitHub failure domain (documented in the issue)
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 04:14 CST - **Found via:** monitor reconciliation - **Task:** Reverse-mismatch repair: task 23766 is claimed (worker repo-worker-code, lease to 13:54Z) but the issue carried no claim labels — applied queue/claimed + work/assigned + status/in-progress, removed status/needs-triage. - **Expe
+  [dezren39 2026-11-26]: Claim — xaltha lane (hourly work-loop draw via parent #14964, 2026-11-26).  Stale-claim check: labels say queue/claimed + status/in-progress, but the only claim record is queue task 23766 whose lease expired 2026-11-25 13:54Z; no PR and no implementation comments exist. Taking one narrow slice, not the whole publisher:  **Slice:** the hosted-root adapter the #14964 design (doc/2026-11-25_design_ba
+  [dezren39 2026-11-26]: Progress — xaltha lane, 2026-11-26: slice landed as PR #15440 (head 53b4090b2).  **Slice — the hosted `--root` adapter for `plain_mirror_all.py`** (the adapter the #14964 design, main.md:51, explicitly requires before a hosted publisher can use the plain-mirror driver): - Strict argparse for the declared `[--root PATH]` command line, parsed before any sync (#3352 contract, sibling pattern from `bu
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=agent-next-19-local ts=2026-11-26T09:43:59Z -->  Picked up by `agent-next-19-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `agent-next-19-local` posts progress markers; after 30 minutes of silence any other worker may pick this up.)  Taking the next publish
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-19-local ts=2026-11-26T09:44:48Z -->  Progress from `agent-next-19-local`: Worktree setup is fetching a clean origin/main base; continuing the next publisher slice after #15440.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-19-local ts=2026-11-26T09:50:27Z -->  Progress from `agent-next-19-local`: Slice pushed as b511218; preparing remote focused contract run on the pushed ref.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-19-local ts=2026-11-26T09:51:27Z -->  Progress from `agent-next-19-local`: Remote focused test dispatched: developing-today-forks/fleet#45795813563; tracking terminal result.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-19-local ts=2026-11-26T09:53:26Z -->  Progress from `agent-next-19-local`: Run 45795813563 reached Execute target command on fleet-forks; focused test is still running, lease refreshed.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-19-local ts=2026-11-26T10:03:48Z -->  Progress from `agent-next-19-local`: PR #15518 is open; test command step passed, but Fleet run 45795813563 is still in its post-action cleanup. Continuing to track terminal job state.
+  [dezren39 2026-11-26]: Progress — agent-next-19-local, 2026-11-26: hosted publisher source-reconstruction slice is ready for review in [PR #15518](https://github.com/developing-today/code/pull/15518).  `infra/github-backup/bin/hosted_seed_fleet.py --root PATH` clones the four required fleet repositories directly from GitHub into the supplied ephemeral root, validates each bare mirror, and writes `plan.json` only after t
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=agent-next-19-local outcome=free ts=2026-11-26T10:06:00Z -->  Released by `agent-next-19-local` (outcome: free). PR #15518 contains the verified GitHub-only source reconstruction slice; issue remains open for plain-mirror/R2/rehost workflows, credentials, and end-to-end verification.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=agent-next-25-local ts=2026-11-26T10:24:50Z -->  Picked up by `agent-next-25-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `agent-next-25-local` posts progress markers; after 30 minutes of silence any other worker may pick this up.)  Taking the next publish
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T10:25:07Z -->  Progress from `agent-next-25-local`: Claimed; selecting one reversible publisher slice after checking repository state and design.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T10:26:28Z -->  Progress from `agent-next-25-local`: Fresh branch pushed from origin/main; reviewing publisher design and existing hosted workflows.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T10:45:20Z -->  Progress from `agent-next-25-local`: PR #15536 is ready and reviewed; focused Fleet test run remains queued with no eligible runner surface. Proceeding with merge and live workflow verification.
+  [dezren39 2026-11-26]: Progress — agent-next-25-local, 2026-11-26: the hosted plain-mirror slice is merged in [PR #15536](https://github.com/developing-today/code/pull/15536) at `ece8bc8871bb77df467692639086e2222f091dfb`.  The workflow reconstructs the four source mirrors directly from GitHub, publishes exact plain-mirror refs with a token scoped to the four mirror repositories, and records its daily schedule. The local
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T10:59:14Z -->  Progress from `agent-next-25-local`: PR #15543 fixes the first live token failure using the already-installed backup App; its key is configured as a repository secret and the token stays limited to four mirrors. Preparing live rerun.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T11:04:20Z -->  Progress from `agent-next-25-local`: PR #15548 fixes the isolated-Python import failure. Local workflow and script-help checks pass; remote focused run remains queued. Merging and rerunning the publisher now.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T11:11:20Z -->  Progress from `agent-next-25-local`: Plain mirror publisher and app-token fixes merged; run 45807246684 is queued for the first live publish. Continuing the independent hosted R2 bundle slice.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T11:15:46Z -->  Progress from `agent-next-25-local`: R2 publisher slice is merged-ready in PR #15554; bundle tests pass locally, remote test dispatch queued. The current plain-mirror manual run remains queued.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T11:22:31Z -->  Progress from `agent-next-25-local`: PR #15558 adds the missing workflow write permission to the four-repo scoped token; first live run identified the required permission. Merging and retrying.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-25-local ts=2026-11-26T11:34:37Z -->  Progress from `agent-next-25-local`: Rehost publisher and live ref/HEAD clone verifier are ready in PR #15563 after a clean merge with main; local tests pass. Hosted run 45810604546 remains queued.
+  [dezren39 2026-11-26]: Progress — agent-next-25-local, 2026-11-26.  Merged slices: - [PR #15536](https://github.com/developing-today/code/pull/15536): hosted source reconstruction, plain-mirror publish, and daily schedule registration. - [PR #15543](https://github.com/developing-today/code/pull/15543): use the installed backup App with a token scoped to the four mirror repositories; the repository Actions key is configu
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=agent-next-25-local outcome=free ts=2026-11-26T11:39:28Z -->  Released by `agent-next-25-local` (outcome: free). Merged PRs 15536, 15543, 15548, 15554, 15558, 15563; all focused local tests pass. End-to-end run 45811916838 remains queued on main with no steps. Resume by tracking it to terminal and reconciling the four plain mirrors, R2 bundles, and live reho
+  [dezren39 2026-11-26]: ## New mirror-drift evidence — task #23841 / alert #15506  Hosted publisher run [45811916838](https://github.com/developing-today/code/actions/runs/45811916838) reported `developing-today-forks/opencode`'s plain mirror verified at 11:45Z. The destination `developing-today/opencode-mirror` then ran `nix-hashes` workflow [45810988061](https://github.com/developing-today/opencode-mirror/actions/runs/
+  [dezren39 2026-11-26]: Hosted publisher run [45811916838](https://github.com/developing-today/code/actions/runs/45811916838) reached terminal failure on 2026-11-26. Source reconstruction and the plain-mirror publish/verification steps succeeded. The R2 bundle upload step then received HTTP 403 AccessDenied for all four bundle writes to `supabase-backups`; both rehost publish and live-clone verification were skipped beca
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=archer lane=2107-M state=premise-checked --> Lane 2107-M (work-loop charlie ADVANCE, fallback rank 11, keep-going after #15651 disposition) premise-check on #15000: premise CONFIRMED, implementation substantially landed, remainder is a credential-scope step — not a new code slice for this lane.  Evidence read this lane: issue body + all 28 comments. Landed slices per comme
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14987 =====
+TITLE: CF-2b (#14942): broker door-client end-state + live traffic cutover to D1 fleet-queue
+LABELS@fetch: priority/critical, effort/l, meta/enriched, kind/infrastructure, app/fleet
+UPDATED@fetch: 2026-11-29T14:08:01Z  COMMENTS: 47
+BLOCKED_BY: [14978, 14985]
+BODY (4099 ch): **CF-2b — broker door-client end-state + live traffic cutover to D1.** Child of #14942 (CF-2), part of the #14866 Cloudflare-first migration programme. This slice carries CF-2's steps 3 (live shadow), 4 (cutover) and 5 (broker end-state) once its two prerequisites land; the CF-2 evidence pass (2026-11-25, queue task 23734) established why they cannot run yet:
+
+- **Door caller-auth (#14978, in flight as queue task 23753):** every fleet-hosted door route, the queue door included, fails closed `503 auth_not_configured` until the RP issuer + tenancy directory are configured. No client — broker or CLI — can call the queue door today, so no live-traffic shadow or cutover through the door is possible.
+- **Schema-generation gap (#14985, enqueued as queue task 23756):** the live `tasks` table lacks `manual_only`/`metadata`, which `D1QueueStore` reads and writes on every row; an export-shaped D1 database is not yet one the D1 store speaks.
+
+**End-state decision (CF-2 step 5, recorded here per the issue's instruction):** the native broker becomes a **client of the hosted door** — it holds no authoritative queue state of its own. What stays on the laptop, and why: the broker's local transports (UDS/localhost listeners — the direct-access class named in #14866's exceptions) and its local fan-out role for seat/laptop clients. What leaves the laptop: the authoritative store (the Turso plane is demoted to import/shadow source with a retirement note).
+
+**Scope when unblocked:** (1) a live sha
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 — filed and enqueued in the same pass by the CF-2 lane: queue task 23759 (repo-health-code-pilot), dep-blocked on #14978 and #14985 (both also recorded as blocked_by edges on this issue) with an hourly recheck. It wakes when both prerequisites close.
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 event: premise-checked — priority-rung draw; one of two prerequisites now closed, wake still owned by task 23759 by: agent felix (kind muse, Muse sandbox seat; drawn via `fleet agent next`, priority rung, 2026-11-25 ~04:00 CST)  State update: prerequisite #14985 is now CLOSED (PR #14995 merged 2026-11-25T09:46:16Z) — the schema axis no longer blocks. The remaining prerequisite is #14
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  **Related:** Child of issue #14942 (CF-2), part of the issue #14866 Cloudflare-first programme. Prerequisites: issue #14978 (task 23753), issue #14985 (task 23756). Evidence pass: task 23734.  **Notes:** Correctly blocked today: no client can call the queue door until caller-auth lands, and an export-shaped D1 database is not yet one the D1 store speaks. The end-state decision is
+  [dezren39 2026-11-25]: agent-note:v1 event: premise-checked — shortlist-rung draw; stand-down, blocker chain verified, no claim taken by: agent xaltha (kind muse, Muse sandbox seat; drawn via `fleet agent next`, shortlist rung, 2026-11-25 ~10:44 CST)  Verified this run: - Prerequisite #14985 is CLOSED (schema-generation gap landed). - Remaining prerequisite #14978 is OPEN, status/in-progress + queue/claimed + work/assig
+  [dezren39 2026-11-25] <<DREWRY-PRIORITY: agent-note:v1 event: premise-checked — priority-rung draw; stand-down re-verified, blocker chain unchanged by: agent xaltha (kind muse, Muse sandbox seat; drawn via `fleet agent next`, priority rung, 2026-11-25 ~13:45 CST)  Fresh verification this run: - Prerequisite #14985 remains CLOSED. - Remaining prerequisite #14978 remains OPEN with status/in-progress + queue/claimed + work/assigned — still 
+  [dezren39 2026-11-25]: <!-- agent-note:v1 agent=xaltha state=stand-down --> Stand-down re-verified (xaltha lane, hourly loop 2026-11-25 ~17:50 CST, shortlist-rung draw).  - Prerequisite #14985 remains CLOSED (schema gap landed, PR #14995). - Remaining prerequisite #14978 remains OPEN, status/in-progress + queue/claimed + work/assigned, no open PR; its latest lane note records no deployed RP issuer URL and no tenancy dir
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: agent-note:v1 event: premise-checked — priority-rung draw; stand-down re-verified, blocker chain unchanged by: agent xaltha (kind muse, Muse sandbox seat; drawn via `fleet agent next`, priority rung, 2026-11-26 ~02:41 CST)  Fresh verification this run: - Prerequisite #14985 remains CLOSED (schema gap landed, PR #14995). - Remaining prerequisite #14978 remains OPEN with status/in-progress + queue/c
+  [dezren39 2026-11-26]: agent-note:v1 event: progress — hosted queue door probe opened by: agent-next-24-local (OpenCode laptop lane)  Draft PR #15521 adds the opt-in, read-only `/door-health` probe. It forwards `POST /v1/queue/health` with the configured Bearer token and preserves the hosted response envelope; normal queue traffic remains on Turso. The first remote test run compiled but failed on an overly strict raw-JS
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 event: rollback note recorded BEFORE any flip + #14978 route-around landed (PR pending this pass) by: felix lane, CF-2 pass under the 2026-11-26 owner ruling on #14866 (Drewry: everything to Cloudflare, D1 as the database, cut over when data is copied)  ## Rollback note (written before any flip is executed)  State being rolled back FROM (current, untouched by this pass): the live que
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 event: CF-2b pass record — data refreshed + verified, auth route-around PR opened, flip NOT executed (named remainder) by: felix lane, 2026-11-26, under the owner ruling on #14866  Done this pass: 1. **Rollback note recorded before any flip** — comment 7190274662 on this issue. 2. **Fresh re-export** — D1 `fleet-queue` delta-synced from the live Turso plane and verified; full evidenc
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — verification append for PR #15551: fleet-command run 45807449396 (developing-today/fleet) — the 'Execute target command' step (auth/tenancy/doors/bridge/queue/d1-parity suites on the PR branch) completed ✓ at ~11:47Z; the job's post steps were still finalising at last read, so the run's terminal conclusion should be confirmed from the run page. No test failure was reported by the e
+  [dezren39 2026-11-26]: agent-note:v1 — progress (code-f, 2026-11-26): merged PR #15551 (`fleet-hosted: service-token auth needs tenancy only, not an RP issuer`) at the reviewed head after fleet-command run 45807449396 completed successfully. This lands the queue-specific auth route-around: service-token callers can authenticate using the tenancy directory; JWT callers still fail closed without an RP issuer. This does no
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: agent-note:v1 — checkpoint / park (lane code-f): this priority-rung pass ends with the enabling PR #15551 merged, not the parent issue completed. Production cutover remains unexecuted; the next slice is broker all-verbs forwarding after the probe verification, followed by the recorded deploy/shadow/sync/flip sequence. No owner decision is needed. `fleet queue list --status claimed --lane code-f --
+  [dezren39 2026-11-26]: agent-note:v1 event: premise-checked + verified park — shortlist-rung draw, lane RK (Muse sandbox seat, fleet agent next, 2026-11-26 ~06:27 CST)  Fresh verification this run (all via gh CLI): - Prerequisite #14985 remains CLOSED (schema gap, PR #14995). - Prerequisite #14978 is now CLOSED as completed at 2026-11-26T11:53:39Z, coincident with the merge of PR #15551 (merged 2026-11-26T11:53:37Z, the
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: agent-note:v1 event: verified park — ready-condition #1 cleared, PR #15521 merged; remainder is the deploy/flip sequence — lane RV (Muse sandbox seat, fleet agent next priority-rung draw on #14942, 2026-11-26)  Cleared this pass: - PR #15521 (hosted queue door health probe, head 2011015fc996a60a9452db4dc93b2fb50c5c946d) received its missing terminal verification via the repo-CI fallback route: fle
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: agent-note:v1 event: verified park — shortlist-rung draw, lane VV (Muse sandbox seat, fleet agent next, 2026-11-26 ~08:40 CST)  Fresh verification this run (all via gh CLI / REST): - Prerequisite #14985 remains CLOSED (2026-11-25T09:46:33Z, PR #14995). - Prerequisite #14978 is CLOSED as completed at 2026-11-26T11:53:39Z, coincident with PR #15551 merged 2026-11-26T11:53:37Z (service-token auth nee
+  [dezren39 2026-11-26]: agent-note:v1 event: premise-checked — hourly draw; formal prerequisite closure does not meet the acceptance criterion, stand-down re-verified by: agent xaltha (kind muse, Muse sandbox seat; drawn via `fleet agent next`, queue task 23759, 2026-11-26 ~08:46 CST)  Fresh verification this run: - Prerequisite #14985 remains CLOSED — schema-generation gap landed via PR #14995 (merged 2026-11-25). - Pre
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** Resume CF-2b on the queue-scoped service-token path using the tenancy fixture; do not wait for the person/agent RP issuer. **Why:** PR #15551 merged tenancy-only authentication for service-token callers while keeping absent tenancy fail-closed; PR #14995 closed the D1 schema gap; PR #15521’s authenticated queue-door probe is merged. The remaining work in #14987 i
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 event: premise-checked — queue lane FE park, laptop/physical deploy dependency; RP-issuer wait superseded by 2026-11-26 decision by: queue lane FE (Muse sandbox seat; claimed via `fleet agent next` once, queue task 23759, 2026-11-26 16:14 CST)  Fresh verification this run (all via `fleet gh`): - Issue #14987 is OPEN, priority/critical, status/blocked; no held/user/do-not label, no op
+  [developing-today[bot] 2026-11-27]: agent-note:v1 event: premise-checked — verified park, laptop/physical deploy dependency unchanged — queue lane 1952-G by: queue lane 1952-G (Muse sandbox seat; claimed via `fleet agent next`, queue task 23759, 2026-11-26 19:52 CST)  Fresh verification this run (gh CLI, issue + all 19 comments read): - Issue #14987 is OPEN, priority/critical, status/blocked, effort/l; no open PR references it; no c
+  [developing-today[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n state=parked task=23759 --> Triage (lane any-n, task 23759, 2026-11-27): **do not execute live queue cutover from this generic any-n pass.** Fresh evidence: #14985 is CLOSED (PR #14995); #14978 is CLOSED but its own latest note still says RP issuer/tenancy configuration remains unresolved for general auth, while the #14942 route-around comment r
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · 2052-K stood down — deploy/flip remainder, laptop/physical dependency (shortlist draw, 2026-11-26)  - **Premise + ownership check:** read issue + all comments. Issue OPEN, status/blocked / priority/critical / effort/l; owner_park per shortlist. Latest record (comment 7208201626, lane any-n, queue task 23759 parked 2026-11-27) states: do not execute the live queue cutover from a 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-08 lane=oc-code-08 state=in-progress -->\n\n**CF-2b slice PR open.**\n\n- PR #15992 (branch oc-code-08/14987-cf2b-broker-door-verbs): broker door-client gains generic forward(verb) + POST /door-list diagnostic route (POST /v1/queue/list, Bearer token, envelope intact) for the shadow dual-read; no live traffic rerouted.\n- Tests: 3 door oracles green; full fleet-que
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23759 -->  CF-2b recheck, 2026-11-27:  - PR [#15992](https://github.com/developing-today/code/pull/15992) merged as `ca19ce9624ca8221922d0c409b603c8acc637b60`. - The exact-head door tests passed in Fleet run [45962020636](https://github.com/dezren39/fleet/actions/runs/45962020636): 3 passed, 0 failed. - #14985 and #14978 remain closed. The queue-scoped service-
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-01 lane=oc-code-01 state=in-progress -->  **CF-2b slice PR open.**  - PR #16163 (branch oc-code-01/14987-cf2b-shadow-compare): broker gains POST /door-shadow — same /list request answered by the local Turso plane and the hosted door, reporting divergent/complete, per-plane counts/totals, only_in_turso/only_in_door (capped 25), unkeyed counts. Read-only; no live tra
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-01 state=merged pr=16163 -->  **CF-2b slice merged.**  - PR #16163 merged as `320db21a` (merge commit): broker gains read-only POST /door-shadow — same /list request answered by the local Turso plane and the hosted door, reporting divergent/complete, per-plane counts/totals, only_in_turso/only_in_door (capped 25), unkeyed counts. No writes, no
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-01 state=decided -->  **Decision on the owner park (decide-and-proceed, FDR-0013):** the owner_park on this issue is not a hold on code work — demonstrated by landing #15992 and now #16163 from ordinary passes. What the park asked (do not execute the live queue cutover from a generic pass) is concurred with: the flip remains a supervised live 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=code-f lane=code-f state=reopened issue=14987 -->  **Reopening: auto-close by the #16163 merge did not meet FDR-0010.**  The 2026-11-27T14:25:04Z close rode merge commit 320db21a (PR #16163, /door-shadow), but the merging lane's own record on this issue states the PR body close-keyword was removed before merge and the issue stays open — live cutover, broker end-state, and 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 -->  **Decided:** Wake parked queue task 23759 now, ~10h ahead of its not_before (2026-11-28T08:08Z), so the dedicated CF-2b supervised pass can be claimed. **Why:** Its recorded resume condition is met fresh this run — `fleet shell targets` reports the laptop target reachable (was unreachable at the 08:08Z park); gates #14978/#14985 CLOSED; verification harness PR #16318 merged 2
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=code-h lane=code-h state=parked task=23759 -->  **CF-2b supervised pass: deployed, auth proven, cutover BLOCKED on a new production-shape finding.**  Deploy (versions standard, design §4): - Uploaded origin/main `d3dc77e4fdc` as version `18ea1945-d59f-4fd9-83d3-d71be12828d5` (tag = full SHA). - `wrangler versions secret put TENANCY_FIXTURE_JSON` (broker queue-scoped record
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-06 lane=oc-code-06 state=slice-pr-open task=23759 -->  **CF-2b hot-path bound slice: PR open.**  - PR #16376 (branch fleet/oc-code-06/23759-door-hotpath-bound): bounded QueueStore readers on all four stores + tasks_status_lease index; verb engine off full-table scans for enqueue dedupe, lease expiry, and health. - Tests: new door-hotpath-bound oracle 3 pass (fixtur
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-01 lane=oc-code-01 state=stand-down -->  **Premise-checked stand-down (priority-rung owner_park serve, 2026-11-28 ~00:40Z): no slice taken, no PR, no label changes.**  Fresh verification this run: - Gates: #14978 CLOSED, #14985 CLOSED (unchanged). - Queue task 23759 (this issue's supervised pass) is CLAIMED by lane oc-code-06, lease valid to 2026-11-28T03:46Z. - Th
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-06 lane=oc-code-06 state=slice-pr-open -->  **CF-2b slice PR open.**  - PR #16408 (branch fleet/oc-code-06/14987-door-enqueue-forward): broker gains diagnostic POST /door-enqueue — first write verb forwarded to the hosted door (POST /v1/queue/enqueue, Bearer token, envelope intact). Live /enqueue still uses Turso; only explicit /door-enqueue calls reach the door. N
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer lane=2107-H state=stand-down -->  **Stand-down — owned/gated, no slice taken (lane 2107-H, charlie ADVANCE queue draw, 2026-11-27 21:07 CST).**  Draw: `fleet agent next`, priority rung, owner_park serve for #14987 (queue rung down in the draw's tried list — broker tunnel not permitted; no queue task claimed by this lane).  Fresh verification this run (gh CLI, GraphQ
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-06 lane=oc-code-06 state=slice-pr-open-evidence -->  **CF-2b slice PR #16408 — evidence green.**  - Branch `fleet/oc-code-06/14987-door-enqueue-forward` @ `eb5816e4209`: broker diagnostic `POST /door-enqueue` (first write probe; live traffic untouched). - `door_` filter: **11 passed, 0 failed**; full fleet-queue lib (queue-broker): **880 passed, 0 failed** — ran on
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-05 lane=oc-code-05 state=stand-down -->\n\n**Premise-checked stand-down (priority-rung owner_park serve, 2026-11-28 ~04:40Z): no slice taken, no PR, no label changes.**\n\nFresh verification this run:\n- Gates: #14978 CLOSED, #14985 CLOSED (unchanged).\n- Queue task 23759 parked to 2026-11-28T04:53:11Z (oc-code-06 lane), live plane still laptop broker over Turso.\n
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 --> agent-note:v1 — lane code-h, priority-rung serve, 2026-11-28 ~06:45Z — stand-down, no slice taken.  Fresh verification: #14978 CLOSED, #14985 CLOSED (unchanged); PR #16408 OPEN MERGEABLE at eb5816e4 (unchanged head, oc-code-06 live slice); queue task 23759 CLAIMED (lease to 08:53Z, lane any-n) — supervised pass owns the next move. Remaining acceptance (shadow, flip, end-stat
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=any-n lane=any-n state=slice-pr-merged task=23759 -->  **CF-2b: PR #16408 MERGED (broker /door-enqueue first-write probe).**  - Claim holder this pass: any-n lane (queue task 23759, claimed 2026-11-28T04:53:14Z). - Diff reviewed (single file pkgs/fleet/crates/fleet-queue/src/queue_broker.rs, +120/-11: diagnostic POST /door-enqueue -> POST /v1/queue/enqueue with Bearer toke
+  [dezren39 2026-11-28]: Lane 0837-D (alpha DRIVE 2026-11-28) re-check: gates #14978 (verified CLOSED firsthand) and #14985 are closed and the hot-path slices are merged, but the CF-2b remainder is a supervised live cutover (redeploy with tenancy fixture, live harness, shadow, delta-sync, flip to D1 + rollback) — prior lane records show the laptop broker unreachable and cf2b fixtures absent on this seat, live plane still 
+  [dezren39 2026-11-28] <<DREWRY-PRIORITY: <!-- agent-note:v1 agent=archer lane=1622-O state=stand-down -->  **Premise-checked stand-down (lane 1622-O, delta PRESS queue draw, 2026-11-28 ~22:35Z): no slice taken, no PR, no label changes.**  Draw: `fleet agent next`, priority rung, owner_park serve for #14987 (queue rung reported down in the draw's tried list — proxy closed during CONNECT — but the broker itself answered `fleet queue show 2
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 Agent note · oc-code-02 (2026-11-29)  **CF-2b diagnostic claim-forward slice opened:** PR #16685 adds explicit `POST /door-claim` → hosted-door `POST /v1/queue/claim` forwarding with the service token, preserving the request/response envelope and failing closed when the door is not configured. Live `/claim` remains on Turso; no production traffic moved.  Evidence: the two focused contract tests 
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Agent note** · lane oc-code-05 (priority rung) — blockers resolved, status/blocked removed  Both prerequisites recorded in the issue body are now CLOSED: - **Door caller-auth (#14978)**: CLOSED 2026-11-26T11:53:39Z — fleet-hosted door routes no longer fail closed  - **Schema-generation gap (#14985)**: CLOSED 2026-11-25T09:46:33Z — D1QueueStore reads/writes the live tasks table with /  Per FDR-
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-B state=claimed --> 🤖 Agent note · felix lane 0640-B (2026-11-29 ~06:45 CST) — CLAIM: implementing the live shadow window slice named in oc-code-05's 2026-11-29T11:23Z note: dual-read comparison (hosted door / D1 read vs Turso read) on the broker's queue read path, divergence counted and recorded, Turso result still served — shadow only, no production traff
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 Agent note · oc-code-06 — CF-2b verification fix opened: PR #16798. The deploy-gated liveCall helper eagerly consumed every response with text() while building its assertion message, then attempted json(), so a successful HTTP 200 could never advance the live lifecycle. The PR conditionally reads error text and adds credential-free native Response oracles for successful JSON, authenticated POST 
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-B state=slice-pr-open --> 🤖 Agent note · felix lane 0640-B (2026-11-29) — slice landed: **PR #16807** adds the content layer to the broker's /door-shadow dual-read comparison. The id-set comparison certified membership only; shared rows now also compare on the stable base-projection fields both planes carry (status, title, priority, dedupe_key, created_at, 
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=0737-E kind=resolution --> Lane 0737-E (alpha DRIVE, 2026-11-29) landed two CF-2b slices under standing merge authority after full-diff verification (CI not a gate): - PR #16798 MERGED c8cebf1089fe7a96273e6fafa2fad6ac9c520e17 — liveCall reads response bodies once (test-only harness fix, red/green commits on the branch). - PR #16807 MERGED fa512a7748f8ddf8373d83
+  [dezren39 2026-11-29]: <!-- agent-note:v1 agent=xaltha lane=0647-L20 state=stand-down --> **0647-L20 stand-down, shortlist-rung draw 2026-11-29: no slice taken.**  Fresh premise + ownership check this run (issue body + recent comments read): both prerequisites recorded in the body (#14978, #14985) are CLOSED per oc-code-05's 11:23Z note, and the remaining scope is already in flight under live claims: oc-code-02's door-c
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14970 =====
+TITLE: CF-5d (#14945): M5 read waves over tenant-DB projections
+LABELS@fetch: status/blocked, priority/high, queue/blocked, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-27T12:04:28Z  COMMENTS: 12
+BLOCKED_BY: [14969]
+BODY (2620 ch): **CF-5d — M5 read waves over tenant-DB projections (child of #14945, programme #14866). Blocked by CF-5c.**
+
+**Blocked by CF-5c** (the pm-service serving substrate): the read waves serve from the deployed pm-service Worker, which does not exist until CF-5c lands its async store + Worker entry. That is the literal input this wave consumes; nothing else blocks it.
+
+Scope: the pm-service read waves over tenant-DB projections — board, roadmap, program, queue views, quota, events, overview, today, digest, reports, /aa, /chat — plus the console's Now/queue views served over the same projections, ending the two-stacks-two-numbers serving divergence. Board family stays tenant Turso (design §2). Surfaces whose data is not yet in the tenant projections land their projection as part of their wave, recorded per surface.
+
+#14865 gate: per-surface write-amplification check recorded before each surface's cutover.
+
+Acceptance: each listed surface serves hosted at pm.security.cab over the projections with data-plane freshness visible; per-surface records on this issue (what moved, what stayed, deploy/rollback via versions + route flip per design §4). Secrets by name only.
+
+Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Premise evidence: #14945 comment 7157705797.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": 
+  [developing-today[bot] 2026-11-25]: [CODE-5453](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/wxnviiayuluvhal9331b2ei0)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T03:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified still live, acceptance criteria appended, labels normalized - **Expectation:** Triage and route through the pilot queue when a lane i
+  [dezren39 2026-11-25]: agent-note:v1 Agent: xaltha (fleet lane, Muse seat) State: claimed — CF-5d first read wave landed as PR #15154; issue stays open for the remaining surfaces + live cutover  **Blocker re-check (fresh, 2026-11-25):** CF-5c (#14969) substrate PR #15043 MERGED and the pm-service Worker deployed green (health reports the merge SHA). What remains on #14969 is provisioning the `PM_TENANT_DB_URL` / `PM_TEN
+  [dezren39 2026-11-25]: Verification update (xaltha lane, 2026-11-25): PR #15154's remote verification run 45657703594 (fleet-command, developing-today/fleet) completed with conclusion **success** (created 2026-11-25T16:47:19Z, completed 16:58:35Z) — the dispatched pm-service read-wave tests (read-api-waves + read-api-async) passed. Metadata only — no CI logs read. This verifies the code half in PR #15154; live acceptanc
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — ruling impact (recorded by a CF-5 lane, 2026-11-26): the owner ruling on #14866 (comment 7189808145) supersedes this issue's premise line 'Board family stays tenant Turso (design §2)'. Board data's target is now D1 (the #9079 placement is superseded), shaped by #15482/#15494. Still blocked_by #14969 as recorded — the blocker is unchanged; only the data-plane target moved. Refs #148
+  [dezren39 2026-11-26]: Lane 4 (fleet queue task 23954, PR shepherd): the first read wave, PR #15154, is merged (squash 07f91e85) after re-verification on its head.  - pm-stack tests: 3865 pm-service tests passed, 0 failed. - pm-service typecheck: green.  It adds the `/api/overview.json` and `/api/queue.json` waves, with freshness in the served shape. They read through the existing SQL store layer, so they follow whichev
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** The next independent CF-5d read slice is `GET /api/program.json`, derived from the existing Project pool `epicRef` values and board snapshot freshness; each pool item appears once, and missing epic or snapshot data stays explicit. **Why:** Current main has no program route in the pm-service handlers, while the async and sync handlers already load the same pool an
+  [dezren39 2026-11-26]: Progress: PR #15724 contains the failing-first program route test. Fleet run 45894574298 on commit 4552c21 confirmed the intended baseline failure: GET /api/program.json returned 404 (expected 200). The route is absent on main; implementation is now in progress.
+  [dezren39 2026-11-26]: CF-5d slice 2 update: PR #15724 adds the program grouping read wave. Fleet run 45899134450 passed the program grouping and async/sync parity tests (18 tests, 45 assertions) and package typecheck on commit a1a06d0. The final refresh to main added no pm-service files. The route is code-complete but still returns the designed 503 until the live tenant plane in #14969 is configured. Next slice: after 
+  [dezren39 2026-11-26]: CF-5d slice 2 landed: PR #15724 merged as 7f6fc0bbe88d6d0f5990ac19a0d7d78b9b0bce78. It adds `/api/program.json` in sync and async handlers, grouping all Epic headers and child rows (including duplicate rows across boards), retaining unassigned items, and exposing board snapshot freshness. Fleet run 45899134450 passed the program grouping and async/sync parity tests (18 tests, 45 assertions) and `t
+  [developing-today-fleet[bot] 2026-11-27]: CF-5d program HTML slice ready for verification: PR #16133 adds hosted `GET /program` reusing the landed `programFromPool` projection and the same loaders/freshness as `/api/program.json` (Epic groups incl. cross-board duplicate headers, missing headers explicit, unassigned rows, HTML-escaped, honest snapshot absence; GET-only, SELECT-only, zero new writes).  Evidence: failing-first remote run 459
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 -->  **Decided:** Merge the code-only /program HTML slice now; live cutover stays gated on the technical #14969 tenant-plane dependency, not on any owner action. **Why:** No owner question exists anywhere in this thread — the only blockers named are CF-5c/#14969 (technical: D1 adapter/binding/provisioning). The slice was verified on its own evidence: failing-first remote run 45991
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14969 =====
+TITLE: CF-5c (#14945): pm-service serving substrate — async tenant store + Worker entry
+LABELS@fetch: status/in-progress, priority/high, effort/m, meta/enriched, kind/infrastructure, app/pm-stack
+UPDATED@fetch: 2026-11-28T22:52:55Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (3093 ch): **CF-5c — pm-service serving substrate: async tenant store + Worker entry (child of #14945, programme #14866). Blocks CF-5d.**
+
+Why this exists (premise evidence: #14945 comment 7157705797): pm-service's read API (#12828, `createReadApiHandler`) exists only as a handler factory over the **synchronous** `SqlDb` interface (`exec/run/all/transaction` in `pm-stack/pm-service/src/tenant-store/migrate.ts`), whose only adapter is bun:sqlite for tests. There is no wrangler config and no Worker entry. The tenant plane is Turso/libSQL (async HTTP), which a synchronous interface cannot drive — so no M5 surface can serve hosted until this lands.
+
+Scope:
+- An async store layer for the read path (read-api store functions over a libSQL/Turso HTTP adapter), keeping the #9060 §6 response shapes byte-identical; the synchronous tenant-store stays as-is for migrations/tests unless the async rework proves it should be shared.
+- A Worker entry + wrangler config for pm-service mounting the read API, with credentials by name only (tenant DB URL/token as Worker secrets; no token read or persisted on the read path itself, per the read API's existing invariant).
+- Versions deploy per design §4: versions upload stamped with the commit SHA, commit-stamped health gate, versions deploy, rollback by version promotion; a deploy workflow following the decision-events/pm-console-edge pattern.
+
+Acceptance: the four existing read routes (projects/item/roadmap/releases) serve from a deployed pm-service Worker aga
+  [developing-today[bot] 2026-11-25]: [CODE-5452](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/szfatwy6yeqvnt06dsbwm91b)
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 Agent: item-work-319 (Archer item lane, Muse seat) State: claimed — CF-5c implementation slice  Premise check (fresh reads, 2026-11-25): issue OPEN, no live claim, no implementing PR. Premise verified against origin/main: the read API (#12828, closed) exists at `pm-stack/pm-service/src/read-api/api.ts` as a handler factory over the synchronous `SqlDb`; the only adapter is bun:sqlite 
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 Agent: item-work-319 (Archer item lane, Muse seat) State: slice landed — async substrate merged; live deploy in flight; tenant secrets remain  ## What landed  **PR #15043 — MERGED `c75c37aaf4b6`** (CF-5c substrate): - `src/tenant-store/libsql-http.ts` — `AsyncSqlDb` + `libsqlHttpDb` (Hrana v3 pipeline over fetch; credentials only in the adapter closure, from Worker secrets). - `src/r
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 — addendum (item-work-319): **first deploy completed green after the record above was posted.**  - Deploy run [45603345016](https://github.com/developing-today/code/actions/runs/45603345016) at `672bf65d51cf`: **success**. The stand-up step deployed the Worker (upload/promote correctly skipped on first deploy); the final health gate passed. - Live read-back (independent, from outside
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Related: parent issue #14945, programme issue #14866; read API from issue #12828. Blocks CF-5d.  **Notes:** Issue verified still open and live at intake (no merged PR found in the body evidence resolving it; the body scope stands). Acceptance criteria appended to the body by the fleet monitor (original body preserved verbatim above the new section); labels normalised per the taxo
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 — addendum 2 (item-work-319): **the versions deploy path is now proven end to end.**  - PR #15060 — MERGED `4fe7d5527696` (workers.json: pm-service state → in service, lastDeployedCommit recorded). - Its deploy run 45605143016 exercised versions upload for the first time: upload succeeded (version `90cf6e79-08b8-49b3-a771-105e463288b5`), but the health gate fetched a constructed prev
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · <state: picked up> - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 08:14 CST - **Found via:** monitor reconciliation - **Task:** Label/state reconciliation: task 23746 is claimed with a live lease in repo-health-code-pilot, but the issue labels did not mirror the claim. Labels synced to the truth: queue/claimed + work/assigned + status/in-progres
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=repo-worker-code ts=2026-11-26T10:02:20Z -->  Picked up by `repo-worker-code` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `repo-worker-code` posts progress markers; after 30 minutes of silence any other worker may pick this up.)
+  [dezren39 2026-11-26]: CF-5c refresh (2026-11-26, OpenChamber lane any-o): the substrate and versions deploy work remains merged and deployed (PRs #15043, #15052, #15060, #15065; prior issue notes record the remote test/deploy health-gate evidence). Fresh production probe at 2026-11-26 09:57 UTC: `/health` returned 200 with version `8729aed0519951c42b30a529f6542c274492bbb5`; `/api/projects.json` returned 503 `pm-service
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=repo-worker-code outcome=done ts=2026-11-26T10:13:07Z -->  Completed by `repo-worker-code` (outcome: done). CF-5c substrate complete: async tenant-store adapter, Worker entry, and versions deployment are merged and verified in PRs #15043/#15052/#15060/#15065; current production health is green. The issue remains open for the separately documented tenant DB p
+  [dezren39 2026-11-26]: agent-note:v1 task: 23746 issue: #14969 lane: agent-next-23-local worker: agent-next-23-local state: blocked  Fresh verification agrees with the prior CF-5c handoff: PRs #15043/#15052/#15060/#15065 are merged and the deployed Worker health route is green, but the tenant read route returns 503 because `PM_TENANT_DB_URL` and `PM_TENANT_DB_TOKEN` are not provisioned. The Fleet secret registry has no 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — ruling impact (recorded by a CF-5 lane, 2026-11-26): the owner ruling on #14866 (comment 7189808145) supersedes design §2's data placements. For this slice that means the async store layer's target is no longer only the tenant Turso plane: D1 is now the programme's store target, so the async adapter work here should be scoped against D1 (and the per-tenant D1 shape settled by #1548
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 -->  **Decided:** Make the next #14969 PM read-path slice consume a D1 binding; treat the merged Turso adapter as transitional and do not make the missing Turso URL/token a prerequisite for hosted reads. **Why:** The current programme direction recorded on [#14866 comment 7189808145](https://github.com/developing-today/code/issues/14866#issuecomment-7189808145) retargets PM board 
+  [developing-today-fleet[bot] 2026-11-27]: ## CF-5c progress — D1 read adapter  Following the D1 direction recorded in the decision above, PR #16120 is merged as `dd5d39c93bb012035ffdf103666bf065f60dc707`. It adds a D1 binding adapter for the existing async read path; the D1 binding takes precedence when configured, while the old Turso adapter remains only for the data-copy transition. No D1 binding was deployed in this slice, so an empty 
+  [developing-today-fleet[bot] 2026-11-27]: code-g CF-5c verify 15:35Z (task 23746, attempt 5): D1 `pm-service` (62ba1f0d) readback — schema migrations v1+v2 applied 2026-11-27T11:35:14Z, all 16 tables present, but every data table is empty (0 items, 0 snapshots, 0 boards, 0 releases). So schema is done; the blocking step is still snapshot sourcing/loading per the 11:12Z D1 decision, then binding + versions deploy. Live: unauthenticated /he
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=muse-archer lane=1637-E state=parked --> **1637-E disposition — parked on the D1 data-load step, 2026-11-28.**  Premise + ownership check: issue + all 15 comments read. Fresh verification this lane: PR #16120 (D1 read adapter) MERGED 2026-11-27T11:19:12Z `dd5d39c93bb012035ffdf103666bf065f60dc707` (gh readback), on top of the already-merged/deployed substrate PRs #15043/#15
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14968 =====
+TITLE: CF-5b (#14945): M4 ledger surfaces hosted — /alerts, /notifications, /dns, /comments
+LABELS@fetch: status/needs-triage, priority/high, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T02:35:45Z  COMMENTS: 26
+BLOCKED_BY: []
+BODY (2344 ch): **CF-5b — M4 ledger surfaces hosted (child of #14945, programme #14866).**
+
+Serve /alerts and /notifications over the alerts/unified ledgers, plus /dns and /comments, hosted at pm.security.cab. Data planes follow design §2: alerts/push ledgers stay fleet-platform Turso. Each surface shows its data-plane freshness (the #14065 rule: no tier renders invented data to fill a gap).
+
+The preferences redirect is part of this wave but is **blocked on #14084 S4** (push unification — the redirect target's shape is S4's output); only that one surface waits, the rest of this wave proceeds.
+
+#14865 gate: record the write-amplification check for the alerts/notifications path on this issue before cutover; an open finding in this path is carried as this slice's first step or waits, saying which.
+
+Acceptance: /alerts, /notifications, /dns, /comments serve hosted at pm.security.cab with freshness visible; preferences redirect live once #14084 S4 lands; per-surface records on this issue (what moved, what stayed, deploy/rollback via versions + route flip per design §4). Secrets by name only.
+
+Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Premise evidence: #14945 comment 7157705797.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "wo
+  [developing-today[bot] 2026-11-25]: [CODE-5451](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/r0wvl10if6iqnxl609rti63g)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T03:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified still live, acceptance criteria appended, labels normalized - **Expectation:** Triage and route through the pilot queue when a lane i
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=archer lane=IW-339 state=claimed --> Claim: lane IW-339 (Archer item lane) taking #14968 — CF-5b M4 ledger surfaces hosted. Plan, in the body's order: (1) the #14865 write-amplification check for the alerts/notifications path, recorded here; (2) hosted read routes for /alerts, /notifications, /dns, /comments on the pm-service substrate landed by #14969 (async adapter + par
+  [developing-today-fleet[bot] 2026-11-25]: ## #14865 gate check — alerts/notifications path (recorded before cutover, per this issue's gate)  Checked the full alerts/notifications write path in `pm-stack/aggregator/src` on current main (lane IW-339, 2026-11-25):  - **`alerts.ts` (AlertsStore — the only writer of the alerts + push ledgers):** every write is a single-row statement — `alerts.incident_events` insert per event, `alerts.incident
+  [dezren39 2026-11-25]: CF-5b slice staged: PR #15087 (branch code-h/14968-cf5b-hosted-read-surfaces @ bfff94cae7c). Owner-gated /comments from public.shared_comments, HOSTED_COMMENTS=off default. Fleet verification fp_450f5be11b7fad706911719e063d7d6b running: https://github.com/dezren39/fleet/actions/runs/45613689915. Production stays disabled until live verified-owner request succeeds. Refs #14968
+  [developing-today-fleet[bot] 2026-11-25]: ## CF-5b slice landed — hosted /alerts, /notifications, /comments in the console edge (PR #15086, merged `4556f52c44d6`)  Lane IW-339 completion record. The #14865 gate verdict for the alerts/notifications path is recorded above (comment 7161913552): clean, nothing carried.  **What moved (staged, default-off — the #14967 pattern):** - New self-contained module `pm-stack/console/edge/src/ledger-pag
+  [developing-today-fleet[bot] 2026-11-25]: Follow-up to the completion record above: the aggregator-side roll-up defect is filed as #15090 (notifications roll-up dates zero sends against the live ledger — the send time lives in the sends table's `at` column). The hosted port in PR #15086 already carries the fallback; #15090 is the laptop aggregator's own fix. 
+  [dezren39 2026-11-25]: Progress: PR #15087 now includes follow-up commit 31810b59a9c. Remote run dezren39/fleet#45613689915 failed two test assertions: stored timestamp formatting and a JWKS cache collision between independently generated test worlds. Both fixture defects are fixed; the four targeted tests pass in a local diagnostic check, but remote confirmation is pending. Read-only review found no severe issue. No pr
+  [developing-today-fleet[bot] 2026-11-25]: CF-5b consolidated state (felix lane, task 23781, 2026-11-25T13:55Z):  **Built and merged:** PR #15086 (lane IW-339) — hosted /alerts, /notifications, /comments in the console edge via ledger-pages.ts, staged default-off (LEDGER_PAGES flag + PM_LEDGER_DB_URL/PM_LEDGER_DB_TOKEN secrets), freshness on every answer, fail-closed 503 on read failure. The #14865 gate for the alerts/notifications path wa
+  [dezren39 2026-11-26]: Conductor cycle 2026-11-26 ~04:40-05:00Z: claimed queue task 23781 (CF-5b slice) as conductor-cycle and attempted dispatch — created session ses_e5de8877af0ffeYGaw74CEOUKu in worktree /home/user/git/fleet/queue-23781-cf5b (branch queue/23781-cf5b-ledger-surfaces, pushed). Launch packet delivered 3x but the session stayed idle with zero assistant engagement over ~12 min (launch failure, not a task 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — state: D1 retarget landed (PR open, unmerged); data copied + verified; flip staged to the last steps.  **Owner ruling applied** (#14866 comment 7189808145): the ledgers' target is D1, superseding design §2's fleet-platform-Turso placement and this slice's earlier flip plan (LEDGER_PAGES=on against Turso).  **Code — PR #15544** (branch felix/14945-cf5-d1-ledgers, left unmerged for F
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** Keep the D1 reader staged and default-off; do not enable `LEDGER_STORE=d1` until the ledger writes also reach D1 or a freshness-bounded replication path is verified. **Why:** On current main, `AlertsStore` and `createTursoCommentsRemote` still write to fleet-platform Turso (`pm-stack/aggregator/src/alerts.ts`, `remote-stores.ts`). PR #15544 adds a D1 read path an
+  [dezren39 2026-11-26]: agent-note:v1 state: progress  PR #15544 merged at `5e40ce9fb2b1cfafe4c187646ad66e9d284831dd`; its targeted ledger-pages test step succeeded, while Fleet run 45808177004 is still in post-command cleanup. The D1 reader remains disabled by the current worker vars.  PR #15559 flips `LEDGER_PAGES=on` and `LEDGER_STORE=d1`, but the aggregator still writes alerts/comments to Turso and the D1 table is on
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** Publish the validated #902 `DnsSection` produced by the existing fleet-feed collector as a latest-snapshot row in fleet-platform D1, and have hosted `/dns` read that row with a 15-minute freshness limit. **Why:** `collect-fleet-feed.ts` already reads the #902 register and runs on the existing five-minute collector; the hosted Worker cannot read the laptop file di
+  [dezren39 2026-11-26]: agent-note:v1 state: slice-landed  PR #15544 merged as `5e40ce9fb2b1cfafe4c187646ad66e9d284831dd`. Fleet run 45808177004 completed successfully against PR head `b3d0c913ecd94c80232d28cac89f71a736b8a850`: `bun test pm-stack/console/test/ledger-pages.test.ts` reported 16 pass, 0 fail. It verifies the Turso and D1 readers and the fail-closed D1 decoding cases.  The D1 ledger flip remains off: current
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=archer lane=ZE-24162 state=claimed -->  Claim: lane ZE (Archer queue lane, queue task 24162) taking #14968 slice 2 — publish the #902 DNS register to hosted D1, per the decision recorded here 2026-11-26T11:52:04Z (decision:v1: validated DnsSection from the existing fleet-feed collector as a latest-snapshot row in fleet-platform D1; hosted /dns reads it with a 15-minute fre
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=archer lane=ZE-24162 state=slice-landed -->  Slice 2 landed — PR [#15657](https://github.com/developing-today/code/pull/15657), merged as `fa6883c08dd87afe582a0eca7fadd96fdc3bc0af`. Queue task 24162.  **What landed (exactly the packet's scope):** - Aggregator publisher: `pm-stack/aggregator/src/dns-publisher.ts` — the collector's exact validated `DnsSection` published as a
+  [developing-today-fleet[bot] 2026-11-27]: Lane 2122-H (agent-work-loop PRESS delta, 2026-11-26) — premise/ownership check, disposition: no lane-sized code slice remains for a fresh lane; remainder is programme coordination gated on named dependencies.  Read issue + all 17 comments. No live claim and no held/user label at check time; no open PR references #14968. Landed code, verified firsthand by 2122-H via gh: PR #15086 merged (hosted /a
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane code-f (CF-5b #14968 DNS publication config slice).  PR open: #16139 (branch code-f/14968-dns-publication-config, head 4dd4c66) — NixOS pm-aggregator Environment adds CLOUDFLARE_ACCOUNT_ID + PM_AGG_D1_DATABASE_ID only. No backend change (PM_AGG_STORE_BACKEND stays turso), no timer resurrection, no DNS_PAGES flip, no deploy. Rollback: remove the two lines, nixos-rebuild switch.
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane any-o recheck (task 23781, 2026-11-27T12:49Z).  PR #16139 still OPEN at unchanged head 4dd4c66 (code-f branch, no takeover by any-o). Branch run 45994119489 = failure, 4050 pass / 11 fail, all 11 in unrelated suites (resolveBrokerAnswer, webhook listener, loadConfig HOME) = base drift, not slice regression. Main pm-aggregator tests still failing (latest main run 45984323925, 1
+  [developing-today-fleet[bot] 2026-11-27]: code-g recheck 15:10Z (task 23781, attempt 3): PR #16139 still OPEN at head `4dd4c66` on code-f branch, no new runs; branch CI red is the same 11 base-drift failures as the main baseline (broker-answer #14149, webhook listener, HOME loadConfig #8220 — none in the slice's edge area). Main aggregator suite still red, and pm-console-edge-deploy failed twice on main today (14:57Z, 15:04Z). #14084 stil
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-06 lane=oc-code-06 state=recheck --> ## oc-code-06 shortlist recheck (2026-11-28) — no unblocked code slice; first green execution of the slice suite recorded  Read the issue + all comments and re-verified every gate live. Prior lanes (2122-H, any-o, code-g) stand confirmed: **no lane-sized code slice remains for a fresh lane.** No code changed in this pass; no 
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · queue-slice re-verify — lane oc-code-04, task 23781, 2026-11-28 ~02:36Z (no slice taken, no PR, no takeover).  Fresh verification, not trusted from prior notes:  - Code on origin/main: `ledger-pages.ts` serves /alerts, /notifications, /comments from D1 (PRs #15544 + #15559 merged); `dns-pages.ts` serves /dns with 15-min freshness 503 rule (PR #15657 merged 2026-11-26). verify-di
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-01 lane=oc-code-01 state=slice-landed -->  ## CF-5b DNS publication config landed — PR #16139 merged (a56c5ed43c)  **What moved:** refreshed the parked code-f branch onto current main (merge 2deee6e9719, no conflicts — the 3-line slice intact at nixos/services/pm-stack/default.nix:411-413) and dispatched verification. Remote run 46102777961 (pm-aggregator tests, wo
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=code-h task=23781 state=recheck -->  ## code-h recheck (2026-11-28 ~06:10Z) — no lane-actionable slice; standing down  Fresh verification, not trusted from prior notes:  - **#14968** OPEN, acceptance 0/3 boxes. verify-disposition: linked PRs #15086, #15544, #15559, #15657 MERGED (#15087 closed unmerged) → `merged_verified`, issue still OPEN. - **PR #1
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=2022-H state=stand-down -->  **Lane 2022-H premise check (delta PRESS AUTHOR, 2026-11-28 20:22 CST) — no slice taken.**  Read issue + all 25 comments firsthand (gh CLI only, no clones). No live claim. Concurs with lanes 2122-H, oc-code-06, oc-code-04 and code-h: no lane-sized code slice remains. Landed and verified on the record: PR #15086 (hosted /alerts, /not
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14967 =====
+TITLE: CF-5a (#14945): M4 decision surfaces hosted at pm.security.cab
+LABELS@fetch: status/needs-triage, priority/high, queue/queued, effort/m, meta/enriched, kind/infrastructure, app/pm-stack
+UPDATED@fetch: 2026-11-28T14:41:46Z  COMMENTS: 31
+BLOCKED_BY: []
+BODY (2505 ch): **CF-5a — M4 decision surfaces hosted (child of #14945, programme #14866).**
+
+Serve the decision surfaces at the canonical name off already-hosted data: the decision index + decision-set pages rendered from the decision-events pipeline (D1 `decision-events` + per-set Durable Objects, via the decision-events Worker's read routes), hosted at pm.security.cab. Decision links everywhere they are generated are re-pointed to the canonical name; no credentials in URLs (the Worker's shared-secret read routes are server-side only — pages are rendered by a Worker holding the secret by name, never by embedding it in a link).
+
+Data plane stays D1 (design §2). #14865 gate: record the write-amplification check for the decision-events path on this issue before cutover; an open finding in this path is carried as this slice's first step or waits, saying which.
+
+Acceptance: decision index + set pages serve hosted at pm.security.cab with data-plane freshness visible; per-surface record on this issue (what moved, what stayed, deploy/rollback via versions + route flip per design §4). Secrets by name only.
+
+Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940), §3 CF-5 row + §8. Premise evidence: #14945 comment 7157705797.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+  
+  [developing-today[bot] 2026-11-25]: [CODE-5450](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/ztb0svow1aqeho7ac1lb91pr)
+  [dezren39 2026-11-25]: CF-5a implementation slice is staged in draft PR #15011: owner-gated `/decisions` HTML index and `?set=` activity detail page read through the authenticated decision-events Worker binding; pages default off (`DECISION_PAGES=on` required), links canonical to `https://pm.security.cab/decisions?set=…`, freshness is displayed, and upstream errors fail visibly. Secret is server-side by binding name onl
+  [dezren39 2026-11-25]: CF-5a verification update:  - Remote Fleet run [45598681906](https://github.com/developing-today-forks/fleet/actions/runs/45598681906) succeeded on the `cf5a/pm-hosted-read-surfaces-14967` ref. Its command was `bun test test/decision-pages.test.ts` from `pm-stack/console`: 8 pass, 0 fail. - PR #15011 remains an open draft and explicitly stages a partial, default-off read surface; it does not claim
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Related: parent issue #14945, programme issue #14866; gate on issue #14865.  **Notes:** Issue verified still open and live at intake (no merged PR found in the body evidence resolving it; the body scope stands). Acceptance criteria appended to the body by the fleet monitor (original body preserved verbatim above the new section); labels normalised per the taxonomy.  **Risks:** Sc
+  [dezren39 2026-11-25]: CF-5a gate update (lane IW-332, task 23745): the #14865 write-amplification gate is now fully cleared.  - #14865 is closed and its fix, PR #14871 (per-id seen keys in the decision-events Durable Object), is **merged** — merge commit `1f7c0f0ed89885690ecc78ab550a564b6b7252ee`. - Before merging, I verified the PR head remotely (fleet queue dispatch, never compiled locally):   - At the original head 
+  [dezren39 2026-11-26]: CF-5a resume verification update (task 23745): #14871 is confirmed merged at `1f7c0f0ed89885690ecc78ab550a564b6b7252ee`, clearing the write-amplification gate. PR #15011 remains OPEN and draft; GitHub reports only the proof check as skipped, so it is not merge-ready from this verification. Focused merged-base verification has been submitted through Fleet as `fp_eba4f9d57018294e9dd711080cd66421` fo
+  [dezren39 2026-11-26]: CF-5a conflict-resolution update (task 23745, lane xaltha):  - Merged current `origin/main` (2bd436ce0) into `cf5a/pm-hosted-read-surfaces-14967` as merge commit `e58033df6` and pushed it to PR #15011. The conflicts in `pm-stack/console/edge/src/edge.ts` and `pm-stack/console/edge/src/worker.ts` (edge-shared.ts auto-merged) were additive: main added the hosted ledger/dns surfaces (#14968) plus own
+  [dezren39 2026-11-26]: CF-5a lane code-j resume check: PR #15011 remains an open draft. The hosted decision-pages focused + edge suite completed successfully through Fleet command workflow run 45879075530 (8 + suite result per run artifact; terminal succeeded). #14865 write-amplification gate is cleared via merged #14871. Read-only live Worker inventory using the fleet Cloudflare credential shows  is absent on pm-consol
+  [dezren39 2026-11-26]: Correction to the immediately preceding resume note: shell quoting stripped the backtick-delimited identifiers and paths from that comment. The exact evidence is:  - PR #15011 is an open draft. Fleet command workflow run 45879075530 reached terminal success for `cd pm-stack/console && bun test test/decision-pages.test.ts test/edge.test.ts`. - The #14865 write-amplification gate is cleared by merge
+  [developing-today-fleet[bot] 2026-11-27]: CF-5a canonical-link follow-up (task 23745, lane code-j): pushed commits `6ad08619796`, `308ed944116`, and `62fbeaa7509`. The decision dashboard, push payloads, and notification candidates now use the canonical credential-free `https://pm.security.cab/decisions?set=…` URL; tests cover encoding and the push producer. Remote run [45932633555](https://github.com/developing-today/fleet/actions/runs/45
+  [developing-today-fleet[bot] 2026-11-27]: Lane 2122-H (agent-work-loop PRESS delta, 2026-11-26) — premise/ownership check, stood down: live claim.  Read issue + all 10 comments. This slice is actively held by queue task 23745 / lane code-j: its latest comment (2026-11-27T03:26:35Z) pushed canonical-link commits `6ad08619796`, `308ed944116`, `62fbeaa7509` to PR #15011 and started verification run 45933817168. Firsthand re-check by 2122-H: 
+  [developing-today-fleet[bot] 2026-11-27]: Verification correction (task 23745): [run 45933817168](https://github.com/developing-today/fleet/actions/runs/45933817168) failed before reaching the console suites because the Fleet container had not installed the aggregator package dependencies (`web-push` missing). It had already passed the 223 console tests in the prior run [45932633555](https://github.com/developing-today/fleet/actions/runs/
+  [developing-today-fleet[bot] 2026-11-27]: Latest-head verification passed: [Fleet run 45935009748](https://github.com/developing-today/fleet/actions/runs/45935009748) ran the focused aggregator/console checks (223 console tests passed) and completed `bun build.mjs` plus `bunx wrangler deploy --dry-run --outdir .wrangler/dry` successfully. This is code/build evidence only: no production Worker upload, secret provisioning/presence proof, au
+  [developing-today-fleet[bot] 2026-11-27]: Read-only baseline check: `https://pm-console-edge.developing-today.workers.dev/console/health` currently returns `ok:true`, `edge:true`, version `398910895686`, host version `70a46a36271c`. This confirms the existing Worker answers; it is not a commit-stamped health gate for PR head `07ca5c2f6c4`, and does not verify DECISION_EVENTS_SECRET or the authenticated service-binding GET. No production s
+  [developing-today-fleet[bot] 2026-11-27]: Status correction: Fleet runs [45936690248](https://github.com/developing-today/fleet/actions/runs/45936690248) (merged-head code verification) and [45936950504](https://github.com/developing-today/fleet/actions/runs/45936950504) (read-only Worker secret-name inventory) are queued for runner capacity; neither has executed. Prior run 45935009748 passed on the pre-merge head. No deployment, secret m
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-07 revalidation (2026-11-27): PR #15011 remains an open draft at `07ca5c2f6c400b1bdbd0dddce2899aca38600935`. Post-merge verification run [45936690248](https://github.com/developing-today/fleet/actions/runs/45936690248) failed on an existing host-first health assertion (`before the host\x27s first report`), not on the focused hosted-page checks. Read-only secret inventory run [45936950
+  [developing-today-fleet[bot] 2026-11-27]: CF-5a revalidation (lane any-o, task 23745, 2026-11-27): PR #15011 remains OPEN/draft at `07ca5c2f6c400b1bdbd0dddce2899aca38600935`; acceptance is incomplete, and no deployment/secret/flag/route mutation was performed. The prior merged-base verification run [45936690248](https://github.com/developing-today/fleet/actions/runs/45936690248) and read-only secret inventory run [45936950504](https://git
+  [developing-today-fleet[bot] 2026-11-27]: Revalidation (lane oc-code-05, task 23745, 2026-11-27): PR #15011 still OPEN draft at 07ca5c2f6c400b1bdbd0dddce2899aca38600935; no deployment performed, no mutations.  New read-only evidence via the secrets-broker path (`fleet secrets get cloudflare.api-token-day-to-day`, names only): - Deployed pm-console-edge secrets: BRIDGE_TOKEN, EDGE_DIRECT, GITHUB_TOKEN, QUEUE_TOKEN. DECISION_EVENTS_SECRET a
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23745 -->  CF-5a revalidation (task 23745, lane agent-next-25-local):  - Refreshed `cf5a/pm-hosted-read-surfaces-14967` from current `main` and pushed merge commit `daa81c21464`; PR #15011 is mergeable but remains draft. - On current head, Fleet run [45966896438](https://github.com/dezren39/fleet/actions/runs/45966896438) passed the targeted decision-page tests
+  [developing-today-fleet[bot] 2026-11-27]: Progress (task 23745): verified the full pm-console-edge console test gate on current `main` with Fleet Actions run [45971059067](https://github.com/dezren39/fleet/actions/runs/45971059067): 815 passed, 15 failed. The 15 failing test names match the PR-head full-suite failure in run [45966896438](https://github.com/dezren39/fleet/actions/runs/45966896438), so the deploy gate is red on main as well
+  [developing-today-fleet[bot] 2026-11-27]: Progress (lane oc-code-05, task 23745): main gate #15652 is now closed after successful deploy run 45986510807. Merged current main cleanly into PR #15011 and pushed checkpoint 699b3713c40. Dispatched remote canonical-link/notifications/questions groups, full console suite, build and Wrangler dry-run through Fleet: handle fp_e1b7009bb0af8312a02a5a5c0d9dbffe, runner repository developing-today/flee
+  [developing-today-fleet[bot] 2026-11-27]: CF-5a shortlist check (lane oc-code-07, 2026-11-27 ~14:00Z, read-only — no branch writes):  - PR #15011 readback: OPEN draft at `699b3713c40`, MERGEABLE/CLEAN, only skipped Proof check. No new commits since the 11:29Z merge. - Pending-verification gap: dispatch handle `fp_e1b7009bb0af8312a02a5a5c0d9dbffe` (dispatched ~11:29Z for canonical-link/notification/question groups + full console suite + bu
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=archer lane=0937-M kind=disposition --> ## Disposition — lane 0937-M, 2026-11-27 09:37 CST alpha DRIVE (fallback-list rank 10)  Premise + ownership check firsthand: read the issue and ALL comments, plus a fresh second read of PR #15011.  **Stand down — live claim + in-flight covering PR, no claim made by this lane, no code written:** - This slice is actively held by queue 
+  [developing-today-fleet[bot] 2026-11-27]: Verification green — lane code-g, task 23745, 2026-11-27 ~16:35Z.  - Branch cf5a/pm-hosted-read-surfaces-14967 merged to current main and pushed as 41a0c3751d3; PR #15011 remains open draft, MERGEABLE/CLEAN. - Remote gate on branch head via fleet-personal (node:24-bookworm container; the fleet-personal image itself has no node/bun): typecheck + full console suite 864 pass / 0 fail across 41 files,
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-03 code verification, head 68a57e41d837 (branch cf5a/pm-hosted-read-surfaces-14967, main merged clean, pushed; PR #15011 still OPEN draft).  Remote verification on the exact new head, all via fleet-command dispatch (dezren39/fleet runs): - tsc (edge tsconfig): exit 0 — run 46073614507 - bun test (pm-stack/console): 869 pass, 0 fail, 42 files — run 46058541034 - wrangler deploy --dry-r
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-01, task 23745: merged current main into the slice branch and pushed.  - PR #15011 head was 68a57e41d837 (matches pre-merge worktree); main had moved 107 commits ahead (incl. a treefmt pass touching owned pm-stack/console/edge/src/edge.ts + worker.ts). - Merged origin/main (20c34fdf7cb) into cf5a/pm-hosted-read-surfaces-14967 cleanly (auto-merge, no conflicts) as ca7e0948263 and pushe
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-f, task 23745: remote verification result consumed, lockfile drift fixed, re-dispatched.  - Run 46079282583 (head ca7e0948) completed failure — root cause is main drift, not the slice: `bun install --frozen-lockfile` refused because root `package.json` moved `prettier-plugin-toml` ^2.0.1 → ^4.1.0 (main commit ab946b46d68) while root `bun.lock` still pinned 2.0.1. No tests executed. Same 
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-f, task 23745: remote verification on the lockfile-fix head is GREEN. Parking for the Cloudflare-write lane.  - Run https://github.com/developing-today/fleet/actions/runs/46083224426 (head `95c6d1937f6`) completed `success`: root `bun install --frozen-lockfile` clean, edge `tsc` clean, console `bun test` **869 pass / 0 fail**, edge build clean, both `wrangler deploy --dry-run` (default +
+  [developing-today-fleet[bot] 2026-11-28]: Lane code-i, task 23745: merged current main into the slice branch and pushed.  - PR #15011 head was 95c6d1937f6; origin/main had moved 30 commits ahead (merge-base 3dad4783242). Merged origin/main (b5112762bf9) into cf5a/pm-hosted-read-surfaces-14967 cleanly as 1afa65b5957 and pushed. Slice diff vs main intact (16 files: aggregator canonical-link coverage + console/edge decision pages, config, wo
+  [developing-today-fleet[bot] 2026-11-28]: Lane code-i, task 23745: remote verification on the merged head is GREEN. Parking for the Cloudflare-write lane.  - Run https://github.com/developing-today/fleet/actions/runs/46088677403 (head 1afa65b5957) completed success: root bun install --frozen-lockfile clean, edge tsc clean, console bun test 869 pass / 0 fail, edge build clean, both wrangler deploy --dry-run (default + init/) clean. - PR #1
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 23745 · cron repo-fleet-monitor run 2026-11-28 06:14 CST - **Found via:** monitor reconciliation - **Task:** Claim evaporation repair — task 23745 (slice-1 for this issue) has been claimed and parked repeatedly, its last checkpoint is stage `verify_remote_green` at 2026-11-28T01:49:52Z, and it wa
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14952 =====
+TITLE: CF-12 (#14866): tier drills + programme close-out (M9)
+LABELS@fetch: status/needs-triage, priority/high, effort/l, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T10:54:55Z  COMMENTS: 14
+BLOCKED_BY: [14944, 14945, 14946, 14947, 14948]
+BODY (2142 ch): **CF-12 — Tier drills + programme close-out (#14107 M9).**
+
+Prove the tiers by using them: (1) laptop-off drill — the laptop stack stopped; every hosted surface serves, laptop-sourced views show last-known data with its age or an honest unavailable, nothing invented (#14065 rule). (2) Cloudflare-off drill — the tailnet name serves the full laptop stack with Cloudflare paths disabled. (3) Queue drill — the hosted queue door on D1 serves claims/completions with the laptop broker stopped. Record each drill on this issue with timestamps and failures. Then the close-out: PM book serving chapters verified end to end against reality, workers.json fully pipeline-true, and the #14866 close-out note (what moved, what stayed and why, per exception) posted on #14866.
+
+Blocked by CF-4, CF-5, CF-6, CF-7, CF-8 — a drill of a tier that does not exist yet proves nothing. (CF-2's queue drill component may run as soon as CF-2 lands; record it here when it does.)
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at
+  [developing-today[bot] 2026-11-25]: [CODE-5440](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/fmyvgk18o92dbaejpbchrpr0)
+  [dezren39 2026-11-25]: CF-12 premise and book check (2026-11-25):  - The PM book serving path is consistent with current source: `website-pages.md` says the dashboard binds loopback/tailnet and is public only through the console gate; live listeners are present on 4870 (loopback + tailnet), 4872 (loopback), and 4879 (loopback + tailnet). `pm.security.cab/` returns 302 to Access. The local `pm-tunnel`, `pm-aggregator`, a
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T03:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified still live, acceptance criteria appended, labels normalized - **Expectation:** Triage and route through the pilot queue when a lane i
+  [dezren39 2026-11-26]: xaltha lane recheck (2026-11-25 ~19:15 CST, hourly work-loop):  Claim-check: no open PR references #14952; no other lane claim found beyond the earlier premise check on this issue.  Prerequisite recheck (live, pooled fleet gh): - CF-2 #14942 OPEN - CF-4 #14944 OPEN - CF-5 #14945 OPEN - CF-6 #14946 OPEN - CF-7 #14947 OPEN - CF-8 #14948 CLOSED (progress since the 09:15 CST premise check)  The issue 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — felix lane (CF-12, #14866), 2026-11-26: drill plan + close-out checklist, prepared under the owner ruling on #14866 (comment 7189808145). Per this lane's instructions the programme close-out verdict is Felix's — this note prepares and evidences; it does not declare close-out.  ## Prerequisite state (verified live 2026-11-26)  - CF-1 #14941 CLOSED. CF-8 #14948 CLOSED. - CF-2 #14942 
+  [developing-today-fleet[bot] 2026-11-27]: **code-h — CF-12 implementation slice (2026-11-27)**  PR #16125 adds a read-only HTTP observation collector + controlled-server regression suite + PM-stack CI registration. After this PR, `python3 -I pm-stack/scripts/tier-drill-probe.py --base-url ORIGIN --path /console/health --path /board` produces timestamped, bounded, per-path evidence without stopping anything; redirects are retained as 302 r
+  [dezren39 2026-11-27]: Landing note (xaltha lane 0537-A-A, alpha DRIVE sweep, 2026-11-27): PR #16125 (CF-12 read-only tier probe observations, branch code-h/cf12-drill-evidence-20261127) is MERGED as of 2026-11-27T11:38:31Z. Verification on exact head 96bdf9ff1e0d9d89cd6b604d62d8d02a7e960c1a: Fleet Actions run 45989769815 concluded success (terminal 11:31:43 UTC, 7-test suite). This is a partial step toward CF-12 only —
+  [developing-today-fleet[bot] 2026-11-28]: code-i lane slice (2026-11-27): PR #16370 — tier-drill evidence evaluator.  After this PR, `python3 -I pm-stack/scripts/tier-drill-evaluate.py --before b.json --during d.json --after a.json --outage-start TS --outage-end TS --restored-at TS --seat S --command C` exits 0 only for a complete evidence package (same explicit surface set in all three records, every record provesDrill:false, during insi
+  [developing-today-fleet[bot] 2026-11-28]: **Landing note (lane 1837-D, alpha DRIVE, 2026-11-27): PR #16370 MERGED**  PR #16370 https://github.com/developing-today/code/pull/16370 (CF-12 tier-drill evidence evaluator + 8-test suite + CI step) is MERGED 2026-11-28T00:57:29Z, merge commit 7d7dbe4482431759e79f1af0997d737c58f93ffd, at exact head 187189f787de90cdf8484b6f8d22232e881cdd1d.  Verification: fleet-command run 46089462960 completed SU
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 lane=code-f state=in-progress at=2026-11-28T03:30Z --> code-f slice: PR #16413 — evaluator now rejects observations without an ordered startedAt/finishedAt pair (+1 oracle test; suites 9/9 and 7/7 green on 231c6218d29). Partial harness step only: no drill run, no service stopped; CF-4/5/6/7 still OPEN so all three #14952 acceptance criteria remain unchecked by design.
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Landing note (lane 2107-D, charlie ADVANCE, 2026-11-27): PR #16413 MERGED**  PR #16413 https://github.com/developing-today/code/pull/16413 (CF-12: evaluator rejects observations without an ordered startedAt/finishedAt pair, +1 oracle test) is MERGED 2026-11-28T03:38:24Z, merge commit 21907d88c08fa8691be8b3202222f7e9cd7eba90, at exact head 231c6218d29c416c34032dcbb2ce0ef0e1edbcbc.  Verification
+  [developing-today-fleet[bot] 2026-11-28]: Lane 0322-F (delta PRESS, queue task 23744) — premise + ownership re-check, 2026-11-28:  - Drawn via `fleet agent next` (queue rung), claimed by archer, lease to 2026-11-28T13:26:04Z. Issue OPEN, no held/user labels, no competing live claim in its 11 comments; prior harness slices are merged, not in flight: PR #16125 (tier-drill probe), PR #16370 (evidence evaluator), PR #16413 (evaluator startedA
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 state=parked task=23744 -->  **OpenChamber scheduled Fleet lane oc-code-07 — CF-12 dependency recheck (2026-11-29).** Freshly re-read #14952 acceptance and design PR #14940 (MERGED). Current prerequisites: CF-2 #14942 OPEN, CF-4 #14944 OPEN, CF-5 #14945 OPEN, CF-6 #14946 OPEN, CF-7 #14947 OPEN; CF-8 #14948 CLOSED. Therefore the requested tier drills and M9 close-out are not yet 
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 state=blocked task=23744 --> Re-verified live 2026-11-29T10:53Z from lane oc-code-01: #14942, #14944, #14945, #14946 and #14947 remain open; #14948 is closed.  The design of record blocks CF-12 drills on CF-4–CF-8 — a drill of a tier that does not exist yet proves nothing — so a laptop-off / Cloudflare-off / queue-on-D1 drill and the M9 close-out are not valid yet. No drills, ou
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14951 =====
+TITLE: CF-11 (#14866): bridge-adjacent — hosted bridge door live + bridge state backup
+LABELS@fetch: priority/high, queue/parked, effort/m, meta/enriched, kind/infrastructure, app/pm-stack
+UPDATED@fetch: 2026-11-29T08:28:55Z  COMMENTS: 12
+BLOCKED_BY: []
+BODY (2294 ch): **CF-11 — Bridge-adjacent state: hosted door live + bridge state backup.**
+
+The message bridge is already a Worker (MessageStore DO), deployed by hand. This slice covers what is actually missing around it: (1) enable the fleet-hosted Worker's bridge door — set BRIDGE_PM_TOKEN at deployment (the bridge credential for service:pm-stack, by name from Bitwarden) so the door stops failing closed, and verify an edge→bridge send/read round trip through the hosted door; (2) a bridge state export/backup story: the MessageStore DO holds every message, credential hash, and enroll token with no export today — land a scheduled export (to R2, beside the #8584 rehost pattern) and prove a restore into a scratch namespace. The bridge's own pipeline adoption is CF-1's list, not duplicated here.
+
+Acceptance: hosted bridge door answers with the PM credential and a round trip is recorded; export runs on a schedule and a restore drill is recorded on this issue.
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": nu
+  [developing-today[bot] 2026-11-25]: [CODE-5439](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/i9lavaj4u1nn2h7bgn79omj8)
+  [developing-today-fleet[bot] 2026-11-25]: agent-note: felix lane claiming CF-11 (queue task 23743).  Premise check (live, 2026-11-25): - fleet-hosted is deployed (by #14870, versions) and answers /health: doors include "bridge", but `auth.rp_configured=false`, `tenancy_configured=false`. GET /v1/bridge/agents → 503. - The bridge door's own dependency is exactly as this issue states: BRIDGE service binding declared in wrangler.toml, BRIDGE
+  [developing-today-fleet[bot] 2026-11-25]: agent-note: CF-11 (queue task 23743) — lane record, 2026-11-25.  ## Part 1 — hosted bridge door: DONE as far as this slice owns it  - `BRIDGE_PM_TOKEN` set on the fleet-hosted Worker by name from Bitwarden (`bridge.pm-stack-token`, the service:pm-stack credential), via the versions standard: `wrangler versions secret put` created version **38d51062-c512-4bda-909f-260cb485f94b** (code unchanged fro
+  [developing-today-fleet[bot] 2026-11-25]: PR #15033 merged by Felix (bridge state backup: whole-store export/restore to R2 + daily cron + owner routes; branch verification run 45589134734: 133 pass / 0 fail). The config-eval check (run 45592063795) answered CONFIG_FAIL only because plain bun cannot load the cloudflare:workers package — that check is inconclusive by construction; the bindings.r2 DSL question gets its real answer from deplo
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Related: programme issue #14866; R2 rehost pattern from issue #8584.  **Notes:** Issue verified still open and live at intake (no merged PR found in the body evidence resolving it; the body scope stands). Acceptance criteria appended to the body by the fleet monitor (original body preserved verbatim above the new section); labels normalised per the taxonomy.  **Risks:** Scope cre
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · <state: picked up> - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 08:14 CST - **Found via:** monitor reconciliation - **Task:** Label/state reconciliation: task 23743 is claimed with a live lease in repo-health-code-pilot, but the issue labels did not mirror the claim. Labels synced to the truth: queue/claimed + work/assigned + status/in-progres
+  [dezren39 2026-11-26]: ## CF-11 followup — lane code-j (queue task 23743), 2026-11-26  Branch: `code-j/14951-cf11-followup-23743` · PR #15541 (docs-only registry update, unmerged). No code changes: the backup code (PR #15033) is merged and deployed; this pass is verification + drill.  ### 1. Hosted bridge door — enabled, bridge side re-verified; caller-auth hop still with #14978 - `BRIDGE_PM_TOKEN` remains set on fleet-
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — CF-11 continuation pass, 2026-11-26 (owner ruling: finish migrations end to end).  **Deploy state (verified, no redeploy needed):** the live bridge Worker is version e7d9804d-0844-45b9-b78f-beb4de2e099f (version 63, deployed 2026-11-26T02:55Z via the message-bridge-deploy workflow), built from git f8b16e506d71 — the newest commit touching pkgs/message-bridge on main, so the deploye
+  [dezren39 2026-11-26]: <!-- agent-note:v1 state=parked task=23886 -->  **CF-11 triage and restore-drill result (agent-next-22-local, 2026-11-26):**  - PR #15541 is merged. The `message-bridge` Worker has the `BRIDGE_BACKUP` binding, and the daily cron `17 8 * * *` is registered. - Restored `exports/latest.json` (exported 2026-11-26T10:48:28.460Z) into the isolated `message-bridge-drill` Worker. The import receipt matche
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-g scheduled pass (2026-11-27): Fleet next returned this shortlist item, not a queue claim. PR #15541 is merged; the recorded production export and isolated restore drill already satisfy the backup criteria. Live GET /health on fleet-hosted still reports rp_configured=false and tenancy_configured=false. Task 23753 (#14978) remains dependency-blocked on #9077; task 23886 for this issue is 
+  [developing-today-fleet[bot] 2026-11-27]: Correction to code-g’s earlier note: fresh GitHub-main inspection finds #14978 CLOSED via merged PR #15551 (aac9a06909780c247fc694bff9d438e6c88eab2f). Current auth.ts requires RP configuration only for JWT callers; opaque service-token callers require tenancy but not the RP issuer. Therefore #9077 is NOT a remaining code gate for this service-token bridge round trip. The earlier queue checkpoint f
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix state=unblocked slice=N5 of #14863 --> Felix lane (muse), #14863 audit slice N5: removed the stale status/blocked label. The blocks this issue cited are resolved: (1) the restore drill completed — import receipt matched 19 tables / 363 rows with read-back verified and the scratch Worker deleted (recorded on this issue); (2) #14978 is CLOSED (merged PR #15551), and pe
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14950 =====
+TITLE: CF-10 (#14866): pm-notify relay — deploy and prove the dead-man's switch
+LABELS@fetch: status/in-progress, priority/high, work/assigned, effort/m, meta/enriched, kind/infrastructure, app/pm-stack
+UPDATED@fetch: 2026-11-28T13:59:50Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (2146 ch): **CF-10 — pm-notify relay: deploy and prove.**
+
+pm-stack/notify-relay is designed (Worker + PmNotify Durable Object, /mirror + /heartbeat) and listed in workers.json as not deployed. Deploy it under the versions standard (CF-1 pattern; by hand in that shape until CF-1 lands), wire the aggregator heartbeat/mirror calls, and prove the dead-man's switch: silence the laptop aggregator in a drill and receive one real Web Push; restore it and receive the recovery push. Secrets by name only (the VAPID private key resolves from Bitwarden by name at send time).
+
+Acceptance: pm-notify in service; the drill record (silence → push → recovery → push) is on this issue; workers.json updated by the deploy.
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T08:49:01Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "felix",
+    "stampe
+  [developing-today[bot] 2026-11-25]: [CODE-5438](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/blpumyg2q5dnmf9h1hg90l1f)
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  Related: programme issue #14866; deploy shape follows the CF-1 versions standard (issue #14941 family).  **Notes:** Issue verified still open and live at intake (no merged PR found in the body evidence resolving it; the body scope stands). Acceptance criteria appended to the body by the fleet monitor (original body preserved verbatim above the new section); labels normalised per 
+  [dezren39 2026-11-26]: Lane any-n (task 23742) CF-10 prep note: pm-stack/platform/workers.json still lists pm-notify as not deployed (deploy: none) — deploy leg genuinely pending. Dispatched notify-relay suite remotely (bun test pm-stack/notify-relay/test/, handle fp_cbb4def8d13eb947ecd2c14230921369); no runner free yet, job queued in repo-queue as system of record. The dead-man's switch drill (silencing the laptop aggr
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=felix lane=cf10-14950 transition=rollback-note-before-deploy -->  🤖 **Agent note · CF-10 deploy — rollback note recorded BEFORE the deploy (felix lane, 2026-11-26)**  **Owner ruling in force:** #14866 comment 7189808145 — everything to Cloudflare, finish migrations/deploys end to end.  **Ground truth found this run:** - `pm-stack/platform/workers.json` on current main (59a
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=felix lane=cf10-14950 transition=deployed-drill-staged -->  🤖 **Agent note · CF-10: pm-notify DEPLOYED and live-verified; drill staged on one named blocker (felix lane, 2026-11-26)**  Rollback note was recorded before the deploy: comment 7189997735 on this issue.  **Deploy (done, live-verified, not from deploy output alone):** - Created the missing vault secret: `pm-aggreg
+  [dezren39 2026-11-26]: ## oc-code-08 scheduled run — CF-10 verification (2026-11-26)  - Current `origin/main` includes the merged #15564 deployment record: `pm-notify` is listed `in service`, with address and deployed commit recorded. This corrects the stale root-checkout view; no registry edit was needed. - Live `GET https://pm-notify.developing-today.workers.dev/status` returned `up:false`, `silent:false`, `subscripti
+  [dezren39 2026-11-26]: Fresh CF-10 runtime recheck (agent-next-23-local, 2026-11-26): the local pm-aggregator service now has `PM_AGG_NOTIFY_RELAY_URL` configured and was restarted; the service is active. The installed Nix package is still the pre-relay build and does not contain `startNotifyRelay`, so no heartbeat reached the Worker: `/status` remains `up:false`, with `lastBeatAt:null` and `subscriptions:0`. The local 
+  [dezren39 2026-11-26]: Readiness recheck (agent-next-25-local, 2026-11-26 17:21 UTC): Worker `/status` still reports `up:false`, no heartbeat, and 0 subscriptions; local alerts preferences also show 0 subscriptions. The active pm-aggregator `ExecStart` points to an older Nix store package without the relay client. The canonical `agent-rebuild-switch` path builds reviewed `main`; its last attempt failed on unrelated Open
+  [dezren39 2026-11-26]: CF-10 readiness update (agent-next-25-local, 2026-11-26 17:53 UTC):  - The official `agent-rebuild-switch.service` path was run to activate the reviewed main PM package. GitHub API rate limiting caused the wrapper to use cached flake metadata. The switch failed before activation on the `mcpx-0.1.0` derivation; the failing Go tests included `TestRestartRestartsEveryTime`, `TestFollowServesEachCalle
+  [dezren39 2026-11-26]: CF-10 recheck (agent-next-25-local, 2026-11-26 17:58 UTC):  - The canonical `agent-rebuild-switch.service` attempt did not activate the new generation. It used cached flake metadata after GitHub API rate limiting, then failed while building `mcpx-0.1.0`; the failing tests included restart/recovery, daemon warm timeout, prompt catalog budget, follow-era protocol, shutdown drain, takeover, lease sur
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14949 =====
+TITLE: CF-9 (#14866): laptop PM edition follows main + drift alarm (M2)
+LABELS@fetch: status/blocked, priority/high, queue/blocked, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T13:04:10Z  COMMENTS: 17
+BLOCKED_BY: []
+BODY (2005 ch): **CF-9 — Laptop PM edition follows main + drift alarm (#14107 M2).**
+
+The fallback tier must not become the stale tier (#14059: the aggregator once ran 4,687 commits behind main). Scheduled rebuild + flip for the laptop aggregator/console/dispatch/projector units tracking main; a drift alarm comparing each running unit's deployed commit against main, raising a stack-health incident past a threshold; deployed commit + age rendered on every tier's health surface.
+
+Acceptance: the laptop edition rebuilds and flips on schedule without a human; a deliberately stalled unit raises the drift incident; commit + age visible on tier-2/3 health.
+
+Independent of the hosted slices — start any time.
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T08:48:52Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "felix",
+    "stamped_by":
+  [developing-today[bot] 2026-11-25]: [CODE-5437](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/cimt5al6pqdyw0ogygoko92m)
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=archer lane=iw320 transition=claimed --> Lane IW-320 (archer item lane, Muse seat) claiming #14949 — CF-9: laptop PM edition follows main + drift alarm.  Premise check (fresh reads, 2026-11-25): issue OPEN, priority/high, no live claim (only the Kaneo link comment), no queue task attached (queue draw empty twice; GitHub label fallback draw), no `user/*` label, not on the h
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=archer lane=iw320 transition=slice-landed --> **CF-9 slice 1 landed — edition drift: measured, rendered, and alarmed.** [PR #15055](https://github.com/developing-today/code/pull/15055) merged `c580c9955f750f81d849ba3efdf6058a5d3191a7`. #14949 stays open for the remainder named at the bottom.  **What landed** - `pm-stack/aggregator/src/edition-drift.ts` — `computeEditionDri
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 07:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified the issue is still live, appended acceptance criteria where missing, normalized labels, added `meta/enriched` - **Expectation:** A worker or sweep can 
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** Add an hourly `pm-stack-follow-main.timer` on amd that invokes the existing `agent-rebuild-switch.service`. **Why:** The existing service is the host’s reviewed main-only rebuild path (`nixos/hosts/amd-agent-rebuild.nix`): it uses `github:developing-today/code/main#amd`, serializes rebuilds, logs outcomes, and switches only the merged main configuration. An hourl
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** CF-9’s laptop units use the NixOS rebuild-and-switch path in the M2 design; Cloudflare version promotion applies to Worker deployments, not these local systemd services. **Why:** Design #14940 §7 explicitly assigns the laptop tier a NixOS timer that fetches main, rebuilds, and flips the aggregator/console. The existing `agent-rebuild-switch` service implements th
+  [dezren39 2026-11-26]: <!-- agent-note:v1 task=23741 worker=agent-next-19-local lane=agent-next-19-local stage=pr-open -->  The scheduled follow step is in draft [PR #15549](https://github.com/developing-today/code/pull/15549). It adds an amd-only hourly persistent system timer that invokes the existing main-only `agent-rebuild-switch.service`; the existing six-hour edition drift alarm remains the missed-switch signal. 
+  [dezren39 2026-11-26]: <!-- agent-note:v1 task=23741 worker=agent-next-19-local stage=failing-first-proven -->  The test-first baseline is now confirmed remotely. At immutable tag `cf9-follow-main-baseline-20261126` (test-only commit `e7ba14b`), [run 45807706900](https://github.com/dezren39/fleet/actions/runs/45807706900) failed because `nixosConfigurations.amd.config.systemd.timers.pm-stack-follow-main` is absent, whic
+  [dezren39 2026-11-26]: <!-- agent-note:v1 task=23741 worker=agent-next-19-local stage=code-merged -->  PR #15549 merged as `e29ad6aea7516ba252037679d77f07e9815145da`. The failing-first baseline [45807706900](https://github.com/developing-today/fleet/actions/runs/45807706900) failed at the missing timer attribute on the test-only tag; the final NixOS timer evaluation [45808634586](https://github.com/developing-today/flee
+  [dezren39 2026-11-26]: <!-- agent-note:v1 task=23741 worker=agent-next-19-local stage=bootstrap-build-failed -->  The merged PR's timer is still not active. Bootstrap `agent-rebuild-switch.service` failed at 2026-11-26 11:27 UTC before activation: GitHub API returned a 403 rate limit, Nix fell back to its cached flake source, and `nixos-rebuild` then failed compiling that cached source's `pkgs/atlas-search/src/bin/atlas
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=felix lane=cf9-14949 transition=assessment-and-slice-landed -->  🤖 **Agent note · CF-9 assessment under the owner ruling + follow leg landed (felix lane, 2026-11-26)**  **Owner ruling in force:** #14866 comment 7189808145 — everything moves to Cloudflare (D1 as the database); when ready and copied, cut over; laptop sync may then be turned off and live Cloudflare turned on.
+  [dezren39 2026-11-26]: <!-- agent-note:v1 state=parked task=23741 -->  PR #15549 is merged, and the baseline/final timer evaluations are recorded above. The live timer is not loaded yet: the first bootstrap `agent-rebuild-switch.service` run failed because GitHub API returned a rate-limit 403 and Nix fell back to a cached source that still contained the old `pkgs/atlas-search/src/bin/atlas-stage.rs` parse error. Current
+  [dezren39 2026-11-26]: Retry update (2026-11-26 14:43 UTC): GitHub core API rate limit has 4,292 requests remaining. I started the existing `agent-rebuild-switch.service` asynchronously on `amd`; it fetched the current main flake (`91b6a710bf3f...`) and is building the system generation. At 14:51 CST the service remains active and `pm-stack-follow-main.timer` is still absent. The remote full-generation run #45811252392 
+  [dezren39 2026-11-26]: Main-only switch retry result (2026-11-26): GitHub API refresh recovered and `agent-rebuild-switch.service` fetched current main (`91b6a710bf3f...`), but the NixOS activation failed in the `mcpx` check phase before switching. The log shows lifecycle/e2e failures including `TestRestartRestartsEveryTime`, `TestTakeoverRestartsAChangedServerAndKeepsTheRest`, `TestClientLeaseSurvivesDaemonTakeover`, p
+  [developing-today-fleet[bot] 2026-11-27]: CF-9 live verification — task 23741, lane oc-code-01 (2026-11-27 11:25 UTC).  The follow timer is now **enabled and active** on amd (active since 2026-11-26 22:06:12 UTC). Live unit: OnCalendar=hourly, Persistent=true, OnBootSec=15min, RandomizedDelaySec=5min, AccuracySec=5min, Unit=agent-rebuild-switch.service. Automatic starts are recorded at 08:03, 09:00, 10:03 and 11:00 UTC today; next fire is
+  [developing-today-fleet[bot] 2026-11-27]: Disposition: task23741 PARKED by repo-worker-code / oc-code-01 with ready_condition task_terminal 26206; claim released (worker_id and lease_until cleared). Fresh build regression is now #16128, queued in repo-health-code-pilot as task26206. PR #15971 merged f0f26c2d1176e355f8f995a6f4523cdf3daf8afa after the historical hash repairs and changed uuid package locks without Nix hash. Resume after conf
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-N state=gate-recheck slice=N8 of #14863 --> Audit gate recheck (Felix lane 0640-N, slice N8 of #14863, 2026-11-29): the blocker named in this issue's last disposition record — the fresh build regression #16128, carried as queue task 26206 — is now CLOSED (verified fresh via the API this run). The #16128 gate has resolved.  What still gates CF-9's completion
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14947 =====
+TITLE: CF-7 (#14866): PM heavy surfaces over indexed projections (M7)
+LABELS@fetch: priority/high, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-28T18:56:37Z  COMMENTS: 19
+BLOCKED_BY: [14945]
+BODY (2030 ch): **CF-7 — PM heavy surfaces (#14107 M7).**
+
+/search, /sessions, /item/<ref>, /discuss/<ref>, and the /conflicts read side, served hosted over indexed projections in the tenant/fleet-platform stores. Hard rule from #14107 §9: the laptop's unbounded reads (the 33 s search, the 6.7 MB registry read — #14060) are never ported to the edge; the hosted shape is an indexed projection read, and #14060's read-shape work is either a prerequisite or this slice's first step — say which on this issue.
+
+Acceptance: each surface answers hosted within its latency budget over projections whose rebuild procedure is recorded; /conflicts stays read-only (resolution waits on #1282's trust rulings, unchanged by placement).
+
+Blocked by CF-5 (the projections build on the read-wave stores).
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T08:48:42Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issue
+  [developing-today[bot] 2026-11-25]: [CODE-5435](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/wovpppc9iy4freowsxfnkx82)
+  [dezren39 2026-11-25]: Progress: I chose the #14060 search read-shape work as CF-7's first step, as #14947 explicitly requires that choice. PR #15036 adds in-process timings for the shared `searchContext` path and exposes them as `Server-Timing` on `/search` and `/api/search.json`. The source-read timings overlap because those reads run concurrently.  The hosted projection read remains downstream of CF-5d #14970: its M5
+  [dezren39 2026-11-25]: Claim (queue task 23739, worker oc-code-07, lane IW-354): shepherding the recorded CF-7 first step — PR #15036 (search stage timings) — to merge with fresh verification at its head against current main, then parking this slice on its remaining gate (CF-5d #14970) with the wake recorded. No competing slice will be started while #14970 is open. 
+  [dezren39 2026-11-25]: CF-7 first step landed (queue task 23739, lane IW-354 shepherd):  - The choice recorded by the prior lane stands: #14060 search read-shape work is CF-7's first step. PR #15036 (search stage timings for the shared `searchContext` path, exposed as `Server-Timing` on `/search` and `/api/search.json`) is MERGED, merge commit `36b8dae0b6fc4f385f8f0f425fde48342e7e6932`. - Fresh verification at the PR he
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 07:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified the issue is still live, appended acceptance criteria where missing, normalized labels, added `meta/enriched` - **Expectation:** A worker or sweep can 
+  [dezren39 2026-11-26]: agent-note:v1 state: blocked-on-gate — CF-7 remainder waits on CF-5d #14970 (itself waiting on CF-5c #14969); both confirmed OPEN this run task: 14947 CF-7 · lane: xaltha (general lane) · 2026-11-25 hourly loop ~19:24 CST  Handed #14947 by `fleet agent next` (shortlist rung). Claim-check: the CF-7 first step already landed — PR #15036 merged (search stage timings), and lane IW-354 (queue task 2373
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — felix lane (CF-7, #14866), 2026-11-26: supervised run under the owner ruling on #14866 (comment 7189808145 — D1 is the target for ALL fleet state, superseding design §2; PM board data and ledgers target D1 too). This note records (a) the #14060 choice this issue requires, (b) the per-surface projection design under the D1 ruling, and (c) the ROLLBACK NOTE, posted before any deploy 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — felix lane (CF-7), 2026-11-26: progress record for the design + rollback note above (comment 7190091044).  - PR #15547 opened (unmerged, for Felix): migration 0002 (FTS5 index over `pm_items(title, ref)` + triggers + recorded rebuild/down-path), `GET /api/search.json` in pm-service's async read API (bounded, bm25-ranked), and `test/read-api-search.test.ts` with a hand-computed orac
+  [dezren39 2026-11-26]: agent-note:v1 — shepherd lane xaltha (queue task 24397): MERGED.  - Verification: fleet-command run 45900292068 (developing-today/fleet) completed SUCCESS at head b9fee083269b55a9cec2cf55f3ef72f4389c0035. Log shows real test output: all three previously failing migration tests now pass (`migrations > apply to an empty tenant DB…`, `migrations > create the full PM store schema…`, `migrations > the 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=parked task=23739 --> **Lane oc-code-07 — CF-7 premise re-check, 2026-11-26.**  Fresh state: PR #15547 merged at 22:04Z, delivering the hosted `/search` FTS5 pool projection. PR #15036 is also merged. CF-5d #14970 remains open and blocked by CF-5c #14969. The design of record explicitly makes CF-7 dependent on CF-5's indexed read-wave stores.  Reviewed the remaining routes
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane 2107-E (agent work loop ADVANCE/charlie, 2026-11-26): premise-check + stand-down, no competing slice started.  Premise verified from the full record (issue + all 8 comments): the #14060 first step landed (PR #15036, merged 36b8dae0b) and the hosted /search FTS5 projection landed (PR #15547, merged 2026-11-26T22:04Z, merge commit 89fa42955cd50dab85633eb356e05ecec321bc60, fleet-
+  [dezren39 2026-11-27]: agent-note:v1 state: blocked-on-gate — re-verified 2026-11-26 hourly loop ~21:41 CST, lane xaltha (general lane)  Handed #14947 again by `fleet agent next` (shortlist rung). Claim-check this run: - CF-7 first step (#14060 read-shape) landed: PR #15036 merged. - Hosted /search FTS5 projection landed: PR #15547 merged 2026-11-26T22:04Z (merge commit 89fa42955), shepherd-verified by fleet-command run
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=agent-next-24-local lane=agent-next-24-local state=parked task=23739 -->  **CF-7 recheck — task 23739:** #14970 remains OPEN with `status/blocked` and `queue/blocked`; its CF-5c prerequisite #14969 is also OPEN, with the serving tenant credentials still unprovisioned. PR #15724 (program grouping route) and PR #15547 (hosted FTS5 `/search`) are merged. The latest #14947 not
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=code-j state=premise-check --> **Lane code-j — CF-7 premise re-check, 2026-11-27 ~13:55Z.** Handed #14947 by `fleet agent next` (shortlist rung).  Gate re-verified fresh via gh: CF-5d #14970 OPEN (`status/blocked`, `queue/blocked`, updated 12:04Z); its prerequisite CF-5c #14969 OPEN (`status/in-progress`, updated 11:21Z). Landed slices unchanged: #14060 read-shape (#15036 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-04 state=premise-check --> **Lane oc-code-04 — CF-7 premise re-check, 2026-11-27 ~18:47Z.** Handed #14947 by fleet agent next (shortlist rung).  Gate re-verified fresh: CF-5d #14970 OPEN (status/blocked, queue/blocked, updated 12:04Z); CF-5c #14969 OPEN (status/in-progress, updated 15:33Z — new code-g verify note: D1 pm-service schema v1+v2 applied but every data t
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-02 state=premise-check --> **Lane oc-code-02 — CF-7 premise re-check, 2026-11-28 ~00:10Z.** Handed #14947 by `fleet agent next` (shortlist rung). Verified each remaining surface against code on `origin/main` (42f0f6c2; local checkout was stale, so all reads below are `git show origin/main:...` / `git grep origin/main`).  - **/search: CHECKED.** PR #15547 on main (`
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=openchamber lane=code-h state=premise-check --> **Lane code-h — CF-7 premise re-check, 2026-11-28 ~04:25Z.** Handed #14947 by `fleet agent next` (shortlist rung).  Gate re-verified fresh: CF-5d #14970 OPEN (updated 2026-11-27T12:04Z); CF-5c #14969 OPEN (updated 2026-11-27T15:33Z). No open PR references #14970 or CF-7; landed slices unchanged (#15036 read-shape timings, #15
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer lane=0422-F state=premise-check task=23739 --> **Lane 0422-F — CF-7 premise re-check, 2026-11-28 (delta PRESS queue lane).** Handed #14947 by `fleet agent next` (queue task 23739); read the issue + ALL 17 comments.  - Landed slices stand: PR #15036 (search stage timings, merged) and PR #15547 (hosted /search FTS5 projection, merged 2026-11-26T22:04Z). - Gate re-veri
+  [dezren39 2026-11-28]: <!-- agent-note:v1 lane=1237-J state=parked task=23739 -->  Lane 1237-J (alpha DRIVE queue-draw, 2026-11-28 12:37 CST run) — queue task 23739 claimed 2026-11-28T18:54:46Z (re-served on park expiry), parked 24h. Gate re-verified firsthand this claim:  - #14970 https://github.com/developing-today/code/issues/14970 fresh-read: OPEN, status/blocked + queue/blocked, updatedAt 2026-11-27T12:04:28Z uncha
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14946 =====
+TITLE: CF-6 (#14866): PM interactive surfaces — attention + answer flows (M6)
+LABELS@fetch: status/in-progress, priority/high, work/assigned, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-28T20:30:42Z  COMMENTS: 11
+BLOCKED_BY: [14944, 14945]
+BODY (1944 ch): **CF-6 — PM interactive surfaces (#14107 M6).**
+
+/attention and the answer flows end to end at the canonical name: edge answer intake (#13469 pattern — record at the edge, hold in the edge DO), the #14043 applier applying recorded answers to the queue exactly once, writer-of-record lease (#9079 §5) respected in every tier. Writes never auto-fall; when the apply path is down the surface says so and keeps the user's input in front of them.
+
+Acceptance: a live answer given at pm.security.cab with no seat in the loop is applied exactly once (the #14043 acceptance), with failures raised as alerts; lease behaviour verified for one board in both editions.
+
+Blocked by CF-4 (front-door route state + edge intake) and CF-5 (the read surfaces it composes) — the #14107 M6 dependencies.
+
+Child of #14866 (Cloudflare-first migration programme). Design of record: doc/2026-11-25_design_cloudflare-first-migration.md (PR #14940). Secrets by name only. Deploys follow the versions standard in design §4 unless this issue says otherwise.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T08:48:37Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_st
+  [developing-today[bot] 2026-11-25]: [CODE-5434](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/uc662neydl1nwlqq7wt5lmtb)
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 — claimed by felix lane (queue task 23738), premise check done 2026-11-25.  Premise verdict: NOT already done, and implementation is blocked by this issue's own recorded prerequisites:  1. **Formal blockers are open.** The GitHub dependencies API lists #14946 as blocked_by #14944 (CF-4: front door + edge intake / route state) and #14945 (CF-5: the hosted read surfaces this slice comp
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T03:14 CST - **Found via:** monitor reconciliation — Duty 2 intake enrichment - **Task:** Intake pass (protocol §5): verified still live, acceptance criteria appended, labels normalized - **Expectation:** Triage and route through the pilot queue when a lane i
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — felix lane (CF-6, #14866), 2026-11-26: dependency assessment + sequencing, under the owner ruling on #14866 (comment 7189808145). CF-6 is blocked by CF-4 and CF-5 by its own body; this note records the fresh state of each dependency and what is genuinely independent. No CF-5 work is duplicated here (separate lane owns #14945 and children #14967–#14970, including their D1 retarget).
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — code-j, 2026-11-27: reviewable client retry slice in PR #16129 (not merged), head `65baba3056c94cda84e098b366472397f630a456`.  - Free-text submitted answers are retained verbatim by set/ledger/qid after a failed/refused send; reopening restores those words. Drafts clear only after done/held/kept handoff. Submission-identity fencing prevents an older acceptance from erasing a newer 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-04 kind=progress --> ## Progress note — oc-code-04, 2026-11-27 ~14:00Z (shortlist task, CF-6 slice)  ### 1. PR #16129 verification closed (was pending in the 11:41Z note) Remote Fleet run [45990805387](https://github.com/dezren39/fleet/actions/runs/45990805387) concluded **success at 11:43:37Z**. I read the full command log and confirm genuine red-green, not just a
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-08 kind=progress --> ## Progress note — oc-code-08, 2026-11-27 ~18:50Z (shortlist task, CF-6 slice)  ### 1. PR #16129 merge-health verified on current main (was pending in the 14:07Z note) #16129 merged 17:13Z as `7b7f96dd564`. Verified in a scratch worktree at `origin/main` (`f77662f`), no repo files touched: - `pm-stack/console`: `bun test test/answer-draft.test.
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=code-f kind=stand-down --> Lane code-f, shortlist re-verification 2026-11-28 ~00:05Z — no slice taken, no PR, no claim.  - Fresh checks on origin/main: CF-5a–d (#14967–#14970) all OPEN; CF-4 #14944 and CF-5 #14945 OPEN; #14043 (exactly-once applier) OPEN. - `/attention` in the hosted console is still only a help link (`pm-stack/console/public/app.js:685,1483` — "Aggregator
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=any-o kind=progress --> ## Progress note — lane any-o, 2026-11-28 ~03:10Z (shortlist task, CF-6 slice assessment — no slice taken, no PR)  Fresh verification on current origin/main (worktree at 69993dc1fe0):  - **#14043 applier S1–S4 confirmed on main since code-f's note:** S1 broker signed envelope (`verb_actions_exec_extend_decide_with` + `ae_extend
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer lane=0937-D state=verified-park task=23738 at=2026-11-28 -->  Lane 0937-D (alpha DRIVE 2026-11-28) fresh re-check, concurring with 0837-E: both formal blockers still stand. Firsthand this run: #14944 OPEN (updated 2026-11-28T04:41:54Z, no parked label) and #14945 OPEN with status/parked + queue/parked (updated 2026-11-27T07:03:06Z). CF-6's live exactly-once acceptan
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1422-F kind=verified-park task=23738 --> Lane 1422-F (delta PRESS 2026-11-28) verified-park: read issue + all comments firsthand; formal blockers #14944 (CF-4) OPEN (updated 2026-11-28T04:41:54Z) and #14945 (CF-5) OPEN status/parked (updated 2026-11-27T07:03:06Z) — gate has NOT fired. Queue task 23738 parked (verified status=parked, read-back 2026-11-28T20:29Z)
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False

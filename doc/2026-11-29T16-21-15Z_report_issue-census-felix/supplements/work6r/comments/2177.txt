@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete programme scope with per-child states; the blocker was named precisely, which made this unblock checkable.
+GAPS: none material.
+FIXES I APPLIED: removed status/blocked and queue/blocked — UNBLOCKED. The recorded gate was #8427 (OpenClaw gateway down since 2026-11-28); verified firsthand today that #8427 is now CLOSED, so the blocked state is stale. No native edge was added: the blocker is closed, an edge would only re-block the graph.
+REMAINS: the programme-coordinator remainder (children dispositions are tracked on their own issues); no Drewry decision needed.

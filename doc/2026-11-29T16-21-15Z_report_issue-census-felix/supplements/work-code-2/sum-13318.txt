@@ -1,0 +1,36 @@
+=== ISSUE 13318 ===
+TITLE: Build: fleet kv phase 3 — authenticated blob offload and reference-safe GC
+STATE: open  ID: 6560293061
+LABELS: kind/feature, priority/normal, effort/l
+ASSIGNEES: 
+BODY:
+# Phase 3 — blob offload only (threshold, streaming upload, capabilities, GC)
+
+- Parent issue: https://github.com/developing-today/code/issues/10359 (threshold/blob question; reference pattern from #9084).
+- Parent design: [reviewed decision record](https://github.com/developing-today/code/blob/5ac3ddcec60017b05b655b8fe665b06c61369ec3/doc/2026-11-23T12-45-00Z_design_fleet_kv/2026-11-23T12-45-00Z_design_fleet_kv.md) (§8 threshold D009, §9 upload/read D011, §10 dedup/reference D010/D012). Stable decision IDs: D009, D010, D011, D012, D015 (envelope versions `kv:raw-v1`/`kv:ref-v1`; D013 reversed/superseded — no lists/tables in this phase).
+- Prerequisite: design PR https://github.com/developing-today/code/pull/13294 must merge before this phase starts. Depends on: Phase 2 https://github.com/developing-today/code/issues/13316 (shared primary + CAS sweep + supported auth); its implementation PR must be merged before Phase 3 implementation begins. Phase 1 is https://github.com/developing-today/code/issues/13314.
+- Scope (blob-only): per-namespace threshold knob (default 256 KiB, subordinate to the shared partition policy — may only narrow, never widen past the partition ceiling/16 KiB conservative start); `--force-blob` one-directional override (forces blob at/below ceiling; no force-inline above ceiling); staged → verified → published upload through the trusted endpoint (streaming length + recomputed BLAKE3-256 over exact bytes in ≤ 64 KiB chunks, ≤ 1 MiB resident; multipart completion is not publication — publication is the CAS + ref-registration transaction); `KvBlobRefV1` rows (`profile raw-blake3-256`, digest, `bytes_len`, `partition {jurisdiction, tier}`, opaque adapter locator, `state=published`); hash-never-bearer reads via short-lived (5 min) object+operation-scoped capabilities minted from live reference state; component-F mark-and-sweep GC per `(jurisdiction, tier)` over the full root set (published rows, retained versions, conflict-proposed refs, unexpired archive/snapshot refs, dedup pins) sharing the central per-partition serialization point; the effective-threshold formula `effective = min(namespaceKnob, partitionCeiling)` resolves the nominal-vs-effective gap (256 KiB knob nominal, 16 KiB partition start effective where component E governs); the proposed `partition_fences` table (no code in this issue) lives on the SHARED primary and orders publish-CAS against the delete-fence sequence in one transaction serialization — group DBs never fence; cross-partition references refused (`partition_mismatch`). No lists/tables, no manifests: any future shape arrives as a new envelope version under D015.
+
+## Acceptance
+
+1. At/below effective threshold: inline `kv:raw-v1` row; above: `kv:ref-v1` row after staged→verified→published; promotion is a new version with identical read semantics; `--force-blob` forces blob treatment at/below ceiling; any attempt to place bytes inline above the ceiling refuses with a typed error.
+2. Arbitrary-byte streaming: a value well above any threshold (test: ≥ 64 MiB random bytes — larger than the streaming buffer, with resident working set asserted ≤ 1 MiB, not larger than machine memory) pushes and pulls with bounded resident memory, and the pulled bytes hash to the identical BLAKE3-256 digest recomputed streaming on receipt.
+3. Central never accepts an unpublished blob reference; staged/verified-but-un-CASed objects are invisible to reads and reaped by staging TTL under the staging pin; crash after publish-CAS leaves a retained ref root retired only by grace/GC; a "published"-marked object without its CAS is an orphan under grace/GC, never staging-TTL-reaped.
+4. Read without a live authorized reference mints no capability; hash presentation alone serves nothing; capabilities expire at 5 min and are object+operation-scoped.
+5. GC sweep: unreferenced content per partition passes candidate → grace → re-verify → fenced delete + audit over the full root set (published rows, retained versions, conflict-proposed refs, unexpired archive/snapshot refs, dedup pins); a reference created during grace clears candidacy via the shared serialization point; cross-partition resolution refuses.
+6. The blob row's `(jurisdiction, tier)` is identified from the authenticated scope's placement policy, never from the session `partitionId`; a placement-policy lookup failure refuses the upload (no default partition).
+7. Done check from repository root: `cargo test --manifest-path pkgs/fleet/Cargo.toml -p fleet-kv blob` runs the proposed `blob_*` property/model/integration suite with a nonzero test count. It must include threshold boundary cases, binary 64 MiB streaming with the documented buffer budget, corruption refusal, reference-authorized capability expiry, retained-history pins, and reference-create/delete-fence interleavings. Also run `cargo test --manifest-path pkgs/fleet/Cargo.toml -p fleet-kv` to preserve Phases 1–2. A zero-match filter is failure, not evidence. Reuse the existing component-F endpoint/GC conformance tests rather than creating a parallel object-plane protocol.
+
+## Oracles
+
+- Property: threshold placement — a value's placement (inline vs reference) is a pure function of (effective threshold, `--force-blob`), and reads are placement-indifferent. (PBT over sizes ±1 byte around the threshold; override only ever moves toward blob.)
+- Property: publish-before-reference — no execution reaches a readable reference row without a prior publish-CAS (CAS + ref-registration transaction) for the same digest. (Trace property over upload/CAS interleavings.)
+- Property: streaming hash integrity — pulled bytes always re-hash to the row digest; any mismatch refuses rather than serving. (PBT over sizes, chunk splits, truncation/corruption injection.)
+- Prope
+--- COMMENTS (last 4) ---
+2026-11-27T10:39:33Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=21318 -->  **Triage refresh — oc-code-03, 2026-11-27 ~10:38Z. Verdict unchanged: valid build handoff; no parallel implementation from this lane.**  - #13318 OPEN, no new activity sinc
+2026-11-28T01:16:20Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n state=triaged task=21318 at=2026-11-28T01:20:00Z -->  **Triage recheck — lane any-n, 2026-11-28 ~01:20Z. Verdict unchanged: valid build handoff; no parallel implementa
+2026-11-28T01:40:34Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-01 state=triaged task=21318 at=2026-11-28T01:40:00Z -->  **Triage recheck — lane oc-code-01, 2026-11-28 ~01:40Z. Verdict unchanged: valid build handoff; prerequisite
+2026-11-28T18:54:37Z dezren39: <!-- agent-note:v1 agent=archer lane=1237-D task=21318 state=parked -->  **Agent note — lane 1237-D verified park (alpha DRIVE 2026-11-28): phase-3 ordering gate #13316 stands.**  - Read the issue + all 16 comments first
+--- BLOCKED_BY ---
+13316 open Build: fleet kv phase 2 — central CAS, shared namespaces and session sweep

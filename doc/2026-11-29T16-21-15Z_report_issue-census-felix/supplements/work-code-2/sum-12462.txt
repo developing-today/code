@@ -1,0 +1,14 @@
+=== ISSUE 12462 ===
+TITLE: epic(id): maintenance
+STATE: open  ID: 6539684036
+LABELS: status/in-progress, priority/low, app/id, epic, kind/tracker, epic/id-maintenance
+ASSIGNEES: 
+BODY:
+Per-project maintenance home for ID. Keep recurring implementation, reliability, documentation, and hygiene follow-ups here rather than the repo-wide daily maintenance epic. Parent: ID program #2056. The `epic` label is the Project #4 orchestrator auto-add gate; do not write Project fields directly.
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:20:34Z developing-today-fleet[bot]: <!-- agent-note:v1 state=triaged task=24623 body_fp=08c333abb38dc23e --> **Triage verdict (oc-code-06, task 24623, 2026-11-26): keep #12462 open as the canonical ID maintenance home.** The body explicitly says recurring 
+2026-11-27T00:00:43Z developing-today[bot]: agent-note:v1\nevent: triaged\ntask: 25112 (repo-health-code-pilot, lane oc-code-05)\nverdict: keep open as the canonical ID maintenance home. It is a standing destination for future maintenance, not an epic that should 
+2026-11-27T01:27:27Z developing-today[bot]: **Triage verdict (code-f, task 25551, 2026-11-26): keep #12462 open as the canonical ID maintenance home.** Fresh validation found five open sub-issues: #15399 (serving socket), its prerequisites #15434, #15435, and #154
+2026-11-29T14:30:50Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** standing per-project maintenance epic for ID (parent: ID program #2056) — OPEN BY DESIGN as the canonical ID mainten
+--- BLOCKED_BY ---

@@ -1,0 +1,22 @@
+=== ISSUE 12520 ===
+TITLE: Rebuild commits that change files still leave the laptop's main ahead and behind at once
+STATE: open  ID: 6542178393
+LABELS: kind/bug, status/blocked, priority/normal, queue/blocked, triage/real-and-current, stray-work
+ASSIGNEES: 
+BODY:
+`pm-git-sync` now moves empty rebuild marker commits aside when they block the pull (code#12515). It deliberately refuses when a commit only the clone has changes a file, and `lib/rebuild-full.sh` and `lib/rebuild-simple-script.sh` do `git add flake.lock` before the marker commit, so a rebuild that updates inputs leaves exactly such a commit. With merges landing all day, `origin/main` has nearly always moved by then, the clone is ahead and behind at once, and merged changes stop being deployed until someone repairs it by hand.
+
+Also: when that happens nothing tells anyone. On 2026-11-22 the clone sat two hours and 28 merges behind. `pm-git-sync.service` was failing every 30 seconds and it showed only in the journal.
+
+Wanted:
+1. A rebuild's `flake.lock` change reaches `main` without diverging the clone: the rebuild commits it on a branch and opens a pull request, or the hourly keeper (nixos/home/laptop-repo-keeper.sh) does that for a commit it finds on a diverged main. The marker itself can stay a tag.
+2. A `pm-git-sync` that has failed for more than a few minutes raises the console's "A unit failed" notification (check that the unit is in the console's service list, and that a oneshot that fails on every run counts as failed there).
+
+Filed from the session that put the console on the edge (code#12505, #12511, #12515, #12517).
+
+--- COMMENTS (last 4) ---
+2026-11-24T12:12:18Z dezren39: Lane oc-code-05 second-pass verdict (queue task 22771, 2026-11-24, pass-3 leftover sweep under #14158). Fresh state: OPEN, labels status/blocked + queue/blocked + status/ready + triage/real-and-current. Failure-notificat
+2026-11-27T00:04:30Z developing-today[bot]: ## Triage verdict — oc-code-07, 2026-11-26  **Verdict: still open; blocked; remaining slice unchanged and specified, no packet from this lane.**  Re-verified: #12520 OPEN with `status/blocked` + `queue/blocked` + `status
+2026-11-27T01:45:49Z developing-today-fleet[bot]: ## Triage verdict — oc-code-03, 2026-11-27  **Verdict: real and current; no safe small fix.** Revalidated the open issue and merged-work coverage. The repeated-failure alert is implemented by #12719; the remaining accept
+2026-11-29T14:29:37Z developing-today-fleet[bot]: Census note (Xaltha census lane CEN-C12, 2026-11-29) — rechecked firsthand for the full issue census.  State of this issue, consolidated: of the two outcomes in the body, outcome 2 (sustained `pm-git-sync` failure raises
+--- BLOCKED_BY ---

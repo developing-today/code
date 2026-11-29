@@ -1,0 +1,1 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass. STRENGTHS: criteria accounting is explicit — 1, 2, 4, 5 met. FIXES I APPLIED: none needed. REMAINS: criterion 3 (reboot proof) rides the #6816 laptop-off drill; no Drewry decision needed.

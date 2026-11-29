@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: confirmed physical/on-site only by four separate triages (tasks 2362/16958/18066/24966) — power each core Threadripper, confirm boot, fill its inventory record from live OS/BMC/KVM data with photo verification. No agent route and no splittable slice.
+GAPS: carried NO status/* label, unlike its sibling #1097.
+FIXES I APPLIED: added status/blocked for family consistency.
+REMAINS: FOR DREWRY / hands — the on-site power-on session in Osseo; it feeds #1098's ranking and the #2179 remainder.

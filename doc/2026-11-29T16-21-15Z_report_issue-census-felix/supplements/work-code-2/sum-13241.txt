@@ -1,0 +1,111 @@
+=== ISSUE 13241 ===
+TITLE: Atlas program — full investigation, next-steps design & build-out (program tracking)
+STATE: open  ID: 6558875761
+LABELS: status:in-review, priority/low, kind/tracker, epic/atlas-program, primary-parent/atlas-program, stray-work
+ASSIGNEES: 
+BODY:
+# Atlas program — full investigation, next-steps design & build-out (program tracking)
+
+Drew's directive (2026-11-23): dig into the **full Atlas system** and design the next steps —
+integrate all data sources with automatic ingest; improve query planning; integrate search for
+fleet and for ID; MCP and programmatic access; more search characteristics on top of Snowflake;
+reranking; a recommender; and everything else the investigation surfaces.
+
+## Ground truth (verified 2026-11-23)
+
+- Program epic #8983. Canonical store: laptop Turso/libSQL `~/atlas/turso-atlas/data/atlas.db`
+  + 29 topic shards. Last verified census (2026-10-31, #3125): 18,325 sessions / 122,124
+  messages / 107,639 chunks; the monolith has since grown to ~7.3 GB **without a verified
+  recount** — consumer-facing counts are frozen at the October publish.
+- #3125 phases 1–2 landed (12,092 CAS objects interned, ~2.6 GB, verify OK); phases 3–4 open.
+- Production embedding model: `Snowflake/snowflake-arctic-embed-m-v2.0`, 768 dims; vectors are
+  plain BLOBs — `vector_top_k` does not work on them; semantic search is an exact cosine scan
+  (~4 s). Legacy BGE-small space coexists. Second-embedder evaluation open (#9092).
+- Retrieval: hybrid FTS + vector, **RRF fusion only — no reranker in the serving path**.
+  Query-planner flags (spell/query-class/rewritten) accepted but unimplemented
+  (#9092/#5773/#5774). #12900 thread 1 landed; thread 2 (multi-client) is Drew's open question.
+- Evaluation: golden-311 v3 + held-out 54, ablation harness (#5741), standing programme #8627.
+  Feedback capture exists with no ranking consumer. Recommender: design only (#9140, #9109
+  Part C); no candidate generation exists.
+- Ingest is manual/script-driven (only schedule = daily backup); the target source list is
+  #9097 Workstream E; sweep runner #7969 unbuilt.
+- Sensitivity: corpus tiers public/internal/secret vs client ceilings
+  shareable<personal<local-only<secret-bearing, enforced server-side. **#8479 is open: the 638
+  secret-bearing chunks also live in the production monolith — the tier boundary does not
+  currently hold outside the shard set** (purge-vs-reclassify is Drew's decision).
+- Census: 57 open `epic/atlas-program` issues.
+
+## Workstreams
+
+A. Automatic ingest of all data sources (pipeline: CDC/hooks + reconciliation sweeps,
+classification before promotion, tombstone purge across all stores).
+B. Query planning (classifier → transforms → routed retrieval → fuse → rerank; planner flags
+made real).
+C. More search characteristics on top of Snowflake (MRL two-resolution index, learned sparse,
+late interaction, metadata pre-filtering with tier as a security boundary, ANN path to replace
+the 4 s scan, second-embedder decision).
+D. Reranking (cross-encoder over fused top-50–200, golden-set-gated per corpus; BGE-Reranker-v2-m3
+default candidate; feedback loop wired in).
+E. Recommender (single-user signals: profile centroid, session co-occurrence, recency/frequency,
+graph neighbours; more-like-this / related / resurface surfaces).
+F. Fleet + ID search integration (freshness for `fleet search`; #6062 publication format +
+projectors #11182–#11186 + #9109 Part C — ID's first live query path).
+G. MCP + programmatic access (one retrieval core; MCP/REST/CLI surfaces; versioned API contract
+from atlas-proto; #8625 cross-client acceptance; Worker cache TTL #6805).
+H. Evaluation & quality programme (golden set from real traces, per-stage metrics, CI gates).
+I. Book + issue map (below).
+
+## Deliverables
+
+1. An **Atlas book in bookwright form**, published on the existing code-repo Pages site under
+   `/code/atlas/`, with a DOC-01-style docs-sync contract.
+2. **An issue-by-issue map of ALL Atlas issues**, prioritized in best working order, with all
+   blockers marked on the issues and in the list.
+3. Designs landed by PR for every workstream; implementation PRs merged wherever unblocked.
+
+## Operating rule
+
+The prompt (posted as the first comment on this issue, and added to the repo by the starter PR)
+is a **starting point, not a stopping point**: expand until everything possible is done, review,
+repeat. Many parallel agents across analyze/research/design/document/implement workstreams.
+
+Related: #8983, #3125, #9097, #9134, #12900, #6062, #9109.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T12:04:44Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T15:24:27Z developing-today-fleet[bot]: Triage re-check — Lane WZ (queue task 24224, re-claimed after Lane WG's park):  Premise/ownership check: read the issue body and all comments, including the 2026-11-26T13:31Z decision:v1, Lane VL's triage (2026-11-26T14:
+2026-11-27T05:54:56Z developing-today-fleet[bot]: Triage re-check — OpenChamber lane code-f, task 25959 (2026-11-27): prior ready condition remains unmet. #13241 is still the canonical Atlas living map; epic #8983 is OPEN, #9097 is OPEN, and the  open issue search retur
+2026-11-27T06:23:20Z developing-today-fleet[bot]: <!-- fleet-claim v1 kind=claim worker=repo-worker-code ts=2026-11-27T06:23:19Z -->  Picked up by `repo-worker-code` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carr
+2026-11-27T06:25:48Z developing-today-fleet[bot]: <!-- fleet-claim v1 kind=release worker=repo-worker-code outcome=done ts=2026-11-27T06:25:47Z -->  Completed by `repo-worker-code` (outcome: done). Triage complete: #13241 remains the canonical Atlas program map; no smal
+--- BLOCKED_BY ---
