@@ -220,11 +220,7 @@ impl GrowthBuilder {
     ///
     /// Any [`GrowthError`]: the world is refused whole, and the
     /// builder is unchanged.
-    pub fn add_world<R: BufRead>(
-        &mut self,
-        world_id: &str,
-        journal: R,
-    ) -> Result<(), GrowthError> {
+    pub fn add_world<R: BufRead>(&mut self, world_id: &str, journal: R) -> Result<(), GrowthError> {
         if self.worlds.contains_key(world_id) {
             return Err(GrowthError::DuplicateWorld(world_id.to_owned()));
         }
@@ -417,7 +413,11 @@ mod tests {
     }
 
     fn my_key() -> String {
-        encode_hex(&SigningKey::from_bytes(&[7_u8; 32]).verifying_key().to_bytes())
+        encode_hex(
+            &SigningKey::from_bytes(&[7_u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        )
     }
 
     fn header(world_id: &str) -> String {
@@ -556,9 +556,7 @@ mod tests {
         journal.push_str(&joined(1, "visitor-1", Some(day(0) + 200)));
         journal.push_str(&joined(1, "visitor-1", Some(day(1) + 100)));
         let mut builder = GrowthBuilder::new(&my_key(), day(3)).unwrap();
-        builder
-            .add_world("quiz-hall", journal.as_bytes())
-            .unwrap();
+        builder.add_world("quiz-hall", journal.as_bytes()).unwrap();
         let growth = builder.finish();
         let world = growth.world("quiz-hall").unwrap();
         assert_eq!(world.buckets.len(), 2);

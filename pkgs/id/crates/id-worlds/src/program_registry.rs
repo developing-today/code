@@ -488,9 +488,7 @@ fn storage(path: &Path, error: &std::io::Error) -> RegistryError {
 /// (or a withdrawal) durable that the reload in [`Registry::open_dir`]
 /// never sees — and a lost withdrawal makes withdrawn content republishable.
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), RegistryError> {
-    write_atomically_with_parent_sync(path, bytes, |dir| {
-        std::fs::File::open(dir)?.sync_all()
-    })
+    write_atomically_with_parent_sync(path, bytes, |dir| std::fs::File::open(dir)?.sync_all())
 }
 
 /// [`write_atomically`] with the parent-directory sync step supplied by the
