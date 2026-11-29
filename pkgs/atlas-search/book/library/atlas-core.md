@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 62 public modules, grouped by job
+## The 63 public modules, grouped by job
 
-`lib.rs` declares 62 public modules. Grouped by the job they do:
+`lib.rs` declares 63 public modules. Grouped by the job they do:
 
 ### Retrieval
 
