@@ -1434,6 +1434,7 @@ let
         "laptop-autocommit-in-progress"
         "laptop-autocommit-merge-abort"
         "laptop-autocommit-oversized"
+        "laptop-autocommit-marker-guard"
         "laptop-backups-watchdog"
         "laptop-state-backup"
         "laptop-repo-keeper"

@@ -51,6 +51,50 @@ done < <(
   git -C "$d" diff --cached --name-only -z
 )
 git -C "$d" add -u || exit 0
+# Conflict-marker guard (darwin-nix#2353; parity with the sandbox
+# hatch-autocommit marker_guard, hatch-personal#86): refuse to commit
+# a staged diff that ADDS merge-conflict-marker lines. Only ADDED
+# lines are checked (not whole files): legacy files already carrying
+# committed markers (quarantine copies named *.corrupt-*, which keep
+# markers as evidence, and generated projection copies under
+# workspace/cron.d/ and workspace/agents/*/tasks/, whose bodies may
+# quote marker examples) must not wedge every cycle, but no NEW
+# marker enters history — a tracked file gaining <<<<<<< / >>>>>>>
+# lines here (the 2026-11-28 stash-pop pattern, which poisoned the
+# laptop's live opencode config and silently killed every scheduled
+# OpenChamber task for a day, code#16546) would otherwise be
+# committed and pushed within a minute. Separator pairing: a staged
+# bare "=======" added to a file whose STAGED content already
+# carries angle markers also aborts (the partial-resolution shape,
+# where the angle lines entered history earlier and are not in the
+# added set); a bare "=======" in a file with no angle markers is
+# legitimate content (dividers, RST headings) and passes. On a hit:
+# fail the cycle loudly (exit 1, paths named) BEFORE committing; the
+# staged files stay staged, nothing is committed or pushed, and the
+# cycle keeps failing until a human resolves or restores the paths.
+staged_diff="$(git -C "$d" diff --cached -U0 --no-color)"
+marker_files="$(printf '%s\n' "$staged_diff" |
+  awk '/^\+\+\+ b\//{f=substr($0,7)} /^\+(<<<<<<< |>>>>>>> )/{print f}' |
+  grep -v -e '\.corrupt-' -e '^workspace/cron\.d/' -e '^workspace/agents/.*/tasks/' | sort -u)"
+sep_files="$(printf '%s\n' "$staged_diff" |
+  awk '/^\+\+\+ b\//{f=substr($0,7)} /^\+=======$/{print f}' |
+  grep -v -e '\.corrupt-' -e '^workspace/cron\.d/' -e '^workspace/agents/.*/tasks/' | sort -u)"
+if [ -n "$sep_files" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\n' "$marker_files" | grep -qxF "$f" && continue
+    if git -C "$d" show ":$f" 2>/dev/null | grep -qE '^(<<<<<<< |>>>>>>> )'; then
+      marker_files="${marker_files:+$marker_files
+}$f"
+    fi
+  done <<EOF
+$sep_files
+EOF
+fi
+if [ -n "$marker_files" ]; then
+  echo "autocommit: CONFLICT MARKERS staged in $d: $(printf '%s\n' "$marker_files" | sort -u | paste -sd, -) — refusing to commit; resolve or restore these paths first (darwin-nix#2353)" >&2
+  exit 1
+fi
 if ! git -C "$d" diff --cached --quiet; then
   if git -C "$d" commit -q -m "autocommit: $(basename "$d") $(date '+%Y-%m-%d %H:%M')"; then
     echo "autocommit: committed tracked changes in $d"
