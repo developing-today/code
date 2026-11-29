@@ -6,7 +6,7 @@
 //
 //   bun run scripts/quota-forecast-backtest.ts --store-dir <dir> \
 //     [--report-out <md>] [--ledger-out <json>] [--facts-out <jsonl>] \
-//     [--as-of <iso>]
+//     [--as-of <iso>] [--predictions <jsonl>]
 //
 // (Committed as the package.json script `backtest:quota-forecast`.)
 //
@@ -18,23 +18,33 @@
 // --as-of defaults to the store's last reading, never the wall
 // clock, so a run over a fixed store copy is reproducible.
 //
+// --predictions names the C4 prediction log (quota-predictions.jsonl,
+// written by the gatherer): its reset_duration records are scored
+// into the ledger's C4.2 section (#13258). Without it the section
+// stays unmeasured — the scorer is never fed implicitly, so a
+// published ledger's coverage is always the run's own doing.
+//
 // Argument contract (#3352): the whole command line is declared
-// here — the five value options above, in `--opt value` or
+// here — the six value options above, in `--opt value` or
 // `--opt=value` form — and parsed strictly before any file is read
 // or written. An unknown argument, a stray positional, or a
 // present-but-valueless option is a usage error (exit 2) naming the
 // offending argument.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { SnapshotStore } from "../src/snapshots.ts";
-import { buildForecastAccuracyLedger, renderBacktestReport } from "../src/quota-forecast-accuracy.ts";
+import {
+  buildForecastAccuracyLedger,
+  renderBacktestReport,
+  type ResetDurationPredictionInput,
+} from "../src/quota-forecast-accuracy.ts";
 
-const VALUE_OPTIONS = ["--store-dir", "--report-out", "--ledger-out", "--facts-out", "--as-of"] as const;
+const VALUE_OPTIONS = ["--store-dir", "--report-out", "--ledger-out", "--facts-out", "--as-of", "--predictions"] as const;
 type ValueOption = (typeof VALUE_OPTIONS)[number];
 
 function usageError(message: string): never {
   console.error(`quota-forecast-backtest: ${message}`);
   console.error(
-    "usage: quota-forecast-backtest --store-dir <dir> [--report-out <md>] [--ledger-out <json>] [--facts-out <jsonl>] [--as-of <iso>]",
+    "usage: quota-forecast-backtest --store-dir <dir> [--report-out <md>] [--ledger-out <json>] [--facts-out <jsonl>] [--as-of <iso>] [--predictions <jsonl>]",
   );
   process.exit(2);
 }
@@ -46,6 +56,7 @@ function parseArgs(argv: string[]): Record<ValueOption, string | undefined> {
     "--ledger-out": undefined,
     "--facts-out": undefined,
     "--as-of": undefined,
+    "--predictions": undefined,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
@@ -69,6 +80,65 @@ function parseArgs(argv: string[]): Record<ValueOption, string | undefined> {
   return out;
 }
 
+// Load the C4 prediction log's reset_duration records (#13258).
+// Records of other kinds (downtime_window, ...) are not this
+// scorer's input and are skipped silently; a reset_duration record
+// missing a field the scorer needs is counted and named on stderr,
+// never dropped quietly; a line that is not JSON at all is a
+// corrupt log and fails the run loudly.
+async function loadResetDurationPredictions(path: string): Promise<ResetDurationPredictionInput[]> {
+  const text = await readFile(path, "utf8");
+  const out: ResetDurationPredictionInput[] = [];
+  let malformed = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const record = JSON.parse(line) as {
+      kind?: unknown;
+      id?: unknown;
+      subject?: { pool?: unknown; window?: unknown };
+      issued_at?: unknown;
+      basis?: { name?: unknown };
+      methodology_version?: unknown;
+      state?: unknown;
+      prediction?: { earliest?: unknown; latest?: unknown } | null;
+    };
+    if (record.kind !== "reset_duration") continue;
+    const prediction =
+      record.prediction &&
+      typeof record.prediction.earliest === "string" &&
+      typeof record.prediction.latest === "string"
+        ? { earliest: record.prediction.earliest, latest: record.prediction.latest }
+        : null;
+    if (
+      typeof record.id !== "string" ||
+      typeof record.subject?.pool !== "string" ||
+      typeof record.subject?.window !== "string" ||
+      typeof record.issued_at !== "string" ||
+      typeof record.methodology_version !== "string" ||
+      typeof record.state !== "string" ||
+      (record.state === "predicted" && prediction === null)
+    ) {
+      malformed++;
+      continue;
+    }
+    out.push({
+      id: record.id,
+      subject: { pool: record.subject.pool, window: record.subject.window },
+      issued_at: record.issued_at,
+      basis: { name: typeof record.basis?.name === "string" ? record.basis.name : "unknown" },
+      methodology_version: record.methodology_version,
+      state: record.state,
+      prediction,
+    });
+  }
+  if (malformed) {
+    console.error(
+      `quota-forecast-backtest: skipped ${malformed} malformed reset_duration record(s) in ${path}`,
+    );
+  }
+  return out;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const storeDir = args["--store-dir"];
@@ -84,7 +154,10 @@ async function main(): Promise<void> {
     console.error(`quota-forecast-backtest: no snapshot records in ${storeDir} — nothing to score`);
     process.exit(1);
   }
-  const { ledger, facts } = buildForecastAccuracyLedger(records, { asOfMs });
+  const resetDurationPredictions = args["--predictions"]
+    ? await loadResetDurationPredictions(args["--predictions"])
+    : undefined;
+  const { ledger, facts } = buildForecastAccuracyLedger(records, { asOfMs, resetDurationPredictions });
   const report = renderBacktestReport(ledger);
 
   if (args["--report-out"]) {
@@ -100,7 +173,8 @@ async function main(): Promise<void> {
   }
   console.error(
     `quota-forecast-backtest: ${ledger.store.records} records, ${facts.length} scored forecasts, ` +
-      `${ledger.pools.filter((p) => p.rollup.scoreable).length}/${ledger.pools.length} pools scoreable`,
+      `${ledger.pools.filter((p) => p.rollup.scoreable).length}/${ledger.pools.length} pools scoreable, ` +
+      `${ledger.resetDuration?.facts.length ?? 0} scored reset-duration predictions`,
   );
 }
 
