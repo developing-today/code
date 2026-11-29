@@ -170,10 +170,12 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             wanted.push(n);
         }
     }
+    // #16645: an explicitly named PR is the completion's claim, so
+    // its readback row must be the authoritative single-PR read —
+    // never a possibly stale list/search union row (the union is
+    // first-wins above, and search rows lag merges). Always fetch
+    // wanted PRs fresh and replace any union row for them.
     for n in &wanted {
-        if has(&prs, *n) {
-            continue;
-        }
         match gh.json(&[
             "pr".to_string(),
             "view".to_string(),
@@ -183,7 +185,10 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             "--json".to_string(),
             "number,state,isDraft,mergedAt,body".to_string(),
         ]) {
-            Ok(item) => prs.push(item),
+            Ok(item) => {
+                prs.retain(|p| p.get("number").and_then(|x| x.as_i64()) != Some(*n));
+                prs.push(item);
+            }
             Err(e) => die(
                 1,
                 &format!("verify-disposition: cannot read linked PR #{n} in {repo}: {e}"),
@@ -238,10 +243,22 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             follow_up.insert("reason".to_string(), json!(reason));
         }
     }
+    // #16645: the successor is a linked PR for readback purposes —
+    // from_gh keeps only linked or body-marked PRs, and a successor
+    // whose body carries no marker for the issue was silently
+    // dropped, after which the gate rejected the record for the
+    // very absence this builder caused ("successor PR is not in
+    // the readback").
+    let mut effective_linked = linked.clone();
+    if let Some(n) = successor {
+        if !effective_linked.contains(&n) {
+            effective_linked.push(n);
+        }
+    }
     let record = crate::disposition::from_gh(
         &issue_json,
         &prs_json,
-        &linked,
+        &effective_linked,
         if follow_up.is_empty() {
             None
         } else {
@@ -318,6 +335,29 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::follow_up_issue_number;
+
+    #[test]
+    fn successor_without_body_marker_survives_from_gh_16645() {
+        // Regression (#16645): PR #2242 (dezren39/darwin-nix) merged
+        // for issue #2235, but its body carries no Refs/Fixes marker
+        // for #2235. When the operator names it via --follow-up-pr,
+        // the readback builder must keep it in `pulls` (it is in the
+        // effective linked set), or the gate rejects the record with
+        // "successor PR is not in the readback".
+        let issue = json!({"number": 2235, "state": "closed"});
+        let prs = json!([{
+            "number": 2242, "state": "MERGED", "isDraft": false,
+            "mergedAt": "2026-11-29T01:47:18Z",
+            "body": "## Summary\nbackup staging lock; no issue marker"
+        }]);
+        let dropped = crate::disposition::from_gh(&issue, &prs, &[], None, "2026-11-29T06:15:11Z");
+        assert!(dropped["pulls"].as_array().unwrap().is_empty());
+        let kept = crate::disposition::from_gh(&issue, &prs, &[2242], None, "2026-11-29T06:15:11Z");
+        let pulls = kept["pulls"].as_array().unwrap();
+        assert_eq!(pulls.len(), 1);
+        assert_eq!(pulls[0]["number"], 2242);
+        assert_eq!(kept["verdict"], "merged_verified");
+    }
 
     #[test]
     fn follow_up_issue_is_a_number_or_a_same_repo_url() {
