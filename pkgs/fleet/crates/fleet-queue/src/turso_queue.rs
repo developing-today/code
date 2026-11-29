@@ -56,6 +56,7 @@ mod hrana_double;
 mod label_enrich;
 mod lane_share;
 mod lifecycle;
+mod lifecycle_flow;
 mod lifecycle_limits;
 mod lifecycle_park;
 mod lifecycle_wake;
@@ -79,6 +80,7 @@ pub use core::*;
 pub use label_enrich::*;
 pub use lane_share::*;
 pub use lifecycle::*;
+pub use lifecycle_flow::*;
 pub use lifecycle_limits::*;
 pub use lifecycle_park::*;
 pub use lifecycle_wake::*;
@@ -108,6 +110,7 @@ mod tests {
             include_str!("turso_queue/claim.rs"),
             include_str!("turso_queue/claim_filter.rs"),
             include_str!("turso_queue/label_enrich.rs"),
+            include_str!("turso_queue/lifecycle_flow.rs"),
             include_str!("turso_queue/lifecycle.rs"),
             include_str!("turso_queue/lifecycle_limits.rs"),
             include_str!("turso_queue/lifecycle_park.rs"),
