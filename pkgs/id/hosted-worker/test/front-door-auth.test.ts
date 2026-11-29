@@ -77,8 +77,10 @@ function registryDb(): TenancyDatabase {
   };
 }
 
-/** DO-backed env, like front-door.test.ts. */
-function makeEnv(callers: string | undefined = CALLERS_AB) {
+/** DO-backed env, like front-door.test.ts. `callers: null` omits
+ * FRONT_DOOR_CALLERS entirely (the unconfigured case) — a bare
+ * `undefined` argument would fall back to the default directory. */
+function makeEnv(callers: string | null = CALLERS_AB) {
   const calls = { stub: 0 };
   const userDO = new UserDO(
     {
@@ -105,7 +107,7 @@ function makeEnv(callers: string | undefined = CALLERS_AB) {
     },
   };
   const env: Record<string, unknown> = { USERS: ns, TENANCY_DB: registryDb() };
-  if (callers !== undefined) env.FRONT_DOOR_CALLERS = callers;
+  if (callers !== null) env.FRONT_DOOR_CALLERS = callers;
   return { env: env as never, calls };
 }
 
@@ -163,7 +165,7 @@ test("an unknown credential is refused 401, and a non-Bearer authorization is no
 });
 
 test("with no caller directory configured the front door fails closed 503, headers and token notwithstanding", async () => {
-  const { env, calls } = makeEnv(undefined);
+  const { env, calls } = makeEnv(null);
   const r = await worker.fetch(
     req("/v1/state", { authorization: `Bearer ${TOKEN_A}`, "x-binding-id": A, "x-jurisdiction": "us" }),
     env,
