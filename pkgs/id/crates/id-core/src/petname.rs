@@ -718,7 +718,11 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(syncs.get(), 1, "append to an existing journal must not re-sync");
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
 
         let store = Petnames::open(&path).unwrap();
         assert_eq!(store.get(OWNER, ALICE), Some("Ali"));
