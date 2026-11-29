@@ -18,6 +18,9 @@ client = [
   "dep:fleet-cert",
   "dep:rustls",
   "dep:rustls-pki-types",
+  # The client holds the local coordination replica (#8583), so a
+  # client build needs the SQLite store the replica is backed by.
+  "dep:rusqlite",
 ]
 queue-broker = [
   "client",
