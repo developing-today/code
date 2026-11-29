@@ -122,7 +122,7 @@ fn scan_labels(conn: &Connection, table: &str) -> Result<Vec<(Option<String>, u6
         .map_err(|e| Error::backend(format!("label migration: label scan: {e}")))?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u64>(1)?))
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)? as u64))
         })
         .map_err(|e| Error::backend(format!("label migration: label scan: {e}")))?;
     let mut out = Vec::new();
