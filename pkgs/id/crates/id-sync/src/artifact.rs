@@ -2181,7 +2181,7 @@ mod tests {
     fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join(FILE);
-        let mut log = ArtifactLog::default();
+        let log = ArtifactLog::default();
         let first = log.sign(&key(1), &removal(1, 2, &["r1"])).unwrap();
         let error = append_with_parent_sync(&path, &first, |_| {
             Err(io::Error::other("injected directory sync failure"))
