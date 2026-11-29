@@ -69,6 +69,10 @@ pub struct FlowState {
     /// Parked federated-door authorize requests, by state handle.
     pub pending_doors: Mutex<HashMap<String, PendingDoor>>,
     codes: Mutex<HashMap<String, AuthCode>>,
+    /// Established account sessions (#16655), by credential.
+    pub sessions: Mutex<HashMap<String, crate::account::AccountSession>>,
+    /// Claim/approval rate limiter (#16655).
+    pub rate_limiter: crate::account::RateLimiter,
     pub issuer: String,
 }
 
@@ -103,6 +107,8 @@ impl FlowState {
             http: reqwest::Client::new(),
             pending_doors: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
+            rate_limiter: crate::account::RateLimiter::new(),
             issuer,
         }
     }
@@ -539,7 +545,16 @@ fn authorize(flow: &FlowState, p: AuthorizeParams) -> Response {
     if let Some(state) = &p.state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // the account session (#16655): the holder can now review and
+    // dispose of pending claims against the account.
+    let mut resp = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    if let Some(token) = crate::account::establish_session(flow, &account_id, &identity_key) {
+        if let Ok(value) = crate::account::session_cookie(&token).parse() {
+            resp.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    resp
 }
 
 pub async fn authorize_get(

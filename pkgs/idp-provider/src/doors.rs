@@ -60,6 +60,12 @@ pub struct PendingDoor {
     pub upstream_nonce: Option<String>,
     pub pkce_verifier: Option<String>,
     pub expires_at: i64,
+    /// Set when this request is an "add a provider" flow started
+    /// from an established account session (#16655): the account
+    /// the returning identity registers a `session-add` claim
+    /// against. The RP fields are empty in that case — no code is
+    /// minted for a relying party.
+    pub session_add: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -127,7 +133,6 @@ pub async fn door_start(
         );
     }
 
-    let handle = random_b64url(32);
     let is_oidc = door.config.kind == "oidc";
     let upstream_nonce = if is_oidc {
         Some(random_b64url(16))
@@ -150,7 +155,25 @@ pub async fn door_start(
         upstream_nonce: upstream_nonce.clone(),
         pkce_verifier: pkce_verifier.clone(),
         expires_at: now_unix() + PENDING_TTL_SECS,
+        session_add: None,
     };
+    park_and_redirect(flow, door, &name, pending, &client_id)
+}
+
+/// Park a door request under a fresh state handle and redirect
+/// the user to the upstream. Shared by the RP door start and the
+/// session-add start (#16655).
+fn park_and_redirect(
+    flow: &FlowState,
+    door: &DoorRuntime,
+    name: &str,
+    pending: PendingDoor,
+    audit_client_id: &str,
+) -> Response {
+    let handle = random_b64url(32);
+    let is_oidc = door.config.kind == "oidc";
+    let upstream_nonce = pending.upstream_nonce.clone();
+    let pkce_verifier = pending.pkce_verifier.clone();
     match flow.pending_doors.lock() {
         Ok(mut map) => {
             let now = now_unix();
@@ -166,10 +189,10 @@ pub async fn door_start(
         }
     }
     let _ = flow.audit.record(
-        &endpoint(&name),
+        &endpoint(name),
         "challenge",
         "upstream_redirect",
-        &client_id,
+        audit_client_id,
         "",
     );
 
@@ -222,6 +245,70 @@ pub async fn door_start(
         .join("&");
     let location = format!("{}?{}", door.config.authorize_url, query);
     (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+}
+
+/// "Add a provider" start (#16655): called from the account
+/// surface with an established session. There is no relying-party
+/// request to validate — the session IS the authorization — so
+/// the parked request carries the session's account instead, and
+/// the callback registers the returning identity as a
+/// `session-add` pending claim against it.
+pub fn door_start_session_add(
+    flow: &FlowState,
+    name: &str,
+    session: &crate::account::AccountSession,
+    _q: &std::collections::HashMap<String, String>,
+) -> Response {
+    let door = match find_door(flow, name) {
+        Some(d) => d,
+        None => {
+            return denied(
+                flow,
+                &endpoint(name),
+                "unknown_door",
+                "",
+                &session.identity_key,
+                StatusCode::NOT_FOUND,
+                "invalid_request",
+                "unknown door",
+            );
+        }
+    };
+    if !door.enabled() {
+        return denied(
+            flow,
+            &endpoint(name),
+            "door_not_configured",
+            "",
+            &session.identity_key,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "this door is not configured on this provider instance",
+        );
+    }
+    let is_oidc = door.config.kind == "oidc";
+    let pending = PendingDoor {
+        client_id: String::new(),
+        redirect_uri: String::new(),
+        code_challenge: String::new(),
+        nonce: None,
+        scope: String::new(),
+        rp_state: None,
+        door: name.to_string(),
+        upstream_nonce: if is_oidc {
+            Some(random_b64url(16))
+        } else {
+            None
+        },
+        pkce_verifier: if is_oidc {
+            Some(random_b64url(32))
+        } else {
+            None
+        },
+        expires_at: now_unix() + PENDING_TTL_SECS,
+        session_add: Some(session.account_id.clone()),
+    };
+    park_and_redirect(flow, door, name, pending, "")
 }
 
 pub async fn door_callback(
@@ -442,6 +529,21 @@ pub async fn door_callback(
     };
     let identity_key = format!("{}:{}", door.identity_provider(), subject);
 
+    // Session-add completion (#16655): this door round trip was
+    // started from an established account session to add a
+    // provider to THAT account. The returning identity registers
+    // as a pending claim against it — born proposed by an
+    // authenticated session, disposed of by the same surface.
+    if let Some(target_account) = pending.session_add.clone() {
+        return session_add_callback(
+            flow,
+            &name,
+            &target_account,
+            &subject,
+            &identity_key,
+        );
+    }
+
     // A verified email can propose a link to one uniquely matching
     // account, but never grants access. This narrow path is checked
     // only for identities the store has never seen; active, pending,
@@ -459,6 +561,18 @@ pub async fn door_callback(
                 }
             };
             if let Some(account_id) = matched_account {
+                if !registration_allowed(flow, &account_id, &name, &subject) {
+                    return denied(
+                        flow,
+                        &endpoint(&name),
+                        "claim_rate_limited",
+                        &client_id,
+                        &identity_key,
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "rate_limited",
+                        "too many pending registrations; try again later",
+                    );
+                }
                 if flow
                     .identities
                     .register_pending(&name, &subject, &account_id, "email-match")
@@ -484,29 +598,20 @@ pub async fn door_callback(
         }
     }
 
-    // Deny-by-default gate, enforced in the provider, before any
-    // direct link or code exists. Email-match above creates pending only.
-    if !flow.registry.is_allowlisted(&identity_key) {
-        return denied(
-            flow,
-            &endpoint(&name),
-            "not_allowlisted",
-            &client_id,
-            &identity_key,
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            "identity is not on the allowlist",
-        );
-    }
-
-    // Link state (#13415/#13972): active proceeds on the account
-    // its row names; pending is denied without issuing a code;
-    // unlinked is denied (an operator's unlink is never silently
-    // undone); never-seen ENROLLS by this login into a fresh
-    // account of its own holding only `read-only` (#15249, design
-    // #9086 §4.4) — never into the config account, whose declared
-    // identities were seeded at startup — with the event in the
-    // identity history and the audit record.
+    // Link state (#13415/#13972). The store is authoritative for
+    // identities it knows: an `active` row proceeds on the account
+    // its row names — including a row an established session
+    // approved, which was never on the config allowlist (approval
+    // is the trust act that replaces listing for that identity,
+    // #16655); `pending` is acknowledged without a code; `unlinked`
+    // is denied (an operator's unlink is never silently undone).
+    // The deny-by-default allowlist still gates the only remaining
+    // case, a never-seen identity: allowlisted, it ENROLLS by this
+    // login into a fresh account of its own holding only
+    // `read-only` (#15249, design #9086 §4.4) — never into the
+    // config account, whose declared identities were seeded at
+    // startup — with the event in the identity history and the
+    // audit record.
     let account_id = match flow.identities.status(&name, &subject) {
         Ok(Some(ref s)) if s == "active" => match flow.identities.account_id_for(&name, &subject) {
             Ok(Some(id)) => id,
@@ -542,34 +647,48 @@ pub async fn door_callback(
                 "identity is not linked to an account",
             );
         }
-        Ok(None) => match flow.identities.enroll_with_email(
-            &name,
-            &subject,
-            "door-login",
-            verified_email.as_deref(),
-        ) {
-            Ok((account_id, event)) => {
-                if flow
-                    .audit
-                    .record("link", "allowed", event, &client_id, &identity_key)
-                    .is_err()
-                {
+        Ok(None) => {
+            if !flow.registry.is_allowlisted(&identity_key) {
+                return denied(
+                    flow,
+                    &endpoint(&name),
+                    "not_allowlisted",
+                    &client_id,
+                    &identity_key,
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    "identity is not on the allowlist",
+                );
+            }
+            match flow.identities.enroll_with_email(
+                &name,
+                &subject,
+                "door-login",
+                verified_email.as_deref(),
+            ) {
+                Ok((account_id, event)) => {
+                    if flow
+                        .audit
+                        .record("link", "allowed", event, &client_id, &identity_key)
+                        .is_err()
+                    {
+                        return err_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "server_error",
+                            "audit write failed",
+                        );
+                    }
+                    account_id
+                }
+                Err(_) => {
                     return err_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "server_error",
-                        "audit write failed",
+                        "identity enrollment failed",
                     );
                 }
-                account_id
             }
-            Err(_) => {
-                return err_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "server_error",
-                    "identity enrollment failed",
-                );
-            }
-        },
+        }
         Err(_) => {
             return err_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -600,5 +719,120 @@ pub async fn door_callback(
     if let Some(state) = &pending.rp_state {
         location.push_str(&format!("&state={state}"));
     }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    // A completed login with an active identity also establishes
+    // the account session (#16655): the holder can now review and
+    // dispose of pending claims against the account.
+    let mut resp = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    if let Some(token) = crate::account::establish_session(flow, &account_id, &identity_key) {
+        if let Ok(value) = crate::account::session_cookie(&token).parse() {
+            resp.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    resp
+}
+
+/// The claim-spam control (#13972 §4): a pending registration is
+/// admitted only within both the per-account and the
+/// per-provider-subject windows.
+fn registration_allowed(flow: &FlowState, account_id: &str, provider: &str, subject: &str) -> bool {
+    flow.rate_limiter.allow(
+        &format!("register:account:{account_id}"),
+        crate::account::REGISTER_PER_ACCOUNT_MAX,
+        crate::account::REGISTER_WINDOW_SECS,
+    ) && flow.rate_limiter.allow(
+        &format!("register:subject:{provider}:{subject}"),
+        crate::account::REGISTER_PER_SUBJECT_MAX,
+        crate::account::REGISTER_WINDOW_SECS,
+    )
+}
+
+/// Complete a session-add door round trip (#16655): the returning
+/// identity registers as a pending claim against the session's
+/// account, and the user is handed back to the claims surface.
+/// A claim or link that already names that account is a no-op
+/// success; anything else is denied and audited.
+fn session_add_callback(
+    flow: &FlowState,
+    name: &str,
+    target_account: &str,
+    subject: &str,
+    identity_key: &str,
+) -> Response {
+    let claims_page = format!("{}/account/claims", flow.issuer);
+    let back_to_claims = || {
+        (
+            StatusCode::FOUND,
+            [(header::LOCATION, claims_page.clone())],
+        )
+            .into_response()
+    };
+    match flow.identities.status(name, subject) {
+        Ok(None) => {
+            if !registration_allowed(flow, target_account, name, subject) {
+                return denied(
+                    flow,
+                    &endpoint(name),
+                    "claim_rate_limited",
+                    "",
+                    identity_key,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    "too many pending registrations; try again later",
+                );
+            }
+            if flow
+                .identities
+                .register_pending(name, subject, target_account, "session-add")
+                .is_err()
+            {
+                return err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "identity registration failed",
+                );
+            }
+            if flow
+                .audit
+                .record(&endpoint(name), "challenge", "claim_registered", "", identity_key)
+                .is_err()
+            {
+                return err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "audit write failed",
+                );
+            }
+            back_to_claims()
+        }
+        Ok(Some(ref s)) if s == "pending" || s == "active" => {
+            match flow.identities.account_id_for(name, subject) {
+                Ok(Some(ref a)) if a == target_account => back_to_claims(),
+                _ => denied(
+                    flow,
+                    &endpoint(name),
+                    "session_add_conflict",
+                    "",
+                    identity_key,
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    "identity is registered to a different account",
+                ),
+            }
+        }
+        Ok(Some(_)) => denied(
+            flow,
+            &endpoint(name),
+            "identity_unlinked",
+            "",
+            identity_key,
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "identity is not linked to an account",
+        ),
+        Err(_) => err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "identity store unavailable",
+        ),
+    }
 }

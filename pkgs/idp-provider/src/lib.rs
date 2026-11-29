@@ -9,7 +9,11 @@
 //! The federated doors (#13411 GitHub, #13412 Google, #13414
 //! Microsoft) hang off `/door/{name}/start|callback`; link state
 //! lives in the runtime identity store (#13415), seeded from the
-//! provider config. The config account's declared identities link
+//! provider config. A door login with an active identity also
+//! establishes the minimal account session (#16655), which serves
+//! the pending-claim approval surface under `/account` — the only
+//! session this provider issues, scoped to account-management
+//! acts. The config account's declared identities link
 //! to that account; any other allowlisted identity enrolls at
 //! first login into its own read-only account (#15249). Signing keys
 //! are a set (Slice 5 rollover): the JWKS can publish several
@@ -28,6 +32,7 @@
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
 
+pub mod account;
 pub mod audit;
 pub mod doors;
 pub mod flow;
@@ -301,6 +306,17 @@ pub fn build_app_with_flow(config: Config, jwks: Jwks, flow: Option<Arc<FlowStat
         .route("/userinfo", get(flow::userinfo))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
+        .route("/account/session", get(account::session_info))
+        .route("/account/claims", get(account::list_claims))
+        .route(
+            "/account/claims/approve",
+            axum::routing::post(account::approve_claim),
+        )
+        .route(
+            "/account/claims/reject",
+            axum::routing::post(account::reject_claim),
+        )
+        .route("/account/add/{name}", get(account::add_provider_start))
         .with_state(state)
 }
 
