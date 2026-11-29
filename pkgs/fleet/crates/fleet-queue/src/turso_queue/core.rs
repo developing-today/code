@@ -1119,7 +1119,7 @@ impl Clone for Arg {
     }
 }
 
-pub(crate) const SCHEMA: [&str; 46] = [
+pub(crate) const SCHEMA: [&str; 48] = [
     "CREATE TABLE IF NOT EXISTS tasks (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, \
         queue TEXT NOT NULL, manual_only INTEGER NOT NULL DEFAULT 0, title TEXT, body TEXT, \
@@ -1181,6 +1181,21 @@ pub(crate) const SCHEMA: [&str; 46] = [
         worker_id TEXT PRIMARY KEY, \
         session_id TEXT NOT NULL UNIQUE, \
         created_at TEXT NOT NULL)",
+    // #16909 (#2072 req 5, R2a): the OpenClaw origination mapping —
+    // one durable row per (OpenClaw context, OpenCode session)
+    // pair, recorded at session-creation time through the broker
+    // seam in turso_queue::origination. The pair is the primary
+    // key, so recording the same pair twice is one row (the first
+    // write wins). The row projects into the work::activity
+    // OperationMapping shape for the attribution consumers.
+    "CREATE TABLE IF NOT EXISTS origination_mappings (\
+        openclaw_context_id TEXT NOT NULL, \
+        opencode_session_id TEXT NOT NULL, \
+        started_at TEXT NOT NULL, \
+        worker TEXT NOT NULL, \
+        PRIMARY KEY (openclaw_context_id, opencode_session_id))",
+    "CREATE INDEX IF NOT EXISTS origination_mappings_session \
+        ON origination_mappings(opencode_session_id)",
     "CREATE TABLE IF NOT EXISTS events (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, worker_id TEXT, task_id INTEGER, \
         kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', \

@@ -1072,6 +1072,8 @@ pub fn dispatch(t: &TursoBackend, path: &str, req: &Value) -> Value {
         "/note-list" => verb_note_list(t, req),
         "/note-edit" => verb_note_edit(t, req),
         "/note-remove" => verb_note_remove(t, req),
+        "/origination-record" => verb_origination_record(t, req),
+        "/origination-list" => verb_origination_list(t, req),
         "/outbox-enqueue" => verb_outbox_enqueue(t, req),
         "/outbox-claim" => verb_outbox_claim(t, req),
         "/outbox-resolve" => verb_outbox_resolve(t, req),

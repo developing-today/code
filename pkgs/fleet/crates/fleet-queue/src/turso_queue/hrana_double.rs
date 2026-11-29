@@ -8,6 +8,9 @@ use super::claim::claim_by_id;
 use super::core::TursoBackend;
 use super::dispatch;
 use super::lifecycle::{verb_bind, verb_claim};
+use super::origination::{
+    origination_to_operation_mapping, verb_origination_list, verb_origination_record,
+};
 use super::repair::verb_repair;
 use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
 use serde_json::{Value, json};
@@ -640,6 +643,186 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
         &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_other16909"}),
     );
     assert_eq!(refused["ok"], false, "a native-vs-native conflict still refuses: {refused}");
+}
+
+fn origination_count(d: &Double) -> i64 {
+    let c = direct(d);
+    c.query_row("SELECT COUNT(*) FROM origination_mappings", [], |r| {
+        r.get(0)
+    })
+    .expect("origination count")
+}
+
+#[test]
+fn origination_record_readback_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): recording that one
+    // OpenClaw context started one OpenCode session persists
+    // every field of the mapping in the queue DB, readable back
+    // through the broker seam — the record the slice-1/4
+    // attribution consumers were missing.
+    let d = start("orig-record", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    // Blank identities are typed rejections, never stored rows.
+    let no_worker = verb_origination_record(
+        &b,
+        &json!({"openclaw_context_id": "ocx_ctx_16909", "opencode_session_id": "ses_orig16909"}),
+    );
+    assert_eq!(no_worker["ok"], false, "{no_worker}");
+    let blank_ctx = verb_origination_record(
+        &b,
+        &json!({"openclaw_context_id": "  ", "opencode_session_id": "ses_orig16909", "worker": "openclaw-host"}),
+    );
+    assert_eq!(blank_ctx["ok"], false, "{blank_ctx}");
+    assert_eq!(origination_count(&d), 0, "refusals write nothing");
+
+    let out = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_16909",
+            "opencode_session_id": "ses_orig16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:00:00Z",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["created"], true, "{out}");
+    let row = &out["row"];
+    assert_eq!(row["openclaw_context_id"], "ocx_ctx_16909");
+    assert_eq!(row["opencode_session_id"], "ses_orig16909");
+    assert_eq!(row["started_at"], "2026-11-29T21:00:00Z");
+    assert_eq!(row["worker"], "openclaw-host");
+
+    // The stored row itself, read directly, carries the same
+    // fields — the verb's readback is not a request echo.
+    let c = direct(&d);
+    let (ctx, ses, started, worker): (String, String, String, String) = c
+        .query_row(
+            "SELECT openclaw_context_id, opencode_session_id, started_at, worker \
+             FROM origination_mappings",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .expect("stored origination row");
+    assert_eq!(
+        (ctx.as_str(), ses.as_str(), started.as_str(), worker.as_str()),
+        (
+            "ocx_ctx_16909",
+            "ses_orig16909",
+            "2026-11-29T21:00:00Z",
+            "openclaw-host"
+        )
+    );
+
+    // Readback through the list seam, by session and by context.
+    let by_session = verb_origination_list(&b, &json!({"opencode_session_id": "ses_orig16909"}));
+    assert_eq!(by_session["ok"], true, "{by_session}");
+    assert_eq!(by_session["count"], 1);
+    assert_eq!(
+        by_session["rows"][0]["row"]["openclaw_context_id"],
+        "ocx_ctx_16909"
+    );
+    let by_context = verb_origination_list(&b, &json!({"openclaw_context_id": "ocx_ctx_16909"}));
+    assert_eq!(by_context["count"], 1);
+    // Neither key (or both) is a usage error, not an empty list.
+    let neither = verb_origination_list(&b, &json!({}));
+    assert_eq!(neither["ok"], false, "{neither}");
+}
+
+#[test]
+fn origination_projection_shape_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): the stored record
+    // projects into the existing OperationMapping shape with no
+    // new shape and no reader change — operation_id carries the
+    // originating context identity, session_id the OpenCode
+    // session id, remote_ids carries the OpenClaw context id.
+    let d = start("orig-projection", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    let out = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_proj",
+            "opencode_session_id": "ses_proj16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:05:00Z",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+
+    // The verb's own projection payload.
+    let m = &out["operation_mapping"];
+    assert_eq!(m["operation_id"], "ocx_ctx_proj");
+    assert_eq!(m["session_id"], "ses_proj16909");
+    assert_eq!(m["outbox_id"], Value::Null);
+    assert_eq!(m["remote_ids"], json!(["ocx_ctx_proj"]));
+
+    // The typed projection the classifier consumes.
+    let typed = origination_to_operation_mapping(&out["row"]).expect("the stored row projects");
+    assert_eq!(typed.operation_id, "ocx_ctx_proj");
+    assert_eq!(typed.session_id, "ses_proj16909");
+    assert_eq!(typed.outbox_id, None);
+    assert_eq!(typed.remote_ids, vec!["ocx_ctx_proj".to_string()]);
+
+    // The list seam carries the same projection per entry.
+    let listed = verb_origination_list(&b, &json!({"opencode_session_id": "ses_proj16909"}));
+    assert_eq!(
+        listed["rows"][0]["operation_mapping"]["operation_id"],
+        "ocx_ctx_proj"
+    );
+    assert_eq!(
+        listed["rows"][0]["operation_mapping"]["remote_ids"],
+        json!(["ocx_ctx_proj"])
+    );
+}
+
+#[test]
+fn origination_record_duplicate_is_idempotent_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): recording the same
+    // (context, session) pair twice is idempotent — one record,
+    // no error, no duplicate; the first write wins, so a
+    // re-creation attempt with different marks changes nothing.
+    let d = start("orig-idempotent", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    let first = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:10:00Z",
+        }),
+    );
+    assert_eq!(first["created"], true, "{first}");
+    let again = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup16909",
+            "worker": "another-host",
+            "started_at": "2026-11-29T21:11:00Z",
+        }),
+    );
+    assert_eq!(again["ok"], true, "a duplicate record is not an error: {again}");
+    assert_eq!(again["created"], false, "{again}");
+    assert_eq!(again["row"]["worker"], "openclaw-host", "the first write wins");
+    assert_eq!(again["row"]["started_at"], "2026-11-29T21:10:00Z");
+    assert_eq!(origination_count(&d), 1, "one record for the pair");
+
+    // A different session under the same context is a different
+    // pair and does record.
+    let other = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup_other",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:12:00Z",
+        }),
+    );
+    assert_eq!(other["created"], true, "{other}");
+    assert_eq!(origination_count(&d), 2);
 }
 
 #[test]
