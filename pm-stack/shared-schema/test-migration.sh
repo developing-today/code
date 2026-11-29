@@ -15,6 +15,8 @@ up5="$migrations/20261129_0002_agg_views.up.sql"
 down5="$migrations/20261129_0002_agg_views.down.sql"
 up6="$migrations/20261129_0003_agg_alerts.up.sql"
 down6="$migrations/20261129_0003_agg_alerts.down.sql"
+up7="$migrations/20261129_0004_shared_items_links.up.sql"
+down7="$migrations/20261129_0004_shared_items_links.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -74,6 +76,10 @@ psql_test <"$up5"
 # #1744: the agg_alerts_* tables depend on no earlier table; they
 # apply after agg_views and roll back before it (reverse order).
 psql_test <"$up6"
+# #1744 Move 2: shared_items / shared_links depend on no earlier
+# table (shared_links references shared_items inside the same
+# migration); they apply after the alerts tables.
+psql_test <"$up7"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -541,6 +547,79 @@ if [[ $al_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_alerts_* tables created and removed by the paired migrations"
+
+# --- #1744 shared_items / shared_links: shape, grants, constraints ------------
+psql_test -c "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('developing-today/code#1744', 'developing-today/code', 1744,
+   'issue', 'https://github.com/developing-today/code/issues/1744',
+   'https://api.github.com/repos/developing-today/code/issues/1744',
+   'pm stack: centralize', 'open', now(), now(), now(), now());"
+psql_test -c "INSERT INTO public.shared_links
+  (subject, ref, relation, created_at)
+  VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', 'tracks', now());"
+psql_test -c "INSERT INTO public.shared_links
+  (subject, ref, created_at)
+  VALUES ('gh:developing-today/code#1', 'developing-today/code#1744', now());"
+
+si_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.shared_items'::regclass), ':',
+  has_table_privilege('service_role', 'public.shared_items', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_items', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_links', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_links', 'DELETE')::text)")"
+if [[ $si_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on shared_items/shared_links: $si_privs" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links have RLS enabled and service_role grants"
+
+si_defaults="$(psql_test -Atc "SELECT concat(draft::text, ':', merged::text, ':', labels::text, ':', assignees::text)
+  FROM public.shared_items WHERE ref = 'developing-today/code#1744'")"
+if [[ $si_defaults != "false:false:[]:[]" ]]; then
+  echo "unexpected shared_items defaults: $si_defaults" >&2
+  exit 1
+fi
+si_relation="$(psql_test -Atc "SELECT relation FROM public.shared_links
+  WHERE subject = 'gh:developing-today/code#1'")"
+if [[ $si_relation != "relates" ]]; then
+  echo "unexpected shared_links default relation: $si_relation" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links defaults match the projector contract"
+
+expect_rejected "#1744 bad shared item kind" "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('o/r#2', 'o/r', 2, 'task', 'u', 'a', 't', 'open', now(), now(), now(), now())"
+expect_rejected "#1744 bad shared item state" "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('o/r#3', 'o/r', 3, 'issue', 'u', 'a', 't', 'merged', now(), now(), now(), now())"
+expect_rejected "#1744 duplicate link triple" "INSERT INTO public.shared_links
+  (subject, ref, relation, created_at)
+  VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', 'tracks', now())"
+expect_rejected "#1744 link for a missing item" "INSERT INTO public.shared_links
+  (subject, ref, created_at)
+  VALUES ('kaneo:proj/task-1', 'o/r#404', now())"
+expect_rejected "#1744 delete of a linked item" "DELETE FROM public.shared_items
+  WHERE ref = 'developing-today/code#1744'"
+
+if psql_test <"$down7" >/dev/null 2>&1; then
+  echo "#1744 shared_items/shared_links down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 shared_items/shared_links down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.shared_links; DELETE FROM public.shared_items;'
+psql_test <"$down7"
+si_remaining="$(psql_test -Atc "SELECT (to_regclass('public.shared_items') IS NULL
+  AND to_regclass('public.shared_links') IS NULL)::text")"
+if [[ $si_remaining != true ]]; then
+  echo "#1744 shared_items/shared_links down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
