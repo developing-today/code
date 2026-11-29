@@ -2136,11 +2136,14 @@ mod tests {
     /// #16789, the resumed range: B already holds a note's create and first
     /// revision — the state an interrupted sync under the old order leaves,
     /// revisions folded under the default public policy — while A has since
-    /// scoped the note and added a second revision. The resumed session's offers
-    /// are the policy event and the new revision; checked against A's store log,
-    /// the reviser's key sorts ahead of the owner's, so key order alone would
-    /// deliver the new revision first. The session must still deliver the policy
-    /// first, and B's fold must end scoped, with every revision present.
+    /// scoped the note and added two revisions. The resumed session's offers
+    /// are the two new revisions and the policy event; checked against A's
+    /// store log, the reviser's key sorts ahead of the owner's, so key order
+    /// alone would deliver both revisions before the policy. A cut after the
+    /// first committed batch shows the resume still delivers the policy first:
+    /// it is stored on B (its chain is already satisfied there), and the last
+    /// revision has not been delivered. The session then completes, and B's
+    /// fold ends scoped, with every revision present.
     #[tokio::test(flavor = "multi_thread")]
     async fn test_range_sync_restates_policy_before_new_revisions_on_resume_16789() {
         let (_da, mut a) = open();
@@ -2219,6 +2222,22 @@ mod tests {
             ),
         )
         .unwrap();
+        let revise3 = chain::sign(
+            &reviser,
+            2,
+            Some(revise2.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"fourth"),
+                    parents: vec![revise2.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
         let access = NoteAccess::Scoped(vec![NoteGrant {
             principal: NotePrincipal::User(reviser_key),
             role: NoteRole::Write,
@@ -2256,11 +2275,13 @@ mod tests {
                 create.clone(),
                 revise1.clone(),
                 revise2.clone(),
+                revise3.clone(),
                 policy.clone(),
             ],
         );
-        // The premise, checked against A's store log: the new revision and the
-        // policy are A's only offers to B, and key order puts the revision first.
+        // The premise, checked against A's store log: the two new revisions and
+        // the policy are A's only offers to B, and key order puts both revisions
+        // before the policy.
         let log: Vec<Id> = a
             .sync_entries()
             .unwrap()
@@ -2270,8 +2291,52 @@ mod tests {
             .collect();
         assert_eq!(
             log,
-            vec![*revise2.id.as_bytes(), *policy.id.as_bytes()],
-            "key order alone would deliver the revision before the policy"
+            vec![
+                *revise2.id.as_bytes(),
+                *revise3.id.as_bytes(),
+                *policy.id.as_bytes()
+            ],
+            "key order alone would deliver both revisions before the policy"
+        );
+        // Cut the resumed session after its first committed solo batch: the
+        // policy must be that batch — stored, since B already holds its chain —
+        // and the last revision must not have been delivered at all.
+        let bound = [
+            create.bytes.len(),
+            revise1.bytes.len(),
+            revise2.bytes.len(),
+            revise3.bytes.len(),
+            policy.bytes.len(),
+        ]
+        .into_iter()
+        .min()
+        .unwrap()
+            - 1;
+        let (first_a, first_b) = loopback_gated_bounded(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::AfterRecordsWhenCommitted {
+                records: 2,
+                signal: CommitSignal::default(),
+                committed: 1,
+            },
+            &testing::open_gate(),
+            testing::key(0xd9),
+            bound,
+        )
+        .await
+        .unwrap();
+        assert!(first_a.is_err(), "the cut ends the dialer's session");
+        assert!(first_b.is_err(), "the acceptor sees the connection close");
+        assert!(
+            ids(&b).contains(policy.id.as_bytes()),
+            "the resumed session delivered the policy event first"
+        );
+        assert!(
+            !ids(&b).contains(revise3.id.as_bytes()) && !b.is_waiting(&revise3.id),
+            "the last revision was not delivered before the cut"
         );
         let (done_a, done_b) = loopback(
             &mut a,
@@ -2295,6 +2360,11 @@ mod tests {
             record.policy,
             Some(access),
             "after the resume, B folds the note under its scoped policy"
+        );
+        assert_eq!(
+            record.revisions.len(),
+            4,
+            "the create and all three revisions folded on the receiver"
         );
     }
 
