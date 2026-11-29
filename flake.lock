@@ -31,11 +31,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794654022,
-        "narHash": "sha256-0w9dkDfIq5VK6RMset1Jw7D2lcnvZWW78c2epNYxbCc=",
+        "lastModified": 1795928430,
+        "narHash": "sha256-O+tNq2ZQntRRznvX5n2refeSfwC3rETrvsGEivITIaE=",
         "owner": "selfhost-it",
         "repo": "antigravity-cli-nix",
-        "rev": "c081b0688d176cf315418b49afbcc600e2461ade",
+        "rev": "9fdbb3dcdd1db60b59973cff3b8a294653c89366",
         "type": "github"
       },
       "original": {
