@@ -16,7 +16,7 @@
     "declaration": false,
     "sourceMap": true,
     "outDir": "./dist",
-    "rootDir": "./src",
+    "rootDir": "..",
     "types": ["node"],
     "paths": {
       "@/*": ["./src/*"]
