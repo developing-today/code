@@ -1,0 +1,179 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawn, type Subprocess } from "bun";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
+import {
+  dailyReportPeriod,
+  monthlyReportPeriod,
+  quarterlyReportPeriod,
+  weeklyReportPeriod,
+} from "../src/report-periods.ts";
+import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
+import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-timeline.ts";
+
+// C7 leaf 4 serving integration (#12351): the pure spaces/timeline
+// module (slice 1, PR #15887) read back through the aggregator's real
+// serving paths, seeded from stored report records.
+//
+// Oracles:
+// - read-back: one real-day page entry and its weekly parent are
+//   served from the stored records — the seeded daily record's id
+//   appears on its day node, nested under the seeded weekly record's
+//   week, month, and quarter;
+// - discoverability: the served timeline always marks exactly one
+//   current quarter, and the spaces/timeline pages are registered
+//   landings with the four stable space keys in order;
+// - honesty: space sections with no source are served visibly
+//   unavailable (available: false, "not available"), never invented;
+// - links: every served timeline reference resolves — missingLinks
+//   is empty and the C6/C8 reference entries name the seeded day and
+//   its weekly parent.
+let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
+let port = 0;
+let recordsFile = "";
+let dailyRecordId = "";
+
+function record(kind: "daily" | "weekly" | "monthly" | "quarterly", id: string, cursor: string) {
+  const period =
+    kind === "daily"
+      ? dailyReportPeriod(id)
+      : kind === "weekly"
+        ? weeklyReportPeriod(id)
+        : kind === "monthly"
+          ? monthlyReportPeriod(id)
+          : quarterlyReportPeriod(id);
+  return makeReportRecord(
+    {
+      period,
+      asOf: "2026-11-24T18:00:00.000Z",
+      templateVersion: "c7/v1",
+      sourceCursor: cursor,
+      sources: [],
+      blocks: [{ id: `b-${cursor}`, text: `block ${cursor}`, relatedAt: "2026-11-24T17:00:00.000Z" }],
+    },
+    "2026-11-24T18:00:00.000Z",
+  );
+}
+
+async function get(path: string): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}${path}`);
+}
+
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "project-spaces-serving-"));
+  recordsFile = join(dir, "report-records.jsonl");
+  await appendReportRecord(recordsFile, record("quarterly", "2026-Q4", "q1"));
+  await appendReportRecord(recordsFile, record("monthly", "2026-11", "m1"));
+  await appendReportRecord(recordsFile, record("weekly", "2026-11-23", "w1"));
+  const daily = await appendReportRecord(recordsFile, record("daily", "2026-11-24", "d1"));
+  dailyRecordId = daily.record.id;
+  const stored = await readReportRecords(recordsFile);
+  expect(stored.map((r) => r.id)).toContain(dailyRecordId);
+
+  port = 6300 + Math.floor(Math.random() * 700);
+  proc = spawn({
+    cmd: ["bun", "run", "src/server.ts"],
+    cwd: import.meta.dir + "/..",
+    env: {
+      ...Bun.env,
+      PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
+      PM_AGG_SOURCE: "fixtures",
+      PM_AGG_STORE_BACKEND: "file",
+      PM_AGG_ACTIONS_FILE: join(dir, "actions.json"),
+      PM_AGG_OUTAGE_QUEUE_FILE: join(dir, "outage-queue.json"),
+      PM_AGG_EVENTS_FILE: join(dir, "events.json"),
+      PM_AGG_IDENTITY_REGISTRY_FILE: join(dir, "identity-registry.json"),
+      PM_AGG_BREAK_GLASS_FILE: join(dir, "break-glass-tokens.json"),
+      PM_AGG_REPORT_RECORDS_FILE: recordsFile,
+      FLEET_METADATA_DB: join(dir, "pm-metadata.sqlite"),
+    },
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const deadline = Date.now() + 8000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (res.ok) {
+        ready = true;
+        break;
+      }
+    } catch {
+      /* not up yet */
+    }
+    await Bun.sleep(120);
+  }
+  expect(ready).toBe(true);
+}, 60_000);
+
+afterAll(() => {
+  proc?.kill();
+});
+
+describe("project spaces serving (#12351)", () => {
+  test("the four stable landings are served; missing sections stay visibly unavailable", async () => {
+    const res = await get("/api/spaces.json");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { spaces: ProjectSpace[] };
+    expect(body.spaces.map((s) => s.key)).toEqual([...SPACES]);
+    const fleet = body.spaces.find((s) => s.key === "Fleet")!;
+    const exists = fleet.sections.find((s) => s.name === "exists")!;
+    expect(exists.available).toBe(false);
+    expect(exists.text).toBeNull();
+    const related = fleet.sections.find((s) => s.name === "related")!;
+    expect(related.available).toBe(true);
+    expect(fleet.related).toEqual(["PM stack", "Atlas", "ID"]);
+  });
+
+  test("the spaces page renders every landing with not-available sections", async () => {
+    const res = await get("/spaces");
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("Project spaces");
+    for (const key of SPACES) expect(body).toContain(key);
+    expect(body).toContain("not available");
+  });
+});
+
+describe("reports timeline serving (#12351)", () => {
+  test("one real-day entry and its weekly parent read back from stored records", async () => {
+    const res = await get("/api/timeline.json");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      timeline: TimelineIndex;
+      entries: TimelineIndexEntry[];
+      missingLinks: string[];
+    };
+    const currents = body.timeline.quarters.filter((q) => q.current);
+    expect(currents.length).toBe(1);
+    expect(currents[0]!.quarter).toBe(body.timeline.currentQuarter);
+
+    const quarter = body.timeline.quarters.find((q) => q.quarter === "2026-Q4")!;
+    expect(quarter).toBeDefined();
+    const month = quarter.months.find((m) => m.month === "2026-11")!;
+    const week = month.weeks.find((w) => w.week === "2026-11-23")!;
+    const day = week.days.find((d) => d.day === "2026-11-24")!;
+    expect(day.recordIds).toContain(dailyRecordId);
+
+    expect(body.missingLinks).toEqual([]);
+    const entryIds = body.entries.map((e) => e.id);
+    expect(entryIds).toContain("quarter:2026-Q4");
+    expect(entryIds).toContain("week:2026-11-23");
+    expect(entryIds).toContain("day:2026-11-24");
+  });
+
+  test("the timeline page renders the nested index with a marked current quarter", async () => {
+    const res = await get("/timeline");
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("Reports timeline");
+    expect(body).toContain("Current quarter:");
+    expect(body).toContain("(current)");
+    expect(body).toContain("2026-Q4");
+    expect(body).toContain("2026-11-24");
+  });
+});
