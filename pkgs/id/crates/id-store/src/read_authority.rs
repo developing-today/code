@@ -412,6 +412,7 @@ mod tests {
         let mut log = NoteCheckpoints::new();
         log.create_with_access(
             hash(10),
+            hash(70),
             author(1),
             content(b"scoped"),
             NoteAccess::Scoped(vec![]),
@@ -680,6 +681,7 @@ mod tests {
                 .unwrap();
             log.create_with_access(
                 hash(12),
+                hash(72),
                 author(A),
                 content(b"a shared with c"),
                 NoteAccess::Scoped(vec![grant(author(C), NoteRole::Read)]),

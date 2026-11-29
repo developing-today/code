@@ -130,6 +130,7 @@ mod tests {
         let mut log = NoteCheckpoints::new();
         log.create_with_access(
             hash(10),
+            hash(70),
             author(1),
             content(b"private"),
             NoteAccess::Scoped(vec![]),
@@ -242,6 +243,7 @@ mod tests {
         let mut log = private_note();
         log.create_with_access(
             hash(11),
+            hash(71),
             author(1),
             content(b"other"),
             NoteAccess::Scoped(vec![]),

@@ -37,7 +37,8 @@ use id_store::documents::{DOCUMENT_KIND, DocumentRef, REMOVAL_KIND};
 use id_store::identity::{IDENTITY_KIND, is_identity_kind};
 use id_store::notes::{
     AppliedNote, CREATE_KIND as NOTE_CREATE_KIND, NoteFoldError, NoteOp, NoteRecord,
-    REVISE_KIND as NOTE_REVISE_KIND, check_note_op, fold_notes,
+    REVISE_KIND as NOTE_REVISE_KIND, SET_ACCESS_KIND as NOTE_SET_ACCESS_KIND, check_note_op,
+    fold_notes,
 };
 use id_store::search::{Hit, ValueMatch, search_store};
 use id_store::store_traits::SharedEventStore;
@@ -113,6 +114,19 @@ pub enum Entry {
         /// edit (#7849).
         proposal: Option<Hash>,
     },
+    /// A `note.set_access` stating the policy of the note it names (#16717).
+    NoteSetAccess {
+        /// The event's ID.
+        id: Hash,
+        /// The key that signed it.
+        author: AuthorKey,
+        /// The note's stable ID.
+        note: Hash,
+        /// The full replacement policy the event states.
+        access: id_store::notes::NoteAccess,
+        /// The policy events this one supersedes.
+        parents: Vec<Hash>,
+    },
     /// A `document.remove` of the document it names.
     Remove {
         /// The event's ID.
@@ -134,6 +148,7 @@ impl Entry {
             | Self::Clear { id, .. }
             | Self::NoteCreate { id, .. }
             | Self::NoteRevise { id, .. }
+            | Self::NoteSetAccess { id, .. }
             | Self::Remove { id, .. } => *id,
         }
     }
@@ -147,6 +162,7 @@ impl Entry {
             | Self::Clear { author, .. }
             | Self::NoteCreate { author, .. }
             | Self::NoteRevise { author, .. }
+            | Self::NoteSetAccess { author, .. }
             | Self::Remove { author, .. } => *author,
         }
     }
@@ -160,6 +176,7 @@ impl Entry {
             Self::Clear { .. } => CLEAR_KIND,
             Self::NoteCreate { .. } => NOTE_CREATE_KIND,
             Self::NoteRevise { .. } => NOTE_REVISE_KIND,
+            Self::NoteSetAccess { .. } => NOTE_SET_ACCESS_KIND,
             Self::Remove { .. } => REMOVAL_KIND,
         }
     }
@@ -204,13 +221,15 @@ fn fold_remote_notes(
             .iter()
             .map(|event| match &event.op {
                 NoteOp::Create { .. } => (event.id, event.id),
-                NoteOp::Revise { note, .. } => (event.id, *note),
+                NoteOp::Revise { note, .. } | NoteOp::SetAccess { note, .. } => {
+                    (event.id, *note)
+                }
             })
             .collect();
         let before = applied.len();
         applied.retain(|event| match &event.op {
             NoteOp::Create { .. } => true,
-            NoteOp::Revise { note, parents, .. } => {
+            NoteOp::Revise { note, parents, .. } | NoteOp::SetAccess { note, parents, .. } => {
                 owners.get(note) == Some(note)
                     && parents
                         .iter()
@@ -1043,6 +1062,21 @@ impl LocalEvents {
                         proposal: *proposal,
                     },
                 }),
+                Entry::NoteSetAccess {
+                    id,
+                    author,
+                    note,
+                    access,
+                    parents,
+                } => Some(AppliedNote {
+                    id: *id,
+                    author: *author,
+                    op: NoteOp::SetAccess {
+                        note: *note,
+                        access: access.clone(),
+                        parents: parents.clone(),
+                    },
+                }),
                 _ => None,
             })
             .collect();
@@ -1137,7 +1171,9 @@ impl LocalEvents {
                 Entry::Remove {
                     document: removed, ..
                 } => *removed == document,
-                Entry::NoteCreate { .. } | Entry::NoteRevise { .. } => false,
+                Entry::NoteCreate { .. }
+                | Entry::NoteRevise { .. }
+                | Entry::NoteSetAccess { .. } => false,
             })
             .cloned()
             .collect())
@@ -1316,6 +1352,23 @@ fn entry_of(event: &Event) -> Option<Entry> {
             content: content.clone(),
             parents: parents.clone(),
             proposal: *proposal,
+        }),
+        (
+            NOTE_SET_ACCESS_KIND,
+            _,
+            _,
+            _,
+            Some(NoteOp::SetAccess {
+                note,
+                access,
+                parents,
+            }),
+        ) => Some(Entry::NoteSetAccess {
+            id,
+            author,
+            note: *note,
+            access: access.clone(),
+            parents: parents.clone(),
         }),
         (
             SET_KIND,

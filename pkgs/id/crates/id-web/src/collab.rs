@@ -595,11 +595,19 @@ impl CollabState {
         by: AuthorKey,
         access: NoteAccess,
     ) -> Result<(), CheckpointError> {
-        let result =
-            self.note_log
-                .lock()
-                .await
-                .set_access(note, by, access, &self.note_group_roles);
+        let result = {
+            let mut log = self.note_log.lock().await;
+            // The policy change is an event now (#16717): mint its ID
+            // the way checkpoint IDs are minted, over the parents it
+            // will name, so a repeated identical call from the same
+            // heads is the same event, and any change of heads,
+            // author, or policy is a different one.
+            let parents = log.policy_heads(note).unwrap_or_default();
+            let event_id = Hash::digest(
+                format!("note.set_access:{note}:{by:?}:{parents:?}:{access:?}").as_bytes(),
+            );
+            log.set_access(note, event_id, by, access, &self.note_group_roles)
+        };
         if result.is_ok() {
             self.persist_note_snapshot().await;
         }
