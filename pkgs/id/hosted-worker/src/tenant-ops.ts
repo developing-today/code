@@ -60,13 +60,23 @@
 //     would hold never leaves the Worker and is referenced by name
 //     only; with no provider configured, provisioning and database
 //     drops fail closed rather than pretending.
-//   - Credential ISSUANCE (§4 step 6) is E4, not this slice. This
-//     slice revokes credential metadata on deletion because §4
-//     step 10 names revocation as deletion's first phase; it mints
-//     nothing.
+//   - Credential issuance (§4 step 6) is E4's service
+//     (credentials.ts), served here under the owner actor: the
+//     session this object mints from its authenticated context is
+//     the caller's own binding, and the token signer is the
+//     TENANT_TOKEN_ISSUER seam — the only seam that handles the
+//     opaque token value, failing closed when no signer is bound.
+//     Deletion (§4 step 10) also revokes credential metadata
+//     directly, because revocation is deletion's first phase.
+//   - Identity links (H2, identity-link.ts) are served here under
+//     the same owner actor and this object's gate: that module's
+//     ceremony relies on the tenancy object's serialisation for
+//     interleaving between operations, which is this gate.
 
 import { FailClosed, parseBindingId, parseJurisdiction, type Jurisdiction } from "./routing.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
+import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
 
 export const TENANT_STATES = [
   "requested",
@@ -172,6 +182,10 @@ interface Env {
   TENANT_DB_PROVIDER?: TenantDatabaseProvider;
   TENANT_DELETION_COOLING_OFF_MS?: string;
   TENANCY_DB?: TenancyDatabase;
+  /** The E4 token signer (§7: the only seam that handles the
+   * opaque token value). Unset keeps credential issuance failing
+   * closed; revocation does not need it. */
+  TENANT_TOKEN_ISSUER?: TenantTokenIssuer;
 }
 
 interface TenantRow {
@@ -716,6 +730,188 @@ export class TenantOpsDO {
     return json(rowView(this.requireRow("state read")));
   }
 
+  // -- served tenancy services (E4 credentials, H2 identity links) --
+
+  /** The tenancy SQL seam the E4/H2 modules speak, over this
+   * object's storage — the same handle the state machine uses. */
+  private tenancySql() {
+    const sql = this.sql();
+    return {
+      exec(query: string, ...params: (string | null)[]) {
+        return sql.exec(query, ...params);
+      },
+    };
+  }
+
+  /** The account this object's binding belongs to, from the
+   * binding row the tenancy tables carry. The E4/H2 ceremonies
+   * take the session's account as an input; here it is resolved
+   * from the one authoritative row, never from the request. A
+   * missing row means this object's store does not carry the
+   * tenancy record the front door's registry already vouched
+   * for — fail closed rather than invent a session. */
+  private accountId(step: string): string {
+    const rows = this.sql().exec("SELECT account_id FROM binding WHERE binding_id = ?", this.tenantId).toArray();
+    if (rows.length === 0 || typeof rows[0].account_id !== "string") {
+      throw new FailClosed(
+        503,
+        "binding_row_missing",
+        `${step}: no binding row for this tenant in the tenancy store; failing closed`,
+      );
+    }
+    return rows[0].account_id as string;
+  }
+
+  private issuer(step: string): TenantTokenIssuer {
+    const issuer = this.env.TENANT_TOKEN_ISSUER;
+    if (!issuer) {
+      throw new FailClosed(
+        503,
+        "token_issuer_unavailable",
+        `${step}: no tenant token issuer is configured; the signer never leaves the Worker and none is bound here — failing closed`,
+      );
+    }
+    return issuer;
+  }
+
+  /** §4 step 6 (E4): mint a scoped, short-TTL credential for the
+   * caller's own active tenant. The session is minted here from
+   * the authenticated owner actor — live, and for this object's
+   * binding only — so the module's state checks (§7) are the
+   * only gates left, and their refusals map to statuses without
+   * ever minting. */
+  private async issueCredentialRoute(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["owner"], "credential issuance");
+    const body = await this.body(req);
+    const scope = typeof body.scope === "string" ? body.scope : "";
+    const issuer = this.issuer("credential issuance");
+    const result = await issueCredential(
+      this.tenancySql(),
+      { accountId: this.accountId("credential issuance"), bindingId: this.tenantId!, live: true },
+      scope,
+      { issuer },
+    );
+    if (!result.ok) {
+      const status =
+        result.reason === "invalid_scope"
+          ? 400
+          : result.reason === "not_owner"
+            ? 403
+            : result.reason === "session_not_live"
+              ? 401
+              : 409;
+      throw new FailClosed(status, result.reason, `credential issuance refused: ${result.reason}`);
+    }
+    return json({
+      credential_id: result.credentialId,
+      token: result.token,
+      audience: result.audience,
+      scope: result.scope,
+      expires_at: result.expiresAt,
+    });
+  }
+
+  /** E4 revocation: one of the caller's OWN credentials, by its
+   * metadata handle. A credential id that names another tenant's
+   * row answers exactly like an unknown id — this route neither
+   * revokes nor confirms across tenants. */
+  private async revokeCredentialRoute(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["owner"], "credential revocation");
+    const body = await this.body(req);
+    const at = this.at(body);
+    const credentialId = body.credentialId;
+    if (typeof credentialId !== "string" || credentialId === "") {
+      throw new FailClosed(400, "invalid_body", "credentialId must be a non-empty string");
+    }
+    const rows = this.sql()
+      .exec("SELECT tenant_id FROM credential WHERE credential_id = ?", credentialId)
+      .toArray();
+    if (rows.length === 0 || rows[0].tenant_id !== this.tenantId) {
+      throw new FailClosed(404, "credential_not_found", "no credential with that id exists for this tenant");
+    }
+    await revokeCredential(this.tenancySql(), credentialId, this.env.TENANT_TOKEN_ISSUER, new Date(at));
+    return json({ credential_id: credentialId, revoked: true });
+  }
+
+  /** H2: the session both identity-link routes act on — the
+   * authenticated owner's own account and binding, resolved
+   * from the tenancy rows (see accountId). */
+  private linkSession(step: string): { accountId: string; bindingId: string } {
+    return { accountId: this.accountId(step), bindingId: this.tenantId! };
+  }
+
+  private async listIdentityLinksRoute(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["owner"], "identity link list");
+    const session = this.linkSession("identity link list");
+    return json({ links: listIdentityLinks(this.tenancySql(), session.accountId) });
+  }
+
+  private proof(body: Record<string, unknown>, field: string): DoorProof {
+    const raw = body[field];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new FailClosed(400, "invalid_body", `${field} must be an object naming a door and its subject`);
+    }
+    const { door, providerSub } = raw as Record<string, unknown>;
+    if (typeof door !== "string" || door === "" || typeof providerSub !== "string" || providerSub === "") {
+      throw new FailClosed(400, "invalid_body", `${field}.door and ${field}.providerSub must be non-empty strings`);
+    }
+    return { door, providerSub };
+  }
+
+  /** H2 link: a completed upstream login on a new door (the
+   * proof, supplied by the caller's SSO flow) is linked to the
+   * session's own account — the module's ceremony refuses every
+   * other shape, and its refusals map to statuses here. */
+  private async linkDoorRoute(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["owner"], "identity link");
+    const body = await this.body(req);
+    const proof = this.proof(body, "proof");
+    const result = linkDoor(this.tenancySql(), this.linkSession("identity link"), proof);
+    if (!result.ok) {
+      const status =
+        result.reason === "bad_door"
+          ? 400
+          : result.reason === "account_not_found"
+            ? 404
+            : result.reason === "actor_not_account_binding"
+              ? 403
+              : 409;
+      throw new FailClosed(status, result.reason, `identity link refused: ${result.reason}`);
+    }
+    return json({ link: result.link });
+  }
+
+  /** H2 unlink, with the last-door guard: the account's single
+   * active door can only be swapped, never dropped, and a
+   * supplied replacement is linked first or nothing changes
+   * (the module's ceremony, served as-is). */
+  private async unlinkDoorRoute(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["owner"], "identity unlink");
+    const body = await this.body(req);
+    if (typeof body.door !== "string" || body.door === "") {
+      throw new FailClosed(400, "invalid_body", "door must be a non-empty string");
+    }
+    const replacement = body.replacement === undefined ? undefined : this.proof(body, "replacement");
+    const result = unlinkDoor(this.tenancySql(), this.linkSession("identity unlink"), body.door, {}, replacement);
+    if (!result.ok) {
+      const status =
+        result.reason === "bad_door"
+          ? 400
+          : result.reason === "account_not_found" || result.reason === "link_not_active"
+            ? 404
+            : result.reason === "actor_not_account_binding"
+              ? 403
+              : 409;
+      throw new FailClosed(status, result.reason, `identity unlink refused: ${result.reason}`);
+    }
+    return json({ unlinked: result.unlinked, replacement: result.replacement });
+  }
+
   async fetch(req: Request): Promise<Response> {
     await this.ready;
     return this.serialized(async () => {
@@ -751,6 +947,16 @@ export class TenantOpsDO {
             return await this.delete(req);
           case "GET /v1/tenant/state":
             return await this.getState(req);
+          case "POST /v1/tenant/credentials":
+            return await this.issueCredentialRoute(req);
+          case "POST /v1/tenant/credentials/revoke":
+            return await this.revokeCredentialRoute(req);
+          case "GET /v1/tenant/identity-links":
+            return await this.listIdentityLinksRoute(req);
+          case "POST /v1/tenant/identity-links":
+            return await this.linkDoorRoute(req);
+          case "POST /v1/tenant/identity-links/unlink":
+            return await this.unlinkDoorRoute(req);
           default:
             return json({ error: "not_found" }, 404);
         }
