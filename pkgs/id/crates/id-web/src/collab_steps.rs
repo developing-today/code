@@ -807,6 +807,41 @@ fn push_tokens(tokens: &mut Vec<Token>, node: &Value, schema: StepSchema, depth:
     tokens.push(Token::Close);
 }
 
+/// Merge adjacent text runs carrying the same marks into one
+/// run, as `prosemirror-model`'s `Fragment` does whenever content
+/// is joined: a document never holds two neighbouring text nodes
+/// with equal marks, so the model must not either. Step
+/// application cuts runs at the step's boundaries; without this
+/// pass the pieces would stay split after their marks match again
+/// (a `removeMark` over part of a run is the live example: the
+/// live libraries' result is the one merged run).
+fn merge_text_runs(tokens: Vec<Token>) -> Vec<Token> {
+    let mut merged: Vec<Token> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let merged_into_last = match (merged.last_mut(), &token) {
+            (
+                Some(Token::Text { len, marks }),
+                Token::Text {
+                    len: more,
+                    marks: more_marks,
+                },
+            ) => {
+                if *marks == *more_marks {
+                    *len += *more;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !merged_into_last {
+            merged.push(token);
+        }
+    }
+    merged
+}
+
 /// The server's model of a document's current state: the base
 /// document with every accepted step applied to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -835,7 +870,9 @@ impl DocModel {
                 push_tokens(&mut tokens, node, schema, 0);
             }
         }
-        Self { tokens }
+        Self {
+            tokens: merge_text_runs(tokens),
+        }
     }
 
     /// The model's content size (`doc.content.size`).
@@ -1049,7 +1086,13 @@ fn content_between(tokens: &[Token], from: u64, to: u64) -> bool {
         let start = at;
         at += size;
         let intersects = match token {
-            Token::Text { .. } => start < to && at > from,
+            // A text run counts only for the part of it the range
+            // actually covers: an empty range inside a run covers
+            // nothing, and `contentBetween` over an empty range is
+            // always false in `prosemirror-transform` (verified
+            // against the live libraries: a structure step over an
+            // empty range inside a text run applies).
+            Token::Text { .. } => at.min(to) > start.max(from),
             Token::Open { .. } | Token::Close | Token::Leaf { .. } => start >= from && start < to,
         };
         if !intersects {
@@ -1763,7 +1806,7 @@ fn apply_step_in_doc(
     let Some(step_type) = step.get("stepType").and_then(Value::as_str) else {
         return Err("step has no string `stepType`".to_owned());
     };
-    match step_type {
+    let applied = match step_type {
         "replace" => {
             let from = position(step, "from")?;
             let to = position(step, "to")?;
@@ -1953,7 +1996,10 @@ fn apply_step_in_doc(
         }
         "docAttr" => Ok(model.clone()),
         other => Err(format!("unknown step type `{other}`")),
-    }
+    };
+    applied.map(|model| DocModel {
+        tokens: merge_text_runs(model.tokens),
+    })
 }
 
 /// Check a batch of steps against the document model, applying
@@ -2794,12 +2840,14 @@ mod tests {
         let reason = refused_in_doc(&doc, step);
         assert!(reason.contains("overwrite"), "{reason}");
         // Controls: an empty range, and the valley between the two
-        // paragraphs of `two_para_doc` (position 2 closes the
-        // first paragraph; position 3 opens the second).
+        // paragraphs of `two_para_doc` (the close token at 2..3,
+        // then the open token at 3..4 — the range 2..4 spans
+        // exactly those two boundary tokens and nothing else; the
+        // live libraries apply it, joining the paragraphs).
         let step = json!({"stepType": "replace", "from": 6, "to": 6,
                           "structure": true, "slice": {}});
         accepted_in_doc(&doc, step);
-        let step = json!({"stepType": "replace", "from": 2, "to": 3,
+        let step = json!({"stepType": "replace", "from": 2, "to": 4,
                           "structure": true, "slice": {}});
         accepted_in_doc(&two_para_doc(), step);
         let step = json!({"stepType": "replace", "from": 0, "to": 3,

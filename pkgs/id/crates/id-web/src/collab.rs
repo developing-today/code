@@ -2558,8 +2558,13 @@ mod tests {
 
         // Control at exactly the openable bound: an empty paragraph
         // opens one level on each side (the paragraph-split shape).
+        // The split sits inside the paragraph (position 1, depth 1):
+        // at the document level the same slice is refused as deeper
+        // than the insertion position, as the model's own oracle
+        // test pins (`applied_replace_respects_the_positions_depths`,
+        // verified against the live libraries).
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 0, "to": 0,
+            "stepType": "replace", "from": 1, "to": 1,
             "slice": {"content": [{"type": "paragraph"}], "openStart": 1, "openEnd": 1}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
@@ -2697,9 +2702,24 @@ mod tests {
         );
         assert!(updates.try_recv().is_err());
 
-        // Control: the same step with a numeric level is accepted.
-        let valid = vec![serde_json::json!({
+        // A numeric level clears the attr check, but the step still
+        // cannot land here: a heading cannot be inserted inside a
+        // paragraph, and the live libraries refuse the application
+        // ("Invalid content for node paragraph", verified against
+        // prosemirror-model 1.25.13).
+        let misplaced = vec![serde_json::json!({
             "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
+        })];
+        let error = apply_steps(&doc, 0, &misplaced, 123).await.unwrap_err();
+        assert!(error.contains("Invalid content for node paragraph"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+
+        // Control: the same step at the document level (position 7,
+        // past the paragraph), where a block slice fits, is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 7, "to": 7,
             "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
@@ -3575,6 +3595,12 @@ mod tests {
         assert_eq!(chained.revisions.len(), 2);
 
         *doc.doc.write().await = plain_text_to_prosemirror("# Third");
+        // The log at this point holds the create, the `set_access`
+        // event the policy change appended (#16752: policy changes
+        // are log events, so they replicate and rebuild with the
+        // note), and the granted author's revision.
+        let events_before = state.note_events().await.len();
+        assert_eq!(events_before, 3);
         let err = state
             .publish_note_checkpoint(&key, stranger)
             .await
@@ -3588,7 +3614,7 @@ mod tests {
         );
         assert_eq!(
             state.note_events().await.len(),
-            2,
+            events_before,
             "the refusal recorded nothing"
         );
 
@@ -3719,6 +3745,11 @@ mod tests {
         assert_eq!(chained.revisions.len(), 3);
 
         *doc.doc.write().await = plain_text_to_prosemirror("# Nope");
+        // The seeded log holds the create and the `set_access`
+        // event (#16752); the two chained publications brought it
+        // to four. The refusal must not move it.
+        let events_before = restarted.note_events().await.len();
+        assert_eq!(events_before, 4);
         let err = restarted
             .publish_note_checkpoint(&key, stranger)
             .await
@@ -3732,7 +3763,7 @@ mod tests {
         );
         assert_eq!(
             restarted.note_events().await.len(),
-            3,
+            events_before,
             "the refusal recorded nothing"
         );
     }
@@ -3799,9 +3830,13 @@ mod tests {
         // The mutations reached the file: it parses as a snapshot
         // holding both notes' events and the one recorded policy —
         // the public note has none, so it contributes no record.
+        // The events are the two creates plus the `set_access`
+        // event the policy change appended (#16752: policy changes
+        // are log events, so they replicate and rebuild with the
+        // note).
         let persisted: NoteCheckpointSnapshot =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted.events.len(), 2);
+        assert_eq!(persisted.events.len(), 3);
         assert_eq!(persisted.policies.len(), 1);
         let heads_before = live.note_heads(note).await.unwrap();
 
@@ -3831,6 +3866,9 @@ mod tests {
             .unwrap();
         assert_eq!(chained.revisions.len(), 3);
         *doc.doc.write().await = plain_text_to_prosemirror("# Nope");
+        // Three restored events plus the two chained publications.
+        let events_before = restarted.note_events().await.len();
+        assert_eq!(events_before, 5);
         let err = restarted
             .publish_note_checkpoint(&key, stranger)
             .await
@@ -3844,7 +3882,7 @@ mod tests {
         );
         assert_eq!(
             restarted.note_events().await.len(),
-            4,
+            events_before,
             "the refusal recorded nothing"
         );
 
@@ -3858,7 +3896,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(appended.revisions.len(), 2);
-        assert_eq!(restarted.note_events().await.len(), 5);
+        assert_eq!(restarted.note_events().await.len(), 6);
     }
 
     #[tokio::test]
