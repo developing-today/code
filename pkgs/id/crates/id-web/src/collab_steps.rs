@@ -2835,12 +2835,20 @@ mod tests {
         let reason = refused_in_doc(&doc, step);
         assert!(reason.contains("overwrite"), "{reason}");
         // Controls: an empty range, and the valley between the two
-        // paragraphs of `two_para_doc` (position 2 closes the
-        // first paragraph; position 3 opens the second).
+        // paragraphs of `two_para_doc`: the range 2..4 spans only
+        // the first paragraph's close token (2..3) and the second's
+        // open token (3..4), with both ends inside a paragraph —
+        // the shape a client produces when a backspace merges the
+        // two paragraphs. (Ending the range at 3 instead would
+        // resolve its far end at document depth, and an empty slice
+        // claiming open depths of 0 cannot join ends at different
+        // depths — ProseMirror refuses that as inconsistent open
+        // depths, as `applied_replace_respects_the_positions_depths`
+        // pins.)
         let step = json!({"stepType": "replace", "from": 6, "to": 6,
                           "structure": true, "slice": {}});
         accepted_in_doc(&doc, step);
-        let step = json!({"stepType": "replace", "from": 2, "to": 3,
+        let step = json!({"stepType": "replace", "from": 2, "to": 4,
                           "structure": true, "slice": {}});
         accepted_in_doc(&two_para_doc(), step);
         let step = json!({"stepType": "replace", "from": 0, "to": 3,
