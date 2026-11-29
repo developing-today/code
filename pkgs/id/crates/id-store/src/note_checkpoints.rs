@@ -1292,7 +1292,7 @@ mod tests {
     fn test_set_access_appends_a_policy_event_and_the_rebuild_enforces_it() {
         let (mut log, note) = scoped_log();
         let groups = GroupRoles::none();
-        let heads_before = log.record(note).unwrap().policy_heads;
+        let heads_before = log.record(note).unwrap().unwrap().policy_heads;
         assert_eq!(heads_before.len(), 1);
 
         // The owner opens the note: one policy event is appended,
@@ -1342,7 +1342,7 @@ mod tests {
         // here, a peer's forged event poisons the rebuild, loudly.
         let (log, note) = scoped_log();
         let mut events = log.events().to_vec();
-        let head = log.record(note).unwrap().policy_heads[0];
+        let head = log.record(note).unwrap().unwrap().policy_heads[0];
         events.push(AppliedNote {
             id: hash(42),
             author: author(8),
@@ -1413,12 +1413,12 @@ mod tests {
         // The join: set_access names both current heads (the fold's
         // policy_heads) and its stated policy becomes the policy.
         assert_eq!(
-            log.record(note).unwrap().policy_heads,
+            log.record(note).unwrap().unwrap().policy_heads,
             vec![hash(21), hash(22)]
         );
         log.set_access(note, author(1), NoteAccess::Public, &groups)
             .unwrap();
-        assert_eq!(log.record(note).unwrap().policy_heads.len(), 1);
+        assert_eq!(log.record(note).unwrap().unwrap().policy_heads.len(), 1);
         assert_eq!(log.access(note).unwrap().1, NoteAccess::Public);
     }
 
@@ -1467,7 +1467,7 @@ mod tests {
             .unwrap();
         let from_events = NoteCheckpoints::from_events(host.events().to_vec()).unwrap();
         assert_eq!(from_events.access(plain).unwrap().1, NoteAccess::Public);
-        assert_eq!(from_events.record(plain).unwrap().policy_heads.len(), 1);
+        assert_eq!(from_events.record(plain).unwrap().unwrap().policy_heads.len(), 1);
     }
 
     #[test]
