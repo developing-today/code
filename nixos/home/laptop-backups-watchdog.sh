@@ -44,14 +44,22 @@
 # failure shape (code#9093): the timer fired and the service started,
 # but the 30-minute start timeout killed the every-DB Turso export
 # mid-flight, filing almost nothing.
-# fleet-queue-backup-export is covered the same way (h, code#16990):
-# its timer's last trigger (via (b)), its service's last Result, and
-# its own run record ($HOME/backups/fleet-queue/.last-run.json,
-# written by infra/fleet-queue-backup's run-export.sh on every exit
-# path) saying result=complete within the threshold. A trigger alone
-# cannot see a mid-flight or silently stale export: the 2026-11-25
-# backup-paths audit found this export's D1 metadata stale since
-# 2026-11-23 with nothing naming it.
+# fleet-queue (code#16990) is covered the same way as cold-store:
+# the export timer's last trigger (b), its service's last Result
+# (h), and the export's own run record
+# ($HOME/backups/fleet-queue/.last-run.json, written by the export
+# wrapper on every exit path, following the pm-dashboard pattern
+# in (a)) saying result=complete and finished within the
+# threshold. The units named are the D1 -> D1 leg
+# (fleet-queue-backup-export-d1), the export as it runs today
+# since the CF-3 retarget (code#14943, 2026-11-27): the Turso leg
+# (fleet-queue-backup-export) is retired and its timer disabled,
+# so covering it would fail forever on a supported configuration;
+# if queue authority ever rolls back to Turso, re-point this job's
+# unit names with the leg (doc/fleet-schedule-registry.md). Until
+# this job existed, a stopped or silently stale queue export was
+# named by nothing: the 2026-11-25 backup-paths audit found the
+# export's D1 metadata stale since 2026-11-23 with no alert.
 #
 # Usage: laptop-backups-watchdog [max-age-hours] [jobs]
 #   max-age-hours   (default 26, a little over one daily period; the
@@ -79,6 +87,7 @@ MAX_AGE_HOURS="${1:-26}"
 JOBS="${2:-dashboard,repo-archive}"
 want_job() { case ",$JOBS," in *",$1,"*) return 0 ;; *) return 1 ;; esac }
 RECORD="${LAPTOP_BACKUPS_RECORD:-$HOME/backups/dashboard/.last-run.json}"
+FQ_RECORD="${LAPTOP_BACKUPS_FLEET_QUEUE_RECORD:-$HOME/backups/fleet-queue/.last-run.json}"
 MANIFEST="${COLD_STORE_MANIFEST:-$HOME/.config/cold-store/manifest.sqlite}"
 # mesh restore-verification records (code#13463). Legs and stores are
 # the design's topology (§2); a new leg adds its name here and to the
@@ -144,7 +153,7 @@ want_job repo-archive && timers+=(repo-archive-backup.timer)
 want_job state && timers+=(laptop-state-backup.timer)
 want_job opencode-db && timers+=(opencode-db-backup.timer)
 want_job cold-store && timers+=(cold-store-nightly.timer)
-want_job fleet-queue && timers+=(fleet-queue-backup-export.timer)
+want_job fleet-queue && timers+=(fleet-queue-backup-export-d1.timer)
 for timer in "${timers[@]}"; do
   job="${timer%.timer}"
   raw="$(systemctl --user show -p LastTriggerUSec --value "$timer" 2>/dev/null || true)"
@@ -374,23 +383,27 @@ PYEOF
   fi
 fi
 
-# --- (h) fleet-queue-backup-export completion evidence (code#16990) --------
-# Same shape as cold-store (f): the service's last Result plus the
-# export's own run record. run-export.sh writes the record on every
-# exit path (result + finish time), so a failed record names the job
-# however fresh it is, exactly like the dashboard record in (a); a
-# stale or missing record names a stopped or silently stale export.
-FLEET_QUEUE_RECORD="${LAPTOP_BACKUPS_FLEET_QUEUE_RECORD:-$HOME/backups/fleet-queue/.last-run.json}"
+# --- (h) fleet-queue-backup export completion evidence (code#16990) ---------
+# Same shape as cold-store (f): the timer trigger in (b) proves the
+# export was started, not that it finished. The service's last Result
+# must be success, and the export's own run record (written by the
+# export wrapper on every exit path, following the dashboard pattern
+# in (a)) must say result=complete and be fresh: a failed record is a
+# violation however fresh, so a nightly failure can never masquerade
+# as freshness, and a mid-flight kill (Result != success, no fresh
+# complete record) is named from both sides. The unit named is the
+# live D1 -> D1 leg (header note): the retired Turso leg's service
+# would read stale forever.
 if want_job fleet-queue; then
-  fq_result="$(systemctl --user show -p Result --value fleet-queue-backup-export.service 2>/dev/null || true)"
+  fq_result="$(systemctl --user show -p Result --value fleet-queue-backup-export-d1.service 2>/dev/null || true)"
   if [ "$fq_result" != "success" ]; then
-    complain "fleet-queue-backup-export: last run result '${fq_result:-unknown}' is not success"
+    complain "fleet-queue-backup: last run result '${fq_result:-unknown}' is not success"
   fi
-  if [ ! -f "$FLEET_QUEUE_RECORD" ]; then
-    complain "fleet-queue-backup-export: no run record at $FLEET_QUEUE_RECORD"
+  if [ ! -f "$FQ_RECORD" ]; then
+    complain "fleet-queue-backup: no run record at $FQ_RECORD"
   else
     fq_verdict="$(
-      RECORD="$FLEET_QUEUE_RECORD" NOW_EPOCH="$NOW_EPOCH" MAX_AGE_SEC="$MAX_AGE_SEC" SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
+      RECORD="$FQ_RECORD" NOW_EPOCH="$NOW_EPOCH" MAX_AGE_SEC="$MAX_AGE_SEC" SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
         python3 - <<'PYEOF' 2>/dev/null
 import json, os
 from datetime import datetime, timezone
@@ -413,8 +426,8 @@ PYEOF
     )"
     case "$fq_verdict" in
     ok) ;;
-    unreadable | "") complain "fleet-queue-backup-export: run record at $FLEET_QUEUE_RECORD is unreadable" ;;
-    *) complain "fleet-queue-backup-export: run record $fq_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
+    unreadable | "") complain "fleet-queue-backup: run record at $FQ_RECORD is unreadable" ;;
+    *) complain "fleet-queue-backup: run record $fq_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
     esac
   fi
 fi
