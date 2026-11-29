@@ -1993,7 +1993,17 @@ mod tests {
             crate::broker_tls::BrokerTlsLeg::SecretsBroker,
         )
         .unwrap();
-        let value = client.resolve_tcp("alpha", &posture).unwrap();
+        // Dial loopback, verify the leaf's tailnet identity (in
+        // production both come from the broker URL).
+        let value = client
+            .resolve_tcp_stream(
+                "alpha",
+                &posture,
+                &address,
+                "100.99.113.103",
+                &address.to_string(),
+            )
+            .unwrap();
         assert_eq!(value.expose(), "v-alpha");
         let clients = state.trust_bundle_clients.lock().unwrap();
         assert!(

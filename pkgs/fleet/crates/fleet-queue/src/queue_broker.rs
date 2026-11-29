@@ -390,24 +390,46 @@ impl DirectSecrets {
             .map_err(|e| unavailable(format!("cannot resolve secrets broker at {hostport}: {e}")))?
             .next()
             .ok_or_else(|| unavailable(format!("cannot resolve secrets broker at {hostport}")))?;
-        let stream =
-            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(30))
-                .map_err(|e| {
-                    unavailable(format!(
-                        "cannot connect to secrets broker at {hostport}: {e}"
-                    ))
-                })?;
+        self.resolve_tcp_stream(name, posture, &addr, host, hostport)
+    }
+
+    /// The stream half of the BT-2 TCP leg: connect to `addr`,
+    /// wrap under the posture verifying `verify_host`, and run
+    /// the exchange (its HTTP Host header is `host_header`).
+    /// Split from [`Self::resolve_tcp`] because a socket dial
+    /// and a TLS identity are genuinely different inputs — in
+    /// production both come from the broker URL (a tailnet IP
+    /// whose SAN the leaf carries); the synthetic-estate tests
+    /// dial loopback while verifying the tailnet identity, the
+    /// same split the broker_tls and laptop-agent suites use.
+    pub(crate) fn resolve_tcp_stream(
+        &self,
+        name: &str,
+        posture: &crate::broker_tls::BrokerTlsClient,
+        addr: &std::net::SocketAddr,
+        verify_host: &str,
+        host_header: &str,
+    ) -> Result<SecretValue, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "secrets-broker",
+            name: name.to_string(),
+            detail,
+        };
+        let stream = std::net::TcpStream::connect_timeout(addr, std::time::Duration::from_secs(30))
+            .map_err(|e| unavailable(format!("cannot connect to secrets broker at {addr}: {e}")))?;
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(90)))
             .ok();
         stream
             .set_write_timeout(Some(std::time::Duration::from_secs(60)))
             .ok();
-        let mut stream = posture.wrap(stream, host).map_err(|e| unavailable(e))?;
+        let mut stream = posture
+            .wrap(stream, verify_host)
+            .map_err(|e| unavailable(e))?;
         exchange_over_stream(
             &mut stream,
             name,
-            hostport,
+            host_header,
             &self.token,
             posture.bundle_version(),
         )
@@ -3908,12 +3930,18 @@ mod bt2_secrets_tls {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let addr = serve_recording(&estate, true, Arc::clone(&seen));
         let client = client(addr);
+        // Dial loopback, verify the leaf's tailnet identity —
+        // the resolve_tcp_stream split (in production both come
+        // from the broker URL).
+        let resolve = |posture: &BrokerTlsClient| {
+            client.resolve_tcp_stream("alpha", posture, &addr, "100.99.113.103", &addr.to_string())
+        };
 
         let posture =
             BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
                 .unwrap();
         assert_eq!(posture.bundle_version(), Some(1));
-        let value = client.resolve_tcp("alpha", &posture).unwrap();
+        let value = resolve(&posture).unwrap();
         assert_eq!(value.expose(), "v-alpha");
         assert_eq!(seen.lock().unwrap().clone(), vec![Some("1".to_string())]);
 
@@ -3922,7 +3950,7 @@ mod bt2_secrets_tls {
             BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
                 .unwrap();
         assert_eq!(posture.bundle_version(), Some(2));
-        let value = client.resolve_tcp("alpha", &posture).unwrap();
+        let value = resolve(&posture).unwrap();
         assert_eq!(value.expose(), "v-alpha");
         assert_eq!(
             seen.lock().unwrap().clone(),
