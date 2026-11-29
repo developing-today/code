@@ -414,7 +414,12 @@ fleet host laptop --class opencode-lanes
 
 This command takes a host name directly; it has no `resolve` subcommand.
 It prints the available candidates, the selected transport/form, and the
-pool decision. Unknown hosts or classes with no enrolled offers exit 1;
+pool decision. Before selecting, it fetches the host's fresh offers from
+the queue broker's live overlay (`POST /overlay`, #14716) on a short
+best-effort budget: a non-empty view governs selection (stale or
+unhealthy offers excluded, measured load feeding least-loaded), while
+no answer or an empty view leaves registry-only selection unchanged.
+Unknown hosts or classes with no enrolled offers exit 1;
 usage errors exit 2; a build without the laptop capability exits 69.
 
 ## `commander` — tier T1 (commander/fleet)

@@ -21,6 +21,10 @@
 //!      POST /door-timeline for per-task event history, and the
 //!      POST /door-enqueue first-write probe in the
 //!      CF-2b shadow comparison.
+//!      The broker live overlay (#14716) is served at
+//!      POST /overlay-report (record one offer liveness report)
+//!      and POST /overlay (the selection read path: one host's
+//!      fresh offers).
 //!
 //! Backend: the queue core on the dedicated Turso DB `fleet-queue`
 //! (crate::turso_queue), at QUEUE_BROKER_TURSO_URL with the token
@@ -60,6 +64,11 @@ struct State {
     /// slow GitHub pass skips instead of piling a second grant loop
     /// onto the same counters.
     coord_sweep_running: Mutex<bool>,
+    /// The broker live overlay (#14715 store, #14716 wire):
+    /// per-host, per-offer liveness reported over `/overlay-report`
+    /// and served to selection over `/overlay`. Runtime state
+    /// only — never written into the registry file.
+    live_overlay: Mutex<crate::live_overlay::LiveOverlay>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1354,6 +1363,76 @@ fn now_unix_seconds() -> u64 {
         .unwrap_or_default()
 }
 
+/// The host id both overlay routes key on: the registry `id`,
+/// required and non-empty — the overlay is keyed by registry id
+/// (#14715), never by a human name, so a report or read under a
+/// name the registry does not know is a caller error, not a
+/// second key space.
+fn overlay_host(req: &Value) -> Result<String, String> {
+    req.get("host")
+        .and_then(Value::as_str)
+        .filter(|host| !host.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "overlay routes need a non-empty \"host\" (the registry id)".to_string())
+}
+
+/// POST /overlay-report (#14716): record one offer liveness
+/// report into the broker overlay. The report's `seen_at`
+/// defaults to the broker's clock; aged-out entries are pruned
+/// on the way in so the store cannot accumulate silence.
+fn overlay_report(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let report = match crate::live_overlay::OfferReport::from_wire(req, now) {
+        Ok(report) => report,
+        Err(e) => return fail(2, e),
+    };
+    let offer = report.offer.clone();
+    let mut overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    overlay.record(&host, report);
+    overlay.prune(now);
+    ok(json!({
+        "host": host,
+        "offer": offer,
+        "hosts": overlay.host_count(),
+    }))
+}
+
+/// POST /overlay (#14716): the selection read path over the
+/// wire — the host's fresh offers at the broker's clock, in
+/// offer-name order, load still optional (unknown is null,
+/// never 0, #13611). An unknown host, or one whose offers have
+/// all aged out, answers an empty `offers` list: absence is the
+/// signal, and it is not an error.
+fn overlay_view(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let offers: Vec<Value> = overlay
+        .selection_view(&host, now)
+        .iter()
+        .map(crate::live_overlay::OfferLiveness::to_wire)
+        .collect();
+    ok(json!({
+        "host": host,
+        "now": now,
+        "ttl_seconds": crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS,
+        "offers": offers,
+    }))
+}
+
 fn dispatch(st: &State, path: &str, req: &Value) -> Value {
     if let Err(e) = validate_durations(path, req) {
         return fail(2, e);
@@ -1368,6 +1447,8 @@ fn dispatch(st: &State, path: &str, req: &Value) -> Value {
             ok(json!({"errors": errors, "warnings": warnings}))
         }
         "/healthz" => ok(queue_broker_health(st)),
+        "/overlay" => overlay_view(st, req),
+        "/overlay-report" => overlay_report(st, req),
         "/door-health" => match &st.hosted_door {
             Some(door) => door.health(req).unwrap_or_else(|e| fail(3, e)),
             None => fail(3, "hosted queue door is not configured"),
@@ -1647,6 +1728,7 @@ pub fn run() -> i32 {
         turso_pending: Mutex::new("starting".to_string()),
         trust_bundle_clients: Mutex::new(BTreeMap::new()),
         coord_sweep_running: Mutex::new(false),
+        live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
     });
 
     // #15533: the tailnet address may not exist yet at boot
@@ -1868,6 +1950,78 @@ mod tests {
             turso_pending: Mutex::new("test backend".to_string()),
             trust_bundle_clients: Mutex::new(BTreeMap::new()),
             coord_sweep_running: Mutex::new(false),
+            live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
+        }
+    }
+
+    // Oracle (#14716 acceptance, criterion 1): the overlay is
+    // exposed through the broker wire surface — a report recorded
+    // over /overlay-report is what /overlay serves to selection,
+    // and a stale report ages out of the wire view too.
+    #[test]
+    fn overlay_routes_round_trip_a_report_into_the_selection_view() {
+        let st = test_state();
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        assert_eq!(
+            resp["offers"],
+            json!([]),
+            "unknown host: empty, not an error"
+        );
+
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({"host": "amd-6", "offer": "ssh", "load": 0.25, "healthy": true}),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0]["offer"], "ssh");
+        assert_eq!(offers[0]["load"], json!(0.25));
+        assert_eq!(offers[0]["healthy"], json!(true));
+
+        // A report stamped beyond the TTL never appears.
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({
+                "host": "amd-6",
+                "offer": "commander-door",
+                "seen_at": now_unix_seconds()
+                    - crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS
+                    - 1,
+            }),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1, "stale report aged out: {offers:?}");
+        assert_eq!(offers[0]["offer"], "ssh");
+    }
+
+    // Oracle: the overlay is keyed by registry id; a missing host
+    // or a malformed report is a validation refusal (exit 2),
+    // never a silent write under a wrong key.
+    #[test]
+    fn overlay_routes_require_a_host_and_a_valid_report() {
+        let st = test_state();
+        for (path, req) in [
+            ("/overlay", json!({})),
+            ("/overlay", json!({"host": ""})),
+            ("/overlay-report", json!({"offer": "ssh"})),
+            ("/overlay-report", json!({"host": "amd-6"})),
+            (
+                "/overlay-report",
+                json!({"host": "amd-6", "offer": "ssh", "load": "high"}),
+            ),
+        ] {
+            let resp = dispatch(&st, path, &req);
+            assert_eq!(resp["ok"], json!(false), "{path} {req}: {resp}");
+            assert_eq!(resp["exit"], json!(2), "{path} {req}: {resp}");
         }
     }
 
