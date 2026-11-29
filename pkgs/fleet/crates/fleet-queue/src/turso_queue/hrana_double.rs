@@ -4,8 +4,10 @@
 //! or lose a COMMIT response on demand, so the fault rows of the
 //! repair design run against real transaction state.
 
+use super::claim::claim_by_id;
 use super::core::TursoBackend;
 use super::dispatch;
+use super::lifecycle::{verb_bind, verb_claim};
 use super::repair::verb_repair;
 use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
 use serde_json::{Value, json};
@@ -425,6 +427,193 @@ fn claimed_row_is_refused_without_mutation_13579() {
     assert_eq!(snapshot(&d, id), before);
     assert_eq!(logged(&d, "UPDATE tasks"), 0);
     assert_eq!(logged(&d, "INSERT INTO events"), 0);
+}
+
+fn seed_claimable(d: &Double, key: &str) -> i64 {
+    schema(d);
+    // A guard-valid packet: defect_payload() plus the dedupe block
+    // the claim guard requires (its absence is the #7709 defect the
+    // repair fixtures exercise).
+    let mut payload = defect_payload();
+    payload["dedupe"] = json!({"checked_at": "2026-11-29T00:00:00Z", "basis": "16909 broker test"});
+    let c = direct(d);
+    c.execute(
+        "INSERT INTO tasks (queue, title, payload, dedupe_key, priority, status, created_at, updated_at) \
+         VALUES ('repo', 'claimable', ?1, ?2, 10, 'queued', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+        rusqlite::params![payload.to_string(), key],
+    )
+    .expect("seed claimable task");
+    c.last_insert_rowid()
+}
+
+fn task_progress(d: &Double, id: i64) -> Value {
+    let c = direct(d);
+    let raw: String = c
+        .query_row("SELECT progress FROM tasks WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .expect("task progress");
+    serde_json::from_str(&raw).expect("progress is JSON")
+}
+
+fn ledger_session(d: &Double, id: i64) -> Option<String> {
+    let c = direct(d);
+    c.query_row(
+        "SELECT session_id FROM repo_task_lane_ledger WHERE task_id = ?1",
+        [id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+fn assignment(d: &Double, worker: &str) -> Option<String> {
+    let c = direct(d);
+    c.query_row(
+        "SELECT session_id FROM worker_session_assignments WHERE worker_id = ?1",
+        [worker],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+fn assignment_count(d: &Double) -> i64 {
+    direct(d)
+        .query_row("SELECT COUNT(*) FROM worker_session_assignments", [], |r| {
+            r.get(0)
+        })
+        .expect("assignment count")
+}
+
+#[test]
+fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
+    // Oracle (#16909, #2072 req 5 R1): a claim that binds no
+    // native session mints one durable assigned identity per
+    // worker (reserved asg_ namespace), reuses it across the
+    // worker's later claims, and writes it where the
+    // session-keyed readers already look — progress (with its
+    // provenance mark) and repo_task_lane_ledger.session_id.
+    let d = start("asg-pick", Fault::None);
+    let ids: Vec<i64> = (0..3).map(|i| seed_claimable(&d, &format!("asg:16909:{i}"))).collect();
+    let b = backend(&d);
+    for _ in 0..2 {
+        let out = verb_claim(
+            &b,
+            &json!({"worker": "codex-worker", "queue": "repo", "lease_seconds": 3600}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+    }
+    let asg = assignment(&d, "codex-worker").expect("an assignment was minted");
+    assert!(
+        asg.starts_with("asg_"),
+        "assigned id lives in the asg_ namespace: {asg}"
+    );
+    let mut bound = 0;
+    for id in &ids {
+        let p = task_progress(&d, *id);
+        match p["session_id"].as_str() {
+            Some(s) if s == asg => {
+                bound += 1;
+                assert_eq!(p["session_id_source"], "assigned", "provenance is marked: {p}");
+                assert_eq!(
+                    ledger_session(&d, *id).as_deref(),
+                    Some(asg.as_str()),
+                    "the ledger column carries the assigned id (the readers' surface)"
+                );
+            }
+            Some(other) => panic!("unexpected session on task {id}: {other}"),
+            None => {}
+        }
+    }
+    assert_eq!(bound, 2, "both of the worker's claims reuse the one assignment");
+    // A different session-less worker gets a different identity.
+    let out = verb_claim(
+        &b,
+        &json!({"worker": "main-agent", "queue": "repo", "lease_seconds": 3600}),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    let other = assignment(&d, "main-agent").expect("second worker assignment");
+    assert!(other.starts_with("asg_"));
+    assert_ne!(other, asg, "distinct workers hold distinct assignments");
+    assert_eq!(assignment_count(&d), 2, "one assignment row per worker");
+}
+
+#[test]
+fn native_session_claim_mints_no_assignment_16909() {
+    // Oracle: the assignment exists only for session-less claims.
+    // A claim naming its native session binds exactly that, with
+    // no assigned provenance and no assignment row.
+    let d = start("asg-native", Fault::None);
+    let id = seed_claimable(&d, "asg:16909:native");
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({"worker": "oc-worker", "queue": "repo", "session_id": "ses_native16909", "lease_seconds": 3600}),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    let p = task_progress(&d, id);
+    assert_eq!(p["session_id"], "ses_native16909");
+    assert!(
+        p.get("session_id_source").is_none(),
+        "a native bind carries no assigned provenance: {p}"
+    );
+    assert_eq!(assignment_count(&d), 0, "no assignment is minted for a native claim");
+}
+
+#[test]
+fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
+    // Oracle: the pickup assignment is a placeholder identity.
+    // A session-less by-id claim binds it; when the claimant's
+    // real session binds later (verb_bind), the native session
+    // replaces the assigned ID in progress and the ledger and
+    // the provenance mark goes with it — while a second,
+    // different native session still refuses, as before.
+    let d = start("asg-bind", Fault::None);
+    let id = seed_claimable(&d, "asg:16909:bind");
+    let b = backend(&d);
+    let claimed = claim_by_id(
+        &b,
+        id,
+        Some("repo"),
+        "fallback-worker",
+        &None,
+        3600,
+        None,
+        &None,
+        None,
+        None,
+        &None,
+        None,
+    )
+    .expect("by-id claim runs")
+    .expect("the seeded task is claimable by id");
+    assert_eq!(claimed["status"], "claimed", "{claimed}");
+    let p = task_progress(&d, id);
+    let asg = p["session_id"]
+        .as_str()
+        .expect("a session-less by-id claim binds the assigned session")
+        .to_string();
+    assert!(asg.starts_with("asg_"), "{asg}");
+    assert_eq!(p["session_id_source"], "assigned");
+    assert_eq!(ledger_session(&d, id).as_deref(), Some(asg.as_str()));
+    let bound = verb_bind(
+        &b,
+        &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_real16909"}),
+    );
+    assert_eq!(bound["ok"], true, "{bound}");
+    let p = task_progress(&d, id);
+    assert_eq!(p["session_id"], "ses_real16909");
+    assert!(
+        p.get("session_id_source").is_none(),
+        "the assigned provenance mark is gone with the assigned id: {p}"
+    );
+    assert_eq!(ledger_session(&d, id).as_deref(), Some("ses_real16909"));
+    let refused = verb_bind(
+        &b,
+        &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_other16909"}),
+    );
+    assert_eq!(refused["ok"], false, "a native-vs-native conflict still refuses: {refused}");
 }
 
 #[test]
