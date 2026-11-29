@@ -2281,6 +2281,23 @@ def acquire_fire_lock():
 
 def main():
     """Main entry point for the claimant/executor."""
+    # The primary clone is shared with pm-git-sync and can contain stale,
+    # conflicted, or lane-owned state. Refuse before importing poll.py or
+    # any other task module; scheduled callers must start from a clean
+    # task worktree instead (#8170).
+    try:
+        working_directory = Path.cwd().resolve()
+        primary_clone = PRIMARY_CLONE.resolve()
+    except OSError as exc:
+        print(f"CLAIMANT-STARTUP-REFUSED (#8170): cannot resolve working directory: {exc}", file=sys.stderr)
+        return 2
+    if working_directory == primary_clone:
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): claimant cannot start from the primary clone {primary_clone}; "
+            "start it from a clean task worktree.",
+            file=sys.stderr,
+        )
+        return 2
     dropped_lane = _drop_inherited_lane()
     if dropped_lane:
         print(
