@@ -1314,7 +1314,18 @@ fn compatible(schema: StepSchema, a: &str, b: &str) -> bool {
 /// node's content expression in full, and no child may carry a
 /// mark the node's mark set does not admit.
 fn check_valid_content(schema: StepSchema, kind: &str, children: &[SNode]) -> Result<(), String> {
-    if let Some(terms) = content_expr(schema, kind) {
+    // A child outside the schema can only have come from the base
+    // document, which the server produced itself and this module
+    // has always treated permissively (see `document_content_size`):
+    // a step's own nodes are refused by `check_step` long before
+    // they can reach a rebuilt node. Such a child exempts its
+    // parent from the expression match — the sequence is no longer
+    // one the schema describes — but never a schema-known sibling
+    // from the marks check.
+    let known = |child: &SNode| schema.has_node(child.kind.as_str());
+    if children.iter().all(|child| known(child))
+        && let Some(terms) = content_expr(schema, kind)
+    {
         let kinds: Vec<&str> = children.iter().map(|child| child.kind.as_str()).collect();
         if !expr_matches(&terms, &kinds) {
             return Err(format!("Invalid content for node {kind}"));
@@ -1322,7 +1333,7 @@ fn check_valid_content(schema: StepSchema, kind: &str, children: &[SNode]) -> Re
     }
     if !parent_allows_marks(kind) {
         for child in children {
-            if !child.marks.is_empty() {
+            if known(child) && !child.marks.is_empty() {
                 return Err(format!("Invalid content for node {kind}"));
             }
         }
@@ -2935,6 +2946,37 @@ mod tests {
                           "mark": {"type": "strong"}});
         let after = check_steps_in_doc(rich(), &model(&marked), &[step]).unwrap();
         assert_eq!(after, model(&hello_doc()));
+    }
+
+    #[test]
+    fn base_document_content_outside_the_schema_stays_permissive() {
+        // `Document::new` builds a raw-mode document holding a
+        // paragraph — content the raw schema does not describe,
+        // which the server produced itself. Steps against such a
+        // base stay as permissive as `document_content_size` has
+        // always been; only what a step itself introduces is held
+        // to the schema (and `check_step` refuses out-of-schema
+        // slice nodes before application ever sees them).
+        let doc = json!({"type": "doc", "content": [{"type": "paragraph"}]});
+        let raw_model = DocModel::from_doc(&doc, ContentMode::Raw);
+        let step = json!({"stepType": "replace", "from": 0, "to": 0});
+        check_steps_in_doc(raw(), &raw_model, &[step]).unwrap();
+        // A raw document the schema does describe is still fully
+        // checked: marked text cannot enter its code block.
+        let doc = json!({"type": "doc", "content": [
+            {"type": "code_block", "content": [{"type": "text", "text": "ab"}]}]});
+        let raw_model = DocModel::from_doc(&doc, ContentMode::Raw);
+        let step = json!({"stepType": "replace", "from": 1, "to": 1,
+                          "slice": {"content": [
+                              {"type": "text", "text": "x",
+                               "marks": [{"type": "strong"}]}]}});
+        // (The raw schema has no marks at all, so this is refused
+        // by the slice checks already; what matters is that the
+        // plain control below applies.)
+        assert!(check_steps_in_doc(raw(), &raw_model, &[step]).is_err());
+        let step = json!({"stepType": "replace", "from": 1, "to": 1,
+                          "slice": {"content": [{"type": "text", "text": "x"}]}});
+        check_steps_in_doc(raw(), &raw_model, &[step]).unwrap();
     }
 
     #[test]
