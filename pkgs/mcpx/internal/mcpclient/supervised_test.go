@@ -485,3 +485,142 @@ func TestSupervisedAttachFlushOrdering(t *testing.T) {
 		t.Fatal("supervisor did not exit after child exit")
 	}
 }
+
+// Regression for #16797: a supervisor's exit cleanup must not
+// unlink a successor's socket. The production interleave: a
+// fail-start server's first supervisor reports the dead child and
+// exits while the daemon is already spawning the replacement for
+// the same server (a warm-start supervisor exiting into a
+// restart's spawn). The replacement removes the stale path and
+// listens on a fresh file at the same path; the dying supervisor's
+// unconditional exit remove then unlinked the LIVE replacement
+// socket, so every dial reported "no such file or directory" for
+// the whole spawn-attach window while the healthy replacement
+// listened on an unlinked inode and logged nothing. Oracle: with
+// the successor's listener bound at the path before the
+// predecessor exits, the path must still dial after the
+// predecessor is fully gone.
+func TestSupervisedExitKeepsSuccessorSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := mcpclient.SupervisorSocketPath(dir, "handover")
+	doneA := make(chan error, 1)
+	go func() {
+		doneA <- mcpclient.RunSupervisor(mcpclient.SupervisorOptions{
+			SocketPath: sock,
+			Command:    "cat",
+			InheritEnv: true,
+		})
+	}()
+	tr, err := mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+		Name: "handover", StateDir: dir, Command: "cat", InheritEnv: true,
+	})
+	if err != nil {
+		t.Fatalf("attach predecessor: %v", err)
+	}
+	defer func() { _ = tr.Close() }()
+	pid := tr.PID()
+	if pid <= 0 {
+		t.Fatalf("predecessor child pid = %d", pid)
+	}
+
+	// The successor's spawn, as the daemon performs it: remove the
+	// stale path, then listen on a fresh file at the same path.
+	// The predecessor still holds its listener open on the removed
+	// inode, so the successor's file cannot reuse its identity.
+	if err := os.Remove(sock); err != nil {
+		t.Fatalf("remove stale socket: %v", err)
+	}
+	lnB, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("successor listen: %v", err)
+	}
+	defer func() { _ = lnB.Close() }()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		if conn, err := lnB.Accept(); err == nil {
+			accepted <- conn
+		}
+	}()
+
+	// The predecessor's child dies; the predecessor finishes and
+	// its exit cleanup runs before doneA delivers.
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill predecessor child: %v", err)
+	}
+	select {
+	case err := <-doneA:
+		if err != nil {
+			t.Fatalf("predecessor RunSupervisor: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("predecessor supervisor did not exit after child death")
+	}
+
+	// The successor's socket file survived the predecessor's exit,
+	// and the successor still answers on the path.
+	if _, err := os.Stat(sock); err != nil {
+		t.Fatalf("successor socket file gone after predecessor exit: %v", err)
+	}
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial successor after predecessor exit: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	select {
+	case got := <-accepted:
+		_ = got.Close()
+	case <-time.After(2 * time.Second):
+		t.Fatal("successor listener did not accept the dial")
+	}
+}
+
+// The other half of the #16797 guard: a supervisor whose socket
+// was never taken over still removes its own socket file at exit,
+// so stale files do not accumulate for the next spawner to trip
+// over.
+func TestSupervisedExitRemovesOwnSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := mcpclient.SupervisorSocketPath(dir, "exitremove")
+	done := make(chan error, 1)
+	go func() {
+		done <- mcpclient.RunSupervisor(mcpclient.SupervisorOptions{
+			SocketPath: sock,
+			Command:    selfExe(t),
+			Args:       []string{"exitchild"},
+			InheritEnv: true,
+		})
+	}()
+	// Wait for this supervisor's listener, then attach: the attach
+	// is the reporting one for the already-dead child, and closing
+	// it lets the supervisor finish at once instead of waiting out
+	// its first-attach grace.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor socket never appeared")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tr, err := mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+		Name: "exitremove", StateDir: dir, Command: selfExe(t),
+		Args: []string{"exitchild"}, InheritEnv: true,
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	_ = tr.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunSupervisor: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("supervisor did not exit after the reporting attach closed")
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Fatalf("own socket file still present after exit (stat err = %v)", err)
+	}
+}

@@ -450,7 +450,11 @@ func RunSupervisor(opts SupervisorOptions) error {
 		return fmt.Errorf("supervise: listen %s: %w", opts.SocketPath, err)
 	}
 	defer func() { _ = ln.Close() }()
-	defer func() { _ = os.Remove(opts.SocketPath) }()
+	// The socket file's identity, captured while it is certainly
+	// this supervisor's own: exit cleanup removes the file only if
+	// it is still this one (see removeSupervisorSocket).
+	sockInfo, _ := os.Stat(opts.SocketPath)
+	defer removeSupervisorSocket(opts.SocketPath, sockInfo)
 	if err := os.Chmod(opts.SocketPath, os.FileMode(defaults.PrivateMode)); err != nil {
 		return fmt.Errorf("supervise: chmod socket: %w", err)
 	}
@@ -483,6 +487,40 @@ func RunSupervisor(opts SupervisorOptions) error {
 			return nil
 		}
 		s.handleAttach(conn)
+	}
+}
+
+// removeSupervisorSocket unlinks a supervisor's socket file at
+// exit — but only if the file at the path is still the one that
+// supervisor created (same device and inode, via os.SameFile).
+//
+// A supervisor whose child dies at startup exits while the daemon
+// that spawned it is already starting a replacement for the same
+// server: the replacement's spawn removes the stale path and
+// listens on a fresh file at the same path, and the dying
+// supervisor's unconditional exit remove then unlinks the LIVE
+// replacement's socket. The replacement keeps listening on an
+// unlinked inode, every dial reports "no such file or directory",
+// its log stays empty (it is healthy; it has nothing to report),
+// and the spawn-attach wait burns its whole window — the
+// TestRestartReportsAServerThatDoesNotComeBack failure (#16797):
+// a daemon warm-start supervisor for a fail-start server exits
+// into the restart's replacement spawn the same way. When the
+// path is already gone there is nothing to do; when the socket's
+// identity was not captured at listen time the remove is skipped
+// rather than risking a successor's socket — a leftover stale
+// file costs the next spawner one remove, while an unlinked live
+// socket costs the full spawn timeout.
+func removeSupervisorSocket(path string, ours os.FileInfo) {
+	if ours == nil {
+		return
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if os.SameFile(ours, current) {
+		_ = os.Remove(path)
 	}
 }
 
