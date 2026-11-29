@@ -2,6 +2,7 @@ package mcpclient
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -88,6 +89,11 @@ func TestNewSupervisedAttachTimeoutCarriesTheSupervisorLog(t *testing.T) {
 		SpawnTimeout: 600 * time.Millisecond,
 	}
 	dyingSpawn := func(sock string, o SupervisedOptions) error {
+		// The real spawn creates the socket directory before the
+		// supervisor (and its log) can exist; mirror that.
+		if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+			return err
+		}
 		return os.WriteFile(sock+".log", []byte("supervise: listen: boom-marker\n"), 0o600)
 	}
 	_, err := newSupervised(opts, dyingSpawn)
