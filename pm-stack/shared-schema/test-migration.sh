@@ -17,6 +17,8 @@ up6="$migrations/20261129_0003_agg_alerts.up.sql"
 down6="$migrations/20261129_0003_agg_alerts.down.sql"
 up7="$migrations/20261129_0004_shared_items_links.up.sql"
 down7="$migrations/20261129_0004_shared_items_links.down.sql"
+up8="$migrations/20261129_0005_agg_quota_current.up.sql"
+down8="$migrations/20261129_0005_agg_quota_current.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -80,6 +82,10 @@ psql_test <"$up6"
 # table (shared_links references shared_items inside the same
 # migration); they apply after the alerts tables.
 psql_test <"$up7"
+# #1744 Move 1 step 3: the agg_quota_current_* tables depend on no
+# earlier table (windows reference entries inside the same
+# migration); they apply after shared_items / shared_links.
+psql_test <"$up8"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -620,6 +626,64 @@ if [[ $si_remaining != true ]]; then
   exit 1
 fi
 echo "ok - shared_items/shared_links created and removed by the paired migrations"
+
+# --- #1744 agg_quota_current_*: shape, grants, and constraints ----------------
+psql_test -c "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source,
+   credential_source, generated_at)
+  VALUES ('claude', 'claude-code', 'Claude', 'ok', now(), 'gatherer',
+   'claude-code', now());"
+psql_test -c "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, value, pct_of_limit, window_seconds,
+   measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'weekly', 42, 0.5, 604800, now(),
+   'gatherer', 'ok');"
+
+qc_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_quota_current_entries'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_entries', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_entries', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_windows', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_windows', 'DELETE')::text)")"
+if [[ $qc_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_quota_current_*: $qc_privs" >&2
+  exit 1
+fi
+echo "ok - agg_quota_current_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad quota entry state" "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source, generated_at)
+  VALUES ('svc', 'p2', 'P', 'fresh', now(), 'g', now())"
+expect_rejected "#1744 bad quota credential source" "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source,
+   credential_source, generated_at)
+  VALUES ('svc', 'p3', 'P', 'ok', now(), 'g', 'vault', now())"
+expect_rejected "#1744 negative quota window value" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, value, measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'daily', -1, now(), 'g', 'ok')"
+expect_rejected "#1744 bad quota window state" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'daily', now(), 'g', 'unconfigured')"
+expect_rejected "#1744 quota window for a missing entry" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, measured_at, source, state)
+  VALUES ('nope', 'nope', 'weekly', now(), 'g', 'ok')"
+expect_rejected "#1744 delete of a quota entry with windows" "DELETE FROM public.agg_quota_current_entries
+  WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+
+if psql_test <"$down8" >/dev/null 2>&1; then
+  echo "#1744 agg_quota_current down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_quota_current down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_quota_current_windows; DELETE FROM public.agg_quota_current_entries;'
+psql_test <"$down8"
+qc_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_quota_current_entries') IS NULL
+  AND to_regclass('public.agg_quota_current_windows') IS NULL)::text")"
+if [[ $qc_remaining != true ]]; then
+  echo "#1744 agg_quota_current down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_quota_current_* created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
