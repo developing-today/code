@@ -1691,6 +1691,7 @@ describe("before the host's first report", () => {
     const sameMachines = (await (await same.browse("/console/api/machines")).json()) as MachinesAnswer;
     expect(sameMachines.machines[0].treeDivergedFor).toBeUndefined();
 
+    clearJwksCache();
     const unstamped = await setup();
     await unstamped.hostReads();
     await unstamped.link.now.once();
