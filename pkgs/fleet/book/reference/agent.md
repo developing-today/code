@@ -193,7 +193,7 @@ fleet agent shortlist status [--low-water N]
 
 Reports the local list `next` draws on: a JSON file on this host, guarded by a lock file (stale after 30 s). Entries are `{repo, issue, title, rank, why, added_at}` plus handed-out records and an optional refill marker. `status` prints the list, its count, `low` (count ≤ low-water — so a list of exactly 3 is already low), and the refill state. Defaults: low-water **3**, target **8**.
 
-Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next` → 4, `priority/normal` → 5, anything else **unranked = 6**. Hand-out order is lowest rank, then oldest `added_at`, then lowest issue number.
+Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next-up` → 4, `next` → 5, `priority/normal` → 6, `priority/low` → 7, anything else **unranked = 8**. The legacy bands rank as their re-judged equivalents: `priority/very-high` → 3 (as high), `priority/medium` → 6 (as normal). Hand-out order — the one intake total order — is lowest rank, then lowest issue number (oldest first: a repo's numbers are issued in creation order).
 
 ### Exit codes
 
@@ -270,7 +270,7 @@ fleet agent shortlist add --issue N --title T [--repo R] [--rank N] [--why TEXT]
 | `--issue`     | `N`      | required                | Issue number to add.                                       |
 | `--title`     | `T`      | required                | Issue title recorded on the entry.                         |
 | `--repo`      | `R`      | `developing-today/code` | Repository the issue belongs to.                           |
-| `--rank`      | `N`      | `6` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
+| `--rank`      | `N`      | `8` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
 | `--why`       | `TEXT`   | —                       | Why this entry was listed.                                 |
 | `--shortlist` | `PATH`   | profile/state default   | Shortlist file path (shared shortlist flag).               |
 
