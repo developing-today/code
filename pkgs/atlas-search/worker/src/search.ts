@@ -83,11 +83,12 @@ export async function executeSearch(
   env: SearchEnv,
   query: string,
   k: number,
-  opts?: { ceiling?: Ceiling; context?: DisclosureContext },
+  opts?: { ceiling?: Ceiling; context?: DisclosureContext; corpora?: readonly string[] },
 ): Promise<SearchOutcome> {
   const ceiling = opts?.ceiling ?? CEILING;
   const context = opts?.context ?? CONTEXT;
-  const key = await queryKey({ q: query, k, ceiling, context });
+  const corpora = opts?.corpora;
+  const key = await queryKey({ q: query, k, ceiling, context, corpora: corpora ?? [] });
   if (env.hotCache) {
     const hot = env.hotCache;
     const outcome = await tryServeFromHotCache({
@@ -108,7 +109,7 @@ export async function executeSearch(
   const resp = await stub.fetch("https://do/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, k, ceiling, context }),
+    body: JSON.stringify({ query, k, ceiling, context, ...(corpora === undefined ? {} : { corpora }) }),
   });
   const payload = await doJsonObject(resp);
   if (payload === null) return { status: 502, payload: malformedDoPayload("query") };

@@ -40,7 +40,7 @@ use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
     JobCreated, JobDeleted, JobListResponse, JobStatus, JobStatusResponse, JobSummary,
     SearchMode as ProtoSearchMode, SearchPage, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend,
+    VectorBackend as ProtoVectorBackend, normalize_corpora,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -606,6 +606,9 @@ fn build_filters(
     )
     .map_err(|e| ServerError::from_core(&e))?;
     filters.generic = generic;
+    // Corpus scope (#16880): enforced at shard selection in the
+    // fan-out; branch paths that cannot scope fail closed on it.
+    filters.corpora = normalize_corpora(&req.corpora);
     Ok(filters)
 }
 
@@ -626,6 +629,24 @@ fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), Serve
         && limit == 0
     {
         return Err(ServerError::bad_request("page_limit must be at least 1"));
+    }
+    // Corpus scope (#16880): ids are staging-unit ids — the same
+    // shape the stage registry accepts. A malformed scope is a
+    // bad request, never a silently widened or narrowed search.
+    if req.corpora.len() > 64 {
+        return Err(ServerError::bad_request("corpora must name at most 64 corpora"));
+    }
+    for corpus in &req.corpora {
+        if corpus.is_empty()
+            || corpus.len() > 128
+            || !corpus
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        {
+            return Err(ServerError::bad_request(format!(
+                "corpora entry {corpus:?} is not a corpus id ([A-Za-z0-9._-], 1-128 chars)"
+            )));
+        }
     }
     Ok(())
 }
@@ -1128,6 +1149,11 @@ struct CacheKey {
     manifest_version: i64,
     content_hash: String,
     effective_ceiling: ProtoSensitivity,
+    /// The corpus scope (#16880), canonical form: computations
+    /// under different scopes never coalesce, exactly like the
+    /// ceiling — a wider scope's result must never serve a
+    /// narrower scope's request.
+    corpora: Vec<String>,
     /// The resolved disclosure context (#12404): cached and
     /// coalesced payloads are context-filtered, so the context
     /// is part of the effective request exactly like the
@@ -1148,6 +1174,7 @@ impl CacheKey {
                 &req.query,
                 snapshot,
                 effective_ceiling.name(),
+                &req.corpora,
                 req.expand,
                 req.group_by_session,
                 req.with_message,
@@ -1187,6 +1214,7 @@ impl CacheKey {
             manifest_version: surface.version,
             content_hash: surface.content_hash.clone(),
             effective_ceiling,
+            corpora: normalize_corpora(&req.corpora),
             context: request_context(req),
         }
     }
@@ -1307,6 +1335,7 @@ impl JobRecord {
             status,
             branch_states,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             pool: comp.request.pool,
             queue_depth,
             queue_position,
@@ -1736,6 +1765,7 @@ impl JobManager {
             job_token,
             status: handle.status(&self.limits),
             effective_ceiling: effective,
+            effective_corpora: normalize_corpora(&handle.computation.request.corpora),
             queue_depth,
             queue_position,
             submitted_at_ms,
@@ -2070,6 +2100,7 @@ impl JobManager {
             job_id: job.job_id.clone(),
             status: JobStatus::Done,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             envelope: page_envelope,
             results,
             next_cursor,

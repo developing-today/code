@@ -481,6 +481,7 @@ mod tests {
                 },
             ],
             candidate_models,
+            candidate_corpora: Default::default(),
         };
         let ranked = vec![
             crate::fusion::FusedEntry {

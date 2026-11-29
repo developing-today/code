@@ -13,10 +13,22 @@
  * per-agent ceiling. Keys change, so entries cached under v2
  * names are orphaned — never served again, retained per the
  * no-eviction policy (cache_do.ts).
+ *
+ * KEY_SCHEMA 4 (#16880): the material gains the corpus scope, in
+ * canonical (sorted, deduplicated) form — a result computed for
+ * a wider scope can never be served to a caller scoped narrower.
+ * Same orphaning rule as v3.
  */
-import { isCeiling, MODEL_REV, VEC_TABLE, type Ceiling, type DisclosureContext } from "./space";
+import {
+  isCeiling,
+  MODEL_REV,
+  normalizeCorpora,
+  VEC_TABLE,
+  type Ceiling,
+  type DisclosureContext,
+} from "./space";
 
-export const KEY_SCHEMA = 3;
+export const KEY_SCHEMA = 4;
 
 /** Trim, NFC, and collapse every whitespace run to one space. */
 export function normalizeQuery(q: string): string {
@@ -30,6 +42,10 @@ export interface KeyParts {
   ceiling: Ceiling;
   /** The resolved disclosure context the answer is bound for. */
   context: DisclosureContext;
+  /** The corpus scope the answer was computed under (#16880), in
+   * canonical form; empty = unscoped. Part of the key so a result
+   * can never be served across scopes. */
+  corpora: readonly string[];
   k: number;
 }
 
@@ -41,6 +57,7 @@ export function keyMaterial(parts: KeyParts): string {
     q: parts.q,
     ceiling: parts.ceiling,
     context: parts.context,
+    corpora: normalizeCorpora(parts.corpora),
     model_rev: MODEL_REV,
     vec_table: VEC_TABLE,
     k: parts.k,

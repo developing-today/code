@@ -220,6 +220,11 @@ pub struct SearchRequest {
     /// job's effective ceiling.
     #[serde(default)]
     pub ceiling: Sensitivity,
+    /// The corpus scope (#16880), mirroring atlas-proto: empty =
+    /// unscoped; a non-empty scope is enforced inside the branch
+    /// queries and reported back as `effective_corpora`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corpora: Vec<String>,
     #[serde(default = "default_k")]
     pub k: usize,
     /// Per-branch candidate pool depth. The server enforces the
@@ -263,6 +268,7 @@ impl Default for SearchRequest {
             mode: SearchMode::default(),
             filters: FilterSpec::default(),
             ceiling: Sensitivity::default(),
+            corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
             group_by_session: false,
@@ -300,6 +306,8 @@ pub struct JobCreated {
     pub job_token: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     #[serde(default)]
     pub queue_depth: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +351,8 @@ pub struct JobStatusResponse {
     /// them, but the field is required on the wire.
     pub branch_states: Json,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     #[serde(default)]
     pub pool: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,6 +370,8 @@ pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,

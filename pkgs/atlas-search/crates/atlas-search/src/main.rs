@@ -934,6 +934,7 @@ fn proto_search_request(args: &SearchArgs) -> SearchRequest {
         },
         page_limit: None,
         context: Some(args.context.clone()),
+        corpora: Vec::new(),
     }
 }
 

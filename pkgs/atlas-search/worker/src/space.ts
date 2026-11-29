@@ -39,6 +39,28 @@ export function isCeiling(value: unknown): value is Ceiling {
   return typeof value === "string" && (CEILINGS as readonly string[]).includes(value);
 }
 
+/**
+ * Corpus ids (#16880): staging-unit ids, the same shape the
+ * search service accepts for a corpus scope and the stage
+ * registry accepts for a unit — `[A-Za-z0-9._-]`, 1–128 chars.
+ */
+const CORPUS_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** True for a well-formed corpus id. */
+export function isCorpusId(value: unknown): value is string {
+  return typeof value === "string" && CORPUS_ID.test(value);
+}
+
+/**
+ * The canonical form of a corpus scope: sorted, deduplicated.
+ * Scopes are sets — order and repetition carry no meaning — so
+ * every key, request, and effective-scope comparison uses this
+ * form (mirrors atlas-proto's `normalize_corpora`).
+ */
+export function normalizeCorpora(corpora: readonly string[]): string[] {
+  return [...new Set(corpora)].sort();
+}
+
 /** The disclosure contexts a cached answer may be bound for (PR #12627 type layer). */
 export type DisclosureContext = "fleet-internal" | "hosted-per-user" | "public-surface" | "local-owner";
 /**

@@ -30,7 +30,7 @@ import { QueryCache } from "./cache_do";
 import { normalizeQuery, queryKey } from "./key";
 import { handleMcp } from "./mcp";
 import { authenticateMcpAgent } from "./mcp_auth";
-import { ceilingForAgent, parseAgentPolicy } from "./mcp_policy";
+import { ceilingForAgent, corporaForAgent, parseAgentPolicy } from "./mcp_policy";
 import { clampK, DEFAULT_K, doJsonObject, executeSearch, malformedDoPayload } from "./search";
 import { AuditError, compareAudited, pinForAudit } from "./audit_report";
 import { RetainedObjectError } from "./retained_object";
@@ -252,7 +252,7 @@ export default {
       // keyed or reach a Durable Object.
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(Number(url.searchParams.get("k") ?? DEFAULT_K));
-      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/inspect");
       const meta = await doJsonObject(resp);
@@ -284,7 +284,7 @@ export default {
       const query = normalizeQuery(body.query);
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(body.k);
-      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/purge", { method: "POST" });
       const result = await doJsonObject(resp);
@@ -320,14 +320,16 @@ export default {
       // malformed policy fails the route closed — serving under an
       // unknown ceiling rule is worse than serving nothing.
       let ceiling: ReturnType<typeof ceilingForAgent> = CEILING;
+      let corpora: ReturnType<typeof corporaForAgent>;
       if (env.AGENT_POLICY !== undefined) {
         const table = parseAgentPolicy(env.AGENT_POLICY);
         if (!table) {
           return errorJson(500, "policy_misconfigured", "the agent policy is malformed");
         }
         ceiling = ceilingForAgent(table, agentId);
+        corpora = corporaForAgent(table, agentId);
       }
-      return handleMcp(req, env, agentId, ceiling);
+      return handleMcp(req, env, agentId, ceiling, corpora);
     }
 
     return errorJson(404, "not_found", "no route");

@@ -1121,3 +1121,114 @@ fn static_lister_and_unknown_hosts_work_like_any_lister() {
     assert!(set.shards().is_empty());
     assert!(conn.connected().is_empty());
 }
+
+// ------------------------------------------------------- corpus scope --
+
+/// Stamp a shard file's manifest with a `source_unit` pair, the way
+/// a promotion writes it (aggregate.rs `write_shard`).
+fn stamp_source_unit(dir: &Path, shard: &str, unit: &str) {
+    let con = rusqlite::Connection::open(dir.join(format!("{shard}.db"))).unwrap();
+    con.execute(
+        "INSERT OR REPLACE INTO atlas_manifest VALUES ('source_unit', ?1)",
+        rusqlite::params![unit],
+    )
+    .unwrap();
+}
+
+#[test]
+fn manifest_round_trip_carries_source_unit() {
+    // Oracle (#16880): the manifest key round-trips — a pairs map
+    // with `source_unit` parses into the field, and one without it
+    // parses as None (scoping is discovery/selection's job).
+    let mut pairs = std::collections::BTreeMap::new();
+    for (k, v) in [
+        ("shard", "atlas-core-internal-work-01"),
+        ("tier", "internal"),
+        ("topic", "work"),
+        ("metric", "cosine"),
+        ("source_unit", "agent-memory"),
+    ] {
+        pairs.insert(k.to_string(), v.to_string());
+    }
+    let m = atlas_core::shards::Manifest::from_pairs(&pairs).unwrap();
+    assert_eq!(m.source_unit.as_deref(), Some("agent-memory"));
+    pairs.remove("source_unit");
+    let m = atlas_core::shards::Manifest::from_pairs(&pairs).unwrap();
+    assert_eq!(m.source_unit, None);
+}
+
+#[test]
+fn corpus_scope_limits_fanout_to_scoped_shards() {
+    // Oracle (#16880): with a corpus scope, the fan-out scans only
+    // shards whose manifest `source_unit` is in scope — selection
+    // happens before any branch query runs — hits carry their
+    // corpus, and an unattributed shard (no `source_unit`) is
+    // outside every scope. Without a scope the fan-out is unchanged.
+    let c = corpus("corpusscope", 41);
+    stamp_source_unit(&c.dir, "atlas-core-internal-work-01", "agent-memory");
+    stamp_source_unit(&c.dir, "atlas-core-internal-work-02", "agent-memory");
+    stamp_source_unit(&c.dir, "atlas-core-internal-media-01", "fleet-memory");
+    // misc-01 stays unstamped: unattributed.
+    let set = c
+        .discover(&LogConnector::new(vec![]), Tier::Secret)
+        .unwrap();
+    let unit_of: std::collections::HashMap<&str, Option<&str>> = set
+        .shards()
+        .iter()
+        .map(|s| (s.name.as_str(), s.source_unit.as_deref()))
+        .collect();
+    assert_eq!(
+        unit_of["atlas-core-internal-work-01"],
+        Some("agent-memory"),
+        "discovery carries the manifest's source_unit"
+    );
+    assert_eq!(unit_of["atlas-core-internal-misc-01"], None);
+
+    let agent_chunks: std::collections::HashSet<i64> = c
+        .all
+        .iter()
+        .filter(|(n, _)| n.contains("-work-"))
+        .flat_map(|(_, cs)| cs.iter().map(|ch| ch.id))
+        .collect();
+    let q = Rng(7).vec();
+    let run = |corpora: Vec<String>| {
+        let mut f = filters("secret-bearing");
+        f.corpora = corpora;
+        fanout_scan(
+            &set,
+            &FanoutQuery {
+                qvec: &q,
+                shard_top_k: 40,
+                global_top_k: 40,
+                filters: &f,
+                topics: None,
+                ceiling: TierCeiling::from_sensitivity(f.max_sensitivity),
+            },
+        )
+        .unwrap()
+    };
+
+    let scoped = run(vec!["agent-memory".to_string()]);
+    let mut scanned = scoped.scanned.clone();
+    scanned.sort();
+    assert_eq!(
+        scanned,
+        ["atlas-core-internal-work-01", "atlas-core-internal-work-02"],
+        "only in-scope shards are scanned"
+    );
+    assert!(!scoped.hits.is_empty());
+    for h in &scoped.hits {
+        assert!(agent_chunks.contains(&h.chunk_id), "hit from out-of-scope shard");
+        assert_eq!(h.corpus.as_deref(), Some("agent-memory"));
+    }
+
+    // A scope naming only the unattributed shard's would-be corpus
+    // scans nothing: unattributed is outside every scope.
+    let none = run(vec!["no-such-corpus".to_string()]);
+    assert!(none.scanned.is_empty());
+    assert!(none.hits.is_empty());
+
+    // Unscoped: every shard is scanned, as before.
+    let unscoped = run(vec![]);
+    assert_eq!(unscoped.scanned.len(), set.shards().len());
+}

@@ -30,6 +30,10 @@ pub struct ShardHit {
     pub dist: f64,
     pub tier: Tier,
     pub shard: String,
+    /// The corpus (staging unit) the hit's shard was promoted
+    /// from, from the shard manifest's `source_unit` (#16880).
+    /// `None` for an unattributed shard.
+    pub corpus: Option<String>,
 }
 
 pub struct FanoutQuery<'a> {
@@ -103,6 +107,7 @@ fn scan_one(
                 dist: r.get_f64("dist")?,
                 tier: shard.tier,
                 shard: shard.name.clone(),
+                corpus: shard.source_unit.clone(),
             })
         })
         .collect())
@@ -123,7 +128,10 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
              sessions or labels; those queries stay on the monolith",
         ));
     }
-    let shards = set.select(q.ceiling, q.topics)?;
+    // Corpus scope (#16880) rides `filters`, like the ceiling:
+    // enforced at shard selection, before any branch query runs.
+    let corpora = (!q.filters.corpora.is_empty()).then_some(q.filters.corpora.as_slice());
+    let shards = set.select_scoped(q.ceiling, q.topics, corpora)?;
     // M1 (#7646): never merge across embedding models. Discovery
     // already refused shards that disagree with the consumer, but
     // the scanned set itself is checked here so a set assembled
@@ -380,9 +388,17 @@ fn vector_pool(
     topics: Option<&[String]>,
     q: &BranchQuery,
     filters: &Filters,
-) -> Result<(Vec<BranchHit>, std::collections::HashMap<i64, String>)> {
+) -> Result<(
+    Vec<BranchHit>,
+    std::collections::HashMap<i64, String>,
+    std::collections::HashMap<i64, String>,
+)> {
     let Some(qvec) = q.query_vector.as_deref() else {
-        return Ok((Vec::new(), std::collections::HashMap::new()));
+        return Ok((
+            Vec::new(),
+            std::collections::HashMap::new(),
+            std::collections::HashMap::new(),
+        ));
     };
     if q.vector_backend != VectorBackend::Scan {
         return Err(Error::fatal(
@@ -409,6 +425,9 @@ fn vector_pool(
         .map(|s| (s.name.as_str(), s.embedding_model.as_str()))
         .collect();
     let mut candidate_models = std::collections::HashMap::new();
+    // Corpus provenance (#16880), beside the model provenance:
+    // each hit's corpus is its shard's recorded `source_unit`.
+    let mut candidate_corpora = std::collections::HashMap::new();
     let hits = res
         .hits
         .into_iter()
@@ -416,13 +435,16 @@ fn vector_pool(
             if let Some(m) = model_by_shard.get(h.shard.as_str()) {
                 candidate_models.insert(h.chunk_id, m.to_string());
             }
+            if let Some(c) = &h.corpus {
+                candidate_corpora.insert(h.chunk_id, c.clone());
+            }
             BranchHit {
                 chunk_id: h.chunk_id,
                 dist: Some(h.dist),
             }
         })
         .collect();
-    Ok((hits, candidate_models))
+    Ok((hits, candidate_models, candidate_corpora))
 }
 
 impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
@@ -474,6 +496,28 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        // Corpus scope (#16880) is enforced at shard selection in
+        // the vector fan-out. Every other route this backend can
+        // take — the monolith fallback for session-filtered
+        // queries, and the FTS branch, which the monolith serves —
+        // cannot scope by corpus, so a scoped query that would take
+        // one fails closed here rather than serving unscoped hits.
+        if !filters.corpora.is_empty() {
+            if has_session_filters(filters) {
+                return Err(Error::fatal(
+                    "corpus scoping is unavailable with session-level filters: those \
+                     queries are served by the wrapped monolith, which carries no \
+                     per-corpus branch filter (#16880)",
+                ));
+            }
+            if q.match_expr.is_some() {
+                return Err(Error::fatal(
+                    "corpus scoping is unavailable for the FTS branch: keyword search \
+                     is served by the wrapped monolith, which carries no per-corpus \
+                     branch filter (#16880)",
+                ));
+            }
+        }
         // Session-level filters (#6665): scan shards carry no
         // sessions or labels, so a filtered query routed to the
         // fan-out can only fail. Route BOTH branches to the wrapped
@@ -519,11 +563,12 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
                 pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
             }
             if let Some(h) = vec_handle {
-                let (hits, models) = h
+                let (hits, models, corpora) = h
                     .join()
                     .map_err(|_| Error::backend("shard vector branch panicked"))??;
                 pools.vector = hits;
                 pools.candidate_models = models;
+                pools.candidate_corpora = corpora;
             }
             Ok(pools)
         })
@@ -611,6 +656,7 @@ mod tests {
             part: 1,
             expected_chunks: None,
             embedding_model: crate::shards::EMBEDDING_MODEL_ID.to_string(),
+            source_unit: None,
             chunks: 0,
             endpoint: ShardEndpoint {
                 name: "atlas-core-secret-main-01".into(),
@@ -640,6 +686,7 @@ mod tests {
             dist,
             tier,
             shard: shard.to_string(),
+            corpus: None,
         }
     }
 
