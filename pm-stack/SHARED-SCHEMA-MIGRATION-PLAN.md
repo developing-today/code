@@ -48,8 +48,11 @@ out of the shared schema — it holds Web Push key material). The
   location decision: shared entity tables land in the shared PM
   database alongside `shared_comments` / `shared_events`, while the
   projector's operational `pmp_*` tables stay in the projector's own
-  libSQL database (Move 2 step 4) with no shared contract. P1 remains
-  open for the other `agg_*` groups.
+  libSQL database (Move 2 step 4) with no shared contract. The quota
+  cache followed the same way (`migrations/20261129_0005_agg_quota_current`:
+  `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
+  step 3's first refreshable cache). P1 remains open for the other
+  `agg_*` groups (feed, identity registry, coverage).
 
 ## Moves (ordered)
 
