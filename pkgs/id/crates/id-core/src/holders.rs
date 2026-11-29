@@ -87,6 +87,12 @@ pub struct HolderAnnouncement {
     pub world: Option<String>,
     /// Held blob hashes (full set for small worlds, prefix for large).
     pub hashes: Vec<Hash>,
+    /// Held-range summaries for a subset of `hashes`, as `(hash, ranges)`
+    /// pairs (issue #2262). A hash with no pair here is recorded as
+    /// [`HeldRanges::Unknown`]. `#[serde(default)]` keeps announcements
+    /// serialized before this field existed parsing unchanged.
+    #[serde(default)]
+    pub ranges: Vec<(Hash, HeldRanges)>,
     /// Whether `hashes` was truncated to [`HOLDER_ANNOUNCEMENT_CAP`].
     pub truncated: bool,
     /// Unix timestamp (seconds) when this announcement was created.
@@ -110,6 +116,34 @@ impl HolderAnnouncement {
             node_id,
             world,
             hashes,
+            ranges: Vec::new(),
+            truncated,
+            timestamp_secs,
+        }
+    }
+
+    /// Build an announcement from `(hash, ranges)` pairs, applying the cap.
+    ///
+    /// The pair list is the source of truth: `hashes` is derived from it,
+    /// so the two never disagree, and both truncate together at
+    /// [`HOLDER_ANNOUNCEMENT_CAP`].
+    pub fn new_with_ranges(
+        node_id: EndpointId,
+        world: Option<String>,
+        held: impl IntoIterator<Item = (Hash, HeldRanges)>,
+        timestamp_secs: u64,
+    ) -> Self {
+        let mut ranges: Vec<(Hash, HeldRanges)> = held.into_iter().collect();
+        let truncated = ranges.len() > HOLDER_ANNOUNCEMENT_CAP;
+        if truncated {
+            ranges.truncate(HOLDER_ANNOUNCEMENT_CAP);
+        }
+        let hashes: Vec<Hash> = ranges.iter().map(|(h, _)| *h).collect();
+        Self {
+            node_id,
+            world,
+            hashes,
+            ranges,
             truncated,
             timestamp_secs,
         }
@@ -225,13 +259,19 @@ impl ProviderTable {
 
         {
             let world_map = guard.worlds.entry(ann.world.clone()).or_default();
+            let summaries: HashMap<&Hash, &HeldRanges> =
+                ann.ranges.iter().map(|(h, r)| (h, r)).collect();
             for h in &ann.hashes {
+                let ranges = summaries
+                    .get(h)
+                    .map(|r| (*r).clone())
+                    .unwrap_or(HeldRanges::Unknown);
                 let hash_map = world_map.entry(*h).or_default();
                 hash_map.insert(
                     ann.node_id,
                     HolderEntry {
                         endpoint: ann.node_id,
-                        ranges: HeldRanges::Unknown,
+                        ranges,
                         last_seen: now,
                         world: ann.world.clone(),
                     },
@@ -517,6 +557,95 @@ mod tests {
         assert!(t.holders(Some("public"), &h(1)).is_empty());
         assert_eq!(t.holders(Some("public"), &h(2)).len(), 1);
         assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn announcement_json_with_ranges_survives_apply() {
+        // Oracle: issue #2262 — a partial holder's announced held-ranges
+        // summary is what the provider table must record. An announcement
+        // carrying `ranges` on the wire must not degrade to Unknown.
+        let n = node(40);
+        let hash = h(7);
+        let ann = HolderAnnouncement::new(n, Some("public".into()), vec![hash], 1);
+        let mut wire = serde_json::to_value(&ann).expect("announcement serializes");
+        wire["ranges"] = serde_json::json!([[hash, { "Ranges": [[0, 10]] }]]);
+        let decoded: HolderAnnouncement =
+            serde_json::from_value(wire).expect("announcement with ranges parses");
+        let t = ProviderTable::new();
+        t.apply_announcement(&decoded, Instant::now());
+        let hs = t.holders(Some("public"), &hash);
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].ranges, HeldRanges::Ranges(vec![(0, 10)]));
+    }
+
+    #[test]
+    fn announcement_json_without_ranges_records_unknown() {
+        // Oracle: pre-#2262 payloads carry no `ranges` field; they must
+        // still parse and record Unknown, exactly as before.
+        let n = node(41);
+        let hash = h(8);
+        let ann = HolderAnnouncement::new(n, Some("public".into()), vec![hash], 1);
+        let wire = serde_json::to_value(&ann).expect("announcement serializes");
+        let decoded: HolderAnnouncement =
+            serde_json::from_value(wire).expect("legacy announcement parses");
+        let t = ProviderTable::new();
+        t.apply_announcement(&decoded, Instant::now());
+        let hs = t.holders(Some("public"), &hash);
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].ranges, HeldRanges::Unknown);
+    }
+
+    #[test]
+    fn announcement_with_ranges_records_summaries() {
+        // Oracle: issue #2262 — summaries carried by an announcement are
+        // recorded per hash; hashes without a pair stay Unknown.
+        let t = ProviderTable::new();
+        let n = node(42);
+        let ann = HolderAnnouncement::new_with_ranges(
+            n,
+            Some("public".into()),
+            vec![
+                (h(1), HeldRanges::Ranges(vec![(0, 10)])),
+                (h(2), HeldRanges::Complete),
+            ],
+            1,
+        );
+        t.apply_announcement(&ann, Instant::now());
+        assert_eq!(
+            t.holders(Some("public"), &h(1))[0].ranges,
+            HeldRanges::Ranges(vec![(0, 10)])
+        );
+        assert_eq!(
+            t.holders(Some("public"), &h(2))[0].ranges,
+            HeldRanges::Complete
+        );
+    }
+
+    #[test]
+    fn announcement_ranges_serde_round_trip() {
+        let n = node(43);
+        let ann = HolderAnnouncement::new_with_ranges(
+            n,
+            Some("public".into()),
+            vec![(h(3), HeldRanges::Ranges(vec![(5, 9), (20, 30)]))],
+            7,
+        );
+        let decoded: HolderAnnouncement =
+            serde_json::from_str(&serde_json::to_string(&ann).expect("serializes"))
+                .expect("round-trip parses");
+        assert_eq!(decoded, ann);
+    }
+
+    #[test]
+    fn ranges_cap_matches_hash_cap() {
+        let n = node(44);
+        let many: Vec<(Hash, HeldRanges)> = (0..300u16)
+            .map(|x| (h(x as u8), HeldRanges::Complete))
+            .collect();
+        let ann = HolderAnnouncement::new_with_ranges(n, None, many, 1);
+        assert!(ann.truncated);
+        assert_eq!(ann.hashes.len(), HOLDER_ANNOUNCEMENT_CAP);
+        assert_eq!(ann.ranges.len(), HOLDER_ANNOUNCEMENT_CAP);
     }
 
     #[test]

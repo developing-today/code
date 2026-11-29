@@ -604,6 +604,7 @@ of silently showing canned data. `bun run dev` sets the switch for you.
 | `PM_AGG_ACTIVITY_FILE`      | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                           |
 | `PM_AGG_STORE_BACKEND`      | `file`                                                       | Backing store for the #6815 stores plus dashboard comments (#1744): `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below |
 | `PM_AGG_STORE_WRITER`       | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                          |
+| `PM_PUSH_REGISTRY_BACKEND`  | `turso` (unset)                                              | Push registry backend (CF-5e, #15561): `d1` routes the five `push_*` registry tables to D1 `fleet-platform`; anything else keeps Turso. Rendered as `d1` by `install.sh`; see "Push registry backend" below |
 | `BWS_BIN`                   | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                     |
 | `BWS_ACCESS_TOKEN_FILE`     | `~/.config/bws/access-token`                                 | Machine-account access token file for `bws`; never logged, never rendered into the archive                                                                                                              |
 
@@ -730,6 +731,27 @@ Out of scope here (follow-on, #3989): the sibling stores
 `decisions.json`, `decision-events*.jsonl`, `stack-health.json` and
 `item-history.jsonl` still live only as laptop-local files and need the
 same treatment in their own change.
+
+### Push registry backend: D1 (#15561)
+
+The five push registry tables — `push_endpoints`, `push_preferences`,
+`push_item_stages`, `push_item_stage_events`, `push_registry_meta` —
+are canonical in D1 `fleet-platform` under the #14866 Cloudflare-first
+ruling. `PM_PUSH_REGISTRY_BACKEND=d1` (rendered by `install.sh`)
+routes the registry readers and writers, the stage pipeline and the
+sender's endpoint lookup through the D1 client (`src/d1-stores.ts`);
+the `alerts_*` ledger tables stay on the Turso client either way. The
+switch is fail-closed: D1 requested but unavailable rejects instead of
+silently serving the registry from Turso.
+
+Deploy: run `scripts/copy-push-registry-to-d1.ts --copy` first (the
+refresh-at-flip — any Turso writes since the previous copy would
+otherwise be missed), then `install.sh` on the laptop, then verify
+live with a real registration lookup and a test send.
+
+Rollback is the reverse: remove the rendered line (or set the variable
+to anything but `d1`) and re-run `install.sh`. The Turso copy is never
+written by the D1 path, so it stays exactly as the flip left it.
 
 ## Capability provenance matrix (#1200)
 

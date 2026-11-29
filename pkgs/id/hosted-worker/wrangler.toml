@@ -19,6 +19,16 @@ class_name = "UserDO"
 name = "TENANT_OPS"
 class_name = "TenantOpsDO"
 
+# The public plane (component F, #12807): one object per
+# jurisdiction hosting the public DB, the publication service and
+# the GC sweeper. The front door routes /v1/publications/* to it
+# behind the authenticated registry edge. Its capability key is a
+# secret (PUBLICATION_CAPABILITY_KEY, optionally PUBLICATION_CDN_KEY);
+# unset, the plane fails closed.
+[[durable_objects.bindings]]
+name = "PUBLIC_PLANE"
+class_name = "PublicPlaneDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]
@@ -26,6 +36,19 @@ new_sqlite_classes = ["UserDO"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["TenantOpsDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["PublicPlaneDO"]
+
+# GC sweep schedule (#12807): one sweep epoch per jurisdiction's
+# public plane every six hours, ending in the CDN epoch advance.
+# Declared for the local scaffold; it becomes a live trigger only
+# when this Worker deploys (gates #2285 / #3403), at which point it
+# is registered as a Surface 7 schedule in
+# doc/fleet-schedule-registry.md in the same pass.
+[triggers]
+crons = ["23 */6 * * *"]
 
 # One shared control-plane registry for every front-door request and
 # tenant-operations read. The placeholder is local-only; deployments
