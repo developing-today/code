@@ -237,7 +237,7 @@ func TestSecretSetAndUnsetOverTheSocket(t *testing.T) {
 	// daemon config-reload path (#16312); secret set/unset exercises the
 	// reload path and the test binary times out at 30m. Root-cause stays
 	// open on #16312 — this quarantine only stops the CI timeouts meanwhile.
-	testsupport.Quarantine(t, "https://github.com/developing-today/code/issues/16312", "2026-12-31")
+	// STRESS-ONLY (lane 0640-FR): quarantine lifted to reproduce #16312; not for merge.
 	e := newEnv(t, secretServer)
 	e.run("ls")
 	client := e.socketClient(t)
