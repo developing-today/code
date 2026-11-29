@@ -544,3 +544,30 @@ the served task row as JSON.
 Exit codes: 0 success · 2 usage (including a blank/non-string
 `--session`, `--session` with `--clear`, a terminal task, an
 unauthorized caller, or a concurrent change to retry).
+
+## fleet queue manual-only-update
+
+```text
+usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag | Argument | Meaning |
+| --- | --- | --- |
+| `<task-id>` | task id | Required live task; terminal tasks are refused. |
+| `--set` | — | Set `manual_only` to true, excluding the task from automatic claims. |
+| `--clear` | — | Set `manual_only` to false, restoring automatic eligibility. Mutually exclusive with `--set`. |
+| `--worker` | worker id | Acting authenticated caller identity. |
+| `--bound-session` | session id | Present the task's live-bound session for authorization. |
+| `--operator` | — | Explicit operator action; requires `--reason`. |
+| `--reason` | text | Reason for the change; required on the operator path and recorded in audit. |
+
+**Behaviour.** Calls `POST /manual-only-update` (#9178 §4). The
+broker authorizes the task creator, currently bound worker/session, or
+an operator action with a non-empty reason. Unauthorized attempts are
+recorded as `manual_only_update_refused`; changes atomically update the
+row and add a `manual_only_updated` event with actor, prior value, new
+value, time, reason, and authorization path. A no-op returns
+`changed: false` without an update event. Prints the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including conflicting/missing mode,
+terminal task, unauthorized caller, or a concurrent change to retry).

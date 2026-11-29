@@ -78,6 +78,7 @@ pub fn run(args: &[String]) -> i32 {
         "park" => cmd_park(rest),
         "reprioritize" => cmd_reprioritize(rest),
         "resume-update" => cmd_resume_update(rest),
+        "manual-only-update" => cmd_manual_only_update(rest),
         "wake" => cmd_wake(rest),
         "block" => cmd_block(rest),
         "unblock" => cmd_unblock(rest),

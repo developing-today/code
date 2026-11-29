@@ -1258,6 +1258,46 @@ pub(super) fn cmd_resume_update(rest: &[String]) -> i32 {
     0
 }
 
+/// #9178 §4: set or clear the live task's automatic-pick exclusion.
+/// The broker enforces creator/bound-worker/bound-session/operator
+/// authorization and writes the audit event atomically with the row.
+pub(super) fn cmd_manual_only_update(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "manual-only-update",
+        rest,
+        &["worker", "reason", "bound-session"],
+        &["set", "clear", "operator"],
+    );
+    reject_extra_pos("manual-only-update", &args, 1);
+    let id = args.pos_i64(0, "task_id");
+    match (args.has("set"), args.has("clear")) {
+        (true, false) | (false, true) => {}
+        (true, true) => die(
+            2,
+            "manual-only-update: pass either --set or --clear, not both",
+        ),
+        (false, false) => die(2, "manual-only-update: pass --set or --clear"),
+    }
+    let mut body = json!({
+        "task_id": id,
+        "worker": opt_worker(&args),
+        "manual_only": args.has("set"),
+        "reason": args.get("reason"),
+    });
+    if args.has("operator") {
+        body["operator"] = json!(true);
+    }
+    if let Some(session) = args.get("bound-session") {
+        body["session_id"] = json!(session);
+    }
+    let resp = unwrap_ok(call("/manual-only-update", &body));
+    print_json(&served_row(
+        require_row(&resp, "manual_only_update"),
+        "manual-only-update",
+    ));
+    0
+}
+
 /// wake (#8184): release a broker-held parked wait now that
 /// its condition is satisfied (e.g. the triage step finished
 /// triaging the item). The broker flips it back to queued.
