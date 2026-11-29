@@ -333,6 +333,7 @@ pub const DOMAINS: &[Domain] = &[
             "timeline",
             "history",
             "staleness",
+            "lane-share",
             "needs-user",
             "show",
             "note",
