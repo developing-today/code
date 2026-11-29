@@ -199,7 +199,9 @@ async function liveCall(
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify(body ?? {}),
   });
-  assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  if (res.status !== 200) {
+    assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  }
   return (await res.json()) as JsonObject;
 }
 
