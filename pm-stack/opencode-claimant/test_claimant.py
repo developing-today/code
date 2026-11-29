@@ -2210,6 +2210,35 @@ class TestSinkByIdFallback(unittest.TestCase):
             self.assertTrue(claimant.SINK_CLAIM_ACTIONS[category], category)
 
 
+class PrimaryCloneStartupTests(unittest.TestCase):
+    """#8170: primary-clone fires stop before task modules are loaded."""
+
+    def test_primary_clone_refuses_before_mode_or_task_code_load(self):
+        with (
+            patch.object(Path, "cwd", return_value=claimant.PRIMARY_CLONE),
+            patch.object(claimant, "read_mode", side_effect=AssertionError("read mode")),
+            patch.object(claimant, "_load_poll_module", side_effect=AssertionError("load poll")) as load_poll,
+        ):
+            self.assertEqual(claimant.main(), 2)
+            load_poll.assert_not_called()
+
+    def test_clean_task_worktree_can_start(self):
+        class Lock:
+            def close(self):
+                pass
+
+        with (
+            patch.object(Path, "cwd", return_value=Path("/tmp/clean-task-worktree")),
+            patch.object(claimant, "read_mode", return_value="shadow"),
+            patch.object(claimant, "acquire_fire_lock", return_value=Lock()),
+            patch.object(claimant, "_load_poll_module", side_effect=AssertionError("load poll")) as load_poll,
+            patch.object(claimant, "_fire", return_value=0) as fire,
+        ):
+            self.assertEqual(claimant.main(), 0)
+            load_poll.assert_not_called()
+            fire.assert_called_once_with("shadow")
+
+
 if __name__ == "__main__":
     unittest.main()
 
