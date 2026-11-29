@@ -25,6 +25,9 @@
 //!   per-world publication state, join/run aggregate counts and
 //!   moderation queue counts, rebuilt from journals, records and the
 //!   review queue, counts only (#16615).
+//! - [`creator_growth`]: growth and retention views — day-bucketed
+//!   join series and returning-key counts with minimum-bucket
+//!   suppression, rebuilt from journals, counts only (#16618).
 //! - [`creator_index`]: the author-scoped local index over the author's
 //!   own worlds and programs, rebuilt from journals and records, with
 //!   build time and staleness (#13741).
@@ -78,6 +81,7 @@ pub mod blob_gate;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_dashboard;
+pub mod creator_growth;
 pub mod creator_index;
 pub mod creator_org_views;
 pub mod creator_placement;
