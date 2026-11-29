@@ -25,14 +25,25 @@
 //! repo or any config file, and there is no provider-local key
 //! generation, ever.
 //!
+//! The account session + pending-claim approval surface
+//! (#16655) hangs off `/account/pending`: completing a door login
+//! with an active identity establishes a short-lived,
+//! account-bound session (cookie scoped to `/account`), from
+//! which the holder lists pending claims against their account
+//! and approves or rejects them; the surface and session
+//! establishment are rate-limited per account / per identity.
+//!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
 
+pub mod account;
 pub mod audit;
 pub mod doors;
 pub mod flow;
 pub mod identities;
+pub mod ratelimit;
 pub mod registry;
+pub mod session;
 pub mod signing;
 pub mod upstream;
 pub mod verify;
@@ -301,6 +312,15 @@ pub fn build_app_with_flow(config: Config, jwks: Jwks, flow: Option<Arc<FlowStat
         .route("/userinfo", get(flow::userinfo))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
+        .route("/account/pending", get(account::pending_list))
+        .route(
+            "/account/pending/approve",
+            axum::routing::post(account::pending_approve),
+        )
+        .route(
+            "/account/pending/reject",
+            axum::routing::post(account::pending_reject),
+        )
         .with_state(state)
 }
 
