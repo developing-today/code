@@ -1107,9 +1107,13 @@ fn maybe_raise_actions_exec_extension(st: &State, resp: &Value) {
 
 /// Broker-owned GitHub synchronization for a committed reprioritize.
 /// Queue state is never rolled back on an API failure; the durable
-/// retry row and task event are written instead. Only `priority/*`
-/// labels are edited, so expedite/next-up and unrelated labels are
-/// outside this operation's write set.
+/// retry row and task event are written instead. The sync owns the
+/// band-label set (BAND_LABELS): it adds the label naming the
+/// task's current band and removes any band label naming a
+/// different one, so the projection is faithful — a task stored at
+/// 15 projects `expedite`, never `priority/high` (#16857) — and the
+/// label naming the current band is never removed. Unrelated
+/// labels are outside this operation's write set.
 fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &Value) {
     let Some(row) = resp.get("row") else { return };
     let id = row.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -1123,7 +1127,7 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
     let Some(priority) = row.get("priority").and_then(Value::as_i64) else {
         return;
     };
-    let Some(label) = crate::validate::label_for_priority(priority) else {
+    let Some(label) = crate::validate::band_label_for_priority(priority) else {
         return;
     };
     let category = crate::validate::category_for_priority(priority).unwrap_or("unknown");
@@ -1156,10 +1160,9 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
             .flatten()
             .filter_map(|l| l.get("name").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        for old in names
-            .iter()
-            .filter(|n| n.starts_with("priority/") && n.as_str() != label)
-        {
+        for old in names.iter().filter(|n| {
+            crate::validate::BAND_LABELS.contains(&n.as_str()) && n.as_str() != label
+        }) {
             let url = format!("{base}/labels/{}", old.replace('/', "%2F"));
             st.agent
                 .delete(&url)
