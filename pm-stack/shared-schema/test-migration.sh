@@ -71,8 +71,8 @@ psql_test <"$up4"
 # #1744: agg_views depends on no earlier table; it applies after the
 # roadmap-annotation tables and rolls back before them (reverse order).
 psql_test <"$up5"
-# #1744: the agg_alerts_* tables depend on no earlier table; they
-# apply after agg_views and roll back before it (reverse order).
+# #1744: the alerts tables depend on no earlier table; they apply
+# after agg_views and roll back before it (reverse order).
 psql_test <"$up6"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
@@ -489,58 +489,61 @@ if [[ $vw_remaining != true ]]; then
 fi
 echo "ok - agg_views created and removed by the paired migrations"
 
-# --- #1744 agg_alerts_*: shape, grants, and constraints -----------------------
-psql_test -c "INSERT INTO public.agg_alerts_incidents
+# --- #1744 agg alerts: shape, grants, and constraints -------------------------
+psql_test -c "INSERT INTO public.agg_incidents
   (id, source, incident_key, severity, title)
-  VALUES ('inc-1', 'svc-a', 'k1', 'critical', 'Disk full');"
-psql_test -c "INSERT INTO public.agg_alerts_incident_events
-  (id, incident_id, kind, detail)
-  VALUES (1, 'inc-1', 'opened', '{\"occurrences\":1}');"
-psql_test -c "INSERT INTO public.agg_alerts_notification_sends
-  (id, class, object_ref, incident_id, outcome)
-  VALUES (1, 'incident', 'incident:inc-1', 'inc-1', 'sent');"
+  VALUES ('inc-1', 'sentinel-a', 'disk-full', 'critical', 'Disk full');"
+psql_test -c "INSERT INTO public.agg_notification_sends
+  (id, class, object_ref, incident_id, outcome, sent_at)
+  VALUES ('send-1', 'incident', 'obj-1', 'inc-1', 'sent',
+    '2026-11-01T00:00:00Z');"
 
 al_privs="$(psql_test -Atc "SELECT concat(
-  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_alerts_incidents'::regclass), ':',
-  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'UPDATE')::text, ':',
-  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'DELETE')::text, ':',
-  has_table_privilege('service_role', 'public.agg_alerts_incident_events', 'UPDATE')::text, ':',
-  has_table_privilege('service_role', 'public.agg_alerts_notification_sends', 'UPDATE')::text)")"
-if [[ $al_privs != "true:true:false:false:true" ]]; then
-  echo "unexpected RLS/service_role privileges on agg_alerts_*: $al_privs" >&2
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_incidents'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_incidents', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_incidents', 'DELETE')::text, ':',
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_notification_sends'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_notification_sends', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_notification_sends', 'DELETE')::text)")"
+if [[ $al_privs != "true:true:false:true:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on alerts tables: $al_privs" >&2
   exit 1
 fi
-echo "ok - agg_alerts_* have RLS enabled and service_role grants"
+echo "ok - alerts tables have RLS enabled and service_role grants (no DELETE)"
 
-expect_rejected "#1744 bad incident severity" "INSERT INTO public.agg_alerts_incidents
+expect_rejected "#1744 second live incident for (source, incident_key)" "INSERT INTO public.agg_incidents
+  (id, source, incident_key, severity, title, status)
+  VALUES ('inc-2', 'sentinel-a', 'disk-full', 'warning', 'Again', 'acked')"
+expect_rejected "#1744 incident severity outside the vocabulary" "INSERT INTO public.agg_incidents
   (id, source, incident_key, severity, title)
-  VALUES ('inc-2', 'svc-a', 'k2', 'fatal', 'x')"
-expect_rejected "#1744 duplicate open incident key" "INSERT INTO public.agg_alerts_incidents
+  VALUES ('inc-3', 'sentinel-a', 'other', 'fatal', 'Nope')"
+expect_rejected "#1744 send outcome outside the vocabulary" "INSERT INTO public.agg_notification_sends
+  (id, class, object_ref, incident_id, outcome, sent_at)
+  VALUES ('send-2', 'incident', 'obj-1', 'inc-1', 'delivered', now())"
+expect_rejected "#1744 send for a missing incident" "INSERT INTO public.agg_notification_sends
+  (id, class, object_ref, incident_id, outcome, sent_at)
+  VALUES ('send-3', 'incident', 'obj-1', 'inc-missing', 'sent', now())"
+
+# A closed incident frees its (source, incident_key) for a fresh one.
+psql_test -c "UPDATE public.agg_incidents SET status = 'closed', closed_at = now() WHERE id = 'inc-1';"
+psql_test -c "INSERT INTO public.agg_incidents
   (id, source, incident_key, severity, title)
-  VALUES ('inc-3', 'svc-a', 'k1', 'warning', 'dup')"
-expect_rejected "#1744 bad incident event kind" "INSERT INTO public.agg_alerts_incident_events
-  (id, incident_id, kind) VALUES (2, 'inc-1', 'exploded')"
-expect_rejected "#1744 incident event for a missing incident" "INSERT INTO public.agg_alerts_incident_events
-  (id, incident_id, kind) VALUES (3, 'missing', 'opened')"
-expect_rejected "#1744 notification send for a missing incident" "INSERT INTO public.agg_alerts_notification_sends
-  (id, class, object_ref, incident_id, outcome)
-  VALUES (2, 'incident', 'incident:missing', 'missing', 'sent')"
+  VALUES ('inc-4', 'sentinel-a', 'disk-full', 'critical', 'Disk full again');"
+echo "ok - closed incident frees its live key"
 
 if psql_test <"$down6" >/dev/null 2>&1; then
-  echo "#1744 agg_alerts down migration should refuse populated tables" >&2
+  echo "#1744 alerts down migration should refuse populated tables" >&2
   exit 1
 fi
-echo "ok - #1744 agg_alerts down migration protects non-empty tables"
-psql_test -c 'DELETE FROM public.agg_alerts_notification_sends; DELETE FROM public.agg_alerts_incident_events; DELETE FROM public.agg_alerts_incidents;'
+echo "ok - #1744 alerts down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_notification_sends; DELETE FROM public.agg_incidents;'
 psql_test <"$down6"
-al_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_alerts_incidents') IS NULL
-  AND to_regclass('public.agg_alerts_incident_events') IS NULL
-  AND to_regclass('public.agg_alerts_notification_sends') IS NULL)::text")"
+al_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_incidents') IS NULL AND to_regclass('public.agg_notification_sends') IS NULL)::text")"
 if [[ $al_remaining != true ]]; then
-  echo "#1744 agg_alerts down migration left schema objects behind" >&2
+  echo "#1744 alerts down migration left schema objects behind" >&2
   exit 1
 fi
-echo "ok - agg_alerts_* tables created and removed by the paired migrations"
+echo "ok - alerts tables created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
