@@ -798,6 +798,44 @@ pub(super) fn call_fb(path: &str, body: &Value) -> Value {
     }
 }
 
+/// One broker attempt for the routed verbs (#16874): `Ok` is the
+/// served envelope; `Err` is the store-down outcome — a transport
+/// failure, or an {ok:false} envelope — as the (exit, message)
+/// pair the fallback switch reports. Unlike `call_fb` /
+/// `unwrap_ok_fb` this never exits: the caller gives the local
+/// replica its chance to serve first (the `local-replica` route)
+/// and hands only an unserved down outcome to [`broker_down`].
+pub(super) fn call_routed(path: &str, body: &Value) -> Result<Value, (i32, String)> {
+    match call_result(path, body) {
+        Ok(v) => {
+            if v.get("ok").and_then(|o| o.as_bool()) == Some(false) {
+                let code = v.get("exit").and_then(|e| e.as_i64()).unwrap_or(4) as i32;
+                let msg = v
+                    .get("error")
+                    .and_then(|e| e.as_str())
+                    .unwrap_or("queue-broker error")
+                    .to_string();
+                Err((code, msg))
+            } else {
+                Ok(v)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The store-down outcome when no route served the verb: the
+/// #6741 fallback switch, or the plain die when the operator
+/// disabled it — the same ending `call_fb` / `unwrap_ok_fb`
+/// reach inline.
+pub(super) fn broker_down(verb: &str, down: (i32, String)) -> ! {
+    let (code, msg) = down;
+    if fallback_switch_enabled() {
+        fallback_switch(verb, code, &msg);
+    }
+    die(code, &msg)
+}
+
 pub(super) fn unwrap_ok_fb(resp: Value, verb: &str) -> Value {
     if resp.get("ok").and_then(|o| o.as_bool()) == Some(false) {
         let code = resp.get("exit").and_then(|e| e.as_i64()).unwrap_or(4) as i32;

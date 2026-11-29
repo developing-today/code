@@ -623,6 +623,26 @@ pub(super) fn cmd_list(rest: &[String]) -> i32 {
             break;
         }
     }
+    // #16874 (Decision 2 on the issue): an unscoped, unfiltered
+    // full listing IS the queue's coordination view — refresh
+    // the client replica's snapshot from the rows just fetched,
+    // so the snapshot stays as warm as the seat's own list
+    // traffic without any verb gaining a broker round trip. A
+    // scoped or filtered listing never replaces the snapshot:
+    // its rows are a partial view, and replacing with them would
+    // evict discovery the snapshot already holds. Best-effort —
+    // a failed refresh never fails the listing.
+    if queue.is_none()
+        && args.get("status").is_none()
+        && args.get("worker").is_none()
+        && args.get("lane").is_none()
+        && args.get("task").is_none()
+        && args.get("label").is_none()
+        && not_before.is_none()
+        && metadata_filter.as_object().is_some_and(|m| m.is_empty())
+    {
+        super::replica::refresh_client_snapshot(&rows, now_micros() / 1_000_000);
+    }
     if rows.is_empty() {
         println!("(no tasks)");
         return 0;
