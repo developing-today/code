@@ -41,10 +41,15 @@ namespaced-table decision or the #3142 storage choice.
 group followed the same way (`migrations/20261129_0003_agg_alerts`:
 `agg_alerts_incidents` + `agg_alerts_incident_events` +
 `agg_alerts_notification_sends`; the push-subscription registry stays
-out of the shared schema — it holds Web Push key material). P1 remains open
-  for the other
-  `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
-  (recorded in the move-2 slice).
+out of the shared schema — it holds Web Push key material). The
+  projector's shared side followed the same way
+  (`migrations/20261129_0004_shared_items_links`: `shared_items` +
+  `shared_links`), and that slice records the projector `pmp_*`
+  location decision: shared entity tables land in the shared PM
+  database alongside `shared_comments` / `shared_events`, while the
+  projector's operational `pmp_*` tables stay in the projector's own
+  libSQL database (Move 2 step 4) with no shared contract. P1 remains
+  open for the other `agg_*` groups.
 
 ## Moves (ordered)
 
