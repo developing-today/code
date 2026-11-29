@@ -433,7 +433,17 @@ fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the
-    // repair fixtures exercise).
+    // repair fixtures exercise). The dedupe KEY must likewise pass
+    // validate_packet's cross-checks, which the claim guard reruns
+    // on the stored row: a repo-health:v1 design pattern whose
+    // family is allowed for the payload kind (small_fix -> fix),
+    // whose repo matches payload.repo, and whose issue number
+    // matches payload.issue.number (7709) — distinct rows differ
+    // only by the :dispatch:<hex> suffix. A free-form key is
+    // quarantined before any claim lands: the original
+    // asg:16909:* seed keys failed the pattern check and left the
+    // #16909 oracle tests red without exercising the assignment
+    // code at all (lane 0640-DG, run 46311934644).
     let mut payload = defect_payload();
     payload["dedupe"] = json!({"checked_at": "2026-11-29T00:00:00Z", "basis": "16909 broker test"});
     let c = direct(d);
@@ -495,7 +505,17 @@ fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
     // session-keyed readers already look — progress (with its
     // provenance mark) and repo_task_lane_ledger.session_id.
     let d = start("asg-pick", Fault::None);
-    let ids: Vec<i64> = (0..3).map(|i| seed_claimable(&d, &format!("asg:16909:{i}"))).collect();
+    let ids: Vec<i64> = (0..3)
+        .map(|i| {
+            seed_claimable(
+                &d,
+                &format!(
+                    "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:1690900{}",
+                    i + 1
+                ),
+            )
+        })
+        .collect();
     let b = backend(&d);
     for _ in 0..2 {
         let out = verb_claim(
@@ -545,7 +565,10 @@ fn native_session_claim_mints_no_assignment_16909() {
     // A claim naming its native session binds exactly that, with
     // no assigned provenance and no assignment row.
     let d = start("asg-native", Fault::None);
-    let id = seed_claimable(&d, "asg:16909:native");
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909004",
+    );
     let b = backend(&d);
     let out = verb_claim(
         &b,
@@ -570,7 +593,10 @@ fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
     // the provenance mark goes with it — while a second,
     // different native session still refuses, as before.
     let d = start("asg-bind", Fault::None);
-    let id = seed_claimable(&d, "asg:16909:bind");
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909005",
+    );
     let b = backend(&d);
     let claimed = claim_by_id(
         &b,
