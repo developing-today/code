@@ -3,9 +3,11 @@ package org.developingtoday.id
 import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -39,6 +41,34 @@ class MainActivity : Activity() {
         }
         statusView = status
         surfaceView = surface
+        // Tap relay (#1831 slice S3c): a tap on the live surface is
+        // mapped from device pixels to the surface cell under the
+        // finger — the text layout's line is the row and the
+        // character offset within the line is the column — and
+        // queued to the native session with its measured hold time.
+        var downAtMs = 0L
+        surface.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downAtMs = SystemClock.uptimeMillis()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val sessionId = activeSession
+                    val native = bridge
+                    val layout = (view as TextView).layout
+                    if (sessionId != null && native != null && layout != null) {
+                        val line = layout.getLineForVertical(event.y.toInt())
+                        val offset = layout.getOffsetForHorizontal(line, event.x)
+                        val col = offset - layout.getLineStart(line)
+                        val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
+                        native.nativeTap(sessionId, col, line, heldMs)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
         val address = EditText(this).apply {
             hint = "Node ID, node-ID@IP:port, or Iroh EndpointAddr JSON"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
