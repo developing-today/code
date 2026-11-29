@@ -345,6 +345,27 @@ class ConstraintTests(unittest.TestCase):
             (AUTHOR,),
         )
 
+    def test_annotation_kind_contract(self):
+        insert = (
+            "INSERT INTO agg_roadmap_annotations (id, stable_ref, kind,"
+            " annotation_date, author, body, created_at)"
+            " VALUES (?, 'roadmap:row-1', ?, '2026-11-01', ?, 'b',"
+            " '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("ra-1", "decision", AUTHOR))
+        self.ok(insert, ("ra-2", "outcome", AUTHOR))
+        self.refused(insert, ("ra-3", "memo", AUTHOR))
+
+    def test_annotation_alias_cannot_point_at_itself(self):
+        self.ok(
+            "INSERT INTO agg_roadmap_annotation_aliases"
+            " (alias_ref, stable_ref) VALUES ('roadmap:old', 'roadmap:row-1')"
+        )
+        self.refused(
+            "INSERT INTO agg_roadmap_annotation_aliases"
+            " (alias_ref, stable_ref) VALUES ('roadmap:row-1', 'roadmap:row-1')"
+        )
+
 
 class FailureTests(unittest.TestCase):
     def test_broken_migration_stops_the_run_and_is_not_recorded(self):
