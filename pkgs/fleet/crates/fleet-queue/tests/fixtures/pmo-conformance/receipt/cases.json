@@ -1,0 +1,101 @@
+{
+  "family": "receipt",
+  "contract_owner": "REL-03 (#9513)",
+  "capability": "work.write",
+  "principal": {
+    "principal_ref": "auth:principal:octocat",
+    "capabilities": [
+      "work.write"
+    ]
+  },
+  "other_principal": {
+    "principal_ref": "auth:principal:hubot",
+    "capabilities": [
+      "work.write"
+    ]
+  },
+  "unauthorized_principal": {
+    "principal_ref": "auth:principal:stranger",
+    "capabilities": [
+      "work.read"
+    ]
+  },
+  "now": "2026-11-26T12:00:00Z",
+  "later": "2026-11-26T12:05:00Z",
+  "envelope": {
+    "schema_version": "fleet.command/v1",
+    "operation_id": "op_conformance_1",
+    "idempotency_key": "ghcmd:v1:octo-org/widgets#42:comment:9001:priority",
+    "request_digest": "sha256:99851e71fba247b36ef26adb5e3e53024ff1e0a8c960a7a7ebe19988374ad852",
+    "work": {
+      "authority_id": "fleet-local",
+      "work_id": "842"
+    },
+    "kind": "priority.set_band",
+    "arguments": {
+      "profile_id": "fleet.queue",
+      "profile_version": "1",
+      "band": "next-up",
+      "canonical_priority": "25"
+    },
+    "actor_ref": "github:user:octocat",
+    "source_ref": "github:octo-org/widgets",
+    "source_event_ref": "github:delivery:d-0001",
+    "delivery_id": "d-0001",
+    "source_revision": null,
+    "session_ref": null,
+    "expected_work_version": "41",
+    "lease_generation": null,
+    "observed_snapshot_ref": "queue:rev:118;graph:rev:57",
+    "owner_policy_ref": "owner-priority-policy:v3",
+    "reason": {
+      "code": "label_band_change",
+      "evidence_refs": [
+        "github:event:555"
+      ],
+      "confidence": null
+    },
+    "dry_run": false
+  },
+  "request_digest": "sha256:99851e71fba247b36ef26adb5e3e53024ff1e0a8c960a7a7ebe19988374ad852",
+  "expected_identity": {
+    "operation_id": "op_conformance_1",
+    "principal_ref": "auth:principal:octocat",
+    "authority_id": "fleet-local",
+    "idempotency_key": "ghcmd:v1:octo-org/widgets#42:comment:9001:priority",
+    "kind": "priority.set_band",
+    "work_id": "842",
+    "accepted_sequence": "1"
+  },
+  "replay_patch": {
+    "patch": {
+      "operation_id": "op_conformance_3",
+      "delivery_id": "d-0003",
+      "source_event_ref": "github:delivery:d-0003"
+    }
+  },
+  "conflict_patch": {
+    "patch": {
+      "expected_work_version": "42",
+      "request_digest": "sha256:70bd12dccd48e975a2d59807d2c8fe70c78bc136cff29d3ebddab0ccc3eb2479"
+    }
+  },
+  "other_key_patch": {
+    "patch": {
+      "idempotency_key": "ghcmd:v1:octo-org/widgets#43:comment:9002:priority"
+    }
+  },
+  "legacy": {
+    "idempotency_key": "legacy-key-1",
+    "fields": {
+      "operation_id": "op_legacy_1",
+      "status": "accepted"
+    }
+  },
+  "effect": {
+    "field": "band",
+    "requested": "next-up",
+    "observed": "next-up",
+    "verified": "next-up"
+  }
+}
