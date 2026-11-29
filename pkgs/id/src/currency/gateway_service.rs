@@ -792,16 +792,50 @@ impl IntentStore for FileIntentStore {
             text.push_str(&line);
             text.push('\n');
         }
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.findings_path())
-            .map_err(|error| format!("open findings log: {error}"))?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("append findings log: {error}"))?;
-        Ok(())
+        append_findings_with_parent_sync(&self.findings_path(), text.as_bytes(), |dir| {
+            fs::File::open(dir)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|error| format!("fsync dir {}: {error}", dir.display()))
+        })
     }
+}
+
+/// [`FileIntentStore::append_findings`] with the parent-directory sync
+/// step supplied by the caller, so a test can inject the post-create
+/// sync failure that must be reported instead of acknowledged as
+/// durable. Appends to an existing findings log are durable once the
+/// file data is synced, but a freshly created log is a new directory
+/// entry: without a parent sync after creation, a crash can lose the
+/// whole log even though the append reported success — and the loader
+/// treats a missing log as no findings. The creation path therefore
+/// syncs the parent and propagates a failure.
+fn append_findings_with_parent_sync(
+    path: &std::path::Path,
+    bytes: &[u8],
+    sync_parent: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let created = !path.exists();
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("open findings log: {error}"))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("append findings log: {error}"))?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        sync_parent(dir).map_err(|error| {
+            format!(
+                "{error} (after create; the new file at {} is not durable)",
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// How many transfers per ledger one reconciliation run scans
@@ -3020,6 +3054,61 @@ mod tests {
                 .as_str()
                 .is_some_and(|reason| reason.contains("is not the issuer")),
             "reason: {sunset}",
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Oracle (#16720): creating the findings log is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing log does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn findings_append_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = temp_store_dir("parentsync");
+        fs::create_dir_all(&dir).expect("store dir");
+        let path = dir.join("findings.jsonl");
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_findings_with_parent_sync(&path, b"{}\n", |synced_dir| {
+            assert_eq!(synced_dir, dir);
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .expect("first append");
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_findings_with_parent_sync(&path, b"{}\n", |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .expect("second append");
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing log must not re-sync"
+        );
+
+        let text = fs::read_to_string(&path).expect("findings read back");
+        assert_eq!(text.lines().count(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Oracle (#16720): a parent-directory sync failure on first
+    // creation is returned to the caller as an error, not
+    // acknowledged as a durable record.
+    #[test]
+    fn a_findings_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = temp_store_dir("parentsyncfail");
+        fs::create_dir_all(&dir).expect("store dir");
+        let path = dir.join("findings.jsonl");
+        let error = append_findings_with_parent_sync(&path, b"{}\n", |_| {
+            Err("injected directory sync failure".to_owned())
+        })
+        .expect_err("creation sync failure must propagate");
+        assert!(
+            error.contains("not durable") && error.contains("injected directory sync failure"),
+            "creation sync failure must propagate, got {error}"
         );
         let _ = fs::remove_dir_all(&dir);
     }
