@@ -766,6 +766,50 @@ mod tests {
     }
 
     #[test]
+    fn profile_model_stamp_reads_the_enrolled_record() {
+        // #16904 oracle: the claim stamp of last resort is the
+        // profile's recorded model (#14843) — provider and id
+        // together, variant optional, exactly as enrolment writes
+        // it. A record naming only one half stamps nothing, and a
+        // profile with no model (the common enrolment) stamps
+        // nothing rather than inventing a leaf.
+        let full = json!({
+            "name": "felix", "kind": "muse",
+            "model": {"provider": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+        });
+        assert_eq!(
+            profile_model_stamp(&full),
+            Some((
+                "anthropic".to_string(),
+                "claude-opus-4-1".to_string(),
+                Some("high".to_string()),
+            ))
+        );
+        let no_variant = json!({
+            "name": "w", "kind": "opencode",
+            "model": {"provider": "opencode-route", "id": "workhorse"},
+        });
+        assert_eq!(
+            profile_model_stamp(&no_variant),
+            Some(("opencode-route".to_string(), "workhorse".to_string(), None))
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "anthropic"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"id": "claude-opus-4-1"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "  ", "id": "x"}})),
+            None
+        );
+        assert_eq!(profile_model_stamp(&json!({"name": "felix"})), None);
+        assert_eq!(profile_model_stamp(&json!({})), None);
+    }
+
+    #[test]
     fn b64_encode_matches_the_standard_alphabet() {
         // The server's Basic auth is the only consumer; vectors
         // are the RFC 4648 canonical set.

@@ -1374,6 +1374,68 @@ pub(super) fn derive_claim_model_stamp(
     session_model_stamp(&session)
 }
 
+/// #16904: the agent profile's recorded model stamp (#4919,
+/// stamped at enrolment per #14843), parsed from the profile
+/// record: provider and model (`id`) together, the variant
+/// optional — the same rule fleet-agent's enrolment parse keeps,
+/// so a record naming only one half stamps nothing. Pure: the
+/// caller supplies the parsed profile.
+pub(super) fn profile_model_stamp(profile: &Value) -> Option<(String, String, Option<String>)> {
+    let m = profile.get("model")?;
+    let field = |key: &str| {
+        m.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some((field("provider")?, field("id")?, field("variant")))
+}
+
+/// The profile path the claim stamp of last resort reads,
+/// mirroring fleet-agent's profile_path resolution:
+/// $FLEET_AGENT_PROFILE, else $XDG_CONFIG_HOME/fleet/agent.json,
+/// else ~/.config/fleet/agent.json.
+fn profile_stamp_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var("FLEET_AGENT_PROFILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(std::path::PathBuf::from(p));
+    }
+    if let Some(xdg) = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(
+            std::path::PathBuf::from(xdg)
+                .join("fleet")
+                .join("agent.json"),
+        );
+    }
+    let home = crate::home::from_env().ok()?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".config/fleet/agent.json"),
+    )
+}
+
+/// #16904: the claim stamp of last resort — the enrolled agent
+/// profile's recorded model. `fleet agent next` forwards that
+/// stamp into its own claims (#1334), but a direct `queue claim`
+/// (the lane surfaces' form) never consulted the profile, so its
+/// claims landed unstamped even on a seat whose enrolment
+/// recorded the serving leaf — #16904's live measurement: every
+/// sampled claim on the broker carried null stamps. FAIL-SOFT
+/// like every other derivation here: any miss — no profile, no
+/// recorded model, malformed record — returns None and the claim
+/// proceeds exactly as an unstamped claim always has.
+pub(super) fn derive_profile_claim_model_stamp() -> Option<(String, String, Option<String>)> {
+    let text = std::fs::read_to_string(profile_stamp_path()?).ok()?;
+    let profile: Value = serde_json::from_str(&text).ok()?;
+    profile_model_stamp(&profile)
+}
+
 /// Read one session record from the OpenCode server (its GET
 /// /api/session/<id> shape, enveloped in `data` or bare). The
 /// credential is the server's state file password, Basic auth with
