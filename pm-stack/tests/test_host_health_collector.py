@@ -272,6 +272,17 @@ class ReadOpenCodeRuntimeTests(unittest.TestCase):
             mismatch = self.runtime(tmp, "/nix/store/opencode-1.2.3+1234567/bin/opencode")
             self.assertEqual(mismatch["state"], "mismatch")
 
+    def test_nix_store_hash_prefix_does_not_hide_running_revision(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.runtime(
+                tmp,
+                f"/nix/store/0csd2l53lp94r2jjsmsvrc0sx2s12fy8-opencode-2.3.2+{self.REV[:7]}/bin/.opencode-wrapped",
+            )
+        self.assertEqual(result["state"], "match")
+        self.assertEqual(result["runtimeRevision"], self.REV[:7])
+
     def test_deleted_or_unrecognizable_executable_is_unknown(self):
         import tempfile
 
