@@ -13,6 +13,8 @@ up4="$migrations/20261129_0001_roadmap_annotations.up.sql"
 down4="$migrations/20261129_0001_roadmap_annotations.down.sql"
 up5="$migrations/20261129_0002_agg_views.up.sql"
 down5="$migrations/20261129_0002_agg_views.down.sql"
+up6="$migrations/20261129_0003_agg_alerts.up.sql"
+down6="$migrations/20261129_0003_agg_alerts.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -69,6 +71,9 @@ psql_test <"$up4"
 # #1744: agg_views depends on no earlier table; it applies after the
 # roadmap-annotation tables and rolls back before them (reverse order).
 psql_test <"$up5"
+# #1744: the agg_alerts_* tables depend on no earlier table; they
+# apply after agg_views and roll back before it (reverse order).
+psql_test <"$up6"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -483,6 +488,59 @@ if [[ $vw_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_views created and removed by the paired migrations"
+
+# --- #1744 agg_alerts_*: shape, grants, and constraints -----------------------
+psql_test -c "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-1', 'svc-a', 'k1', 'critical', 'Disk full');"
+psql_test -c "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind, detail)
+  VALUES (1, 'inc-1', 'opened', '{\"occurrences\":1}');"
+psql_test -c "INSERT INTO public.agg_alerts_notification_sends
+  (id, class, object_ref, incident_id, outcome)
+  VALUES (1, 'incident', 'incident:inc-1', 'inc-1', 'sent');"
+
+al_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_alerts_incidents'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incident_events', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_notification_sends', 'UPDATE')::text)")"
+if [[ $al_privs != "true:true:false:false:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_alerts_*: $al_privs" >&2
+  exit 1
+fi
+echo "ok - agg_alerts_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad incident severity" "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-2', 'svc-a', 'k2', 'fatal', 'x')"
+expect_rejected "#1744 duplicate open incident key" "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-3', 'svc-a', 'k1', 'warning', 'dup')"
+expect_rejected "#1744 bad incident event kind" "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind) VALUES (2, 'inc-1', 'exploded')"
+expect_rejected "#1744 incident event for a missing incident" "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind) VALUES (3, 'missing', 'opened')"
+expect_rejected "#1744 notification send for a missing incident" "INSERT INTO public.agg_alerts_notification_sends
+  (id, class, object_ref, incident_id, outcome)
+  VALUES (2, 'incident', 'incident:missing', 'missing', 'sent')"
+
+if psql_test <"$down6" >/dev/null 2>&1; then
+  echo "#1744 agg_alerts down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_alerts down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_alerts_notification_sends; DELETE FROM public.agg_alerts_incident_events; DELETE FROM public.agg_alerts_incidents;'
+psql_test <"$down6"
+al_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_alerts_incidents') IS NULL
+  AND to_regclass('public.agg_alerts_incident_events') IS NULL
+  AND to_regclass('public.agg_alerts_notification_sends') IS NULL)::text")"
+if [[ $al_remaining != true ]]; then
+  echo "#1744 agg_alerts down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_alerts_* tables created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"

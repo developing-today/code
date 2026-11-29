@@ -141,6 +141,15 @@ adds, after those:
 | ----------------- | --------------------------------------------------------------------------------------------------- |
 | `public.agg_views` | saved dashboard views (the SavedView record), unique name per owner, at most one default per owner |
 
+`migrations/20261129_0003_agg_alerts.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table                                  | Holds                                                                                              |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `public.agg_alerts_incidents`          | alert incidents (the Incident record), at most one non-closed incident per (source, incident_key)  |
+| `public.agg_alerts_incident_events`    | the incident lifecycle ledger (opened / duplicate_suppressed / delivered / escalated / acked / closed / reopened) |
+| `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition) |
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -155,7 +164,7 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments`, roadmap-annotation and `agg_views` contracts. It
+`shared_comments`, roadmap-annotation, `agg_views` and alerts contracts. It
 does **not** finish the remaining `agg_*` / `shared_*` contracts
 (the projector's `pmp_*` groups), decide the projector's P1 location,
 or complete P1 / Move 1; #1744 acceptance criterion 3 remains unchecked.
@@ -171,7 +180,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments, roadmap-annotation and agg_views constraints),
+and the #1744 shared_comments, roadmap-annotation, agg_views and alerts constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose
