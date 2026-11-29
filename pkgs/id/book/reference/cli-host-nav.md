@@ -12,6 +12,7 @@ The lifecycle verbs fall into three groups:
 
 - **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 - **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
+- **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, and `drill` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
@@ -47,6 +48,14 @@ The four lifecycle transitions, all on the running host:
 - `stop` — live → asleep: the world is drained, then recorded asleep.
 - `archive` — asleep → archived: the world no longer wakes on its own, and an operator must restore it first.
 - `restore` — archived → asleep.
+
+### `id host adopt`
+
+```
+id host adopt <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+Adopt a world directory copied into the data root while the world was asleep (#10697): the host file records it as an asleep world, so it appears in `host list` and can be started. `<WORLD>` is the directory's name under the root; the directory must hold a `journal.jsonl`. A world the host already records, a missing directory, and a directory without a journal are all refused, and nothing is recorded then. This is the copy-in step of the deployment pack: stop the world at its source, copy its directory in, adopt it here.
 
 ### `id host pin`
 

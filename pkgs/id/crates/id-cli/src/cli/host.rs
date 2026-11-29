@@ -88,6 +88,24 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Adopt a world directory copied into the data root while the
+    /// world was asleep: record it as an asleep world so it appears in
+    /// `host list` and can be started. Reaches the host running on the
+    /// data root when one answers; otherwise records it in the host
+    /// file directly. The directory must hold a `journal.jsonl`, and a
+    /// world the host already records is refused.
+    Adopt {
+        /// The data root.
+        root: PathBuf,
+        /// The world: the directory's name under the data root.
+        world: String,
+        /// The actor recorded on the adoption.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the host's answer as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Restore an archived world on the running host to asleep.
     Restore {
         /// The data root the host runs on.

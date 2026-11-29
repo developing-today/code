@@ -110,6 +110,28 @@ id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.i
 
 The VM test `nixos-world-host` (`pkgs/id/nix/tests/world-host-test.nix`) runs these steps against the module.
 
+### What is public, what is private
+
+The deployment pack draws the public/private split (design §3) at the process boundary. The public main endpoint is the world host itself: clients reach its worlds over iroh (and the web listener, when `--web` is on). Everything behind it is private by construction, not by firewall rule: the operator control plane is `host.sock`, a Unix socket in the data root that only the service's own user can read or write, and the data root itself is plain files under that user's state directory. There is no network listener for operating the host — a connection attempt to the node's backend pieces from outside can only reach the public endpoint, never the control socket or the journals. Deeper backend pieces (a second `id` server whose worlds are not public) follow the same rule: run them with no web listener and no relay on a host reachable only through a private tunnel, and drive them over their local `host.sock` from inside that tunnel.
+
+### Copying a world in while it is asleep
+
+A world is its directory, so moving one between hosts is a directory copy — done while the world is asleep, never while it is live:
+
+1. At the source, stop the world (`id host stop <SRC-ROOT> <WORLD>`) and confirm `id host list <SRC-ROOT>` shows it asleep.
+2. Copy the world's directory into the node's data root under the name it should have here, e.g. `cp -a <SRC-ROOT>/<WORLD> /var/lib/id-primary/.id-worlds/<WORLD>` (any faithful copy works; the journal is the world).
+3. Adopt it: `id host adopt /var/lib/id-primary/.id-worlds <WORLD> --actor <YOU>`. The node records it asleep; a directory without a `journal.jsonl`, or a name the host already records, is refused.
+4. Confirm `id host list /var/lib/id-primary/.id-worlds` shows the world asleep, then walk it once with the operator verbs alone: `id host start … <WORLD>` (it replays and serves), `id host stop … <WORLD>`.
+
+### After a power cut: verifying recovery
+
+Power events are ordinary host restarts (design §5); there is no recovery machinery to run, only state to verify:
+
+1. Let the service come back on its own (`systemctl status id-primary`), then confirm the node answers: `id host list /var/lib/id-primary/.id-worlds`.
+2. Check each world against what the host file recorded before the cut: worlds recorded live are live again (each replayed from its own journal; a world that was mid-append recovers to its last fsynced entry), worlds recorded asleep are still asleep and untouched, archived worlds are still archived.
+3. For any world that was live, `id host inspect /var/lib/id-primary/.id-worlds <WORLD>` shows the replay's result as its last recovery entry; a world that fails replay fails the service start loudly instead — check `journalctl -u id-primary` for it.
+4. Start one world that was asleep and stop it again, to prove the operator path end to end.
+
 ## Discovery: relay, gossip, mDNS and DHT
 
 | Flag                      | Default              | Effect                                                                                                                                                     |
