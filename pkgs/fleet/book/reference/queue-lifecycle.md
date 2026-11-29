@@ -580,3 +580,36 @@ event). Prints the served task row as JSON.
 Exit codes: 0 success · 2 usage (including `--set` with
 `--clear`, neither flag, a terminal task, an unauthorized
 caller, or a concurrent change to retry).
+
+## fleet queue lane-share
+
+```text
+usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]
+```
+
+| Flag        | Argument   | Default                    | Meaning                                                                                          |
+| ----------- | ---------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `--from`    | YYYY-MM-DD | from `--days`              | First day of the inclusive measurement range. Must be passed together with `--through`.        |
+| `--through` | YYYY-MM-DD | today (UTC)                | Last day of the inclusive measurement range. Must be passed together with `--from`.            |
+| `--days`    | count      | 8                          | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
+| `--out`     | path       | unset                      | Also write the printed document to this file — the daily producer's `lane-share.json`.          |
+
+**Behaviour.** Calls the broker's `POST /lane-share-rows`
+(#1657), which starts from every terminal task in the range and
+left-joins the lane ledger (`repo_task_lane_ledger`, #1654), so
+tasks without an assignment record stay visible as `unrecorded`
+exclusions. The client maps the rows into the pure lane-share
+tally (`fleet-queue::lane_share`) and prints the
+`lane-share.json` document: per-day tallies fleet-wide and per
+queue (assignments by lane, fallbacks by reason, exclusions by
+reason — every tally reconciles, `opencode + direct + excluded
+== total`), the rolling 7-day executed share
+(`opencode / (opencode + direct)`; excluded rows are reported
+alongside, never in the denominator), the dates on which the
+below-floor alert fires (rolling share under 50% on two
+consecutive days, exactly once per streak), and the latest
+day's rolling share as the headline.
+
+Exit codes: 0 success · 1 output write failure · 2 usage
+(including only one of `--from`/`--through`, or a `--days`
+below 1) · 3 broker path unavailable.

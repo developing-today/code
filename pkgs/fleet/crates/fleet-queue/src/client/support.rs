@@ -192,6 +192,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   list [--queue <name>] [--status <s>] [--limit <n>] [--not-before <ts>] [--lane <l>] [--worker <w>] [--task <id>] [--meta key=value]... [--label <name|prefix*>] [--json]\n\
   meta <get|set|unset|keys> ...\n\
   staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\
+  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\
   needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\
   claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\
   release <task-id> [--worker <id>] [--lane <id>] --reason <text> [--limit-platform <p> --limit-reason <text>]\n\
@@ -248,6 +249,9 @@ pub(crate) fn usage(verb: &str) -> &'static str {
         }
         "staleness" => {
             "usage: repo-queue staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\nThe stewardship staleness read: one broker query returns actionable tasks whose last task_history transition is older than --older-than-seconds (default 86400), oldest first, plus claimed tasks whose lease expires within --lease-cap-seconds (default 900). Tasks with no history row fall back to their updated_at and report a null last_history_id."
+        }
+        "lane-share" => {
+            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and the below-floor alert fire dates. --out also writes the document to a file."
         }
         "needs-user" => {
             "usage: repo-queue needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\nThe stewardship needs-user read: blocked/parked tasks carrying a question metadata entry, oldest last transition first, with the question object and a blocked-by count read from the blocked_deps cache (superseded by task_deps counts when Q6 lands)."
