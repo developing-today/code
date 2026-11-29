@@ -638,6 +638,42 @@ fn with_store_lock<T>(f: impl FnOnce() -> R<T>) -> R<T> {
     f()
 }
 
+/// A clone of the registry with the named surfaces removed — the
+/// dispatch-failure fall-through re-decide (#16824 item 1): a
+/// surface whose dispatch just failed (e.g. the fleet-forks 403)
+/// must not be re-picked for the retry.
+pub(crate) fn registry_without_surfaces(registry: &Value, ids: &[String]) -> Value {
+    let mut reg = registry.clone();
+    if let Some(surfaces) = reg.get_mut("surfaces").and_then(|s| s.as_array_mut()) {
+        surfaces.retain(|s| {
+            let id = s.get("id").and_then(|i| i.as_str()).unwrap_or("");
+            !ids.iter().any(|x| x == id)
+        });
+    }
+    reg
+}
+
+/// The session record for a dispatch whose eligible surfaces all
+/// failed (#16824 item 1): built from the attempt's base record,
+/// terminated `failed`, carrying every attempt (surface + error)
+/// and the full decision reasoning — a failed placement is visible
+/// in `session list` with why each surface was tried and refused,
+/// instead of leaving no record at all.
+pub fn failed_session_record(
+    mut rec: Map,
+    surface_id: &str,
+    attempts: &[Value],
+    reasoning: &[String],
+) -> Value {
+    rec.insert("surface".into(), json!(surface_id));
+    rec.insert("run_id".into(), Value::Null);
+    rec.insert("run_url".into(), Value::Null);
+    rec.insert("state".into(), json!("failed"));
+    rec.insert("dispatch_attempts".into(), json!(attempts));
+    rec.insert("decision_reasoning".into(), json!(reasoning));
+    Value::Object(rec)
+}
+
 /// Commit one new session record (and optionally its Blacksmith
 /// ledger entry) under the store lock, merging into the CURRENT
 /// store on disk — records written by other processes since this
@@ -2059,6 +2095,18 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut claim_error = coord_error;
     let mut claim: Option<(coordinator::ClaimDecision, Option<Value>)> = None;
     let mut refused_once = false;
+    // #16824 item 1: surfaces whose dispatch already failed on this
+    // invocation, and the attempt records (surface + error) in
+    // order. A failed dispatch no longer aborts the whole dispatch
+    // leaving no session record: the claim+dispatch block below
+    // runs once per attempted surface, falls through to the next
+    // eligible surface after a failure, and commits exactly one
+    // session record per handle — dispatched, queued, or failed —
+    // whose `dispatch_attempts` and decision reasoning name every
+    // attempt. (The block is intentionally not re-indented.)
+    let mut tried_surfaces: Vec<String> = Vec::new();
+    let mut dispatch_attempts: Vec<Value> = Vec::new();
+    loop {
     // #13765 claim-before-dispatch: a chosen surface is claimed from the
     // coordinator first. A refused claim (budget spent) re-decides once
     // with Blacksmith removed and claims the replacement.
@@ -2139,6 +2187,9 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                 if let Some(err) = &claim_error {
                     obj.insert("coord_error".into(), json!(err));
                 }
+                if !dispatch_attempts.is_empty() {
+                    obj.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                }
             }
             commit_new_session(&queued, None, &*remote)?;
             out.insert("handle".into(), json!(handle));
@@ -2147,6 +2198,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
             if let Some(pos) = position {
                 out.insert("queue_position".into(), json!(pos));
             }
+            break;
         }
         (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
             let granted = decision == coordinator::ClaimDecision::Granted;
@@ -2156,7 +2208,65 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                     if granted {
                         let _ = coord.release(&handle, None);
                     }
-                    return Err(e);
+                    // #16824 item 1: record the failed attempt and
+                    // fall through to the next eligible surface
+                    // instead of failing the whole dispatch with no
+                    // session record (the fleet-forks 403 left zero
+                    // sessions and no decision reasoning). A pinned
+                    // surface is explicit operator intent — no
+                    // fall-through — but its failed attempt is still
+                    // recorded before the error surfaces.
+                    let failed_sid = surf_str(ad.surface(), "id").to_string();
+                    let error_text = e.0.clone();
+                    dispatch_attempts.push(json!({
+                        "surface": failed_sid,
+                        "error": error_text,
+                    }));
+                    reasoning.push(format!(
+                        "dispatch to {failed_sid} failed: {error_text}"
+                    ));
+                    tried_surfaces.push(failed_sid.clone());
+                    let next = if job.surface_pin.is_none() {
+                        let reg2 = registry_without_surfaces(&registry, &tried_surfaces);
+                        let ctx2 = build_ctx(
+                            &reg2,
+                            &store,
+                            laptop_busy_flag,
+                            &assume_owner_load,
+                            assume_blacksmith_used,
+                            &gh,
+                        );
+                        match decide(&reg2, &job, &ctx2, &gh) {
+                            Ok((next, mut reasoning2)) => {
+                                reasoning.append(&mut reasoning2);
+                                next
+                            }
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    };
+                    match next {
+                        Some(next_ad) => {
+                            reasoning.push(format!(
+                                "falling through to {} after the {failed_sid} dispatch failure",
+                                surf_str(next_ad.surface(), "id")
+                            ));
+                            chosen = Some(next_ad);
+                            claim = None;
+                            continue;
+                        }
+                        None => {
+                            let failed = failed_session_record(
+                                rec,
+                                &failed_sid,
+                                &dispatch_attempts,
+                                &reasoning,
+                            );
+                            commit_new_session(&failed, None, &*remote)?;
+                            return Err(e);
+                        }
+                    }
                 }
             };
             let surface = ad.surface().clone();
@@ -2213,6 +2323,11 @@ fn run_dispatch(args: &[String]) -> R<i32> {
             if let Some(cs) = &result.codespace {
                 rec.insert("codespace".into(), json!(cs));
             }
+            if !dispatch_attempts.is_empty() {
+                // #16824 item 1: earlier surfaces failed before this
+                // one dispatched — the attempts stay on the record.
+                rec.insert("dispatch_attempts".into(), json!(dispatch_attempts));
+            }
             let blacksmith_entry = if kind == "blacksmith" {
                 Some(json!({
                     "handle": handle,
@@ -2245,17 +2360,23 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                 "run_url".into(),
                 result.run_url.map(Value::from).unwrap_or(Value::Null),
             );
+            break;
         }
         _ => {
             rec.insert("surface".into(), Value::Null);
             rec.insert("run_id".into(), Value::Null);
             rec.insert("run_url".into(), Value::Null);
             rec.insert("state".into(), json!("queued"));
+            if !dispatch_attempts.is_empty() {
+                rec.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+            }
             commit_new_session(&Value::Object(rec), None, &*remote)?;
             out.insert("handle".into(), json!(handle));
             out.insert("state".into(), json!("queued"));
             out.insert("placement_path".into(), json!(placement_path));
+            break;
         }
+    }
     }
     // #13146: opportunistic migration — push any local records the
     // backend still lacks (insert-or-ignore there; idempotent).
@@ -2482,6 +2603,81 @@ mod tests {
     /// swap each other's state dir, and one test removing the
     /// variable would drop the other into the real user store).
     static STORE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// #16824 item 1: the fall-through re-decide drops exactly the
+    /// surfaces whose dispatch already failed, in any order, and
+    /// keeps everything else — the failed surface (the fleet-forks
+    /// 403) must not be re-picked, the next eligible one must be.
+    /// Oracle: the canned three-surface registry.
+    #[test]
+    fn registry_without_surfaces_drops_only_the_failed() {
+        let reg = json!({"surfaces": [
+            {"id": "fleet-forks", "kind": "github-actions"},
+            {"id": "fleet-org", "kind": "github-actions"},
+            {"id": "fleet-org-blacksmith", "kind": "blacksmith"},
+        ]});
+        let ids = |v: &Value| -> Vec<String> {
+            v["surfaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|s| s.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                .collect()
+        };
+        let after = registry_without_surfaces(&reg, &["fleet-forks".to_string()]);
+        assert_eq!(ids(&after), vec!["fleet-org", "fleet-org-blacksmith"]);
+        // The original registry is untouched (the caller re-decides
+        // from the clone; the full set still exists for the record).
+        assert_eq!(ids(&reg).len(), 3);
+        // Removing every surface leaves an empty cascade, and a
+        // registry without a surfaces key passes through unchanged.
+        let none = registry_without_surfaces(
+            &reg,
+            &[
+                "fleet-forks".to_string(),
+                "fleet-org".to_string(),
+                "fleet-org-blacksmith".to_string(),
+            ],
+        );
+        assert!(ids(&none).is_empty());
+        assert_eq!(registry_without_surfaces(&json!({}), &["x".to_string()]), json!({}));
+    }
+
+    /// #16824 item 1: a dispatch whose surfaces all failed still
+    /// commits a session record — state `failed`, the last surface
+    /// tried, every attempt with its error, and the full decision
+    /// reasoning — instead of the pre-fix behavior of returning the
+    /// error with zero sessions recorded. Oracle: the canned base
+    /// record + attempt list, mirroring the 2026-11-29 fleet-forks
+    /// 403.
+    #[test]
+    fn failed_session_record_carries_every_attempt() {
+        let mut base = Map::new();
+        base.insert("handle".into(), json!("fp_test"));
+        base.insert("placement_path".into(), json!("singular-fallback"));
+        let attempts = vec![
+            json!({"surface": "fleet-forks",
+                    "error": "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"}),
+            json!({"surface": "fleet-org",
+                    "error": "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"}),
+        ];
+        let reasoning = vec![
+            "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration".to_string(),
+            "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration".to_string(),
+        ];
+        let rec = failed_session_record(base, "fleet-org", &attempts, &reasoning);
+        assert_eq!(rec["handle"], "fp_test");
+        assert_eq!(rec["state"], "failed");
+        assert_eq!(rec["surface"], "fleet-org");
+        assert_eq!(rec["run_id"], Value::Null);
+        assert_eq!(rec["run_url"], Value::Null);
+        assert_eq!(rec["dispatch_attempts"], json!(attempts));
+        assert_eq!(
+            rec["decision_reasoning"],
+            json!(reasoning),
+            "the reasoning the operator reads names each failed attempt"
+        );
+    }
 
     struct FakeGh {
         tokens_ok: bool,
