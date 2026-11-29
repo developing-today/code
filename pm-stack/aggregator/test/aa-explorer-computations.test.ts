@@ -31,6 +31,8 @@ import {
   magnifyWidth,
   sortRows,
   unpricedScoredPoints,
+  providerFacets,
+  filterByProviders,
 } from "../src/assets/aa-explorer-computations.js";
 
 describe("Cost Explorer browser computations", () => {
@@ -548,5 +550,39 @@ describe("per-chart third-metric limits + magnification (#1400 remainder)", () =
     expect(magnifyWidth("150")).toBe("150%");
     expect(magnifyWidth("200")).toBe("200%");
     expect(magnifyWidth("bogus")).toBe("");
+  });
+});
+
+describe("provider-level selection/filtering (#9853 item 4)", () => {
+  const rows = [
+    { key: "a1", provider: "anthropic", providerName: "Anthropic" },
+    { key: "o1", provider: "openai", providerName: "OpenAI" },
+    { key: "a2", provider: "anthropic", providerName: "Anthropic" },
+    { key: "x1", provider: "xai", providerName: null },
+    { key: "np", provider: null, providerName: null },
+  ];
+
+  test("providerFacets dedupes, counts, falls back to the id, and sorts by display name", () => {
+    expect(providerFacets(rows)).toEqual([
+      { provider: "anthropic", providerName: "Anthropic", count: 2 },
+      { provider: "openai", providerName: "OpenAI", count: 1 },
+      { provider: "xai", providerName: "xai", count: 1 },
+    ]);
+    expect(providerFacets([])).toEqual([]);
+  });
+
+  test("filterByProviders: empty selection keeps every row (providerAny=false semantics)", () => {
+    const all = ["a1", "o1", "a2", "x1", "np"];
+    expect(filterByProviders(rows, []).map((p) => p.key)).toEqual(all);
+    expect(filterByProviders(rows, null).map((p) => p.key)).toEqual(all);
+    expect(filterByProviders(rows, {}).map((p) => p.key)).toEqual(all);
+  });
+
+  test("filterByProviders: array, Set, and S.providers map selections agree; provider-less rows hide while active", () => {
+    const want = ["a1", "a2"];
+    expect(filterByProviders(rows, ["anthropic"]).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, new Set(["anthropic"])).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, { anthropic: true, openai: false }).map((p) => p.key)).toEqual(want);
+    expect(filterByProviders(rows, ["anthropic", "openai"]).map((p) => p.key)).toEqual(["a1", "o1", "a2"]);
   });
 });
