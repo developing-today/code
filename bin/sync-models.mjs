@@ -458,6 +458,56 @@ function setJsoncPath(text, keys, value) {
   return setJsoncMember(text, object, keys.at(-1), value);
 }
 
+// Inserts a member whose value is carried as raw source text (a provider
+// block lifted verbatim from the tracked default, #16853), so the block
+// lands byte-for-byte — its own comments and formatting included — instead
+// of being re-serialized. Lines after the first are dedented by the source
+// member's indent and re-indented to this object's member indent, which
+// preserves the block's relative structure.
+function setJsoncMemberRaw(text, object, key, raw, sourceIndent) {
+  const objectIndent = lineIndent(text, object.start);
+  const memberIndent = `${objectIndent}  `;
+  const reindented = raw
+    .split('\n')
+    .map((line, idx) => {
+      if (idx === 0) return line;
+      const stripped =
+        sourceIndent && line.startsWith(sourceIndent)
+          ? line.slice(sourceIndent.length)
+          : line;
+      return stripped.trim() === '' ? stripped : memberIndent + stripped;
+    })
+    .join('\n');
+  const entry = `${JSON.stringify(key)}: ${reindented}`;
+  if (object.members.length === 0) {
+    return `${text.slice(0, object.start + 1)}\n${memberIndent}${entry}\n${objectIndent}${text.slice(object.start + 1)}`;
+  }
+  // After the last value, so any comma or comment that followed it stays put.
+  const at = object.members.at(-1).value.end;
+  return `${text.slice(0, at)},\n${memberIndent}${entry}${text.slice(at)}`;
+}
+
+// Sets a raw-text value at `keys`, creating missing parent objects, leaving
+// comments alone. The raw counterpart of setJsoncPath.
+function setJsoncRawPath(text, keys, raw, sourceIndent) {
+  let object = parseJsoncTree(text);
+  for (let depth = 0; depth < keys.length - 1; depth++) {
+    let member = object.members.find(m => m.key === keys[depth]);
+    if (!member) {
+      text = setJsoncMember(text, object, keys[depth], {});
+      object = parseJsoncTree(text);
+      member = object.members.find(m => m.key === keys[depth]);
+    }
+    if (member.value.type !== 'object') {
+      throw new Error(
+        `cannot set ${keys.join('/')}: ${keys.slice(0, depth + 1).join('/')} is a ${member.value.type}, expected object`,
+      );
+    }
+    object = member.value;
+  }
+  return setJsoncMemberRaw(text, object, keys.at(-1), raw, sourceIndent);
+}
+
 // Removes the member at `keys` by deleting its lines (and its comma). Comments
 // on other lines are kept; an inline comment on the removed member is refused
 // rather than silently discarded.
@@ -549,6 +599,42 @@ function resolveTargetProvider(config, targetProvider) {
     }
   }
   return { outcome: 'absent' };
+}
+
+// Provider-block carry (#16853): the §0 switchboard pattern applied to
+// provider blocks themselves. A provider added to the tracked default
+// never reached the running server, because the server resolves providers
+// from the overlay layer and this script only refreshed providers the
+// overlay already had. The carry copies a missing provider's block from
+// the tracked default into the overlay verbatim. Providers the overlay
+// already has are never carried — their local edits are theirs, and the
+// model-refresh steps below own their contents. The rename-managed ids
+// (LEGACY_PROVIDER_IDS targets and their legacy spellings) are excluded:
+// resolveTargetProvider owns those sections, and carrying a legacy block
+// would resurrect a retired id beside its replacement.
+const PROVIDER_CARRY_EXCLUDED = new Set([
+  ...Object.keys(LEGACY_PROVIDER_IDS),
+  ...Object.values(LEGACY_PROVIDER_IDS).flat(),
+]);
+
+// Decide which provider blocks to carry. `overlayProviders` is the parsed
+// overlay config's provider container (or undefined); `trackedDefaults` is
+// the candidate list in resolution order (repo config first, then user
+// config), each { source, blocks } with blocks mapping provider name ->
+// { raw, indent } (the block's verbatim source text and its member indent
+// in the source file). Returns [{ name, source, raw, indent }] in
+// resolution order; the first candidate carrying a name wins it.
+function planProviderCarry(overlayProviders, trackedDefaults) {
+  const seen = new Set(Object.keys(overlayProviders || {}));
+  const carried = [];
+  for (const { source, blocks } of trackedDefaults) {
+    for (const [name, block] of Object.entries(blocks || {})) {
+      if (seen.has(name) || PROVIDER_CARRY_EXCLUDED.has(name)) continue;
+      seen.add(name);
+      carried.push({ name, source, raw: block.raw, indent: block.indent });
+    }
+  }
+  return carried;
 }
 
 // Order-insensitive deep equality for the plain JSON values a model
@@ -652,6 +738,57 @@ async function run() {
       disabledProvidersChanged = true;
       console.log(
         `[sync-models] disabled_providers: mirroring the tracked default (${authoritative.length} providers) into the overlay.`,
+      );
+    }
+  }
+
+  // 0b. Carry provider blocks the overlay lacks (#16853): a provider added
+  // to the tracked default (PR #16825's antigravity-acp) never became
+  // usable, because the server resolves providers from this overlay layer
+  // and the steps below only refresh providers the overlay already has.
+  // Same resolution order as §0 — repo config first, then the deployed
+  // user config. The block is carried verbatim (comments included) and
+  // the carry is named in the run log; a provider the overlay already
+  // has is never overwritten (planProviderCarry).
+  const carriedProviders = [];
+  {
+    const trackedDefaults = [];
+    for (const [source, candidate] of [
+      ["repo", REPO_CONFIG_PATH],
+      ["user", USER_CONFIG_PATH],
+    ]) {
+      if (candidate === OPENCODE_CONFIG_PATH) continue;
+      try {
+        const candidateText = fs.readFileSync(candidate, "utf-8");
+        const providerMember = parseJsoncTree(candidateText).members.find(
+          (m) => m.key === "provider",
+        );
+        if (!providerMember || providerMember.value.type !== "object") {
+          continue;
+        }
+        const blocks = {};
+        for (const member of providerMember.value.members) {
+          defineValue(blocks, member.key, {
+            raw: candidateText.slice(member.value.start, member.value.end),
+            indent: lineIndent(candidateText, member.keyStart),
+          });
+        }
+        trackedDefaults.push({ source, blocks });
+      } catch {
+        // Unreadable or unparseable candidate: try the next one, as in §0.
+      }
+    }
+    for (const carry of planProviderCarry(config.provider, trackedDefaults)) {
+      config.provider = config.provider || {};
+      defineValue(config.provider, carry.name, parseJsonc(carry.raw));
+      edits.push({
+        setRaw: ["provider", carry.name],
+        raw: carry.raw,
+        indent: carry.indent,
+      });
+      carriedProviders.push(carry.name);
+      console.log(
+        `[sync-models] + Carried provider '${carry.name}' from the tracked default (${carry.source} config) into the overlay (#16853).`,
       );
     }
   }
@@ -826,7 +963,7 @@ async function run() {
     );
   }
 
-  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged) {
+  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged && carriedProviders.length === 0) {
     if (skippedProviders.length > 0) {
       console.error('[sync-models] Failed: skipped providers above were not synced.');
       process.exit(2);
@@ -839,7 +976,9 @@ async function run() {
   for (const edit of edits) {
     newText = edit.remove
       ? removeJsoncPath(newText, edit.remove)
-      : setJsoncPath(newText, edit.set, edit.value);
+      : edit.setRaw
+        ? setJsoncRawPath(newText, edit.setRaw, edit.raw, edit.indent)
+        : setJsoncPath(newText, edit.set, edit.value);
   }
   // Refuse to write anything that no longer parses.
   parseJsoncTree(newText);

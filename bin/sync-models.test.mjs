@@ -538,3 +538,152 @@ for (const [label, body, message] of [
     assert.throws(() => parseLiveCatalogBody(body), message);
   });
 }
+
+// --- #16853: provider blocks present in the tracked default but missing
+// from the overlay are carried into the overlay verbatim; a provider the
+// overlay already has is never overwritten -----------------------------
+
+const carryExcludedStart = source.indexOf('const PROVIDER_CARRY_EXCLUDED = new Set([');
+assert.notEqual(carryExcludedStart, -1, 'PROVIDER_CARRY_EXCLUDED not found in sync-models.mjs');
+const carryExcludedEnd = source.indexOf(']);', carryExcludedStart);
+assert.notEqual(carryExcludedEnd, -1, 'PROVIDER_CARRY_EXCLUDED not terminated as expected');
+const { planProviderCarry } = new Function(
+  `${source.slice(legacyIdsStart, legacyIdsEnd + 2)}\n` +
+  `${source.slice(carryExcludedStart, carryExcludedEnd + 3)}\n` +
+  `${extractFunction('planProviderCarry')}\n` +
+  'return { planProviderCarry };',
+)();
+
+const { setJsoncRawPath } = new Function(
+  `${extractFunction('parseJsoncTree')}\n${source.slice(editorStart, editorEnd)}\nreturn { setJsoncRawPath };`,
+)();
+
+test('planProviderCarry carries a provider the overlay lacks (#16853)', () => {
+  const plan = planProviderCarry(
+    { openai: {} },
+    [{ source: 'repo', blocks: { 'new-door': { raw: '{"npm":"x"}', indent: '    ' } } }],
+  );
+  assert.deepEqual(plan, [{ name: 'new-door', source: 'repo', raw: '{"npm":"x"}', indent: '    ' }]);
+});
+
+test('planProviderCarry never carries a provider the overlay already has (#16853)', () => {
+  const plan = planProviderCarry(
+    { 'new-door': { npm: 'local-edit' } },
+    [{ source: 'repo', blocks: { 'new-door': { raw: '{"npm":"tracked"}', indent: '    ' } } }],
+  );
+  assert.deepEqual(plan, []);
+});
+
+test('planProviderCarry resolves repo before user for the same provider (#16853)', () => {
+  const plan = planProviderCarry(
+    {},
+    [
+      { source: 'repo', blocks: { shared: { raw: '{"from":"repo"}', indent: '' } } },
+      { source: 'user', blocks: { shared: { raw: '{"from":"user"}', indent: '' }, 'user-only': { raw: '{}', indent: '' } } },
+    ],
+  );
+  assert.deepEqual(
+    plan.map(c => [c.name, c.source]),
+    [['shared', 'repo'], ['user-only', 'user']],
+  );
+});
+
+test('planProviderCarry excludes the rename-managed ids (#16853)', () => {
+  const plan = planProviderCarry(
+    {},
+    [{ source: 'repo', blocks: {
+      _antigravity: { raw: '{}', indent: '' },
+      antigravity: { raw: '{}', indent: '' },
+      'antigravity-direct': { raw: '{}', indent: '' },
+    } }],
+  );
+  assert.deepEqual(plan, []);
+});
+
+test('planProviderCarry treats a missing overlay provider container as empty (#16853)', () => {
+  const plan = planProviderCarry(undefined, [
+    { source: 'user', blocks: { solo: { raw: '{}', indent: '' } } },
+  ]);
+  assert.deepEqual(plan.map(c => c.name), ['solo']);
+});
+
+test('setJsoncRawPath inserts a raw block byte-for-byte at matching indent (#16853)', () => {
+  const overlay = '{\n  // overlay note\n  "provider": {\n    "openai": {}\n  }\n}\n';
+  const raw = '{\n      // carried comment\n      "npm": "@ai-sdk/openai-compatible",\n      "models": {\n        "m1": { "name": "M1" }\n      }\n    }';
+  const out = setJsoncRawPath(overlay, ['provider', 'antigravity-acp'], raw, '    ');
+  assert.ok(out.includes('// overlay note'), 'overlay comments are preserved');
+  assert.ok(out.includes(raw), 'the carried block lands byte-for-byte');
+  assert.deepEqual(parseJsonc(out).provider['antigravity-acp'], {
+    npm: '@ai-sdk/openai-compatible',
+    models: { m1: { name: 'M1' } },
+  });
+});
+
+test('setJsoncRawPath creates the provider container when the overlay has none (#16853)', () => {
+  const out = setJsoncRawPath('{\n  "other": true\n}\n', ['provider', 'solo'], '{"npm":"x"}', '    ');
+  assert.deepEqual(parseJsonc(out), { other: true, provider: { solo: { npm: 'x' } } });
+});
+
+test('setJsoncRawPath refuses a non-object intermediate naming the key path (#16853)', () => {
+  const text = '{\n  "provider": "oops"\n}';
+  assert.throws(
+    () => setJsoncRawPath(text, ['provider', 'solo'], '{}', '    '),
+    /cannot set provider\/solo: provider is a scalar, expected object/,
+  );
+});
+
+// Integration: the real script against an isolated HOME. The user config
+// is the tracked default carrying a provider the overlay lacks; the repo
+// config (consulted first) cannot carry the probe name, so the carry
+// under test is the user-config one.
+function runWithTrackedDefault(args, overlayText, userConfigText) {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-models-carry-home-'));
+  const configPath = path.join(tmpHome, 'opencode.jsonc');
+  fs.writeFileSync(configPath, overlayText);
+  const userConfigDir = path.join(tmpHome, '.config', 'opencode');
+  fs.mkdirSync(userConfigDir, { recursive: true });
+  fs.writeFileSync(path.join(userConfigDir, 'opencode.jsonc'), userConfigText);
+  const result = spawnSync(process.execPath, [scriptPath, ...args], {
+    encoding: 'utf-8',
+    timeout: 60000,
+    env: { ...process.env, HOME: tmpHome, OPENCODE_CONFIG_PATH: configPath },
+  });
+  const after = fs.readFileSync(configPath, 'utf-8');
+  fs.rmSync(tmpHome, { recursive: true, force: true });
+  return { result, after };
+}
+
+const carryOverlay = '{\n  // probe overlay\n  "provider": {\n    "_antigravity": {},\n    "localedit": {\n      "npm": "local-only",\n      "models": {}\n    }\n  }\n}\n';
+const carryBlock = '{\n      // the agy ACP bridge door\n      "npm": "@ai-sdk/openai-compatible",\n      "options": {\n        "baseURL": "http://127.0.0.1:18752/v1"\n      },\n      "models": {\n        "gemini-4-hydrogen": {\n          "name": "Gemini 4 Hydrogen"\n        }\n      }\n    }';
+const carryUserConfig = `{\n  "provider": {\n    "carryprobe-acp": ${carryBlock},\n    "localedit": {\n      "npm": "tracked-version",\n      "models": {}\n    }\n  }\n}\n`;
+
+test('a tracked-default provider missing from the overlay is carried byte-for-byte and named in the log (#16853)', () => {
+  const { result, after } = runWithTrackedDefault([], carryOverlay, carryUserConfig);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /Carried provider 'carryprobe-acp'/);
+  assert.ok(after.includes(carryBlock), 'overlay contains the tracked block byte-for-byte');
+  assert.deepEqual(parseJsonc(after).provider['carryprobe-acp'], {
+    npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: 'http://127.0.0.1:18752/v1' },
+    models: { 'gemini-4-hydrogen': { name: 'Gemini 4 Hydrogen' } },
+  });
+  // The overlay's own block for a provider it already has is untouched.
+  assert.match(after, /"localedit": \{\n      "npm": "local-only",/);
+  assert.ok(after.includes('// probe overlay'), 'overlay comments are preserved');
+});
+
+test('a second run carries nothing and leaves the overlay byte-identical (#16853)', () => {
+  const first = runWithTrackedDefault([], carryOverlay, carryUserConfig);
+  assert.equal(first.result.status, 0, `${first.result.stdout}\n${first.result.stderr}`);
+  const second = runWithTrackedDefault([], first.after, carryUserConfig);
+  assert.equal(second.result.status, 0, `${second.result.stdout}\n${second.result.stderr}`);
+  assert.doesNotMatch(second.result.stdout, /Carried provider 'carryprobe-acp'/);
+  assert.equal(second.after, first.after);
+});
+
+test('--dry-run names the carry but writes nothing (#16853)', () => {
+  const { result, after } = runWithTrackedDefault(['--dry-run'], carryOverlay, carryUserConfig);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /Carried provider 'carryprobe-acp'/);
+  assert.equal(after, carryOverlay);
+});
