@@ -31,6 +31,7 @@ import { buildBriefs } from "./brief.ts";
 import { RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
 import { buildDigest, type Digest, type DigestKind } from "./digest.ts";
 import { registrySearchRefs, searchWork } from "./search-view.ts";
+import { createTtlCache, searchCacheKey, searchCacheTtlMs } from "./search-cache.ts";
 import type { Source } from "./source.ts";
 import { buildQueueView, queueInputsStale } from "./queue-view.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
@@ -234,7 +235,37 @@ export function withSearchTimings(response: Response, timings: SearchTimings): R
   return response;
 }
 
+// #14060 remaining slice: the search read is bounded by a short-TTL
+// projection cache (search-cache.ts). Within the TTL, a repeated query
+// — the dashboard page, its JSON twin, and refreshes repeat the same
+// query many times — returns the already-computed results instead of
+// re-reading every source and re-running the full scan. The TTL is the
+// freshness bound: PM_AGG_SEARCH_CACHE_TTL_MS (default 30 s, 0 = off).
+type SearchContextValue = {
+  results: ReturnType<typeof searchWork>;
+  items: Awaited<ReturnType<Source["items"]>>;
+};
+const searchContextCache = createTtlCache<SearchContextValue>({
+  ttlMs: searchCacheTtlMs(process.env),
+});
+
 export async function searchContext(query: string) {
+  const started = performance.now();
+  let missTimings: SearchTimings | null = null;
+  const value = await searchContextCache.get(searchCacheKey(query), async () => {
+    const computed = await computeSearchContext(query);
+    missTimings = computed.timings;
+    return { results: computed.results, items: computed.items };
+  });
+  return {
+    query,
+    results: value.results,
+    items: value.items,
+    timings: missTimings ?? { cache: performance.now() - started },
+  };
+}
+
+async function computeSearchContext(query: string) {
   const timings: SearchTimings = {};
   // #1212 slice 2: registry, DNS, services, and tier items join the
   // board/roadmap subjects. Each extra source fails soft (empty on
