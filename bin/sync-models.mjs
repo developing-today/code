@@ -551,6 +551,46 @@ function resolveTargetProvider(config, targetProvider) {
   return { outcome: 'absent' };
 }
 
+// New provider blocks (#16853): the tracked default is the deliberate
+// configuration, but the running server resolves providers from the
+// global layer (overlay + user config) only, and sync historically
+// refreshed the models of providers the overlay already had - a provider
+// block added to the tracked default therefore never became usable.
+// Plan the carry of every tracked provider the overlay lacks, in
+// tracked-default resolution order (repo config first, then user config;
+// the first definition of a name wins). A provider the switchboard
+// disables is never carried: _antigravity in particular stays out of
+// this path entirely - its overlay section is owned by the rename
+// migration above and the catalog sync in run(). A block that is not an
+// object is a shape error in the tracked default: reported as malformed
+// and never carried.
+function planProviderCarries(trackedDefaults, overlayProvider, disabledIds) {
+  const disabled = new Set(disabledIds);
+  const firstBlock = new Map();
+  const malformed = new Set();
+  for (const providers of trackedDefaults) {
+    for (const [name, block] of Object.entries(providers)) {
+      if (firstBlock.has(name) || malformed.has(name)) continue;
+      if (block === null || typeof block !== 'object' || Array.isArray(block)) {
+        malformed.add(name);
+      } else {
+        firstBlock.set(name, block);
+      }
+    }
+  }
+  const carries = [];
+  const skippedDisabled = [];
+  for (const [name, block] of firstBlock) {
+    if (overlayProvider && Object.prototype.hasOwnProperty.call(overlayProvider, name)) continue;
+    if (disabled.has(name)) {
+      skippedDisabled.push(name);
+      continue;
+    }
+    carries.push({ name, block });
+  }
+  return { carries, skippedDisabled, skippedMalformed: [...malformed] };
+}
+
 // Order-insensitive deep equality for the plain JSON values a model
 // entry is made of (objects, arrays, scalars). Key order in the parsed
 // config follows the file, while the desired state is built in code —
@@ -611,6 +651,7 @@ async function run() {
   let totalUpdated = 0;
   let totalRemoved = 0;
   const skippedProviders = [];
+  const carriedProviders = [];
   // Every change is recorded here and applied to the text at the end, so the
   // file keeps its comments and formatting.
   const edits = [];
@@ -624,6 +665,7 @@ async function run() {
   // config first (this checkout), then the deployed user config - the
   // same order OPENCODE_CONFIG_PATH itself resolves in.
   let disabledProvidersChanged = false;
+  let authoritativeDisabled = null;
   {
     let authoritative = null;
     for (const candidate of [REPO_CONFIG_PATH, USER_CONFIG_PATH]) {
@@ -652,6 +694,71 @@ async function run() {
       disabledProvidersChanged = true;
       console.log(
         `[sync-models] disabled_providers: mirroring the tracked default (${authoritative.length} providers) into the overlay.`,
+      );
+    }
+    authoritativeDisabled = authoritative;
+  }
+
+
+  // 0.5. Carry new provider blocks (#16853): the section 0 pattern
+  // applied to provider blocks. The tracked default (repo config first,
+  // then user config - the same order section 0 resolves in) is the
+  // deliberate configuration, but the server resolves providers from the
+  // global layer only, so a block that exists only in the tracked
+  // default is invisible to it until it lands in this overlay. Carry
+  // each tracked provider the overlay lacks, verbatim, and name every
+  // carry in the run log. Existing overlay blocks are never overwritten
+  // - their synced catalogs and local state win.
+  {
+    const trackedDefaults = [];
+    let sawTrackedProviders = false;
+    for (const candidate of [REPO_CONFIG_PATH, USER_CONFIG_PATH]) {
+      if (candidate === OPENCODE_CONFIG_PATH) continue;
+      let parsed;
+      try {
+        parsed = parseJsonc(fs.readFileSync(candidate, "utf-8"));
+      } catch {
+        // Unreadable or unparseable candidate: try the next one, as in section 0.
+        continue;
+      }
+      if (parsed.provider === undefined) continue;
+      if (parsed.provider === null || typeof parsed.provider !== "object" || Array.isArray(parsed.provider)) {
+        console.warn(
+          `[sync-models] ! Ignoring the provider section of ${candidate}: not an object.`,
+        );
+        continue;
+      }
+      sawTrackedProviders = true;
+      trackedDefaults.push(parsed.provider);
+    }
+    if (!sawTrackedProviders) {
+      console.warn(
+        "[sync-models] ! No provider section found in the tracked default (repo or user config) - no provider blocks to carry.",
+      );
+    }
+    const plan = planProviderCarries(trackedDefaults, config.provider, [
+      ...(authoritativeDisabled ?? []),
+      ...(Array.isArray(config.disabled_providers) ? config.disabled_providers : []),
+    ]);
+    for (const name of plan.skippedMalformed) {
+      console.warn(
+        `[sync-models] ! Ignoring provider '${name}' in the tracked default: block is not an object.`,
+      );
+    }
+    for (const name of plan.skippedDisabled) {
+      console.log(
+        `[sync-models] provider '${name}': present in the tracked default but disabled - not carried into the overlay.`,
+      );
+    }
+    if (plan.carries.length > 0 && !config.provider) {
+      defineValue(config, "provider", {});
+    }
+    for (const { name, block } of plan.carries) {
+      defineValue(config.provider, name, block);
+      edits.push({ set: ["provider", name], value: block });
+      carriedProviders.push(name);
+      console.log(
+        `[sync-models] provider '${name}': carried from the tracked default into the overlay (#16853).`,
       );
     }
   }
@@ -819,6 +926,9 @@ async function run() {
   }
 
   console.log(`[sync-models] Summary: ${totalAdded} models added, ${totalUpdated} models updated, ${totalRemoved} models removed.`);
+  if (carriedProviders.length > 0) {
+    console.log(`[sync-models] Provider blocks carried into the overlay: ${carriedProviders.join(', ')}.`);
+  }
 
   if (skippedProviders.length > 0) {
     console.warn(
@@ -826,7 +936,7 @@ async function run() {
     );
   }
 
-  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged) {
+  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged && carriedProviders.length === 0) {
     if (skippedProviders.length > 0) {
       console.error('[sync-models] Failed: skipped providers above were not synced.');
       process.exit(2);

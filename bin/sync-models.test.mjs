@@ -311,6 +311,99 @@ test('--dry-run still exits 0 writing nothing', () => {
   assert.equal(after, before);
   assert.equal(backupExists, false);
 });
+
+// --- #16853: new provider blocks are carried from the tracked default ---
+
+const { planProviderCarries } = new Function(
+  `${extractFunction('planProviderCarries')}\nreturn { planProviderCarries };`,
+)();
+
+test('planProviderCarries carries a provider the overlay lacks (#16853)', () => {
+  const block = { npm: '@ai-sdk/openai-compatible', models: { m: { name: 'M' } } };
+  const plan = planProviderCarries([{ 'new-provider': block }], { openai: {} }, []);
+  assert.deepEqual(plan.carries, [{ name: 'new-provider', block }]);
+  assert.deepEqual(plan.skippedDisabled, []);
+  assert.deepEqual(plan.skippedMalformed, []);
+});
+
+test('planProviderCarries leaves a provider the overlay already has untouched (#16853)', () => {
+  const plan = planProviderCarries(
+    [{ openai: { npm: 'tracked-copy' } }],
+    { openai: { npm: 'overlay-copy' } },
+    [],
+  );
+  assert.deepEqual(plan.carries, []);
+});
+
+test('planProviderCarries never carries a disabled provider (#16853)', () => {
+  const plan = planProviderCarries(
+    [{ _antigravity: { models: {} }, meta: { models: {} }, 'new-provider': { models: {} } }],
+    {},
+    ['_antigravity', 'meta'],
+  );
+  assert.deepEqual(plan.carries.map(c => c.name), ['new-provider']);
+  assert.deepEqual(plan.skippedDisabled, ['_antigravity', 'meta']);
+});
+
+test('planProviderCarries: the first tracked default wins for a repeated name (#16853)', () => {
+  const repoBlock = { npm: 'repo-copy' };
+  const plan = planProviderCarries(
+    [{ 'new-provider': repoBlock }, { 'new-provider': { npm: 'user-copy' } }],
+    {},
+    [],
+  );
+  assert.deepEqual(plan.carries, [{ name: 'new-provider', block: repoBlock }]);
+});
+
+test('planProviderCarries reports a non-object block as malformed and never carries it (#16853)', () => {
+  const plan = planProviderCarries([{ broken: 'oops', fine: { models: {} } }], {}, []);
+  assert.deepEqual(plan.skippedMalformed, ['broken']);
+  assert.deepEqual(plan.carries.map(c => c.name), ['fine']);
+});
+
+test('a provider block that exists only in the user config is carried into the target config (#16853)', () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-models-carry-home-'));
+  try {
+    const userConfigDir = path.join(tmpHome, '.config', 'opencode');
+    fs.mkdirSync(userConfigDir, { recursive: true });
+    const fixtureBlock = {
+      npm: '@ai-sdk/openai-compatible',
+      options: { baseURL: 'http://127.0.0.1:9999/v1' },
+      models: { 'fixture-model': { name: 'Fixture' } },
+    };
+    fs.writeFileSync(path.join(userConfigDir, 'opencode.jsonc'), JSON.stringify({
+      provider: {
+        'fixture-new-provider': fixtureBlock,
+        'fixture-disabled-provider': { npm: '@ai-sdk/openai-compatible', models: {} },
+      },
+    }, null, 2));
+    const targetPath = path.join(tmpHome, 'opencode-runtime.jsonc');
+    // The _antigravity section keeps section 1 from reporting an absent
+    // sync target in environments with a discoverable live catalog (the
+    // same reason the --dry-run probe above carries it). The overlay's
+    // own disabled list keeps fixture-disabled-provider out of the carry.
+    fs.writeFileSync(targetPath, JSON.stringify({
+      disabled_providers: ['fixture-disabled-provider'],
+      provider: { _antigravity: {} },
+    }, null, 2));
+    const result = spawnSync(process.execPath, [scriptPath], {
+      encoding: 'utf-8',
+      timeout: 60000,
+      env: { ...process.env, HOME: tmpHome, OPENCODE_CONFIG_PATH: targetPath },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /fixture-new-provider.*carried/);
+    const after = parseJsonc(fs.readFileSync(targetPath, 'utf-8'));
+    assert.deepEqual(after.provider['fixture-new-provider'], fixtureBlock);
+    assert.equal(after.provider['fixture-disabled-provider'], undefined);
+    // meta has a block in the repo tracked default but sits in its
+    // disabled_providers: the switchboard skip must hold end to end.
+    assert.equal(after.provider.meta, undefined);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
 // --- #2832: shape validation at the parse boundary (design #3068 Phase 2) ---
 
 const { validateConfigShape } = new Function(
