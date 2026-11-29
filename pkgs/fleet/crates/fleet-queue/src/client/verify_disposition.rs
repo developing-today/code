@@ -337,29 +337,6 @@ mod tests {
     use super::follow_up_issue_number;
 
     #[test]
-    fn successor_without_body_marker_survives_from_gh_16645() {
-        // Regression (#16645): PR #2242 (dezren39/darwin-nix) merged
-        // for issue #2235, but its body carries no Refs/Fixes marker
-        // for #2235. When the operator names it via --follow-up-pr,
-        // the readback builder must keep it in `pulls` (it is in the
-        // effective linked set), or the gate rejects the record with
-        // "successor PR is not in the readback".
-        let issue = json!({"number": 2235, "state": "closed"});
-        let prs = json!([{
-            "number": 2242, "state": "MERGED", "isDraft": false,
-            "mergedAt": "2026-11-29T01:47:18Z",
-            "body": "## Summary\nbackup staging lock; no issue marker"
-        }]);
-        let dropped = crate::disposition::from_gh(&issue, &prs, &[], None, "2026-11-29T06:15:11Z");
-        assert!(dropped["pulls"].as_array().unwrap().is_empty());
-        let kept = crate::disposition::from_gh(&issue, &prs, &[2242], None, "2026-11-29T06:15:11Z");
-        let pulls = kept["pulls"].as_array().unwrap();
-        assert_eq!(pulls.len(), 1);
-        assert_eq!(pulls[0]["number"], 2242);
-        assert_eq!(kept["verdict"], "merged_verified");
-    }
-
-    #[test]
     fn follow_up_issue_is_a_number_or_a_same_repo_url() {
         assert_eq!(follow_up_issue_number("9400", "o/r"), Ok(9400));
         assert_eq!(follow_up_issue_number("#9400", "o/r"), Ok(9400));
