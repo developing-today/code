@@ -1119,7 +1119,7 @@ impl Clone for Arg {
     }
 }
 
-pub(crate) const SCHEMA: [&str; 45] = [
+pub(crate) const SCHEMA: [&str; 46] = [
     "CREATE TABLE IF NOT EXISTS tasks (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, \
         queue TEXT NOT NULL, manual_only INTEGER NOT NULL DEFAULT 0, title TEXT, body TEXT, \
@@ -1170,6 +1170,17 @@ pub(crate) const SCHEMA: [&str; 45] = [
         platform_limit_reason TEXT, assigned_by TEXT, session_id TEXT, \
         fallback_reason TEXT, assigned_at TEXT, executed_at TEXT, \
         updated_at TEXT NOT NULL)",
+    // #16909 (#2072 req 5, R1): the queue-pickup session assignment —
+    // one durable session identity per worker for claims that bind
+    // no native session (ChatGPT/Codex-class workers, the main
+    // agent claiming directly, GitHub-fallback claims). The claim
+    // path mints the row once and reuses it across all the worker's
+    // later claims; the ID lives in the reserved asg_ namespace so
+    // it can never collide with a native session ID.
+    "CREATE TABLE IF NOT EXISTS worker_session_assignments (\
+        worker_id TEXT PRIMARY KEY, \
+        session_id TEXT NOT NULL UNIQUE, \
+        created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS events (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, worker_id TEXT, task_id INTEGER, \
         kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', \
@@ -2092,8 +2103,10 @@ pub(crate) fn touch_worker(
 }
 
 /// Remove a session binding from a progress object the way migration
-/// 0023 does: drop session_id/launched_by, stamp session_cleared.
-/// Returns (new progress, cleared session id).
+/// 0023 does: drop session_id/launched_by (and the #16909 provenance
+/// mark session_id_source, so a later binding never inherits a stale
+/// source), stamp session_cleared. Returns (new progress, cleared
+/// session id).
 pub(crate) fn clear_binding(progress: &Value, via: &str) -> (Value, Option<String>) {
     let old = progress
         .get("session_id")
@@ -2107,6 +2120,7 @@ pub(crate) fn clear_binding(progress: &Value, via: &str) -> (Value, Option<Strin
                 _ => Map::new(),
             };
             p.remove("session_id");
+            p.remove("session_id_source");
             p.remove("launched_by");
             p.insert(
                 "session_cleared".to_string(),

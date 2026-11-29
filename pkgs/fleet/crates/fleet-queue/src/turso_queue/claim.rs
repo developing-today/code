@@ -770,6 +770,141 @@ pub(crate) fn record_session_unbound(
     )
 }
 
+/// #16909 (#2072 req 5, R1): the reserved namespace for assigned
+/// session IDs. Native session IDs carry the `ses_` shape (the
+/// bind path's valid_session_id contract); an `asg_` ID can never
+/// be one, so an assigned identity is distinguishable everywhere
+/// it appears — the ledger column, the events, the slice-4
+/// session-keyed rollups — with no reader change.
+pub(crate) const ASSIGNED_SESSION_PREFIX: &str = "asg_";
+
+/// One candidate assigned ID. Std-only entropy (unix seconds, pid,
+/// a process-wide counter, the worker name) mixed through a
+/// SplitMix-style finalizer; uniqueness is enforced by the
+/// worker_session_assignments table (UNIQUE session_id) and the
+/// caller's insert-or-re-read loop absorbs a collision.
+fn mint_assigned_session_id(worker: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut state = (now_unix() as u64)
+        ^ ((std::process::id() as u64) << 32)
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for b in worker.as_bytes() {
+        state ^= *b as u64;
+        state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        state ^= state >> 27;
+    }
+    let mut out = String::with_capacity(36);
+    out.push_str(ASSIGNED_SESSION_PREFIX);
+    for _ in 0..2 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        out.push_str(&format!("{z:016x}"));
+    }
+    out
+}
+
+/// #16909 (#2072 req 5, R1): the worker's assigned session ID —
+/// the durable worker_session_assignments record, minted on first
+/// use and reused across every later claim the worker makes. The
+/// insert-or-re-read shape keeps exactly one identity per worker
+/// even when two of its claims race: the PRIMARY KEY admits one
+/// row, and a mint that loses the race (or collides on the UNIQUE
+/// session_id) re-reads the winning row.
+pub(crate) fn assigned_session_id(t: &TursoBackend, worker: &str) -> Result<String, TErr> {
+    for _ in 0..8 {
+        let rows = t.query_objs(
+            "SELECT session_id FROM worker_session_assignments WHERE worker_id = ?",
+            &[Arg::Text(worker.to_string())],
+            &[],
+        )?;
+        if let Some(id) = rows
+            .first()
+            .and_then(|r| r.get("session_id"))
+            .and_then(|v| v.as_str())
+        {
+            return Ok(id.to_string());
+        }
+        let candidate = mint_assigned_session_id(worker);
+        t.exec(
+            "INSERT OR IGNORE INTO worker_session_assignments \
+             (worker_id, session_id, created_at) VALUES (?, ?, ?)",
+            &[
+                Arg::Text(worker.to_string()),
+                Arg::Text(candidate),
+                Arg::Text(now_iso()),
+            ],
+        )?;
+    }
+    Err(format!(
+        "assigned_session_id: could not mint a unique assigned session id for worker {worker}"
+    ))
+}
+
+/// #16909 (#2072 req 5, R1): bind a session-less claim to the
+/// worker's assigned session, in the same operation shape a
+/// native bind uses: progress carries the ID with its provenance
+/// (session_id_source = 'assigned', so no reader mistakes it for
+/// a native session), the lane ledger's session_id column carries
+/// it too (a minimal ledger row is created when lane assignment
+/// never ran — the record_execution shape), and the session_bound
+/// event records the binding window. A ledger row already
+/// carrying a session — a native bind — is never overwritten:
+/// the UPDATE is NULL-guarded. Returns (new progress, assigned
+/// ID).
+pub(crate) fn bind_assigned_session(
+    t: &TursoBackend,
+    worker: &str,
+    task_id: i64,
+    row: &Value,
+    progress: &Value,
+    trigger: &str,
+) -> Result<(Value, String), TErr> {
+    let assigned = assigned_session_id(t, worker)?;
+    let progress = merge_obj(
+        progress,
+        &json!({
+            "session_id": assigned,
+            "session_id_source": "assigned",
+            "launched_by": worker,
+        }),
+    );
+    t.exec(
+        "UPDATE tasks SET progress = ? WHERE id = ?",
+        &[Arg::Text(progress.to_string()), Arg::Int(task_id)],
+    )?;
+    if get_ledger(t, task_id)?.is_some() {
+        t.exec(
+            "UPDATE repo_task_lane_ledger SET session_id = ?, updated_at = ? \
+             WHERE task_id = ? AND session_id IS NULL",
+            &[
+                Arg::Text(assigned.clone()),
+                Arg::Text(now_iso()),
+                Arg::Int(task_id),
+            ],
+        )?;
+    } else {
+        let queue = row.get("queue").and_then(|v| v.as_str()).unwrap_or("");
+        t.exec(
+            "INSERT INTO repo_task_lane_ledger \
+             (queue, task_id, session_id, updated_at) VALUES (?, ?, ?, ?)",
+            &[
+                Arg::Text(queue.to_string()),
+                Arg::Int(task_id),
+                Arg::Text(assigned.clone()),
+                Arg::Text(now_iso()),
+            ],
+        )?;
+    }
+    record_session_bound(t, Some(worker), task_id, row, &assigned, trigger)?;
+    Ok((progress, assigned))
+}
+
 /// #8176 + #9046: stamp the claiming session's own model on a
 /// just-claimed row AND append the stamp to the task's model
 /// timeline (a model_stamp event). Claim-time semantics unchanged:
@@ -1473,7 +1608,7 @@ pub(crate) fn claim_by_id(
             &[Arg::Text(progress.to_string()), Arg::Int(task_id)],
         )?;
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("progress".to_string(), progress);
+            obj.insert("progress".to_string(), progress.clone());
         }
     }
     t.exec(
@@ -1504,6 +1639,21 @@ pub(crate) fn claim_by_id(
     if let Some(old) = &cleared {
         on_binding_cleared(t, worker, task_id, old, "claim_repo_task")?;
     }
+    // #16909 (#2072 req 5, R1): a by-id claim that names no session
+    // binds the worker's assigned session instead — the same
+    // pickup assignment the pick path makes, landed after the
+    // binding clear for the same reason (the clear NULLs the
+    // ledger's session column).
+    let assigned_session = if claim_session.is_none() {
+        let (progress, assigned) =
+            bind_assigned_session(t, worker, task_id, &row, &progress, "claim")?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("progress".to_string(), progress);
+        }
+        Some(assigned)
+    } else {
+        None
+    };
     let mut detail = json!({
         "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
         "cleared_session_id": cleared, "lane_id": lane,
@@ -1514,6 +1664,10 @@ pub(crate) fn claim_by_id(
     });
     if let Some(audit) = manual_audit {
         detail["manual_override"] = audit;
+    }
+    if let Some(assigned) = &assigned_session {
+        detail["session_id"] = json!(assigned);
+        detail["session_id_source"] = json!("assigned");
     }
     // #9178 §1 (FDR-0001), claim-wire slice: when the task carries a
     // resume hint, the claimed event records both the requested

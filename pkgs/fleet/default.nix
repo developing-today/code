@@ -268,6 +268,18 @@ let
         sourceRoot = "${fleetSrc.name}/pkgs/fleet";
         cargoLock.lockFile = ./Cargo.lock;
 
+        # Same OpenSSL wiring as the crane path above (#16946): the
+        # workspace graph pulls fleet-cert, whose openssl-sys finds
+        # OpenSSL via pkg-config. The crane branch carries
+        # buildInputs/nativeBuildInputs for this; the monolithic
+        # branch did not, so the callPackage route (craneLib == null
+        # — e.g. nixos/home/laptop-backups.nix) died with "Could not
+        # find openssl via pkg-config: The pkg-config command could
+        # not be found." Static variants keep the explicit
+        # OPENSSL_* env below instead (pkgsStatic OpenSSL).
+        buildInputs = lib.optionals (!static) [ openssl ];
+        nativeBuildInputs = lib.optionals (!static) [ pkgconf ];
+
         nativeCheckInputs = checkTools;
         cargoBuildFlags = cargoFlags;
         inherit doCheck;

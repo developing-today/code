@@ -772,7 +772,7 @@ pub(crate) fn claim_pick_once(
             &[Arg::Text(progress.to_string()), Arg::Int(id)],
         )?;
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("progress".to_string(), progress);
+            obj.insert("progress".to_string(), progress.clone());
         }
     }
     t.exec(
@@ -803,15 +803,34 @@ pub(crate) fn claim_pick_once(
     if let Some(old) = &cleared {
         on_binding_cleared(t, &worker, id, old, "claim_repo_task")?;
     }
+    // #16909 (#2072 req 5, R1): a pick that names no session binds
+    // the worker's assigned session instead, so the claimed work
+    // is visible to the session-keyed attribution rollups. The
+    // bind lands AFTER the binding clear above: on_binding_cleared
+    // NULLs the ledger's session column, and the assigned write
+    // must not be cleared by the claim that produced it.
+    let assigned_session = if claim_session.is_none() {
+        let (progress, assigned) =
+            bind_assigned_session(t, &worker, id, &row, &progress, "claim")?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("progress".to_string(), progress);
+        }
+        Some(assigned)
+    } else {
+        None
+    };
     let mut claim_detail = json!({
         "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
         "cleared_session_id": cleared, "lane_id": lane,
-        "platform": family, "session_id": claim_session,
+        "platform": family, "session_id": assigned_session.clone().or(claim_session.clone()),
         "model_provider": model.as_ref().map(|m| m.provider.clone()),
         "model_id": model.as_ref().and_then(|m| m.model.clone()),
         "model_variant": model.as_ref().and_then(|m| m.variant.clone()),
         "pick": if handoff_pick { "handed_off" } else { "default" },
     });
+    if assigned_session.is_some() {
+        claim_detail["session_id_source"] = json!("assigned");
+    }
     // #9178 §1 (FDR-0001), claim-wire slice: same requested/actual
     // pair as the by-id path, plus the fallback reason (explicit
     // null when the claim names none); unhinted picks stay
@@ -2051,7 +2070,11 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             ));
         };
         if let Some(existing) = ledger.get("session_id").and_then(|v| v.as_str()) {
-            if existing != session_id {
+            // #16909: an assigned (asg_) ledger ID is a pickup
+            // placeholder, not a binding — the session the claimant
+            // actually launched replaces it here. Any other
+            // existing session refuses, as before.
+            if existing != session_id && !existing.starts_with(ASSIGNED_SESSION_PREFIX) {
                 return Err(format!(
                     "bind_repo_task_lane_session: task {task_id} already bound to session {existing}"
                 ));
@@ -2070,6 +2093,15 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             &task.get("progress").cloned().unwrap_or(json!({})),
             &json!({"session_id": session_id, "launched_by": launched_by}),
         );
+        // #16909: a native bind supersedes any pickup assignment —
+        // the assigned provenance mark goes with the assigned ID.
+        let progress = match progress {
+            Value::Object(mut m) => {
+                m.remove("session_id_source");
+                Value::Object(m)
+            }
+            other => other,
+        };
         t.exec(
             "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?",
             &[
