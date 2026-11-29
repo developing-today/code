@@ -131,6 +131,15 @@ const nodeSocketRequest = (socketPath: string, url: string, init: RequestInit): 
       },
     );
     req.on("error", rejectPromise);
+    // The `signal` option above is the documented path; wire the abort to
+    // the request directly as well, because a runtime whose node:http
+    // honours one and not the other still has to answer an abort the way
+    // fetch would -- with the signal's own reason.
+    if (init.signal) {
+      const onAbort = () => req.destroy((init.signal as AbortSignal).reason ?? new Error("The operation was aborted"));
+      if (init.signal.aborted) onAbort();
+      else init.signal.addEventListener("abort", onAbort, { once: true });
+    }
     if (bodyBytes !== undefined) req.write(bodyBytes);
     req.end();
   });
