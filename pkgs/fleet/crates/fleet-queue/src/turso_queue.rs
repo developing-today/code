@@ -66,6 +66,7 @@ mod placement_sessions;
 mod repair;
 mod stacks_outbox;
 mod staleness;
+mod sweep;
 mod work_identity;
 
 pub use actions_exec::*;
@@ -88,6 +89,7 @@ pub use placement_sessions::*;
 pub use repair::*;
 pub use stacks_outbox::*;
 pub use staleness::*;
+pub use sweep::*;
 pub use work_identity::*;
 
 #[cfg(test)]
@@ -114,6 +116,7 @@ mod tests {
             include_str!("turso_queue/admin.rs"),
             include_str!("turso_queue/stacks_outbox.rs"),
             include_str!("turso_queue/staleness.rs"),
+            include_str!("turso_queue/sweep.rs"),
             include_str!("turso_queue/work_identity.rs"),
             include_str!("turso_queue/closed_bound.rs"),
             include_str!("turso_queue/admin_time.rs"),
