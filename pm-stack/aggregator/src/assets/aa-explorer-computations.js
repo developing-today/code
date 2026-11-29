@@ -366,6 +366,57 @@ export function applyDominanceFilters(rows, opts) {
   return out;
 }
 
+// --- provider-level selection/filtering (#9853 item 4) ---------------------
+// Provider multi-select for the plan/model tables, as pure computations
+// so the Muse Spaces (AI Benchmarks / AI Plans & Usage) run exactly the
+// code the PM-stack views run (#9852 item 4 shipped provider selection
+// only inside render.ts's inline browser script, which no other surface
+// can import). Semantics mirror that implementation: a row carries a
+// `provider` id and a display `providerName`; an empty selection means
+// "all providers" (the providerAny=false state); once a selection is
+// active, a row survives only when its provider id is selected, so a
+// row with no provider id is hidden while a selection is active.
+
+// providerFacets(rows): the selectable provider list for a row set —
+// one entry per distinct provider id, with its display name (falling
+// back to the id) and row count, sorted by display name then id so
+// every surface renders the same chip order.
+export function providerFacets(rows) {
+  var seen = {};
+  var out = [];
+  (rows || []).forEach(function (p) {
+    if (!p || p.provider == null || p.provider === "") return;
+    var id = String(p.provider);
+    if (!seen[id]) {
+      seen[id] = { provider: id, providerName: p.providerName ? String(p.providerName) : id, count: 0 };
+      out.push(seen[id]);
+    }
+    seen[id].count++;
+  });
+  out.sort(function (a, b) {
+    return a.providerName < b.providerName ? -1 : a.providerName > b.providerName ? 1
+      : a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0;
+  });
+  return out;
+}
+
+// filterByProviders(rows, selected): `selected` is the selected provider
+// ids as an array, a Set, or a { id: truthy } map (the S.providers
+// shape). Null/undefined/empty selection returns every row (a copy);
+// otherwise only rows whose provider id is selected, in input order.
+export function filterByProviders(rows, selected) {
+  var set = {};
+  var n = 0;
+  if (selected) {
+    var ids = typeof selected.forEach === "function" && !Array.isArray(selected)
+      ? Array.from(selected)
+      : Array.isArray(selected) ? selected : Object.keys(selected).filter(function (k) { return selected[k]; });
+    ids.forEach(function (id) { set[String(id)] = true; n++; });
+  }
+  if (!n) return rows.slice();
+  return rows.filter(function (p) { return p && p.provider != null && !!set[String(p.provider)]; });
+}
+
 // --- /aa chart zoom/pan viewBox behavior (#9581) ---------------------------
 // Pure, DOM-free chart-view math shared by the browser enhancer in
 // render.ts (which delegates to these functions — no inline copies)

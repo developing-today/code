@@ -142,6 +142,9 @@ grep -Fx "PM_AGG_SNAPSHOTS_DIR=$STATE/snapshots" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_QUOTA_CURRENT_FILE=$STATE/quota-current.json" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_COVERAGE_SNAPSHOT_FILE=$STATE/coverage-snapshot.json" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_ROADMAP_ANNOTATIONS_FILE=$STATE/roadmap-annotations.json" "$STATE/.env" >/dev/null
+# CF-5e (#15561): the rendered env flips the push registry to the D1
+# fleet-platform copy; Turso stays the rollback (unset the variable).
+grep -Fx "PM_PUSH_REGISTRY_BACKEND=d1" "$STATE/.env" >/dev/null
 
 # The legacy checkout store is migrated, not orphaned (#8763).
 grep -Fx '{"kept":"legacy annotations"}' "$STATE/roadmap-annotations.json" >/dev/null

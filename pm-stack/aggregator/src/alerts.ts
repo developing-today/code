@@ -1097,9 +1097,11 @@ export async function sendTestPush(
  * five push_* registry tables and the stage pipeline to the D1
  * fleet-platform copy through getD1StoreClient; anything else keeps the
  * Turso registry. The alerts_* ledger tables always stay on getClient.
- * Rollback is unsetting the variable. The D1 copy, refresh-at-flip and
- * live verification are later slices — do not set this in production
- * until they land.
+ * Rollback is unsetting the variable. The D1 copy landed in slice 2
+ * (PR #16444, hash-verified); install.sh renders this variable as `d1`
+ * in the production env — that render is the flip, and the
+ * refresh-at-flip copy plus live verification are the deploy-time
+ * steps recorded on #15561.
  */
 export const PUSH_REGISTRY_BACKEND_ENV = "PM_PUSH_REGISTRY_BACKEND";
 
