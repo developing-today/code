@@ -142,7 +142,7 @@ export function parseUnits(text: string): Unit[] {
  * files under is next-up; `now` is an Org Project gate, not a band,
  * and files at high (20), its ladder place under critical; an
  * unranked item (`none`) files at the profile default, normal (40). */
-export const RANK_PRIORITY: Record<Rank, number> = {
+export const RANK_PRIORITY: Record<Rank, (typeof PRIORITY_SCALE)[number]> = {
   expedite: 15,
   "priority/critical": 10,
   now: 20,
