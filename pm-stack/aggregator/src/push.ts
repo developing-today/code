@@ -6,7 +6,7 @@
 // vapid-private-key`) and held only in memory — never in the repo,
 // the Nix store, or any file. Sending is outbound only: the
 // aggregator POSTs to the subscription's vendor push endpoint.
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import { forgetBwsSecret, resolveBwsSecret } from "./secrets.ts";
 
 export const VAPID_PUBLIC_KEY =
@@ -42,7 +42,7 @@ export function ensurePushConfigured(): Promise<boolean> {
     const pending = (async () => {
       const priv = await resolveBwsSecret(VAPID_PRIVATE_KEY_SECRET);
       if (!priv) return false;
-      webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, priv);
+      setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, priv);
       configured = true;
       return true;
     })().catch(() => false);
@@ -60,7 +60,7 @@ export async function sendPush(target: PushTarget, payload: unknown): Promise<Pu
     return { ok: false, gone: false, error: "VAPID private key unavailable (bws)" };
   }
   try {
-    const res = await webpush.sendNotification(
+    const res = await sendNotification(
       { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
       JSON.stringify(payload),
       { TTL: 3600, urgency: "high" },

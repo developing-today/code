@@ -34,10 +34,4 @@ declare module "web-push" {
 
   export function generateVAPIDKeys(): { publicKey: string; privateKey: string };
 
-  const webpush: {
-    setVapidDetails: typeof setVapidDetails;
-    sendNotification: typeof sendNotification;
-    generateVAPIDKeys: typeof generateVAPIDKeys;
-  };
-  export default webpush;
 }

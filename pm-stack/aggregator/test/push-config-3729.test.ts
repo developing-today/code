@@ -28,7 +28,9 @@ const webpushStub = {
   },
   sendNotification: async () => sendImpl(),
 };
-mock.module("web-push", () => ({ default: webpushStub, ...webpushStub }));
+// web-push v4 is ESM with named exports only; intentionally omit a default
+// export so the test catches a default-import regression under Bun.
+mock.module("web-push", () => webpushStub);
 
 const { ensurePushConfigured, sendPush } = await import("../src/push.ts");
 
