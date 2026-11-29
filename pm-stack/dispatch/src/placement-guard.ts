@@ -48,6 +48,16 @@ const POOL_BY_PROVIDER: Readonly<Record<string, string>> = {
   "opencode.developing-today-0": "opencode-go.developing-today-0",
   "opencode.0x111dev": "opencode-go.0x111dev",
   "cline-pass": "cline-pass",
+  // Ported from serviceIdFor in pm-stack/aggregator/src/quota-gather-map.ts
+  // (#16612 follow-up): the entries where the provider alone names one
+  // pool. _openai is deliberately absent — its pool is credential-split
+  // (openaiPoolServiceId) — and antigravity/_antigravity are absent —
+  // their pools are per-model splits (antigravityPoolForModel); both
+  // classes stay skipped until a split-aware port lands.
+  "_muse": "meta",
+  meta: "meta",
+  opendesign: "opendesign",
+  "_commandcode": "_commandcode",
 };
 
 /** Resolve an explicit model to its quota serviceId and session provider. */
@@ -75,8 +85,10 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
 /**
  * Run placement-record before this dispatch creates an OpenCode session.
  * This wiring covers explicit Go/Zen account routes, a bare Go route
- * resolved to its active account, and ClinePass hints; unknown/default
- * routes remain for the follow-up mapping slice (their seatings carry the
+ * resolved to its active account, ClinePass hints, and the unambiguous
+ * serviceIdFor ports (Meta, OpenDesign, CommandCode). Credential-split
+ * (_openai) and per-model-split (antigravity) providers, plus
+ * unknown/default routes, stay skipped (their seatings carry the
  * countable skipped trace below, because placement-record truthfully
  * cannot record a pool-drawn option without naming its pool).
  *

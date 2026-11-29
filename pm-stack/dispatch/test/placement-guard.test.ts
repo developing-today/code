@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { enforcePlacementGuard, type PlacementCommand } from "../src/placement-guard.ts";
+import { enforcePlacementGuard, placementForModel, type PlacementCommand } from "../src/placement-guard.ts";
 
 describe("pm-dispatch placement guard (issue #2732; oracle = placement-record argv and JSON contract)", () => {
   test("bare OpenCode Go resolves and pins the active account before seating", () => {
@@ -314,5 +314,87 @@ describe("pm-dispatch placement guard (issue #2732; oracle = placement-record ar
       ),
     ).toThrow(refusal);
     expect(errors).toEqual([refusal]);
+  });
+
+  test("Meta providers map to the meta pool (oracle = serviceIdFor in quota-gather-map.ts: _muse/meta -> meta)", () => {
+    expect(placementForModel({ providerID: "_muse", id: "gpt-5.6-luna" })).toEqual({
+      poolId: "meta",
+      sessionModel: { providerID: "_muse", id: "gpt-5.6-luna" },
+    });
+    expect(placementForModel({ providerID: "meta", id: "gpt-5.6-luna" })).toEqual({
+      poolId: "meta",
+      sessionModel: { providerID: "meta", id: "gpt-5.6-luna" },
+    });
+  });
+
+  test("opendesign maps to its own pool (oracle = serviceIdFor in quota-gather-map.ts: opendesign -> opendesign)", () => {
+    expect(placementForModel({ providerID: "opendesign", id: "claude-sonnet" })).toEqual({
+      poolId: "opendesign",
+      sessionModel: { providerID: "opendesign", id: "claude-sonnet" },
+    });
+  });
+
+  test("_commandcode maps to its own pool (oracle = serviceIdFor in quota-gather-map.ts: _commandcode -> _commandcode)", () => {
+    expect(placementForModel({ providerID: "_commandcode", id: "claude-sonnet" })).toEqual({
+      poolId: "_commandcode",
+      sessionModel: { providerID: "_commandcode", id: "claude-sonnet" },
+    });
+  });
+
+  test("a mapped Meta launch passes --pool meta to the helper (oracle = placement-record argv)", () => {
+    const calls: PlacementCommand[] = [];
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        logError: () => {},
+      },
+      { taskId: 31, repo: "developing-today/code", model: { providerID: "_muse", id: "gpt-5.6-luna" } },
+      (command) => {
+        calls.push(command);
+        return {
+          status: 0,
+          stdout:
+            '{"option":"opencode-session","rule":"R4","pool_read_at":"2026-11-28T00:00:00Z","supervision":"Dispatcher + babysitter rounds + Muse review"}',
+          stderr: "",
+        };
+      },
+    );
+    expect(result?.poolId).toBe("meta");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.at(-1)).toBe("meta");
+  });
+
+  test("_openai stays skipped: its pool is credential-split (oracle = openaiPoolServiceId in quota-gather-map.ts)", () => {
+    expect(placementForModel({ providerID: "_openai", id: "gpt-5.6-luna" })).toBeNull();
+    const logged: string[] = [];
+    let calls = 0;
+    const result = enforcePlacementGuard(
+      {
+        enabled: true,
+        executable: "placement-record",
+        policyFile: "/policy/placement-policy.yaml",
+        quotaCurrentFile: "/state/quota-current.json",
+        logError: (line) => logged.push(line),
+      },
+      { taskId: 32, repo: "developing-today/code", model: { providerID: "_openai", id: "gpt-5.6-luna" } },
+      () => {
+        calls += 1;
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    );
+    expect(result).toBeNull();
+    expect(calls).toBe(0);
+    expect(logged).toEqual([
+      "placement-guard: skipped: provider _openai has no pool mapping for queue task 32 / developing-today/code",
+    ]);
+  });
+
+  test("antigravity providers stay skipped: their pools are per-model splits (oracle = antigravityPoolForModel in quota-gather-map.ts)", () => {
+    expect(placementForModel({ providerID: "antigravity", id: "gemini-3-pro" })).toBeNull();
+    expect(placementForModel({ providerID: "_antigravity", id: "gemini-3-pro" })).toBeNull();
+    expect(placementForModel({ providerID: "_antigravity", id: "claude-sonnet" })).toBeNull();
   });
 });
