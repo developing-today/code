@@ -30,6 +30,7 @@
   pmProjector,
   pmTunnel,
   irohRelay,
+  irohDnsServer,
   readyForAgent,
 }:
 {
@@ -546,6 +547,38 @@
     restartDelaySec = 3; # the kit unit's RestartSec
     killSignal = "SIGINT"; # the kit unit's KillSignal
     healthCheck = "http://127.0.0.1:3340/ping"; # the relay's own ping route
+    targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
+    class = "systemd";
+  };
+
+  # Self-hosted pkarr/DNS server - issue #14719, slice 3: the
+  # discovery half of the fleet-transport pilot (#13752 §2.2/§2.5).
+  # iroh-dns-server serves the pkarr signed packets NodeIds publish
+  # (HTTP /pkarr + /dns-query) and answers for them over DNS, so a
+  # seat can resolve a NodeId without n0's public instance. The
+  # bundled config (iroh-dns-server.nix) binds both planes to
+  # loopback only: the public door (DNS delegation + the pkarr
+  # hostname under our zones) is #14717's publication slice, and
+  # activation (unit install, the iroh-dns-server user, the zone
+  # names in the bundled config) is a later slice, exactly as the
+  # relay's slice 1 registered before activating. Registration
+  # only. The server holds only signed public packets - no keys,
+  # no plaintext, no secrets (design §2.4).
+  iroh-dns-server = {
+    package = irohDnsServer;
+    entryPoint = "bin/iroh-dns-server";
+    args = [ ];
+    environment = {
+      RUST_LOG = "info";
+    };
+    secrets = [ ];
+    user = "iroh-dns-server"; # created at activation time
+    ports = [
+      5300 # DNS, loopback (bundled config dns.port)
+      8080 # pkarr HTTP relay + DoH, loopback (bundled config http.port)
+    ];
+    restart = "on-failure";
+    healthCheck = null; # no bare health route; its HTTP routes are /pkarr and /dns-query
     targets = [ "laptop" ]; # the 2a pilot's one host (design §2.5)
     class = "systemd";
   };
