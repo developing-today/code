@@ -86,6 +86,10 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)
         run: python3 -m unittest discover -s nixos/services/power-guard -p 'test_*.py' -v
+      - name: Run turso mesh snapshot verification tests (#17760)
+        run: |
+          test -f nixos/home/turso_mesh_verify_snapshots_test.py
+          python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
       - name: Run queue-reconcile coverage contract tests (#8028)
@@ -203,6 +207,10 @@ jobs:
         run: |
           test -f pkgs/dot-bridge/site/scripts/test-helpers.sh
           bash pkgs/dot-bridge/site/scripts/test-helpers.sh
+      - name: Run fleet book backup-inventory drift guard tests (#17786)
+        run: |
+          test -f pkgs/fleet/book/operations/backup-inventory.test.sh
+          bash pkgs/fleet/book/operations/backup-inventory.test.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh

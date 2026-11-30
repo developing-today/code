@@ -289,6 +289,68 @@ jobs:
           fi
           echo "pm-stack Python suites: test_poll.py + test_claimant.py + test/test_claimant.py (#7670) + grist discovery passed."
 
+      # Python suites for #17776: the claimant's hermetic runner
+      # (run_hermetic_tests.py — offline audit-hook guard over
+      # test_claimant, test_babysitter (27), test_nudges (26),
+      # test_poll, test/test_claimant, test_prompt_constants (11))
+      # was invoked by no workflow, and three further claimant
+      # suites were in no runner at all: test_claimant_args.py (5,
+      # the #3352 argument contract), test_harness_safety.py (6),
+      # and test_poll_transport.py (10, run separately from the
+      # hermetic runner per its header). Files are named explicitly
+      # and asserted to exist first, so a green run cannot be a
+      # silently skipped suite; any failure fails the job.
+      - name: Test claimant hermetic runner and standalone suites
+        working-directory: pm-stack/opencode-claimant
+        run: |
+          set -euo pipefail
+          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/opencode-claimant/$t — the claimant suites were not run in full."
+              exit 1
+            fi
+          done
+          python3 -I run_hermetic_tests.py
+          python3 -m unittest test_claimant_args.py
+          python3 -m unittest test_harness_safety.py
+          python3 -m unittest test_poll_transport.py
+          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport suites passed."
+
+      # Remaining pm-stack suites for #17779: nine suites under
+      # health-hooks, provider-usage, scheduled-history, scripts,
+      # and shared-schema were run by nothing. Each file is named
+      # explicitly and asserted to exist first, so a green run
+      # cannot be a silently skipped suite; script-style suites are
+      # invoked directly and their pass line is required in the
+      # output, like the scheduled-history collector step below.
+      - name: Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites
+        run: |
+          set -euo pipefail
+          fail=0
+          for t in pm-stack/health-hooks/test_run.py pm-stack/provider-usage/test_reconcile.py pm-stack/scheduled-history/test_watchdog.py pm-stack/scripts/restore-rehearsal.test.sh pm-stack/shared-schema/test_ainventory_turso_guards.py pm-stack/shared-schema/test_orchestration_writer_args.py pm-stack/shared-schema/test_orchestration_writer_turso.py pm-stack/shared-schema/test-migration.sh pm-stack/shared-schema/test-orchestration-migration.sh; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the #17779 suites were not run in full."
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            exit 1
+          fi
+          python3 -I pm-stack/health-hooks/test_run.py
+          out="$(python3 -I pm-stack/provider-usage/test_reconcile.py 2>&1)" || { printf '%s\n' "$out"; echo "::error::provider-usage reconcile suite failed."; exit 1; }
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'all reconcile fixture tests pass' || { echo "::error::provider-usage reconcile suite did not report its pass line — the suite did not run in full."; exit 1; }
+          out="$(python3 -I pm-stack/scheduled-history/test_watchdog.py 2>&1)" || { printf '%s\n' "$out"; echo "::error::scheduled-history watchdog suite failed."; exit 1; }
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'checks passed' || { echo "::error::scheduled-history watchdog suite did not report its checks-passed line — the suite did not run in full."; exit 1; }
+          bash pm-stack/scripts/restore-rehearsal.test.sh
+          python3 -I pm-stack/shared-schema/test_ainventory_turso_guards.py
+          python3 -I pm-stack/shared-schema/test_orchestration_writer_args.py
+          python3 -I pm-stack/shared-schema/test_orchestration_writer_turso.py
+          bash pm-stack/shared-schema/test-migration.sh
+          bash pm-stack/shared-schema/test-orchestration-migration.sh
+          echo "health-hooks + provider-usage + watchdog + restore-rehearsal + shared-schema suites passed."
+
       # Python suite for #10423: pm-stack/scheduled-history/
       # test_collect.py (19 checks, the regression suite for the
       # scheduled-history reconciler/collector from #2174 Gap 1) was
