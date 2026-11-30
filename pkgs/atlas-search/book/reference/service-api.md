@@ -97,6 +97,7 @@ Both search submissions — one-shot and job — take the same request body, the
   "mode": "hybrid",
   "filters": { "kind": [], "topic": [], "project": [], "client": [] },
   "ceiling": "personal",
+  "corpora": [],
   "k": 10,
   "pool": 100,
   "group_by_session": false,
@@ -116,6 +117,7 @@ Both search submissions — one-shot and job — take the same request body, the
 | `mode`             | `hybrid` \| `fts` \| `vector`           | `hybrid`                                  | Which branches run.                                                                                                                                                                                                                            |
 | `filters`          | object                                  | empty                                     | Classification filters: `kind`, `topic`, `project`, `client` (string lists) and `since`, `until` (session dates, inclusive), plus a `dimensions` string-list map for manifest-defined dimensions.                                              |
 | `ceiling`          | ladder name                             | `personal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                            |
+| `corpora`          | string list                             | empty                                     | Corpus scope (#16880): the staging-unit ids this search may draw from. Empty = unscoped, the pre-corpus behaviour. A non-empty scope is enforced inside the branch queries (at shard selection, pre-ranking) and reported back as the page's `effective_corpora`; a branch path that cannot scope by corpus fails the job rather than serving unscoped results. Like the ceiling, the scope is part of the result-cache key material, so a result computed for a wider scope can never serve a narrower one. |
 | `k`                | integer                                 | 10                                        | Final results wanted.                                                                                                                                                                                                                          |
 | `pool`             | integer                                 | 100                                       | Per-branch candidates; the service enforces the design maximum of 400.                                                                                                                                                                         |
 | `group_by_session` | boolean                                 | `false`                                   | Roll chunk hits up to sessions.                                                                                                                                                                                                                |
