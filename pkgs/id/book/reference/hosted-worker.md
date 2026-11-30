@@ -70,7 +70,7 @@ Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-wo
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **13 paths and 15 method routes**.
+Implementation: `src/user-do.ts`. There are **23 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -84,6 +84,7 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/state`            | `binding_id`, `jurisdiction`, `schema_version`, object name.                                                                                                   |
 | GET    | `/v1/usage`            | Usage, ceiling, and `at_cap`.                                                                                                                                  |
+| GET    | `/v1/storage`          | The storage-contract read: `contract_version`, head, manifest, the manifest backend's capabilities, declared limits, meters, and the stored-bytes budget ladder. |
 | GET    | `/v1/export`           | Full KV plus blob index export. Stays available at cap, by design.                                                                                             |
 | PUT    | `/v1/kv/{key}`         | Per-user KV write. The key must match `[A-Za-z0-9._-]{1,128}`.                                                                                                 |
 | GET    | `/v1/kv/{key}`         | KV read.                                                                                                                                                       |
@@ -97,6 +98,22 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | POST   | `/v1/bridge/pull`      | Pull events beyond per-author positions. Returns a binary batch, with `x-bridge-more` and `x-bridge-heads` headers.                                            |
 | GET    | `/v1/bridge/export`    | Export sets for the native `build_export`. Answers `502` naming the hash if R2 cannot produce a cited blob.                                                    |
 | WS     | `/v1/bridge/ws`        | Bridge session: in-band `CHALLENGE`/`AUTH`, binary frames only.                                                                                                |
+
+### Migration-control routes
+
+The remaining 9 routes are the migration control family (#3404). They are dispatched ahead of every other route and are exempt from the request cap — a capped tenant must still be able to move — and a staged migration target serves nothing else until it is activated. Only the migration principal reaches them: the handler refuses any call without the migration-principal header with `403 migration_principal_required`, and the front door strips that header from client requests (only the migration coordinator sets it, on its own stub calls). All routes are POST except the two reads.
+
+| Method | Path                      | Purpose                                                                                                                                                              |
+| ------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/migration/target`   | The staged migration target record for this object, plus its activation record once activated.                                                                     |
+| POST   | `/v1/migration/import`   | Import a snapshot as the staged target. The imported data is digest-verified; a mismatch clears the staged tables and fails with `500 snapshot_verify_failed`.      |
+| GET    | `/v1/migration/fence`    | The source fence status: the fence, the epoch floor, and the current mutation sequence.                                                                             |
+| POST   | `/v1/migration/freeze`   | Freeze the source at its last committed mutation watermark for a migration and epoch; live bridge sockets are closed with `source_frozen`.                          |
+| POST   | `/v1/migration/unfreeze` | Clear the fence, raising the epoch floor.                                                                                                                            |
+| POST   | `/v1/migration/snapshot` | Export the frozen snapshot. Refused with `409 freeze_not_acknowledged` unless the source is frozen for this migration at this epoch, and `500 fence_breached` if a mutation committed after the freeze. |
+| POST   | `/v1/migration/activate` | Activate the staged target: refused until every blob the staged data references is present in this jurisdiction's bucket and the staged digest still matches.     |
+| POST   | `/v1/migration/discard`  | Discard a staged import, clearing the migrated tables and the target record.                                                                                         |
+| POST   | `/v1/migration/seal`     | Seal the source with a final fence for the migration.                                                                                                                |
 
 Failure shapes:
 
