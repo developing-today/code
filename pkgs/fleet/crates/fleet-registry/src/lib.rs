@@ -576,7 +576,9 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::LaptopHttp],
         primary: Capability::LaptopHttp,
         aliases: &[],
-        subcommands: &["health", "jobs", "kill", "exec", "run", "poll", "fetch"],
+        subcommands: &[
+            "health", "jobs", "kill", "exec", "run", "sessions", "poll", "attach", "fetch",
+        ],
     },
     Domain {
         name: "ssh",
