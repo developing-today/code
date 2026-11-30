@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 // These are the settings that were declared and never read. Each test here
@@ -350,5 +352,14 @@ func TestStateDirectoryIsReachableAsASetting(t *testing.T) {
 	}
 	if !strings.Contains(out, "stopped daemon for") {
 		t.Fatalf("stop --all should have stopped the daemon this test started:\n%s", out)
+	}
+	// The daemon's supervisor and its fake server are the other half of
+	// the leak: supervisors are built to outlive the daemon, and the one
+	// this daemon spawned is registered under the overridden state
+	// directory, so the StopSupervisors in newEnv's cleanup — aimed at
+	// the env's original state directory — never sees it. Retire it
+	// here, where the override names the directory it registered under.
+	if err := testsupport.StopSupervisors(elsewhere); err != nil {
+		t.Fatalf("stop the supervisors this test's daemon started: %v", err)
 	}
 }
