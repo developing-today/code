@@ -809,6 +809,26 @@ fn validate_world_options(
     Ok(())
 }
 
+/// Wait for the first shutdown signal: SIGINT (`ctrl_c`) on every
+/// platform, plus SIGTERM on Unix (#17070 — see the call site in
+/// [`cmd_serve`] for why SIGTERM must take the graceful path too).
+async fn wait_for_shutdown_signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await?;
+    }
+    Ok(())
+}
+
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     let ServeOptions {
         ephemeral,
@@ -2207,7 +2227,17 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         _ => None,
     };
 
-    tokio::signal::ctrl_c().await?;
+    // Shut down gracefully on SIGINT *and* SIGTERM (#17070). The blob
+    // store acknowledges writes (e.g. `tags().set()`) before its redb
+    // batch commits — the batch closes up to ~1s later — so a process
+    // killed inside that window loses acknowledged writes. SIGTERM is
+    // the standard stop signal (containers, systemd, test harnesses
+    // killing their own server); awaiting only `ctrl_c()` meant a
+    // SIGTERM terminated the process instantly, mid-batch, and a file
+    // created just before the stop was gone after restart. Running the
+    // normal shutdown path below lets `store.shutdown()` drain and
+    // commit the pending batch first.
+    wait_for_shutdown_signal().await?;
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]
