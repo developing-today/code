@@ -88,6 +88,34 @@ jobs:
         run: python3 -m unittest discover -s nixos/services/power-guard -p 'test_*.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
+      - name: Run fleet heartbeat lease tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_heartbeat_lease.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_heartbeat_lease.py' -v
+      - name: Run fleet laptop-agent delegate tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_delegate.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_delegate.py' -v
+      - name: Run fleet laptop-agent fetch failure tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_fetch_failure.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_fetch_failure.py' -v
+      - name: Run fleet python client selector tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_python_client_selector.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_python_client_selector.py' -v
+      - name: Run fleet tailnet proxy env tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_tailnet_proxy_env.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_tailnet_proxy_env.py' -v
+      - name: Run queue-backup D1 export tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_export_d1.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_export_d1.py' -v
+      - name: Run queue-backup restore drill tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_restore_drill.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_restore_drill.py' -v
       - name: Run queue-reconcile coverage contract tests (#8028)
         run: |
           test -f scripts/fleet/queue-reconcile/test_check_coverage.py
