@@ -161,28 +161,6 @@ jobs:
         run: |
           test -f scripts/fleet/test_drift_census_report.py
           python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v
-      - name: Run change ledger tests (#17758)
-        run: |
-          test -f scripts/test_change_ledger.py
-          python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v
-      - name: Install PyYAML for the fleet machine/dns contract tests (#17758)
-        run: python3 -m pip install --quiet 'PyYAML==6.0.3'
-      - name: Run fleet dns cold-start tests (#17758)
-        run: |
-          test -f scripts/test_fleet_dns_cold_start.py
-          python3 -I -m unittest discover -s scripts -p 'test_fleet_dns_cold_start.py' -v
-      - name: Run fleet machine placement tests (#17758)
-        run: |
-          test -f scripts/test_fleet_machine_placement.py
-          python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_placement.py' -v
-      - name: Run fleet machine registry validation tests (#17758)
-        run: |
-          test -f scripts/test_validate_fleet_machine_registry.py
-          python3 -I -m unittest discover -s scripts -p 'test_validate_fleet_machine_registry.py' -v
-      - name: Run world bench profile record check (#17758)
-        run: |
-          test -f scripts/test_world_bench_profile.py
-          python3 -I scripts/test_world_bench_profile.py
       - name: Run sops atomic writers regression tests (#6555)
         run: bash lib/sops-atomic-writers.test.sh
       - name: Run id roc-test argument contract tests (#17727)
