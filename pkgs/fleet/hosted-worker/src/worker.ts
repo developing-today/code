@@ -27,6 +27,7 @@ import { HttpKvPrimary, type KvPrimary } from "./kv-door.ts";
 import { FixtureQueueStore, type QueueStore } from "./queue-store.ts";
 import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
+import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 
@@ -62,6 +63,14 @@ const backfillRuns = new FixtureBackfillRunStore();
 // when the QUEUE_D1 binding is present, buildDeps resolves
 // D1QueueStore over the same schema instead (see below).
 const queueStore = new FixtureQueueStore();
+
+// Secrets store seam (#17180), behind the SecretsStore interface
+// in src/secrets-door.ts. With the SECRETS_KV binding present,
+// buildDeps resolves KvSecretsStore over that namespace — the
+// Cloudflare-side store the sync path keeps current; without it,
+// the Worker holds this one fixture instance at module scope,
+// with the isolate-lifetime semantics of the other seams.
+const secretsStore = new FixtureSecretsStore();
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -143,6 +152,10 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // API and the console share one send path. Absent the binding or
   // the credential, the door fails closed (503) per request.
   const bridge = config.bridge && env.BRIDGE ? new BindingBridgeSurface(env.BRIDGE, config.bridge.token) : undefined;
+  // Secrets store selection (#17180): the bound KV namespace is
+  // the Cloudflare-side store; absent the binding, the module
+  // fixture stands in.
+  const resolvedSecretsStore: SecretsStore = env.SECRETS_KV ? new KvSecretsStore(env.SECRETS_KV) : secretsStore;
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -162,6 +175,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
+    secretsStore: resolvedSecretsStore,
   };
 }
 

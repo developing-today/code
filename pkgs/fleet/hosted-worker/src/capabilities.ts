@@ -32,6 +32,12 @@
 // message bridge over its service binding, with the PM stack's own
 // credential: the PM service API and the console's edge share that
 // one send path, and the domain reports available for it.
+// The secrets door (#17180) then gave the `secrets` domain its
+// hosted front door: by-name lookups from the Cloudflare-side
+// store the sync path keeps current, behind the door's own
+// service-token scope. The native chain wiring that consults the
+// door (local broker -> Cloudflare door -> laptop broker) is the
+// sibling slice #17181.
 // The ingestion door then gained its backfill + divergence surface
 // (#14312, the #9074 remainder): recorded backfill runs and the
 // body-vs-DB divergence report ride the same door, so the door's
@@ -122,6 +128,12 @@ export const HOSTED_DOORS: HostedDoor[] = [
     fillingIssue: "#13318",
     state: "live",
   },
+  {
+    id: "secrets",
+    routes: ["GET /v1/secrets/lookup", "POST /v1/secrets/sync"],
+    fillingIssue: "#17180",
+    state: "live",
+  },
 ];
 
 interface NativeDomain {
@@ -182,7 +194,9 @@ const NATIVE_DOMAINS: NativeDomain[] = [
     summary: "Resolve secrets by name: the laptop secrets-broker first, Bitwarden as fallback.",
     aliases: [],
     capabilities: ["secrets"],
-    hosted: "native-only",
+    hosted: "hosted-front-door",
+    fillingIssue: "#17180",
+    available: true,
   },
   {
     name: "gh",

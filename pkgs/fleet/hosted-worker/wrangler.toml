@@ -41,6 +41,17 @@ binding = "QUEUE_D1"
 database_name = "fleet-queue"
 database_id = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
 
+# The secrets door's Cloudflare-side store (#17180): the KV
+# namespace the sync path keeps current from the vaults, declared
+# by the deployment slice with its assigned namespace id. While
+# undeclared, buildDeps runs the door on the fixture store
+# (local/dev semantics, src/worker.ts) — the door's routes and
+# token scope are live either way; only the store's durability
+# waits on this binding.
+# [[kv_namespaces]]
+# binding = "SECRETS_KV"
+# id = "<assigned by the deployment slice>"
+
 # The ingestion sweeper's standing scope (#12590): the in-scope
 # repos a sweep run re-scans (#9060 §16) when the sweep door is
 # called without an explicit scope. Set per environment at
