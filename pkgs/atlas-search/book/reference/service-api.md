@@ -14,6 +14,7 @@ GET    /v1/search/jobs/<job_id>/results?cursor=<cursor>&limit=<n>
 DELETE /v1/search/jobs/<job_id>
 GET    /v1/search/jobs/<job_id>/chunk/<chunk_id>
 POST   /v1/embed
+GET    /v1/content/<hash>
 POST   /v1/feedback
 GET    /v1/feedback
 ```
