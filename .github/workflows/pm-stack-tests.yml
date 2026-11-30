@@ -382,6 +382,53 @@ jobs:
           fi
           python3 -m unittest test_content_creation_gap.py
 
+      # Python suites for #17780: nine pm-stack suites were named by
+      # no workflow — the fleet-monitor step above runs only
+      # test_content_creation_gap.py by name, the scheduled-history
+      # step runs only test_collect.py, and health-hooks,
+      # provider-usage, alignment-handler and the shared-schema
+      # writer/guard suites were named nowhere. Each file is asserted
+      # to exist first, so a green run cannot be a silently skipped
+      # suite; any failure in a suite fails the job. The script-style
+      # suites (health-hooks, provider-usage, scheduled-history
+      # watchdog) are not unittest-discoverable and run directly, per
+      # the test_collect.py precedent.
+      - name: Test fleet-monitor epic-close and review-loop Python suites (#17780)
+        working-directory: pm-stack/fleet-monitor
+        run: |
+          set -euo pipefail
+          for t in test_epic_close_check.py test_review_loop_checks.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/fleet-monitor/$t — the suite was not run."
+              exit 1
+            fi
+          done
+          python3 -m unittest test_epic_close_check.py
+          python3 -m unittest test_review_loop_checks.py
+      - name: Test alignment-handler and shared-schema Python suites (#17780)
+        run: |
+          set -euo pipefail
+          for t in pm-stack/alignment-handler/test_handler.py pm-stack/shared-schema/test_ainventory_turso_guards.py pm-stack/shared-schema/test_orchestration_writer_args.py pm-stack/shared-schema/test_orchestration_writer_turso.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the suite was not run."
+              exit 1
+            fi
+          done
+          python3 -m unittest discover -s pm-stack/alignment-handler -p 'test_handler.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_ainventory_turso_guards.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_orchestration_writer_args.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_orchestration_writer_turso.py'
+      - name: Test health-hooks, provider-usage and scheduled-history watchdog Python suites (#17780)
+        run: |
+          set -euo pipefail
+          for t in pm-stack/health-hooks/test_run.py pm-stack/provider-usage/test_reconcile.py pm-stack/scheduled-history/test_watchdog.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the suite was not run."
+              exit 1
+            fi
+            python3 -I "$t"
+          done
+
       # Bun suite for #6091: pm-stack/opencode-claimant/
       # test/install.test.mjs (13 tests, the #3278 typo'd-flag
       # install guard) was run by no workflow — #5951 wired only
