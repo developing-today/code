@@ -33,6 +33,7 @@
 use std::process::ExitCode;
 
 use id_import_atproto::apply::{RecordStore, value_to_json};
+use id_import_atproto::blobs::blob_references;
 use id_import_atproto::did::{AtprotoKey, DidDocument};
 use id_import_atproto::resolve::ResolvedIdentity;
 use id_import_atproto::{FileRecordStore, plc};
@@ -235,6 +236,12 @@ fn run_show(tokens: &[String]) -> Result<(), Failure> {
             "rkey": record.rkey,
             "cid": record.cid.to_string(),
             "value": value_to_json(&record.value),
+            "blobs": blob_references(record).iter().map(|reference| serde_json::json!({
+                "path": reference.path,
+                "cid": reference.cid.to_string(),
+                "mimeType": reference.mime_type,
+                "size": reference.size,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     });
     println!(
