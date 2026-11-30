@@ -428,6 +428,7 @@ func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 			if err != nil {
 				return ""
 			}
+			t.Logf("probe raw reply: %s", strings.TrimSpace(string(line)))
 			var reply struct {
 				ChildState string `json:"childState"`
 				Error      string `json:"error"`
