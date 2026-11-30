@@ -772,7 +772,7 @@ pub(crate) fn claim_pick_once(
             &[Arg::Text(progress.to_string()), Arg::Int(id)],
         )?;
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("progress".to_string(), progress);
+            obj.insert("progress".to_string(), progress.clone());
         }
     }
     t.exec(
@@ -803,15 +803,33 @@ pub(crate) fn claim_pick_once(
     if let Some(old) = &cleared {
         on_binding_cleared(t, &worker, id, old, "claim_repo_task")?;
     }
+    // #16909 (#2072 req 5, R1): a pick that names no session binds
+    // the worker's assigned session instead, so the claimed work
+    // is visible to the session-keyed attribution rollups. The
+    // bind lands AFTER the binding clear above: on_binding_cleared
+    // NULLs the ledger's session column, and the assigned write
+    // must not be cleared by the claim that produced it.
+    let assigned_session = if claim_session.is_none() {
+        let (progress, assigned) = bind_assigned_session(t, &worker, id, &row, &progress, "claim")?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("progress".to_string(), progress);
+        }
+        Some(assigned)
+    } else {
+        None
+    };
     let mut claim_detail = json!({
         "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
         "cleared_session_id": cleared, "lane_id": lane,
-        "platform": family, "session_id": claim_session,
+        "platform": family, "session_id": assigned_session.clone().or(claim_session.clone()),
         "model_provider": model.as_ref().map(|m| m.provider.clone()),
         "model_id": model.as_ref().and_then(|m| m.model.clone()),
         "model_variant": model.as_ref().and_then(|m| m.variant.clone()),
         "pick": if handoff_pick { "handed_off" } else { "default" },
     });
+    if assigned_session.is_some() {
+        claim_detail["session_id_source"] = json!("assigned");
+    }
     // #9178 §1 (FDR-0001), claim-wire slice: same requested/actual
     // pair as the by-id path, plus the fallback reason (explicit
     // null when the claim names none); unhinted picks stay
@@ -2051,7 +2069,11 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             ));
         };
         if let Some(existing) = ledger.get("session_id").and_then(|v| v.as_str()) {
-            if existing != session_id {
+            // #16909: an assigned (asg_) ledger ID is a pickup
+            // placeholder, not a binding — the session the claimant
+            // actually launched replaces it here. Any other
+            // existing session refuses, as before.
+            if existing != session_id && !existing.starts_with(ASSIGNED_SESSION_PREFIX) {
                 return Err(format!(
                     "bind_repo_task_lane_session: task {task_id} already bound to session {existing}"
                 ));
@@ -2070,6 +2092,15 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             &task.get("progress").cloned().unwrap_or(json!({})),
             &json!({"session_id": session_id, "launched_by": launched_by}),
         );
+        // #16909: a native bind supersedes any pickup assignment —
+        // the assigned provenance mark goes with the assigned ID.
+        let progress = match progress {
+            Value::Object(mut m) => {
+                m.remove("session_id_source");
+                Value::Object(m)
+            }
+            other => other,
+        };
         t.exec(
             "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?",
             &[
@@ -2496,7 +2527,10 @@ mod reprioritize_tests {
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"].as_str().unwrap_or("").contains("fleet.queue v1 profile"),
+                out["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("fleet.queue v1 profile"),
                 "{bad}: {out}"
             );
         }
@@ -3064,6 +3098,125 @@ mod task_history_tests {
         let blocked = rows.iter().find(|r| r["kind"] == "blocked").unwrap();
         assert_eq!(blocked["to_status"], "blocked");
         assert_eq!(blocked["actor"], "oracle-w");
+    }
+
+    /// Oracle (#16904 item 2): a completion records its telemetry
+    /// on the stored result and on the completed event. Caller
+    /// fields win; fields the caller left out are filled from the
+    /// claim stamp (a route-provider stamp fills pool, never
+    /// model; a "default" variant is not an effort); cost_usd is
+    /// never invented. Before this, the broker stored the result
+    /// verbatim and the completed event carried no telemetry at
+    /// all, so completions arriving outside the filling client
+    /// recorded another null row for #4919's measurement.
+    #[test]
+    fn verb_complete_records_completion_telemetry_16904() {
+        let (t, _) = fake_backend();
+        let run_scenario = |queue: &str,
+                            issue_no: i64,
+                            claim: Value,
+                            mut result: Value|
+         -> (Value, Value) {
+            let disposition = json!({
+                "checked_at": now_iso(), "source": "oracle",
+                "issue": {"number": issue_no, "state": "closed", "closed_at": now_iso()},
+                "pulls": [{"number": 16925, "state": "closed", "merged_at": now_iso()}],
+                "verdict": "merged_verified"
+            });
+            let enq = verb_enqueue(
+                &t,
+                &json!({"queue": queue, "packet": {
+                    "title": "telemetry oracle", "priority": 90,
+                    "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{issue_no}"),
+                    "payload": {
+                        "schema": "repo-task/v1", "kind": "small_fix",
+                        "repo": "developing-today/code", "problem": "p", "priority_reason": "r",
+                        "evidence": ["e"], "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+                        "scope": {"include": ["x"], "exclude": ["y"]}, "risk": {"level": "low", "flags": []},
+                        "timebox_minutes": 45, "issue": {"number": issue_no},
+                        "dedupe": {"checked_at": "2026-11-29T00:00:00Z", "basis": "test"}
+                    }
+                }}),
+            );
+            assert_eq!(enq["ok"], true, "{enq}");
+            let id = enq["row"]["id"].as_i64().expect("enqueued task id");
+            let mut claim_req = json!({"worker": "oracle-w", "queue": queue});
+            for (k, v) in claim.as_object().unwrap() {
+                claim_req[k] = v.clone();
+            }
+            let c = verb_claim(&t, &claim_req);
+            assert_eq!(c["ok"], true, "{c}");
+            result["evidence"] = json!("https://github.com/developing-today/code/pull/16925");
+            result["disposition"] = disposition;
+            let done = verb_complete(
+                &t,
+                &json!({"task_id": id, "worker": "oracle-w", "result": result}),
+            );
+            assert_eq!(done["ok"], true, "{done}");
+            let row = get_task(&t, id).unwrap().unwrap();
+            let evs = events_for(&t, id, "completed");
+            assert_eq!(evs.len(), 1, "exactly one completed event");
+            let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
+            (row["result"].clone(), detail["telemetry"].clone())
+        };
+
+        // (a) No caller telemetry: the claim stamp supplies model
+        // and effort; pool and cost stay honestly null.
+        let (stored, event_tel) = run_scenario(
+            "tel-a",
+            16904,
+            json!({"session_id": "ses_a", "model_provider": "anthropic",
+                   "model_id": "claude-sonnet-5-5", "model_variant": "high"}),
+            json!({}),
+        );
+        assert_eq!(stored["model"], json!("claude-sonnet-5-5"), "{stored}");
+        assert_eq!(stored["effort"], json!("high"), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "claude-sonnet-5-5", "effort": "high", "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (b) Route-provider stamp: claim_model is the pool (route
+        // id), never the model; a "default" variant is no effort.
+        let (stored, event_tel) = run_scenario(
+            "tel-b",
+            16905,
+            json!({"session_id": "ses_b", "model_provider": "opencode-route",
+                   "model_id": "workhorse", "model_variant": "default"}),
+            json!({}),
+        );
+        assert_eq!(stored["pool"], json!("workhorse"), "{stored}");
+        assert_eq!(stored["model"], Value::Null, "{stored}");
+        assert_eq!(stored["effort"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": "workhorse", "model": null, "effort": null, "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (c) Caller fields win where well-formed; the rest fill
+        // from the claim stamp; an ill-typed caller field (pool as
+        // a number) is sanitized to the honest value.
+        let (stored, event_tel) = run_scenario(
+            "tel-c",
+            16906,
+            json!({"session_id": "ses_c", "model_provider": "anthropic",
+                   "model_id": "claim-model", "model_variant": "low"}),
+            json!({"model": "caller-model", "cost_usd": 2.5, "pool": 42}),
+        );
+        assert_eq!(stored["model"], json!("caller-model"), "{stored}");
+        assert_eq!(stored["effort"], json!("low"), "{stored}");
+        assert_eq!(stored["cost_usd"], json!(2.5), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "caller-model", "effort": "low", "cost_usd": 2.5}),
+            "{event_tel}"
+        );
     }
 
     /// Oracle (#14170 Q1): backfill inserts one row per mapped event
@@ -4091,6 +4244,41 @@ mod resume_session_storage_tests {
         let id = enqueued["row"]["id"].as_i64().expect("task id");
         let row = get_task(&t, id).unwrap().expect("task row");
         assert!(row["resume_session_id"].is_null(), "{row}");
+    }
+
+    #[test]
+    fn resume_hint_survives_rich_list_readback_16939() {
+        // Oracle (#16939 gap 1): the hint verb_enqueue persists on
+        // the row is visible through the rich /list read-back — the
+        // claimant's own read path (poll's rich /list). Before the
+        // fix the rich projection in verb_list omitted
+        // resume_session_id (the #14317 defect shape), so a hinted
+        // task read back null even though the stored row carried
+        // the hint. An unhinted task reads back null, never a
+        // fabricated value.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet_with_hint(91805, json!("ses_resume_target"))}),
+        );
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": id, "limit": 1}));
+        assert_eq!(list["ok"], true, "{list}");
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert_eq!(
+            rows[0]["resume_session_id"],
+            json!("ses_resume_target"),
+            "{list}"
+        );
+        let plain = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91806)}));
+        assert_eq!(plain["ok"], true, "{plain}");
+        let plain_id = plain["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": plain_id, "limit": 1}));
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert!(rows[0]["resume_session_id"].is_null(), "{list}");
     }
 
     #[test]

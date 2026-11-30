@@ -67,7 +67,11 @@ is refused with its own code, `data_plane_credential_refused` — design
 Configuration is by name only. The environment names are verified in
 `src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (the one
 `[vars]` entry in `wrangler.toml`, value `fleet-hosted`), `RP_JWKS_URI`,
-`TENANCY_FIXTURE_JSON`, `STAMP_SIGNING_KEY_PKCS8`,
+`TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
+source: records issued after the primary fixture — per-caller service
+tokens above all — consulted after it, the primary winning on a key
+collision, so issuance and revocation never rewrite the primary),
+`STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
 `GITHUB_WEBHOOK_SECRET`, `INGESTION_REPOS`, `METADATA_DB_ID`,
@@ -144,9 +148,12 @@ Two triggers run that one check:
    signature a 401, both before parsing; out-of-scope events are
    acknowledged 200 as ignored.
 2. **The sweeper.** `POST /v1/ingestion/sweep` behind the normal
-   plumbing, and the Worker's `scheduled` handler on its one cron
-   trigger (`*/15 * * * *`), re-scan the configured repo scope
-   (`INGESTION_REPOS`) to catch listener misses.
+   plumbing re-scans the configured repo scope
+   (`INGESTION_REPOS`) to catch listener misses. A `scheduled`
+   handler used to run the same sweep on a cron trigger
+   (`*/15 * * * *`); it is retired (C2-S4, #17079; design D8 —
+   it ran inert, its scope never populated in production), and
+   the Worker declares no cron trigger now.
 
 The check is idempotent by construction: duplicate deliveries
 converge on one database row and at most one triage task, and a create
@@ -216,6 +223,23 @@ refused: the mint is for the metadata store, not the broker's store.
 The wiring today is **library only** — no HTTP route and no CLI verb
 expose the mint (grep-verified in the survey).
 
+The consumer half of the path is `src/direct-read-consumer.ts`: a
+`MetadataStore` whose reads travel the direct path (Hrana pipeline
+calls to the metadata DB's sqld endpoint under one minted token), so
+the collector's query engine runs its query load direct instead of
+REST-per-query. The store runs the scope inspector before its first
+query and connects only on "ok" for its own account; its list/get
+SQL binds the token's `binding_id` and every decoded row is
+re-checked against it; the cross-tenancy seams (`list` for another
+account, `listRepo`) and `insert` refuse with named codes — the
+direct path has no write seam at all. The live demonstration
+(`test/direct-read-consumer-live.test.ts`) runs the query load
+against a seeded sqld and shows each §3.3 refusal in the same run:
+write attempt, queue-DB access, cross-tenant access, post-expiry
+use, and the token refused as service authentication on the stamp
+path. Flipping a production consumer to this store is a separate
+supervised step, recorded on #12592.
+
 ## Seams: what production has replaced, and what it has not
 
 `src/worker.ts` wires fixture, in-memory, module-scope
@@ -228,18 +252,18 @@ production has replaced so far:
 | `FixtureSessionRegistry`                               | The session registry's production store                                                                                                                                    |
 | `FixtureMetadataStore`                                 | The #9074 metadata database                                                                                                                                                |
 | `FixtureQueueStore`                                    | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`) | Component E's tenancy database, which does not exist yet                                                                                                                   |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` source for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
 `wrangler.toml` declares the `QUEUE_D1` binding and the bridge
 service binding; it declares no KV, R2, Durable Objects or queues,
-and `INGESTION_REPOS` is commented out, so the scheduled sweep
-currently has nothing to scan. The first production deployment was
+and `INGESTION_REPOS` is commented out, so a scope-less sweep
+call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
 
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 25 test files with no network and
+`npm test` runs node --test over 37 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 

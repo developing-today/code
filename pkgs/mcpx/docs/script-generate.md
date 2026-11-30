@@ -1,16 +1,22 @@
 # Script-side generate: the API contract
 
-> The one remainder of #1925 that is not implemented: a script-callable
-> generation surface. This page is the contract the implementation packet
-> builds against. It answers the six questions #14183 names, and records
-> the readiness verdict at the end.
+> The script-callable generation surface of #1925. This page is the
+> contract the implementation builds against. It answers the six
+> questions #14183 names, and records the readiness verdict at the end.
 
 ## Status
 
-Contract only, settled by lane oc-code-07 for #14183. There is no public
-script `generate` global or route today. The existing `model.*` settings
-are reused; no new setting is proposed. This replaces the competing
-drafts in #14459 and #14472, not the existing model layer.
+Contract settled by lane oc-code-07 for #14183. Implemented for
+TypeScript/JavaScript script calls (lane 1222-F, #1925): the `generate`
+global in the generated client, the daemon's `POST /v1/generate` route
+(`internal/daemon/routes_generate.go`), resolved through the existing
+model layer with no sampling or plugin answerer installed, per
+section 3. The Python client binding followed (lane 1222-F slice 2):
+`generate()` in the generated Python client and the `mcpx_globals.pyi`
+stub, synchronous like the rest of that client. The Roc client does
+not advertise `generate` yet (section 2). The existing `model.*` settings are reused; no new setting
+is proposed. This replaces the competing drafts in #14459 and #14472,
+not the existing model layer.
 
 ## What it is not
 
@@ -78,11 +84,16 @@ arbitrary network-capable scripts are sandboxed.
 The runner has TypeScript/JavaScript, Python and Roc generated clients
 (`internal/codegen/language.go`). First implementation slice: only
 TypeScript/JavaScript under Deno, Bun and Node. Python and Roc bindings
-are explicitly deferred, not promised by TypeScript code generation;
+were explicitly deferred, not promised by TypeScript code generation;
 they must later implement this same JSON request/result contract with
 language-appropriate async calls. Until then their generated declarations
 must not advertise `generate`. Arbitrary shebang interpreters receive no
 supported generation binding.
+
+Status of this section: the Python binding has since landed (lane
+1222-F slice 2) -- synchronous, like the rest of the Python client,
+which is the language-appropriate shape of the same contract there.
+The Roc binding remains deferred on the same terms.
 
 ## 3. Provider and model selection, and how a model profile is chosen
 

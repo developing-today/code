@@ -32,8 +32,8 @@ mod commands_lifecycle;
 mod commands_query;
 mod fallback_stack;
 mod mode_report;
-mod replica;
 pub(crate) mod placement_emit;
+mod replica;
 mod support;
 mod transport;
 mod verify_disposition;
@@ -523,6 +523,36 @@ mod tests {
     }
 
     #[test]
+    fn events_list_rows_reads_the_broker_envelope() {
+        // #16904 item 3 oracle: the broker's verb_events_list
+        // envelope — {"ok": true, "row": {"rows": [...],
+        // "task_id": ...}} — is the only shape cmd_models may
+        // read. A flat {"events": [...]} body is not a broker
+        // shape (it was the stale read that made `fleet queue
+        // models` report every broker as not serving the
+        // cross-task read), and an error envelope from an older
+        // broker that hard-requires task_id must stay None so
+        // cmd_models keeps its not-served exit.
+        let resp = json!({
+            "ok": true,
+            "row": {"rows": [
+                {"id": 7, "task_id": 42, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"},
+                {"id": 8, "task_id": 43, "kind": "completed", "detail": "{}", "created_at": "2026-11-14T17:14:09Z"},
+            ], "task_id": null},
+        });
+        let rows = events_list_rows(&resp).expect("broker envelope parses");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("task_id").and_then(|v| v.as_i64()), Some(42));
+
+        let flat = json!({"events": [{"id": 7, "task_id": 42}]});
+        assert!(events_list_rows(&flat).is_none());
+        let err = json!({"ok": false, "error": "task_id is required"});
+        assert!(events_list_rows(&err).is_none());
+        let no_rows = json!({"ok": true, "row": {"task_id": null}});
+        assert!(events_list_rows(&no_rows).is_none());
+    }
+
+    #[test]
     fn rollup_models_counts_tasks_once_per_model() {
         let ev = |task: i64, sid: Option<&str>, p: &str, m: &str| RollupEvent {
             task_id: task,
@@ -763,6 +793,50 @@ mod tests {
             session_model_stamp(&json!({"model": {"providerID": "opencode-route"}})),
             None
         );
+    }
+
+    #[test]
+    fn profile_model_stamp_reads_the_enrolled_record() {
+        // #16904 oracle: the claim stamp of last resort is the
+        // profile's recorded model (#14843) — provider and id
+        // together, variant optional, exactly as enrolment writes
+        // it. A record naming only one half stamps nothing, and a
+        // profile with no model (the common enrolment) stamps
+        // nothing rather than inventing a leaf.
+        let full = json!({
+            "name": "felix", "kind": "muse",
+            "model": {"provider": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+        });
+        assert_eq!(
+            profile_model_stamp(&full),
+            Some((
+                "anthropic".to_string(),
+                "claude-opus-4-1".to_string(),
+                Some("high".to_string()),
+            ))
+        );
+        let no_variant = json!({
+            "name": "w", "kind": "opencode",
+            "model": {"provider": "opencode-route", "id": "workhorse"},
+        });
+        assert_eq!(
+            profile_model_stamp(&no_variant),
+            Some(("opencode-route".to_string(), "workhorse".to_string(), None))
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "anthropic"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"id": "claude-opus-4-1"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "  ", "id": "x"}})),
+            None
+        );
+        assert_eq!(profile_model_stamp(&json!({"name": "felix"})), None);
+        assert_eq!(profile_model_stamp(&json!({})), None);
     }
 
     #[test]
@@ -1295,6 +1369,27 @@ mod tests {
         let truncated = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[]";
         let error = finish_direct_response(truncated).unwrap_err();
         assert!(error.contains("response truncated"), "{error}");
+    }
+
+    #[test]
+    fn finish_direct_response_http_errors_are_errs_not_dies() {
+        // #17074 oracle: the recorded laptop-down error shape — a
+        // native leg answering HTTP 500 with the broker's own error
+        // text — must come back as an Err carrying that text, so
+        // broker_roundtrip can fall through to the hosted door
+        // instead of the process dying inside the native leg.
+        let body = "{\"error\":\"broker: TimeoutError: timed out\"}";
+        let response = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let error = finish_direct_response(response.as_bytes()).unwrap_err();
+        assert_eq!(error, "broker: TimeoutError: timed out");
+
+        let unauthorized = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+        let error = finish_direct_response(unauthorized).unwrap_err();
+        assert!(error.contains("rejected the client token"), "{error}");
     }
 
     #[test]

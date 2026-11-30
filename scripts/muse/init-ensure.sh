@@ -216,14 +216,41 @@ except Exception:
 # secrets-broker leg.
 {
   GH_CACHE_LOG=/home/hatch/logs/gh-cache-daemon.log
-  if ! pgrep -f 'fleet gh cache-serve' >/dev/null 2>&1 ||
-    ! timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4802' 2>/dev/null; then
+  # code#16826 supervision fix: gate on the protocol probe, not the
+  # TCP port. A wedged daemon (alive, port accepting, upstream mint
+  # hung with no timeout) passes a port check forever while every
+  # `fleet gh` call convoys behind its stuck mint; only an actual
+  # cache-status answer proves the daemon serves. The local line
+  # must read UP.
+  _gc_up=0
+  if [ -n "$FLEET_BIN_OK" ] && timeout 10 "$FLEET_BIN_OK" gh cache-status 2>/dev/null |
+    grep -Eq '^127\.0\.0\.1:4802[[:space:]]+UP'; then
+    _gc_up=1
+  fi
+  if [ "$_gc_up" != 1 ]; then
     mkdir -p /home/hatch/logs /home/hatch/.cache/gh-cache
     exec 9>"/home/hatch/.cache/gh-cache/.daemon-ensure.lock"
     if flock -n 9; then
+      # Stop any incumbent that is alive but not serving (wedged or
+      # STOPped): exe-verified SIGKILL. SIGTERM cannot move a
+      # stopped process, and a wedged daemon parks its threads in
+      # futex waits behind the stuck mint; the kill is verified
+      # against /proc/<pid>/cmdline argv0 so an unrelated process
+      # whose command line merely contains the pattern is never
+      # touched.
+      for _pid in $(pgrep -f 'fleet gh cache-serve' 2>/dev/null); do
+        _cmd0=$(tr '\0' ' ' <"/proc/$_pid/cmdline" 2>/dev/null | awk '{print $1}')
+        if [ -n "$FLEET_BIN_OK" ] && [ "$_cmd0" = "$FLEET_BIN_OK" ]; then
+          kill -9 "$_pid" 2>/dev/null
+        fi
+      done
       if [ -n "$FLEET_BIN_OK" ]; then
+        # 9>&- on the spawn itself: the daemon must not inherit the
+        # ensure-lock fd. A daemon holding fd 9 makes every later
+        # flock -n fail, so this leg could never act again while
+        # that daemon lives (code#16826, observed firsthand).
         setsid nohup "$FLEET_BIN_OK" gh cache-serve \
-          >>"$GH_CACHE_LOG" 2>&1 </dev/null &
+          >>"$GH_CACHE_LOG" 2>&1 </dev/null 9>&- &
       fi
     fi
     exec 9>&-

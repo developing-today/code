@@ -78,7 +78,7 @@ The steps, one command each (the script runs exactly these):
 
 ```bash
 git clone --depth 1 https://github.com/developing-today/code.git five-minute-path
-cargo build --release --no-default-features -p id   # in five-minute-path/pkgs/id
+cargo build --release -p id   # in five-minute-path/pkgs/id (default features: the lib variant — serve needs `world`)
 id serve --world --world-name five-minute --data-dir host --iroh-port 17001 --no-relay --no-gossip --no-mdns
 id --data-dir host id                                # the host's node id
 id world invite <node> --name friend --world five-minute --addr 127.0.0.1:17001 --no-relay

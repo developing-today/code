@@ -28,7 +28,17 @@ Covered:
 - a bind failure deletes the created session (no orphan);
 - a location mismatch deletes the session and checkpoints
   launch_failed instead of binding;
-- a sink candidate whose by-id claim fails launches nothing.
+- a sink candidate whose by-id claim fails launches nothing;
+- resume (#16939 gap 2): a hinted candidate whose requested
+  session is present, in the queue's primary, and idle is
+  continued (no create; bind + prompt carry the requested id;
+  requested == actual on the record); a missing or wrong-worktree
+  session falls back to a fresh create with the FDR-0001 reason
+  recorded; an unknown-state or busy session launches nothing;
+  a bind refusal never deletes a resumed session;
+- prompt verification (#16939 gap 2): prompt_ok requires a server
+  read-back showing the landed prompt — a send that reports ok
+  with an empty or unreadable read-back reads prompt_unverified.
 """
 
 import contextlib
@@ -237,8 +247,19 @@ class FakeQueue:
         return [c[0] for c in self.calls]
 
 
-def fake_server(create_directory=PRIMARY, prompt_ok=True):
-    """Patch claimant's transport seams on the loaded module."""
+def fake_server(
+    create_directory=PRIMARY,
+    prompt_ok=True,
+    get_session=None,
+    active_ids=(),
+    readback="landed",
+):
+    """Patch claimant's transport seams on the loaded module.
+
+    get_session: claimant._get_session stand-in for resume tests
+    (default: every id is gone). readback: what _get_messages
+    reports after a prompt send — "landed" (one message), "empty"
+    (a confirmed empty list), or "unreadable" (None)."""
     deleted = []
 
     def server_request(method, path, body=None, timeout=5):
@@ -250,11 +271,21 @@ def fake_server(create_directory=PRIMARY, prompt_ok=True):
         deleted.append(sid)
         return True
 
+    def get_messages(sid):
+        if readback == "landed":
+            return [{"id": "m1"}]
+        if readback == "empty":
+            return []
+        return None
+
     patches = patch.multiple(
         claimant,
         _server_request=server_request,
         _delete_session=delete_session,
         _send_prompt=lambda sid, prompt: prompt_ok,
+        _get_session=get_session or (lambda sid: ("gone", None)),
+        _fetch_active_ids=lambda: set(active_ids),
+        _get_messages=get_messages,
     )
     return patches, deleted
 
@@ -489,6 +520,148 @@ class TestCli(unittest.TestCase):
         self.assertEqual(launch_one.ref_for(row), ("issue", 4242))
         row2 = claimed_row()
         self.assertEqual(launch_one.ref_for(row2), ("issue", 4242))
+
+
+def session_ok(session_id, directory=PRIMARY):
+    return "ok", {"id": session_id, "location": {"directory": directory}}
+
+
+class TestLaunchResume(unittest.TestCase):
+    """#16939 gap 2: launch_one resolves the resume hint like
+    claimant step 4b, and prompt_ok is a read-back verdict."""
+
+    def run_launch(self, *, row, fq=None, server_kw=None, room=3):
+        fq = fq or FakeQueue()
+        server_patches, deleted = fake_server(**(server_kw or {}))
+        with (
+            serve(claimed=[row]),
+            patch.object(claimant, "read_mode", return_value="live"),
+            patch.object(claimant, "cap_step", return_value=room),
+            patch.object(launch_one, "hard_stop_reason", return_value=None),
+            patch.object(launch_one, "queue", fq),
+            patch.object(launch_one, "post_agent_note", return_value=(True, None)),
+            server_patches,
+            no_journal(),
+        ):
+            rec = launch_one.launch(QUEUE, 777)
+        return rec, deleted, fq
+
+    def test_hint_continues_matching_idle_session(self):
+        row = claimed_row(resume_session_id="ses_wanted")
+        rec, deleted, fq = self.run_launch(
+            row=row,
+            server_kw={"get_session": lambda sid: session_ok("ses_wanted")},
+        )
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual(rec["session_id"], "ses_wanted")
+        self.assertEqual(rec["requested_session_id"], "ses_wanted")
+        self.assertNotIn("resume_fallback", rec)
+        self.assertEqual(deleted, [])
+        bind = fq.calls[0]
+        self.assertEqual(bind[0], "bind")
+        self.assertIn("ses_wanted", bind)
+
+    def test_hint_from_packet_when_row_top_level_lacks_it(self):
+        row = claimed_row()
+        row["payload"] = dict(row["payload"], resume_session_id="ses_pkt")
+        rec, _d, _fq = self.run_launch(
+            row=row, server_kw={"get_session": lambda sid: session_ok("ses_pkt")}
+        )
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual(rec["session_id"], "ses_pkt")
+        self.assertEqual(rec["requested_session_id"], "ses_pkt")
+
+    def test_missing_session_falls_back_and_records_substitution(self):
+        row = claimed_row(resume_session_id="ses_missing")
+        rec, _d, _fq = self.run_launch(
+            row=row, server_kw={"get_session": lambda sid: ("gone", None)}
+        )
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual(rec["session_id"], "ses_new1")
+        self.assertEqual(rec["requested_session_id"], "ses_missing")
+        self.assertEqual(rec["resume_fallback"], "missing_session")
+
+    def test_wrong_worktree_session_falls_back_without_reusing_it(self):
+        row = claimed_row(resume_session_id="ses_elsewhere")
+        rec, deleted, fq = self.run_launch(
+            row=row,
+            server_kw={
+                "get_session": lambda sid: session_ok(
+                    "ses_elsewhere", directory="/somewhere/else"
+                )
+            },
+        )
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual(rec["session_id"], "ses_new1")
+        self.assertEqual(rec["resume_fallback"], "worktree_mismatch")
+        self.assertEqual(deleted, [])
+        self.assertTrue(
+            all("ses_elsewhere" not in call for call in fq.calls),
+            f"the foreign session must never be bound: {fq.calls}",
+        )
+
+    def test_busy_session_launches_nothing(self):
+        row = claimed_row(resume_session_id="ses_busy")
+        rec, deleted, fq = self.run_launch(
+            row=row,
+            server_kw={
+                "get_session": lambda sid: session_ok("ses_busy"),
+                "active_ids": {"ses_busy"},
+            },
+        )
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["reason"], "busy_session")
+        self.assertEqual(rec["phase"], "resume")
+        self.assertEqual(fq.calls, [])
+        self.assertEqual(deleted, [])
+
+    def test_unknown_session_launches_nothing(self):
+        row = claimed_row(resume_session_id="ses_unknown")
+        rec, _d, fq = self.run_launch(
+            row=row, server_kw={"get_session": lambda sid: ("unknown", None)}
+        )
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["reason"], "session_state_unknown")
+        self.assertEqual(fq.calls, [])
+
+    def test_bind_failure_keeps_the_resumed_session(self):
+        row = claimed_row(resume_session_id="ses_wanted")
+        rec, deleted, _fq = self.run_launch(
+            row=row,
+            fq=FakeQueue(bind_rc=1),
+            server_kw={"get_session": lambda sid: session_ok("ses_wanted")},
+        )
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["phase"], "bind")
+        self.assertEqual(rec["session_cleanup"], "resumed_session_kept")
+        self.assertEqual(deleted, [])
+
+    def test_prompt_send_ok_but_readback_empty_is_unverified(self):
+        rec, _d, _fq = self.run_launch(
+            row=claimed_row(), server_kw={"readback": "empty"}
+        )
+        self.assertFalse(rec["ok"])
+        self.assertTrue(rec["prompt_send_ok"])
+        self.assertFalse(rec["prompt_ok"])
+        self.assertEqual(rec["prompt_readback_messages"], 0)
+        self.assertTrue(rec["reason"].startswith("prompt_unverified"))
+
+    def test_prompt_send_ok_but_readback_unreadable_is_unverified(self):
+        rec, _d, _fq = self.run_launch(
+            row=claimed_row(), server_kw={"readback": "unreadable"}
+        )
+        self.assertFalse(rec["ok"])
+        self.assertFalse(rec["prompt_ok"])
+        self.assertIsNone(rec["prompt_readback_messages"])
+        self.assertTrue(rec["reason"].startswith("prompt_unverified"))
+
+    def test_prompt_send_failure_stays_prompt_failed(self):
+        rec, _d, _fq = self.run_launch(
+            row=claimed_row(), server_kw={"prompt_ok": False}
+        )
+        self.assertFalse(rec["ok"])
+        self.assertFalse(rec["prompt_send_ok"])
+        self.assertTrue(rec["reason"].startswith("prompt_failed"))
 
 
 if __name__ == "__main__":

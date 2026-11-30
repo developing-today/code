@@ -65,6 +65,10 @@ grep -q 'Argument contract (#3352)' "$tmp/help" || fail "--help printed no contr
 bash "$script" --dry-run --dir "$tmp/run" >"$tmp/dry" 2>"$tmp/dry.err" || fail "--dry-run failed"
 grep -q 'git clone' "$tmp/dry" || fail "--dry-run printed no clone step"
 grep -q 'cargo build' "$tmp/dry" || fail "--dry-run printed no build step"
+# The build step must keep the default features (the lib variant):
+# --no-default-features strips the `world` feature the serve step
+# needs, and serve exits at startup (#12231 timed run 46318435588).
+grep -q -- '--no-default-features' "$tmp/dry" && fail "--dry-run build step strips default features (serve would have no world support)"
 grep -q 'world join' "$tmp/dry" || fail "--dry-run printed no join step"
 [ ! -f "$TRACE" ] || fail "--dry-run ran a tool"
 [ ! -e "$tmp/run" ] || fail "--dry-run created the run directory"
@@ -73,5 +77,27 @@ grep -q 'world join' "$tmp/dry" || fail "--dry-run printed no join step"
 bash "$script" --dry-run --id-bin "$tmp/bin/git" >"$tmp/dry-bin" 2>&1 || fail "--dry-run --id-bin failed"
 grep -q 'clone: skipped' "$tmp/dry-bin" || fail "--dry-run --id-bin printed no clone skip"
 grep -q 'build: skipped' "$tmp/dry-bin" || fail "--dry-run --id-bin printed no build skip"
+
+# A serve that dies at startup must surface its own output in the
+# script's output (#12231): callers that keep only the script's
+# output (CI / fleet-command run records) otherwise lose the one
+# artifact that explains the failure — the run directory, serve log
+# included, stays behind on the runner.
+cat >"$tmp/bin/id-stub" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "serve" ]; then
+    echo "STUB-SERVE-FATAL-MARKER" >&2
+    exit 3
+  fi
+done
+exit 0
+SH
+chmod +x "$tmp/bin/id-stub"
+if (cd "$tmp" && bash "$script" --id-bin "$tmp/bin/id-stub" --dir "$tmp/run-fail" >serve-out 2>serve-err); then
+  fail "dying serve was accepted"
+fi
+grep -q 'serve exited' "$tmp/serve-err" || fail "dying serve printed no serve failure"
+grep -q 'STUB-SERVE-FATAL-MARKER' "$tmp/serve-err" || fail "serve log was not echoed into the script output"
 
 echo "five-minute-path-args tests passed"

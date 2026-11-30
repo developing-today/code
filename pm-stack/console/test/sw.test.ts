@@ -550,6 +550,70 @@ test("what the app read is kept, and shown with no connection, marked as the dev
   await expect(w.get("/console/api/roadmap?area=fleet").given).rejects.toThrow("Failed to fetch");
 });
 
+test("what the app read is kept sealed under the device key, and shown opened (#13501)", async () => {
+  const w = worker([], { net: () => json({ words: "the screen's own words" }, { etag: '"a"' }) });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => key;
+  const live = await w.get("/console/api/doc/core").given;
+  // The network's answer goes to the app as it came: opened, unmarked as sealed.
+  expect(await live?.json()).toEqual({ words: "the screen's own words" });
+  expect(live?.headers.get("x-pm-sealed")).toBeNull();
+  await w.get("/console/api/doc/core").settled();
+  // At rest: the kept copy is marked sealed, and none of the words are in it.
+  const cache = await w.caches.open("pm-console-v1");
+  const raw = await cache.match("/console/api/doc/core");
+  expect(raw?.headers.get("x-pm-sealed")).toBe("1");
+  expect(raw?.headers.get("x-pm-iv")).toBeTruthy();
+  expect(await raw?.text()).not.toContain("screen's own words");
+  // Shown with no connection: opened whole, with what the app needs still on it.
+  w.state.net = down;
+  const kept = await w.get("/console/api/doc/core").given;
+  expect(await kept?.json()).toEqual({ words: "the screen's own words" });
+  expect([kept?.headers.get("x-pm-offline"), kept?.headers.get("x-pm-sealed"), kept?.headers.get("etag")]).toEqual([
+    "1",
+    null,
+    '"a"',
+  ]);
+  // A copy that will not open — tampered with in the store — is no
+  // copy: it is not misread, and the read fails as it would with none.
+  const tampered = new Response(new Uint8Array([7, 7, 7, 7]), {
+    headers: { "x-pm-sealed": "1", "x-pm-iv": raw?.headers.get("x-pm-iv") ?? "", "x-pm-kept-at": "1" },
+  });
+  await cache.put("/console/api/doc/core", tampered);
+  await expect(w.get("/console/api/doc/core").given).rejects.toThrow("Failed to fetch");
+});
+
+test("a copy kept before sealing still reads, and the app's own files are kept as they are", async () => {
+  const w = worker([], { net: () => json({ v: "plain" }) });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => key;
+  // A read kept the old way, before this worker: plaintext in the cache.
+  const cache = await w.caches.open("pm-console-v1");
+  await cache.put(
+    "/console/api/doc/core",
+    new Response(JSON.stringify({ v: "kept before" }), {
+      headers: { "content-type": "application/json", "x-pm-kept-at": "123" },
+    }),
+  );
+  // One of the app's own files, fetched now: kept as it is, not sealed.
+  await w.get("/console/app.js").settled();
+  const file = await cache.match("/console/app.js");
+  expect(file?.headers.get("x-pm-sealed")).toBeNull();
+  w.state.net = down;
+  expect(await (await w.get("/console/api/doc/core").given)?.json()).toEqual({ v: "kept before" });
+  expect(await (await w.get("/console/app.js").given)?.text()).toBe(JSON.stringify({ v: "plain" }));
+});
+
+test("with no key to be had, what the app read is kept as it was, never lost for want of one", async () => {
+  const w = worker([], { net: () => json({ v: 1 }) });
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => null;
+  await w.get("/console/api/doc/core").settled();
+  const cache = await w.caches.open("pm-console-v1");
+  expect((await cache.match("/console/api/doc/core"))?.headers.get("x-pm-sealed")).toBeNull();
+  w.state.net = down;
+  expect(await (await w.get("/console/api/doc/core").given)?.json()).toEqual({ v: 1 });
+});
+
 test("an answer that says no is passed on as it is, never papered over with a copy", async () => {
   const w = worker([], { net: () => json({ ok: 1 }) });
   await w.get("/console/api/agents").settled();

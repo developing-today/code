@@ -20,17 +20,17 @@ Queue tasks carry a numeric `priority` — the stored urgency. The claimant and 
 
 The stored scale is the **`fleet.queue` v1 profile** (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`): nine exact steps, lower = sooner, mapped to GitHub bands **by name, never by arithmetic**, and never snapped to a neighbour:
 
-| Value | Name | GitHub projection |
-| --- | --- | --- |
-| 10 | critical | `priority/critical` |
-| 15 | expedite (ratified band, #7030) | `expedite` |
-| 20 | high | `priority/high` |
-| 25 | next-up (ratified band, #7030) | `next-up` |
-| 30 | (unnamed step) | — |
-| 40 | normal — the profile default | `priority/normal` |
-| 50 | (unnamed step) | — |
-| 70 | low | `priority/low` |
-| 90 | (unnamed step) | — |
+| Value | Name                            | GitHub projection   |
+| ----- | ------------------------------- | ------------------- |
+| 10    | critical                        | `priority/critical` |
+| 15    | expedite (ratified band, #7030) | `expedite`          |
+| 20    | high                            | `priority/high`     |
+| 25    | next-up (ratified band, #7030)  | `next-up`           |
+| 30    | (unnamed step)                  | —                   |
+| 40    | normal — the profile default    | `priority/normal`   |
+| 50    | (unnamed step)                  | —                   |
+| 70    | low                             | `priority/low`      |
+| 90    | (unnamed step)                  | —                   |
 
 Label → value happens at enqueue: a payload labelled `expedite` stores 15 and `next-up` stores 25, overriding the packet's stated value. Removing the last priority label does not change a stored value; it raises a triage need on the item.
 
@@ -54,15 +54,15 @@ Intake assigns ranks by kind. The route table in `console/src/plan.ts` (`ROUTES`
 
 Work enters agent hands through the fleet intake ladder, not through the console. `fleet agent next` draws in rung order, and its priority rung scans issues by label in this order (`pkgs/fleet/crates/fleet-agent/src/next.rs`, `shortlist.rs` `rank_of`):
 
-| Ladder rank | Label |
-| --- | --- |
-| 0 | `expedite` |
-| 1 | `priority/critical` |
-| 2 | `now` |
-| 3 | `priority/high` |
-| 4 | `next` |
-| 5 | `priority/normal` |
-| 6 | unranked (incl. legacy labels) |
+| Ladder rank | Label                          |
+| ----------- | ------------------------------ |
+| 0           | `expedite`                     |
+| 1           | `priority/critical`            |
+| 2           | `now`                          |
+| 3           | `priority/high`                |
+| 4           | `next`                         |
+| 5           | `priority/normal`              |
+| 6           | unranked (incl. legacy labels) |
 
 The loop's fallback shortlist (`next-issues.json`) re-ranks the same pool: expedite → next-up → priority band → smaller effort → recency. The ladder is an intake mechanism, not an axis: it orders the draw, it does not change any item's band or stored value. Known defect (filed as #16863, fix claimed): the priority rung's label list stops at `next`, so `priority/low` — and in the rung itself `priority/normal` — are never drawn by that rung, and legacy `priority/medium` / `priority/very-high` fall into rank 6 silently instead of being re-judged (medium → normal, very-high → high, per the canonical model).
 

@@ -1010,6 +1010,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "POST /v1/calls/{run}", s.handleCallHistoryBegin)
 	s.route(mux, "GET /v1/calls/{run}", s.handleCallHistorySnapshot)
 	s.route(mux, "POST /v1/batch", s.handleBatch)
+	s.route(mux, "POST /v1/generate", s.handleGenerate)
 	s.route(mux, "POST /v1/resource", s.handleResource)
 	s.route(mux, "POST /v1/session/release", s.handleRelease)
 	s.route(mux, "POST /v1/session/kill", s.handleKill)

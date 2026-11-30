@@ -1231,9 +1231,11 @@ export interface AlertTickOptions {
    * the tick runs the detector over the loaded evidence and posts
    * warning incidents to the same store, so they surface through the
    * ordinary ledger (Needs-you / brief) with ordinary dedupe. Absent
-   * = the detector stays dormant; no production caller injects one
-   * yet because the certified evidence sources are still unwired
-   * (see COST-ANOMALY.md). */
+   * = the detector stays dormant. The production caller is
+   * cost-anomaly-activation.ts, injected through startAlertEngine
+   * only when the operator opts in (PM_COST_ANOMALY_ENABLED); its
+   * auxiliary certified seams stay uncertified until production
+   * ingestion lands (see COST-ANOMALY.md). */
   costAnomalyEvidence?: () => Promise<readonly CostEvidence[]>;
 }
 
@@ -1626,8 +1628,14 @@ export function requestAlertTick(): void {
   }
 }
 
-/** Start the ~60s engine loop (live mode only; fail-soft per tick). */
-export function startAlertEngine(cfg: Config, dashboardSnapshot?: () => Promise<NotificationSnapshot>): void {
+/** Start the ~60s engine loop (live mode only; fail-soft per tick).
+ * `options` carries the tick's injected seams (#4825: the production
+ * cost-anomaly evidence loader, when the operator opted in). */
+export function startAlertEngine(
+  cfg: Config,
+  dashboardSnapshot?: () => Promise<NotificationSnapshot>,
+  options: AlertTickOptions = {},
+): void {
   if (engineStarted || cfg.source !== "live") return;
   engineStarted = true;
   let ticking = false;
@@ -1636,7 +1644,8 @@ export function startAlertEngine(cfg: Config, dashboardSnapshot?: () => Promise<
     ticking = true;
     try {
       const store = await getAlertsStore();
-      if (store) await runAlertTick(cfg, store, sendPush, { dashboardSnapshot });
+      if (store)
+        await runAlertTick(cfg, store, sendPush, { dashboardSnapshot, costAnomalyEvidence: options.costAnomalyEvidence });
     } catch (err) {
       console.error(`alerts engine: tick failed (${err instanceof Error ? err.message : "error"})`);
     } finally {

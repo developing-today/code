@@ -56,9 +56,10 @@
 //! probes the configured tiers.
 //!
 //! The fallback chain (code#16826): every normal call walks the
-//! tiers in order — T1 localhost daemon, T2 laptop daemon
-//! (TCP), T3 the Cloudflare token endpoint (HTTPS, when
-//! `[gh] cache_cf_url` is configured), T4 in-process resolution —
+//! tiers in order — T1 localhost daemon, T2 the Cloudflare
+//! token endpoint (HTTPS, when `[gh] cache_cf_url` is
+//! configured), T3 laptop daemon (TCP), T4 in-process
+//! resolution —
 //! failing over immediately under a bounded per-tier budget
 //! (connect 2s, daemon request 5s, CF request 8s, mint upstream
 //! 15s; the daemon bounds a single-flight wait at 10s and caches
@@ -257,11 +258,12 @@ the caller's ambient credentials, no token injected. See code#8887.
 
 Credential cache (code#10742, chain code#16826): token resolution
 walks the fallback chain — the localhost daemon first, then the
+Cloudflare token endpoint when `[gh] cache_cf_url` is configured
+(Drew's order, #17141 item 3; an `https://` entry in the
+FLEET_GH_CACHE list itself keeps its list position), then the
 laptop daemon (fleet config `[gh] cache_local` / `cache_laptop`, or
 FLEET_GH_CACHE as a comma list; an address without a port gets port
-4802), then the Cloudflare token endpoint when `[gh] cache_cf_url`
-is configured (an `https://` entry in the same lists is that tier,
-in list position), then in-process resolution. Each tier is
+4802), then in-process resolution. Each tier is
 bounded (connect 2s, daemon request 5s, CF request 8s) and a
 failed tier is left immediately for the next. `fleet gh
 cache-serve` runs the daemon (default bind 127.0.0.1:4802,
@@ -566,214 +568,17 @@ fn append_audit_record(path: &std::path::Path, entry: &serde_json::Value) -> std
     written
 }
 
-/// Is this `gh` invocation read-only? Only the shapes the fleet
-/// actually scripts are whitelisted; anything unrecognized is a
-/// write (the safe default: writes repeat only on pre-execution
-/// refusals). Oracle: `gh <verb> --help` — list/view/status verbs
-/// mutate nothing; `api` mutates only when fields or an explicit
-/// non-GET method make it POST-class.
-fn is_read_call(args: &[String]) -> bool {
-    let Some(verb) = args.first().map(|s| s.as_str()) else {
-        return false;
-    };
-    match verb {
-        // A clustered short option such as `-it VALUE` hides which
-        // token is the endpoint and which is a value, so it is never
-        // trusted as a read (#12157 review).
-        "api" if args[1..].iter().any(|a| is_short_option_cluster(a)) => false,
-        "api" if api_endpoint(&args[1..]) == Some("graphql") => is_graphql_read(&args[1..]),
-        "api" => {
-            // gh api: GET unless --method says otherwise or a field
-            // flag (-f/-F/--field/--raw-field/--input) implies POST.
-            let mut i = 1;
-            while i < args.len() {
-                let a = args[i].as_str();
-                // `-fkey=value` / `-Fkey=value` are the same field
-                // flags with the value attached.
-                if a.starts_with("-f")
-                    || a.starts_with("-F")
-                    || a == "--field"
-                    || a == "--raw-field"
-                    || a == "--input"
-                    || a.starts_with("--field=")
-                    || a.starts_with("--raw-field=")
-                    || a.starts_with("--input=")
-                {
-                    return false;
-                }
-                if a == "--method" || a == "-X" {
-                    match args.get(i + 1).map(|s| s.as_str()) {
-                        Some("GET") | Some("HEAD") => {}
-                        _ => return false,
-                    }
-                    i += 1;
-                } else if let Some(m) = a.strip_prefix("--method=").or(a.strip_prefix("-X")) {
-                    if m != "GET" && m != "HEAD" {
-                        return false;
-                    }
-                }
-                i += 1;
-            }
-            true
-        }
-        "list" | "view" | "status" | "search" | "diff" | "checks" => true,
-        "project" | "issue" | "pr" | "repo" | "label" | "release" | "run" | "workflow" | "gist"
-        | "cache" | "ruleset" | "secret" | "variable" | "org" | "alias" | "config" => {
-            matches!(
-                args.get(1).map(|s| s.as_str()),
-                Some("list" | "view" | "status" | "field-list" | "item-list" | "diff" | "checks")
-            )
-        }
-        "auth" => matches!(args.get(1).map(|s| s.as_str()), Some("status" | "token")),
-        _ => false,
-    }
-}
+// ---------------------------------------------------------------------------
+// Read classification: is this `gh` invocation read-only? In the
+// `read_classify` submodule (split for the production-line guard,
+// #16255 slice 20). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
 
-/// `gh api` flags that take the next argument as their value
-/// (`gh api --help`), so that value is not mistaken for the endpoint.
-const GH_API_VALUE_FLAGS: [&str; 17] = [
-    "-f",
-    "-F",
-    "--field",
-    "--raw-field",
-    "--input",
-    "-X",
-    "--method",
-    "-H",
-    "--header",
-    "-q",
-    "--jq",
-    "-t",
-    "--template",
-    "-p",
-    "--preview",
-    "--hostname",
-    "--cache",
-];
+mod read_classify;
 
-/// The endpoint argument of a `gh api` call (the first positional),
-/// given the arguments after `api`.
-/// Is `a` several short flags run together, like `-it`? gh api's
-/// short options that take a value (`-f -F -H -X -p -q -t`) may carry
-/// it attached (`-tTEMPLATE`), which is one option, not a cluster.
-/// Any other short option longer than two characters starts with a
-/// boolean flag (`-i`) followed by more flags.
-fn is_short_option_cluster(a: &str) -> bool {
-    let mut chars = a.chars();
-    chars.next() == Some('-')
-        && a.len() > 2
-        && !a.starts_with("--")
-        && !matches!(chars.next(), Some('f' | 'F' | 'H' | 'X' | 'p' | 'q' | 't'))
-}
-
-fn api_endpoint(args: &[String]) -> Option<&str> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if GH_API_VALUE_FLAGS.contains(&a) {
-            i += 2;
-            continue;
-        }
-        if !a.starts_with('-') {
-            return Some(a);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Is this `gh api graphql` call a query rather than a mutation?
-/// GraphQL always POSTs, so the field flags say nothing; the
-/// operation does. Read-only only when the `query` field is given
-/// inline and its operation is an anonymous `{ ... }` selection or a
-/// named `query`. A query read from a file (`query=@path`) or stdin
-/// (`--input`), or any operation that cannot be told apart, counts
-/// as a write (#12154).
-fn is_graphql_read(args: &[String]) -> bool {
-    let mut query: Option<&str> = None;
-    let mut queries = 0;
-    let mut typed = false;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "--input" || a.starts_with("--input=") {
-            return false;
-        }
-        let is_field_flag = a == "-f" || a == "-F" || a == "--field" || a == "--raw-field";
-        if !is_field_flag && GH_API_VALUE_FLAGS.contains(&a) {
-            // Another option's value (a --template, --jq, header...) is
-            // never a field, even when it looks like `-fquery=...`.
-            i += 2;
-            continue;
-        }
-        // `-F`/`--field` values are typed: gh fills `{owner}`, `{repo}`
-        // and `{branch}` in them before sending.
-        let is_typed = a == "-F"
-            || a == "--field"
-            || a.starts_with("--field=")
-            || (a.starts_with("-F") && a.len() > 2);
-        let field = if is_field_flag {
-            i += 1;
-            args.get(i).map(|s| s.as_str())
-        } else {
-            a.strip_prefix("--field=")
-                .or(a.strip_prefix("--raw-field="))
-                .or(a.strip_prefix("-f").filter(|v| !v.is_empty()))
-                .or(a.strip_prefix("-F").filter(|v| !v.is_empty()))
-        };
-        if let Some(v) = field.and_then(|f| f.strip_prefix("query=")) {
-            query = Some(v);
-            typed = is_typed;
-            queries += 1;
-        }
-        i += 1;
-    }
-    let Some(query) = query else {
-        return false;
-    };
-    // Which of several query fields gh sends is not ours to guess.
-    if queries > 1 {
-        return false;
-    }
-    if query.starts_with('@') {
-        return false;
-    }
-    // A typed field's placeholders are expanded by gh, so the text we
-    // see is not the operation gh sends; `{repo}` could become
-    // `mutation`. Treat any expandable placeholder as a write.
-    if typed
-        && ["{owner}", "{repo}", "{branch}"]
-            .iter()
-            .any(|p| query.contains(p))
-    {
-        return false;
-    }
-    // A document can hold several operations and `operationName` picks
-    // one, so a mutation or subscription anywhere in it makes the call
-    // a write. The word scan is coarse on purpose: a `mutation` inside
-    // a string or comment only errs toward treating a read as a write.
-    let has_write_operation = query
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|word| word == "mutation" || word == "subscription");
-    if has_write_operation {
-        return false;
-    }
-    let mut rest = query.trim_start();
-    // Skip leading `#` comments.
-    while let Some(after) = rest.strip_prefix('#') {
-        rest = after
-            .split_once('\n')
-            .map_or("", |(_, tail)| tail)
-            .trim_start();
-    }
-    if rest.starts_with('{') {
-        return true;
-    }
-    match rest.strip_prefix("query") {
-        Some(tail) => !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'),
-        None => false,
-    }
-}
+pub(crate) use read_classify::{
+    GH_API_VALUE_FLAGS, api_endpoint, is_graphql_read, is_read_call, is_short_option_cluster,
+};
 
 /// The owner a call is aimed at, when the arguments name one —
 /// `--repo`/`-R owner/repo`, `--owner org`, an `api repos/<owner>/…`
@@ -1262,8 +1067,8 @@ impl gh_cache::Backend for RawMinter {
 
 /// The production provider: a process-local [`gh_cache::Cache`]
 /// over [`RawMinter`], fronted by the fallback chain
-/// (code#16826): the cache tiers in order — local daemon, laptop
-/// daemon (TCP), Cloudflare token endpoint (HTTPS) — then the
+/// (code#16826): the cache tiers in order — local daemon,
+/// Cloudflare token endpoint (HTTPS), laptop daemon (TCP) — then the
 /// process-local cache as tier 4 (direct, in-process). The first
 /// tier that answers wins per request; a tier that fails is left
 /// immediately for the next, and the fallthrough to in-process
@@ -1483,7 +1288,7 @@ impl TokenProvider for FleetTokenProvider {
     }
 
     fn token_for(&mut self, source: &TokenSource) -> Result<String, String> {
-        match source {
+        let token = match source {
             TokenSource::Personal => {
                 // The `personal` op resolves the hosts.yml SECRET,
                 // not a finished token: the daemon is a dumb secret
@@ -1517,7 +1322,37 @@ impl TokenProvider for FleetTokenProvider {
                 })?;
                 Ok(token)
             }
-        }
+        }?;
+        // The shape gate (code#16826): a resolved value that
+        // cannot travel in an Authorization header is a failed
+        // resolution, not a token — erroring here is what makes
+        // every consumer's walk skip this source and try the
+        // next, instead of handing the value on to gh.
+        ensure_header_safe_token(&token)?;
+        Ok(token)
+    }
+}
+
+/// Whether a resolved credential can travel in an `Authorization`
+/// header at all: GitHub tokens are one line of printable ASCII
+/// with no spaces. Anything else a source resolves to — a
+/// hosts.yml body where a token was expected, an error page, the
+/// wrong secret — is not a bad token but a failed resolution, and
+/// classifying it as one (an `Err` from `token_for`) is what makes
+/// the rotation walk continue to the next source. Without the
+/// check the value reached `gh` as `GH_TOKEN` and Go's net/http
+/// refused it at request construction — outside every failover
+/// classification — so no other source was tried (code#16826,
+/// 0640-ET's 2026-11-29 defect record; the 2026-11-22 instance
+/// was fixed by parsing the personal secret, and this gate
+/// covers every resolution path, tier-3's finished tokens and
+/// App mints included). The error is value-free, like every
+/// provider error.
+fn ensure_header_safe_token(token: &str) -> Result<(), String> {
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err("resolved credential is not a header-safe token (shape check failed)".to_string())
     }
 }
 
@@ -3424,6 +3259,79 @@ mod tests {
             "the timed-out tier is memoised in-walk"
         );
         drop(hold);
+    }
+
+    // Oracle: the header shapes Go's net/http accepts for a
+    // credential — GitHub's real token families are one line of
+    // printable ASCII without spaces; every other shape (empty,
+    // multi-line, spaced, control-bearing, non-ASCII) is the
+    // mis-shaped payload of 0640-ET's defect record, never a
+    // token.
+    #[test]
+    fn header_safe_token_shape() {
+        for good in [
+            "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+            "gho_0123456789abcdefghijklmnopqrstuvwxyz",
+            "ghs_0123456789abcdefghijklmnopqrstuvwxyz",
+            "github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz_0123456789",
+            "tok-tier4",
+        ] {
+            assert!(ensure_header_safe_token(good).is_ok(), "accepts {good}");
+        }
+        for bad in [
+            "",
+            "users:\n    dezren39:\n        oauth_token: <redacted>",
+            "abc def",
+            "abc\ndef",
+            "abc\rdef",
+            "abc\tdef",
+            "tökén",
+            " abc",
+            "abc ",
+        ] {
+            assert!(ensure_header_safe_token(bad).is_err(), "rejects {bad:?}");
+        }
+    }
+
+    /// A daemon backend whose mint returns a hosts.yml-shaped
+    /// body instead of a token — the stale-daemon payload from
+    /// 0640-ET's 2026-11-29 defect record (code#16826).
+    struct BadShapeBackend;
+
+    impl gh_cache::Backend for BadShapeBackend {
+        fn resolve_secret(&self, _name: &str) -> Result<String, String> {
+            Ok("unused".to_string())
+        }
+        fn sign_jwt(&self, _app: &str) -> Result<(String, u64), String> {
+            Ok(("jwt-badshape".to_string(), 400))
+        }
+        fn list_installations(&self, _app: &str) -> Result<Vec<(String, i64)>, String> {
+            Ok(vec![("developing-today".to_string(), 7)])
+        }
+        fn mint_token(&self, _app: &str, _id: i64) -> Result<(String, u64), String> {
+            Ok((
+                "users:\n    dezren39:\n        oauth_token: <redacted>".to_string(),
+                3500,
+            ))
+        }
+    }
+
+    // Oracle: 0640-ET's defect record (code#16826) — a source
+    // resolving to a credential that cannot travel in an
+    // Authorization header is a failed source: token_for errors
+    // (value-free), so the rotation walk moves to the next
+    // source, instead of the value reaching gh as GH_TOKEN and
+    // dying client-side in net/http with no failover attempted.
+    #[test]
+    fn token_for_rejects_a_misshaped_mint() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(BadShapeBackend, listener);
+        let mut provider = walk_provider(vec![chain::CacheTier::Tcp(addr)], "badshape");
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let err = provider.token_for(&source).unwrap_err();
+        assert!(err.contains("header-safe"), "shape failure named: {err}");
+        assert!(!err.contains("oauth_token"), "error is value-free: {err}");
     }
 
     /// Fake identities for the runner tests.

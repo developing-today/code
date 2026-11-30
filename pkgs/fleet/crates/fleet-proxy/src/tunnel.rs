@@ -284,6 +284,33 @@ pub fn connect_tunnel(
     connect_tunnel_with_deadline(egress, target_host, target_port, TRANSPORT_DEADLINE)
 }
 
+/// Render a failed tunnel open as a named-leg health statement
+/// (#16987 R6). The bare io error — "Resource temporarily
+/// unavailable (os error 11)" — does not say WHICH leg is down,
+/// so an exec start or queue call against a dead laptop tunnel
+/// read as an opaque failure even though the failing leg was
+/// identifiable from the target and the errno. For the errnos
+/// that mean "the laptop leg is not there", name the leg and
+/// what happened, keeping the raw error in brackets for the
+/// record; any other error keeps the plain shape.
+pub fn tunnel_open_error(target_host: &str, target_port: u16, error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let statement = match error.kind() {
+        ErrorKind::WouldBlock => {
+            "laptop leg down or saturated: the tunnel connect was not accepted"
+        }
+        ErrorKind::ConnectionRefused => {
+            "laptop leg refused the connection: nothing is listening at the tunnel target"
+        }
+        ErrorKind::TimedOut => "laptop leg timed out: the tunnel target did not answer",
+        ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => {
+            "laptop leg unreachable: no tailnet route to the tunnel target"
+        }
+        _ => return format!("tunnel to {target_host}:{target_port}: {error}"),
+    };
+    format!("tunnel to {target_host}:{target_port}: {statement} [{error}]")
+}
+
 /// Open a raw stream tunnel for long-lived byte relays
 /// (the RustDesk splice, task 14926): setup is bounded by
 /// the same transport deadline as [`connect_tunnel`], but
@@ -559,6 +586,49 @@ pub fn tls_over_tcp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Oracle for the three tests below: the #16987 R6 mapping —
+    // an errno that means "the laptop leg is not there" renders
+    // as a named-leg health statement with the raw error kept in
+    // brackets; any other errno keeps the plain shape.
+    #[test]
+    fn tunnel_open_error_names_the_leg_for_outage_errnos() {
+        let cases = [
+            (11, "not accepted"), // EAGAIN: listener saturated / leg down
+            (111, "refused"),     // ECONNREFUSED
+            (110, "timed out"),   // ETIMEDOUT
+            (101, "unreachable"), // ENETUNREACH
+        ];
+        for (errno, needle) in cases {
+            let rendered = tunnel_open_error(
+                "100.99.113.103",
+                4801,
+                &std::io::Error::from_raw_os_error(errno),
+            );
+            assert!(
+                rendered.starts_with("tunnel to 100.99.113.103:4801: laptop leg"),
+                "errno {errno}: {rendered}"
+            );
+            assert!(rendered.contains(needle), "errno {errno}: {rendered}");
+            assert!(
+                rendered.contains(&format!("[{}", std::io::Error::from_raw_os_error(errno))),
+                "errno {errno}: raw error kept: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn tunnel_open_error_keeps_the_plain_shape_for_other_errnos() {
+        let rendered = tunnel_open_error(
+            "100.99.113.103",
+            4801,
+            &std::io::Error::from_raw_os_error(22),
+        );
+        assert_eq!(
+            rendered,
+            "tunnel to 100.99.113.103:4801: Invalid argument (os error 22)"
+        );
+    }
 
     #[test]
     fn egress_parses_the_runtime_proxy_shape() {

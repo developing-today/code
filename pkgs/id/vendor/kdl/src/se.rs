@@ -37,7 +37,7 @@
 use serde::ser::{self, Serialize};
 use std::{collections::HashSet, fmt};
 
-use crate::{KdlDocument, KdlEntry, KdlNode, KdlValue};
+use crate::{KdlDocument, KdlEntry, KdlIdentifier, KdlNode, KdlValue};
 
 /// Errors that can occur during KDL serialization.
 #[derive(Debug)]
@@ -652,6 +652,8 @@ impl<'a> ser::Serializer for &'a mut NodeValueSerializer<'a> {
         Ok(NodeChildMapSerializer {
             node: self.node,
             current_key: None,
+            pending_arg_annotations: Vec::new(),
+            pending_prop_annotations: Vec::new(),
         })
     }
 
@@ -663,6 +665,8 @@ impl<'a> ser::Serializer for &'a mut NodeValueSerializer<'a> {
         Ok(NodeChildMapSerializer {
             node: self.node,
             current_key: None,
+            pending_arg_annotations: Vec::new(),
+            pending_prop_annotations: Vec::new(),
         })
     }
 
@@ -757,6 +761,107 @@ impl<'a> ser::SerializeTupleVariant for NodeChildSeqSerializer<'a> {
 struct NodeChildMapSerializer<'a> {
     node: &'a mut KdlNode,
     current_key: Option<String>,
+    /// Entry annotations (`#<n>#type` / `#@<prop>#type`) whose target entry
+    /// has not been serialized yet. Applied in `end`; a target that never
+    /// appears is an error there, never a silent drop (#17134).
+    pending_arg_annotations: Vec<(usize, Vec<KdlIdentifier>)>,
+    pending_prop_annotations: Vec<(String, Vec<KdlIdentifier>)>,
+}
+
+impl<'a> NodeChildMapSerializer<'a> {
+    /// Handle one of the reserved annotation field names landed by #15749
+    /// (`@annotations`, `@children-annotations`, `#type`, `#<n>#type`,
+    /// `#@<prop>#type`), applying it to the node or entry being built.
+    /// Returns `None` when `key` is not an annotation field.
+    fn serialize_annotation_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &str,
+        value: &T,
+    ) -> Option<Result<(), Error>> {
+        if key == "@annotations" || key == "#type" {
+            // Node annotations (the `@annotations` list form, plus the
+            // legacy `#type` name de.rs also reads).
+            match to_annotation_list(value) {
+                Ok(annotations) => {
+                    self.node.set_annotations(annotations);
+                    Some(Ok(()))
+                }
+                Err(e) => Some(Err(e)),
+            }
+        } else if key == "@children-annotations" {
+            match to_annotation_list(value) {
+                Ok(annotations) => {
+                    self.node.set_children_annotations(annotations);
+                    Some(Ok(()))
+                }
+                Err(e) => Some(Err(e)),
+            }
+        } else if let Some(prop_name) = key
+            .strip_prefix("#@")
+            .and_then(|rest| rest.strip_suffix("#type"))
+        {
+            // Property-value annotations: `#@<prop>#type`. Checked before
+            // the plain `#@<prop>` property handling.
+            match to_annotation_list(value) {
+                Ok(annotations) => {
+                    if !set_prop_annotations(self.node, prop_name, annotations.clone()) {
+                        self.pending_prop_annotations
+                            .push((prop_name.to_string(), annotations));
+                    }
+                    Some(Ok(()))
+                }
+                Err(e) => Some(Err(e)),
+            }
+        } else if let Some(idx) = key
+            .strip_prefix('#')
+            .and_then(|rest| rest.strip_suffix("#type"))
+            .and_then(|idx| idx.parse::<usize>().ok())
+        {
+            // Positional-argument annotations: `#<n>#type`.
+            match to_annotation_list(value) {
+                Ok(annotations) => {
+                    if !set_arg_annotations(self.node, idx, annotations.clone()) {
+                        self.pending_arg_annotations.push((idx, annotations));
+                    }
+                    Some(Ok(()))
+                }
+                Err(e) => Some(Err(e)),
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Apply any pending entry annotations whose targets now exist.
+    fn apply_pending_annotations(&mut self) {
+        let pending_args = std::mem::take(&mut self.pending_arg_annotations);
+        for (idx, annotations) in pending_args {
+            if !set_arg_annotations(self.node, idx, annotations.clone()) {
+                self.pending_arg_annotations.push((idx, annotations));
+            }
+        }
+        let pending_props = std::mem::take(&mut self.pending_prop_annotations);
+        for (name, annotations) in pending_props {
+            if !set_prop_annotations(self.node, &name, annotations.clone()) {
+                self.pending_prop_annotations.push((name, annotations));
+            }
+        }
+    }
+
+    fn finish_pending_annotations(mut self) -> Result<(), Error> {
+        self.apply_pending_annotations();
+        if let Some((idx, _)) = self.pending_arg_annotations.first() {
+            return Err(ser::Error::custom(format!(
+                "annotation field #{idx}#type names argument {idx}, but the node has no such argument"
+            )));
+        }
+        if let Some((name, _)) = self.pending_prop_annotations.first() {
+            return Err(ser::Error::custom(format!(
+                "annotation field #@{name}#type names property {name:?}, but the node has no such property"
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl<'a> ser::SerializeMap for NodeChildMapSerializer<'a> {
@@ -773,6 +878,9 @@ impl<'a> ser::SerializeMap for NodeChildMapSerializer<'a> {
             .current_key
             .take()
             .ok_or_else(|| ser::Error::custom("serialize_value without serialize_key"))?;
+        if let Some(result) = self.serialize_annotation_field(&key, value) {
+            return result;
+        }
         let mut child = KdlNode::new(key);
         let mut child_ser = NodeValueSerializer { node: &mut child };
         value.serialize(&mut child_ser)?;
@@ -789,7 +897,7 @@ impl<'a> ser::SerializeMap for NodeChildMapSerializer<'a> {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(())
+        self.finish_pending_annotations()
     }
 }
 
@@ -802,23 +910,29 @@ impl<'a> ser::SerializeStruct for NodeChildMapSerializer<'a> {
         key: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        if let Some(attr_name) = key.strip_prefix("#@") {
+        if let Some(result) = self.serialize_annotation_field(key, value) {
+            result?;
+        } else if let Some(attr_name) = key.strip_prefix("#@") {
             let kdl_val = to_kdl_value(value)?;
             self.node
                 .entries_mut()
                 .push(KdlEntry::new_prop(attr_name, kdl_val));
+            self.apply_pending_annotations();
         } else if key == "#args" {
             let mut ser = ArgsSerializer { node: self.node };
             value.serialize(&mut ser)?;
+            self.apply_pending_annotations();
         } else if key == "#rest" {
             // TODO(@zkat): do this properly. Need to keep track of what args have been picked out.
             let mut ser = ArgsSerializer { node: self.node };
             value.serialize(&mut ser)?;
+            self.apply_pending_annotations();
         } else if key.starts_with("#") {
             // TODO(@zkat): How do we get the ordering here?... This will just
             // insert stuff as we discover it.
             let kdl_val = to_kdl_value(value)?;
             self.node.entries_mut().push(KdlEntry::new(kdl_val));
+            self.apply_pending_annotations();
         } else {
             let mut child = KdlNode::new(key);
             let mut child_ser = NodeValueSerializer { node: &mut child };
@@ -837,7 +951,7 @@ impl<'a> ser::SerializeStruct for NodeChildMapSerializer<'a> {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(())
+        self.finish_pending_annotations()
     }
 }
 
@@ -1080,6 +1194,452 @@ impl ser::Serializer for KeySerializer {
         Err(ser::Error::custom(
             "struct variants cannot be used as KDL node names",
         ))
+    }
+}
+
+/// Set the annotations of the `idx`-th positional argument (unnamed entry)
+/// of `node`. Returns `false` when the node has no such argument yet.
+fn set_arg_annotations(
+    node: &mut KdlNode,
+    idx: usize,
+    annotations: Vec<KdlIdentifier>,
+) -> bool {
+    match node
+        .entries_mut()
+        .iter_mut()
+        .filter(|e| e.name().is_none())
+        .nth(idx)
+    {
+        Some(entry) => {
+            entry.set_annotations(annotations);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Set the annotations of the property entry named `name` on `node`.
+/// Returns `false` when the node has no such property yet.
+fn set_prop_annotations(
+    node: &mut KdlNode,
+    name: &str,
+    annotations: Vec<KdlIdentifier>,
+) -> bool {
+    match node
+        .entries_mut()
+        .iter_mut()
+        .find(|e| e.name().map(|n| n.value()) == Some(name))
+    {
+        Some(entry) => {
+            entry.set_annotations(annotations);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Convert a serde value to a list of annotation identifiers, mirroring
+/// the de.rs contract (#15749): the value is a sequence of raw payload
+/// strings; a single string is a one-element list.
+fn to_annotation_list<T: ?Sized + Serialize>(
+    value: &T,
+) -> Result<Vec<KdlIdentifier>, Error> {
+    Ok(value
+        .serialize(AnnotationListSerializer)?
+        .into_iter()
+        .map(KdlIdentifier::from)
+        .collect())
+}
+
+/// Serializer that collects an annotation list (`Vec<String>` on the Rust
+/// side) from a sequence of strings, or a single string.
+struct AnnotationListSerializer;
+
+impl ser::Serializer for AnnotationListSerializer {
+    type Ok = Vec<String>;
+    type Error = Error;
+
+    type SerializeSeq = AnnotationSeqSerializer;
+    type SerializeTuple = AnnotationSeqSerializer;
+    type SerializeTupleStruct = AnnotationSeqSerializer;
+    type SerializeTupleVariant = ser::Impossible<Vec<String>, Error>;
+    type SerializeMap = ser::Impossible<Vec<String>, Error>;
+    type SerializeStruct = ser::Impossible<Vec<String>, Error>;
+    type SerializeStructVariant = ser::Impossible<Vec<String>, Error>;
+
+    fn serialize_bool(self, _v: bool) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_i8(self, _v: i8) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_i16(self, _v: i16) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_i32(self, _v: i32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_i64(self, _v: i64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_u8(self, _v: u8) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_u16(self, _v: u16) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_u32(self, _v: u32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_u64(self, _v: u64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_f32(self, _v: f32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+    fn serialize_f64(self, _v: f64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        Ok(vec![v.to_string()])
+    }
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        Ok(vec![v.to_string()])
+    }
+
+    fn serialize_bytes(self, _v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<Self::Ok, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        Ok(vec![variant.to_string()])
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Ok(AnnotationSeqSerializer { items: Vec::new() })
+    }
+
+    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        self.serialize_seq(Some(len))
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        self.serialize_seq(Some(len))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        Err(ser::Error::custom(
+            "annotations must be strings or sequences of strings",
+        ))
+    }
+}
+
+struct AnnotationSeqSerializer {
+    items: Vec<String>,
+}
+
+impl ser::SerializeSeq for AnnotationSeqSerializer {
+    type Ok = Vec<String>;
+    type Error = Error;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.items.push(value.serialize(AnnotationStringSerializer)?);
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(self.items)
+    }
+}
+
+impl ser::SerializeTuple for AnnotationSeqSerializer {
+    type Ok = Vec<String>;
+    type Error = Error;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        ser::SerializeSeq::serialize_element(self, value)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        ser::SerializeSeq::end(self)
+    }
+}
+
+impl ser::SerializeTupleStruct for AnnotationSeqSerializer {
+    type Ok = Vec<String>;
+    type Error = Error;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        ser::SerializeSeq::serialize_element(self, value)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        ser::SerializeSeq::end(self)
+    }
+}
+
+/// Serializer for one annotation payload: only strings (and string-like
+/// scalars such as chars and unit variants) are valid annotation names.
+struct AnnotationStringSerializer;
+
+impl ser::Serializer for AnnotationStringSerializer {
+    type Ok = String;
+    type Error = Error;
+
+    type SerializeSeq = ser::Impossible<String, Error>;
+    type SerializeTuple = ser::Impossible<String, Error>;
+    type SerializeTupleStruct = ser::Impossible<String, Error>;
+    type SerializeTupleVariant = ser::Impossible<String, Error>;
+    type SerializeMap = ser::Impossible<String, Error>;
+    type SerializeStruct = ser::Impossible<String, Error>;
+    type SerializeStructVariant = ser::Impossible<String, Error>;
+
+    fn serialize_bool(self, _v: bool) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_i8(self, _v: i8) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_i16(self, _v: i16) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_i32(self, _v: i32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_i64(self, _v: i64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_u8(self, _v: u8) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_u16(self, _v: u16) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_u32(self, _v: u32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_u64(self, _v: u64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_f32(self, _v: f32) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+    fn serialize_f64(self, _v: f64) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        Ok(v.to_string())
+    }
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        Ok(v.to_string())
+    }
+
+    fn serialize_bytes(self, _v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        Ok(variant.to_string())
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        Err(ser::Error::custom("annotations must be strings"))
     }
 }
 

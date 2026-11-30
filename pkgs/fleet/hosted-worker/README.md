@@ -241,7 +241,11 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   and private scope to the caller, checks the scope against the
   namespace, gates namespace and grant changes on `kv-admin`, and runs
   the schema migrations itself. Primary: `KV_LIBSQL_URL` +
-  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Runbook:
+  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Granted group databases sit
+  behind `POST /v1/kv/groups/<database>/v2/pipeline` with the same
+  checks plus a `kv_grants` check on the primary; group primaries:
+  `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
+  not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
 
 ## What is a stub
@@ -261,8 +265,12 @@ so it does not appear in the capabilities `doors` list.
 
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
-  (`TENANCY_FIXTURE_JSON`, tests/local dev only). A DB-backed
-  implementation replaces it behind the same interface.
+  (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus an additive
+  second fixture source (`TENANCY_EXTRA_JSON`, a secret) whose
+  records — per-caller service tokens issued after the primary was
+  set — are consulted after the primary, which wins on a key
+  collision (#17074). A DB-backed implementation replaces both
+  behind the same interface.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).

@@ -13,6 +13,8 @@ acceptance 5 and the v1 operational integration. Design:
 | ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
 | `KV_LIBSQL_URL`        | `[vars]` of the Worker | The shared primary, `libsql://…` or `https://…`. When it is unset, the door answers 503.       |
 | `KV_LIBSQL_AUTH_TOKEN` | Worker secret          | The primary's Turso token. Only the Worker holds it, and it is never given to hosts or agents. |
+| `KV_GROUP_LIBSQL_URLS` | `[vars]` of the Worker | Granted group databases, as a JSON object mapping database name to its `libsql://…` or `https://…` URL. Unset means no group databases: the group door answers 503. |
+| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret   | The group databases' Turso tokens, as a JSON object mapping database name to token. A database with no entry is reached without one. Only the Worker holds them. |
 
 The door runs the schema migrations itself, from the catalogue, the first
 time an isolate serves a request. A failed migration is retried on the next
@@ -66,6 +68,32 @@ fleet kv namespace list
   still has an older, larger threshold gets `inline_above_ceiling`, and its
   value waits until the next sync places it as a blob.
 
+## Reach a group database
+
+A group database exists only behind a `kv_grants` row (design D014).
+Hosts reach one through the group door, never with its Turso token:
+
+```sh
+export FLEET_KV_GROUP_URL=https://<fleet-hosted>/v1/kv/groups/<database>
+```
+
+A pipeline posted there runs the primary door's catalogue, identity
+and scope checks, plus two of its own:
+
+- a `kv_grants` row on the shared primary must name this database for
+  every namespace the batch touches, or the batch is refused with
+  `namespace_not_granted` before anything is forwarded;
+- the database must be wired in `KV_GROUP_LIBSQL_URLS`, or the door
+  answers 503 `group_db_unprovisioned`.
+
+Admin statements never run on the group door (`kv_group_admin_refused`):
+definitions and grants live on the primary. Provisioning a group
+database means minting it, writing the grant row, wiring its URL on
+the Worker, and replicating the granted namespaces' definitions into
+it — the door migrates its schema and checks scopes against its own
+`kv_namespaces`, so an unreplicated namespace refuses with
+`kv_scope_refused`.
+
 ## Collect unreferenced blobs
 
 A blob that no key references any more is collected in two steps. Run one
@@ -92,7 +120,8 @@ fleet kv blob gc eu/standard
 ## Check readiness
 
 - `GET /health` reports `kv.primary_configured`. It is a boolean and
-  never the URL.
+  never the URL. `kv.groups_configured` counts the group databases
+  wired on the Worker; it never names one.
 - `fleet kv sync` from a wired host pulls the namespace definitions
   through the door. It exits 0 when the door, the credential and the
   primary all work.
@@ -116,6 +145,9 @@ the file with
 | `kv_scope_refused`          | 403    | The scope is neither the namespace's shared scope nor the caller's own private scope, or the namespace is not defined. |
 | `kv_primary_failed`         | 502    | The primary did not answer.                                                                                            |
 | `service_token_route_scope` | 403    | The service token is not scoped to `kv`.                                                                               |
+| `group_db_unprovisioned`    | 503    | The group door's database is not wired in `KV_GROUP_LIBSQL_URLS`.                                                      |
+| `namespace_not_granted`     | 403    | No `kv_grants` row authorizes the group door's database for a namespace the batch touches.                             |
+| `kv_group_admin_refused`    | 403    | An admin statement was posted to the group door; definitions and grants run on the primary.                            |
 
 ## Back up and restore a partition
 
@@ -142,7 +174,4 @@ carries blobs.
 
 ## Not covered yet
 
-- Group databases from `kv_grants` are not reachable through the door. A
-  group write placed by a grant needs a provisioned database, and none is
-  wired to `fleet-hosted`.
 - Blobs (Phase 3, #13318).

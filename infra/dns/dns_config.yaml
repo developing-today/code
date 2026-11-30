@@ -514,6 +514,30 @@
       domain: default.properties
       ttl: 600
       type: TXT
+    developing-today.com_*.code_CNAME_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: "*.code"
+      ttl: 600
+      type: CNAME
+    developing-today.com_*.git_CNAME_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: "*.git"
+      ttl: 600
+      type: CNAME
+    developing-today.com_*.zk_CNAME_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: "*.zk"
+      ttl: 600
+      type: CNAME
+    developing-today.com_*.zulip_CNAME_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: "*.zulip"
+      ttl: 600
+      type: CNAME
     developing-today.com_@_MX_10_0:
       content: monday.mxrouting.net
       domain: developing-today.com
@@ -549,10 +573,28 @@
       name: archive.zulip
       ttl: 600
       type: CNAME
+    developing-today.com_code_ALIAS_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: code
+      ttl: 600
+      type: ALIAS
+    developing-today.com_git_ALIAS_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: git
+      ttl: 600
+      type: ALIAS
     developing-today.com_news_CNAME_0_0:
       content: dt.smol.pub
       domain: developing-today.com
       name: news
+      ttl: 600
+      type: CNAME
+    developing-today.com_static_CNAME_0_0:
+      content: developing-today.github.io
+      domain: developing-today.com
+      name: static
       ttl: 600
       type: CNAME
     developing-today.com_zettel_CNAME_0_0:
@@ -561,6 +603,18 @@
       name: zettel
       ttl: 600
       type: CNAME
+    developing-today.com_zk_ALIAS_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: zk
+      ttl: 600
+      type: ALIAS
+    developing-today.com_zulip_ALIAS_0_0:
+      content: uixie.porkbun.com
+      domain: developing-today.com
+      name: zulip
+      ttl: 600
+      type: ALIAS
     developing.today_@_MX_10_0:
       content: monday.mxrouting.net
       domain: developing.today
@@ -1084,13 +1138,30 @@ porkbun:
         - content: monday.mxrouting.net
           priority: 10
       TXT: v=spf1 include:mxlogin.com -all
+    "*.code":
+      CNAME: uixie.porkbun.com
+    "*.git":
+      CNAME: uixie.porkbun.com
+    "*.zk":
+      CNAME: uixie.porkbun.com
+    "*.zulip":
+      CNAME: uixie.porkbun.com
     _github-pages-challenge-developing-today.archive.zulip:
       TXT: cc748fb6c3246405abb50cbdc1fa9b
     _github-pages-challenge-developing-today.zettel:
       TXT: cc887eecc305202ad8c44465de9d1a
     archive.zulip: developing-today.github.io
+    code:
+      ALIAS: uixie.porkbun.com
+    git:
+      ALIAS: uixie.porkbun.com
     news: dt.smol.pub
+    static: developing-today.github.io
     zettel: developing-today.github.io
+    zk:
+      ALIAS: uixie.porkbun.com
+    zulip:
+      ALIAS: uixie.porkbun.com
   developing.today:
     "@":
       MX:

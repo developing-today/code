@@ -387,7 +387,10 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
         const session = view.facts.session;
         if ("value" in claim && claim.value === "claimed" && claim.lane === ctx.viewer?.lane) {
           refs.push(ref);
-        } else if (!("value" in claim)) {
+        } else if (!("value" in claim) && claim.state !== "unclaimed") {
+          // A read `unclaimed` claim is decidable: the row is out,
+          // never undecided (#16933 reference test). Only an
+          // unsourced or unreadable claim holds the row (D3).
           hold("claim", factState(claim) as UndecidedState);
         } else if ("value" in session) {
           // A verified-bound session exists but the claim does not tie
@@ -403,9 +406,11 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
         const boundVerified = "value" in session;
         if (claimedLive && boundVerified) {
           refs.push(ref);
-        } else if (!("value" in claim)) {
+        } else if (!("value" in claim) && claim.state !== "unclaimed") {
+          // As in `my_work`: a read `unclaimed` claim is decidably
+          // out; only an unsourced or unreadable claim holds (D3).
           hold("claim", factState(claim) as UndecidedState);
-        } else if (!boundVerified) {
+        } else if (!boundVerified && "value" in claim) {
           const st = factState(session);
           hold("session", st === "present" ? "policy_undefined" : (st as UndecidedState));
         }

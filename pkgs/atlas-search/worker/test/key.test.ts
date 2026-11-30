@@ -66,7 +66,9 @@ describe("queryKey", () => {
       if (next() < 0.5) q = pick(spaces) + q;
       if (next() < 0.5) q = q + pick(spaces);
       const k = 1 + Math.floor(next() * 50);
-      const keys = await Promise.all(contexts.map((context) => queryKey({ q, k, ceiling: CEILING, context, corpora: [] })));
+      const keys = await Promise.all(
+        contexts.map((context) => queryKey({ q, k, ceiling: CEILING, context, corpora: [] })),
+      );
       expect(new Set(keys).size).toBe(contexts.length);
     }
   });
@@ -92,7 +94,9 @@ describe("queryKey", () => {
     const personal = await queryKey({ q: "alpha", k: 10, ceiling: "personal", context: CONTEXT, corpora: [] });
     const shareable = await queryKey({ q: "alpha", k: 10, ceiling: "shareable", context: CONTEXT, corpora: [] });
     expect(personal).not.toBe(shareable);
-    await expect(queryKey({ q: "alpha", k: 10, ceiling: "everyone" as never, context: CONTEXT, corpora: [] })).rejects.toThrow();
+    await expect(
+      queryKey({ q: "alpha", k: 10, ceiling: "everyone" as never, context: CONTEXT, corpora: [] }),
+    ).rejects.toThrow();
   });
 
   it("differs across corpus scopes (no cross-scope serving, #16880)", async () => {

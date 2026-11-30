@@ -33,9 +33,36 @@ namespaced-table decision or the #3142 storage choice.
   group now has a column contract and reversible, locally tested DDL for
   `public.agg_actions` and action outcomes in `public.shared_events`
   ([contract](shared-schema/README.md)). This specifies the target but
-  does not apply it to `muse-dev2`. P1 remains open for the other
-  `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
-  (recorded in the move-2 slice).
+  does not apply it to `muse-dev2`. The roadmap-annotations group now
+  has its contract too (`migrations/20261129_0001_roadmap_annotations`:
+  `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
+  pattern), and the views group followed the same way
+  (`migrations/20261129_0002_agg_views`: `agg_views`), and the alerts
+  group followed the same way (`migrations/20261129_0003_agg_alerts`:
+  `agg_alerts_incidents` + `agg_alerts_incident_events` +
+  `agg_alerts_notification_sends`; the push-subscription registry stays
+  out of the shared schema — it holds Web Push key material). The
+  projector's shared side followed the same way
+  (`migrations/20261129_0004_shared_items_links`: `shared_items` +
+  `shared_links`), and that slice records the projector `pmp_*`
+  location decision: shared entity tables land in the shared PM
+  database alongside `shared_comments` / `shared_events`, while the
+  projector's operational `pmp_*` tables stay in the projector's own
+  libSQL database (Move 2 step 4) with no shared contract. The quota
+  cache followed the same way (`migrations/20261129_0005_agg_quota_current`:
+  `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
+  step 3's first refreshable cache), and the coverage snapshot
+  followed (`migrations/20261129_0006_agg_coverage`:
+  `agg_coverage_reports` + `agg_coverage_repos`), the fleet
+  feed followed the same way (`migrations/20261129_0007_agg_feed`:
+  `agg_feed_snapshots`, Move 1 step 3's third refreshable cache —
+  one row per published snapshot under its (generated_at, hash)
+  identity, the document carried whole as the collector writes
+  it), and the identity registry followed the same way
+  (`migrations/20261129_0008_agg_identity_registry`:
+  `agg_identity_sessions`, Move 1 step 2's durable store — one row
+  per SessionRecord under its (source, id) identity). Every
+  `agg_*` group in the map now carries a vetted P1 contract.
 
 ## Moves (ordered)
 

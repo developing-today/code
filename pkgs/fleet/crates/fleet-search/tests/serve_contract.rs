@@ -483,7 +483,13 @@ fn corpus_scope_is_echoed_canonical_and_separates_dedupe() {
     let id = created.body["job_id"].as_str().unwrap().to_string();
     let jt = created.body["job_token"].as_str().unwrap().to_string();
     wait_done(addr, &id, &jt);
-    let status = http(addr, "GET", &format!("/v1/search/jobs/{id}"), Some(&jt), None);
+    let status = http(
+        addr,
+        "GET",
+        &format!("/v1/search/jobs/{id}"),
+        Some(&jt),
+        None,
+    );
     assert_eq!(
         status.body["effective_corpora"],
         json!(["agent-memory", "fleet-memory"]),
@@ -517,7 +523,11 @@ fn corpus_scope_is_echoed_canonical_and_separates_dedupe() {
 
     // A narrower scope never shares the wider scope's run, and an
     // unscoped request never shares a scoped one.
-    run_job(addr, PERSONAL_TOKEN, json!({"query": "alpha", "corpora": ["agent-memory"]}));
+    run_job(
+        addr,
+        PERSONAL_TOKEN,
+        json!({"query": "alpha", "corpora": ["agent-memory"]}),
+    );
     assert!(
         h.backend_calls.load(Ordering::SeqCst) > after_scoped,
         "a different corpus scope must execute afresh"

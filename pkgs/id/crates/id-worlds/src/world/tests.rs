@@ -1754,7 +1754,8 @@ mod tests {
         // (all #1062). Version 16 (#13711) stamps lease positions,
         // version 17 (#14731) records the presentation policy, and
         // version 18 (#8282 slice 6) records template role definitions.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_TEMPLATE_ROLES);
+        // Version 19 (#13938 item 1) records append stamps.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1828,6 +1829,199 @@ mod tests {
             error.to_string().contains("requires version 16"),
             "{error:#}"
         );
+    }
+
+    fn stamp_header() -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: JOURNAL_VERSION_APPEND_STAMP,
+        }
+    }
+
+    fn append_stamp(writer: &str, epoch: u64, seq: u64) -> JournalEntry {
+        JournalEntry::AppendStamp {
+            writer: writer.to_owned(),
+            epoch,
+            operation_id: format!("{writer}:{epoch}:{seq}"),
+        }
+    }
+
+    #[test]
+    fn append_stamp_requires_version_19_and_is_the_newest() {
+        assert_eq!(
+            journal_version_required_by(&append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1)),
+            JOURNAL_VERSION_APPEND_STAMP
+        );
+        assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        // Wire shape round-trips.
+        let entry = append_stamp("native-1", 3, 7);
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(
+            serde_json::from_str::<JournalEntry>(&json).unwrap(),
+            entry,
+            "{json}"
+        );
+        // A stamp in a journal whose header predates version 19 is
+        // refused at restore, never applied mid-read.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "w".to_owned(),
+                    version: JOURNAL_VERSION_TEMPLATE_ROLES,
+                },
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("requires version 19"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn append_stamps_cover_mutations_and_replay() {
+        // Bootstrap lease: the DO holds epoch 0. A stamp naming it
+        // covers the mutation entries that follow it, and the stamp
+        // sequence is rebuilt by replay.
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                stamp_header(),
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 2),
+                JournalEntry::KvSet {
+                    key: "k2".to_owned(),
+                    value: "\"v2\"".to_owned(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(restored.core.append_stamp_seq, 2);
+        assert_eq!(restored.core.kv.len(), 2);
+    }
+
+    #[test]
+    fn append_stamp_coverage_ends_at_a_lease_handoff() {
+        // The handoff ends the old holder's coverage: a mutation
+        // journaled after it under no fresh stamp is refused — this
+        // is the stale-writer case, a second writer appending under a
+        // dead epoch after the boundary.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                stamp_header(),
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+                spill_handoff(),
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not covered by an append stamp"),
+            "{error:#}"
+        );
+        // A fresh stamp naming the new holder at its epoch covers
+        // again; the stamp sequence is journal-global, so it keeps
+        // counting across the boundary.
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                stamp_header(),
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+                spill_handoff(),
+                append_stamp("native-1", 1, 2),
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(restored.core.append_stamp_seq, 2);
+        assert_eq!(restored.core.kv.len(), 1);
+    }
+
+    #[test]
+    fn append_stamp_naming_a_stale_or_foreign_writer_is_refused() {
+        // A writer that does not hold the lease.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [stamp_header(), append_stamp("mallory", 0, 1)],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("append stamp names writer"),
+            "{error:#}"
+        );
+        // The holder presenting a stale epoch.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                stamp_header(),
+                JournalEntry::AppendStamp {
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 1,
+                    operation_id: format!("{DO_WRITE_LEASE_HOLDER}:1:1"),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("append stamp names writer"),
+            "{error:#}"
+        );
+        // A replayed stamp: the same operation ID twice is not the
+        // next stamp in the sequence.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                stamp_header(),
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+                append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+            ],
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("operation ID"), "{error:#}");
+    }
+
+    #[test]
+    fn unstamped_journals_restore_without_stamp_coverage() {
+        // The legacy prefix rule: a journal with no stamps at all
+        // keeps the pre-stamp behaviour — mutations need no coverage.
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "w".to_owned(),
+                    version: JOURNAL_VERSION_KV,
+                },
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(restored.core.append_stamp_seq, 0);
+        assert_eq!(restored.core.kv.len(), 1);
     }
 
     #[test]
@@ -13055,9 +13249,10 @@ mod schedule_tests {
         );
         // Version 17 (#14731, the presentation policy) is no longer the
         // newest: version 18 (#8282 slice 6, template role definitions)
+        // superseded it, and version 19 (#13938 item 1, append stamps)
         // is the newest version this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_TEMPLATE_ROLES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
     }
 
     #[tokio::test]
@@ -15880,7 +16075,8 @@ mod template_roles_tests {
             JOURNAL_VERSION_TEMPLATE_ROLES
         );
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_TEMPLATE_ROLES);
+        // Version 19 (#13938 item 1, append stamps) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
     }
 
     #[test]

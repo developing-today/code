@@ -5,12 +5,12 @@
 
 use axum::{
     extract::State,
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chrono::{Duration, Utc};
-use rsa::{pkcs1::EncodeRsaPrivateKey, RsaPrivateKey};
+use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
 use samael::{
     attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},

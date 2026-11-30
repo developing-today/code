@@ -20,6 +20,10 @@ import {
 } from "./draft-store";
 
 class MemoryPort implements RecordStorePort {
+  closes = 0;
+  close(): void {
+    this.closes += 1;
+  }
   readonly batches: Array<{ opId: string; writes: StoreWrite[] }> = [];
   private readonly data = new Map<string, string>();
   private readonly appliedOps = new Set<string>();
@@ -79,6 +83,20 @@ describe("DraftStore", () => {
     await store.saveDraft("a.md", "h1", DOC, 5);
     const [first, second] = port.batches.map((batch) => batch.opId);
     expect(first).not.toBe(second);
+  });
+
+  it("closes the underlying port connection", () => {
+    const port = new MemoryPort();
+    const store = new DraftStore(port);
+    store.close();
+    expect(port.closes).toBe(1);
+    // A port without a close (a plain object literal) is a no-op.
+    const bare = new DraftStore({
+      commitBatch: async () => "committed" as const,
+      get: async () => undefined,
+      scan: async () => [],
+    });
+    expect(() => bare.close()).not.toThrow();
   });
 
   it("lists drafts in key order and skips malformed values", async () => {

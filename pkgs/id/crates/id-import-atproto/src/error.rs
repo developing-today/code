@@ -82,6 +82,16 @@ pub enum Error {
     /// JSON (DID documents, PLC log, XRPC responses) could not be parsed.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// Applying a verified ingest into a record store failed (slice 2):
+    /// the store boundary reported a backend failure, or the caller's
+    /// previous manifest does not belong to the DID being applied.
+    #[error("store error: {0}")]
+    Store(String),
+    /// A blob fetch or blob store operation failed (slice 4): fetched
+    /// bytes that do not hash to the CID that referenced them, or a
+    /// blob backend failure.
+    #[error("blob error: {0}")]
+    Blob(String),
 }
 
 /// Result alias for this crate.

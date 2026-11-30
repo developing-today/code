@@ -4,8 +4,13 @@
 //! or lose a COMMIT response on demand, so the fault rows of the
 //! repair design run against real transaction state.
 
+use super::claim::claim_by_id;
 use super::core::TursoBackend;
 use super::dispatch;
+use super::lifecycle::{verb_bind, verb_claim};
+use super::origination::{
+    origination_to_operation_mapping, verb_origination_list, verb_origination_record,
+};
 use super::repair::verb_repair;
 use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
 use serde_json::{Value, json};
@@ -425,6 +430,423 @@ fn claimed_row_is_refused_without_mutation_13579() {
     assert_eq!(snapshot(&d, id), before);
     assert_eq!(logged(&d, "UPDATE tasks"), 0);
     assert_eq!(logged(&d, "INSERT INTO events"), 0);
+}
+
+fn seed_claimable(d: &Double, key: &str) -> i64 {
+    schema(d);
+    // A guard-valid packet: defect_payload() plus the dedupe block
+    // the claim guard requires (its absence is the #7709 defect the
+    // repair fixtures exercise). The dedupe KEY must likewise pass
+    // validate_packet's cross-checks, which the claim guard reruns
+    // on the stored row: a repo-health:v1 design pattern whose
+    // family is allowed for the payload kind (small_fix -> fix),
+    // whose repo matches payload.repo, and whose issue number
+    // matches payload.issue.number (7709) — distinct rows differ
+    // only by the :dispatch:<hex> suffix. A free-form key is
+    // quarantined before any claim lands: the original
+    // asg:16909:* seed keys failed the pattern check and left the
+    // #16909 oracle tests red without exercising the assignment
+    // code at all (lane 0640-DG, run 46311934644).
+    let mut payload = defect_payload();
+    payload["dedupe"] = json!({"checked_at": "2026-11-29T00:00:00Z", "basis": "16909 broker test"});
+    let c = direct(d);
+    c.execute(
+        "INSERT INTO tasks (queue, title, payload, dedupe_key, priority, status, created_at, updated_at) \
+         VALUES ('repo', 'claimable', ?1, ?2, 10, 'queued', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+        rusqlite::params![payload.to_string(), key],
+    )
+    .expect("seed claimable task");
+    c.last_insert_rowid()
+}
+
+fn task_progress(d: &Double, id: i64) -> Value {
+    let c = direct(d);
+    let raw: String = c
+        .query_row("SELECT progress FROM tasks WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .expect("task progress");
+    serde_json::from_str(&raw).expect("progress is JSON")
+}
+
+fn ledger_session(d: &Double, id: i64) -> Option<String> {
+    let c = direct(d);
+    c.query_row(
+        "SELECT session_id FROM repo_task_lane_ledger WHERE task_id = ?1",
+        [id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+fn assignment(d: &Double, worker: &str) -> Option<String> {
+    let c = direct(d);
+    c.query_row(
+        "SELECT session_id FROM worker_session_assignments WHERE worker_id = ?1",
+        [worker],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+fn assignment_count(d: &Double) -> i64 {
+    direct(d)
+        .query_row("SELECT COUNT(*) FROM worker_session_assignments", [], |r| {
+            r.get(0)
+        })
+        .expect("assignment count")
+}
+
+#[test]
+fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
+    // Oracle (#16909, #2072 req 5 R1): a claim that binds no
+    // native session mints one durable assigned identity per
+    // worker (reserved asg_ namespace), reuses it across the
+    // worker's later claims, and writes it where the
+    // session-keyed readers already look — progress (with its
+    // provenance mark) and repo_task_lane_ledger.session_id.
+    let d = start("asg-pick", Fault::None);
+    let ids: Vec<i64> = (0..3)
+        .map(|i| {
+            seed_claimable(
+                &d,
+                &format!(
+                    "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:1690900{}",
+                    i + 1
+                ),
+            )
+        })
+        .collect();
+    let b = backend(&d);
+    for _ in 0..2 {
+        let out = verb_claim(
+            &b,
+            &json!({"worker": "codex-worker", "queue": "repo", "lease_seconds": 3600}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+    }
+    let asg = assignment(&d, "codex-worker").expect("an assignment was minted");
+    assert!(
+        asg.starts_with("asg_"),
+        "assigned id lives in the asg_ namespace: {asg}"
+    );
+    let mut bound = 0;
+    for id in &ids {
+        let p = task_progress(&d, *id);
+        match p["session_id"].as_str() {
+            Some(s) if s == asg => {
+                bound += 1;
+                assert_eq!(
+                    p["session_id_source"], "assigned",
+                    "provenance is marked: {p}"
+                );
+                assert_eq!(
+                    ledger_session(&d, *id).as_deref(),
+                    Some(asg.as_str()),
+                    "the ledger column carries the assigned id (the readers' surface)"
+                );
+            }
+            Some(other) => panic!("unexpected session on task {id}: {other}"),
+            None => {}
+        }
+    }
+    assert_eq!(
+        bound, 2,
+        "both of the worker's claims reuse the one assignment"
+    );
+    // A different session-less worker gets a different identity.
+    let out = verb_claim(
+        &b,
+        &json!({"worker": "main-agent", "queue": "repo", "lease_seconds": 3600}),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    let other = assignment(&d, "main-agent").expect("second worker assignment");
+    assert!(other.starts_with("asg_"));
+    assert_ne!(other, asg, "distinct workers hold distinct assignments");
+    assert_eq!(assignment_count(&d), 2, "one assignment row per worker");
+}
+
+#[test]
+fn native_session_claim_mints_no_assignment_16909() {
+    // Oracle: the assignment exists only for session-less claims.
+    // A claim naming its native session binds exactly that, with
+    // no assigned provenance and no assignment row.
+    let d = start("asg-native", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909004",
+    );
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({"worker": "oc-worker", "queue": "repo", "session_id": "ses_native16909", "lease_seconds": 3600}),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    let p = task_progress(&d, id);
+    assert_eq!(p["session_id"], "ses_native16909");
+    assert!(
+        p.get("session_id_source").is_none(),
+        "a native bind carries no assigned provenance: {p}"
+    );
+    assert_eq!(
+        assignment_count(&d),
+        0,
+        "no assignment is minted for a native claim"
+    );
+}
+
+#[test]
+fn assigned_pickup_yields_to_the_claimants_native_bind_16909() {
+    // Oracle: the pickup assignment is a placeholder identity.
+    // A session-less by-id claim binds it; when the claimant's
+    // real session binds later (verb_bind), the native session
+    // replaces the assigned ID in progress and the ledger and
+    // the provenance mark goes with it — while a second,
+    // different native session still refuses, as before.
+    let d = start("asg-bind", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909005",
+    );
+    let b = backend(&d);
+    let claimed = claim_by_id(
+        &b,
+        id,
+        Some("repo"),
+        "fallback-worker",
+        &None,
+        3600,
+        None,
+        &None,
+        None,
+        None,
+        &None,
+        None,
+    )
+    .expect("by-id claim runs")
+    .expect("the seeded task is claimable by id");
+    assert_eq!(claimed["status"], "claimed", "{claimed}");
+    let p = task_progress(&d, id);
+    let asg = p["session_id"]
+        .as_str()
+        .expect("a session-less by-id claim binds the assigned session")
+        .to_string();
+    assert!(asg.starts_with("asg_"), "{asg}");
+    assert_eq!(p["session_id_source"], "assigned");
+    assert_eq!(ledger_session(&d, id).as_deref(), Some(asg.as_str()));
+    let bound = verb_bind(
+        &b,
+        &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_real16909"}),
+    );
+    assert_eq!(bound["ok"], true, "{bound}");
+    let p = task_progress(&d, id);
+    assert_eq!(p["session_id"], "ses_real16909");
+    assert!(
+        p.get("session_id_source").is_none(),
+        "the assigned provenance mark is gone with the assigned id: {p}"
+    );
+    assert_eq!(ledger_session(&d, id).as_deref(), Some("ses_real16909"));
+    let refused = verb_bind(
+        &b,
+        &json!({"task_id": id, "worker": "fallback-worker", "session_id": "ses_other16909"}),
+    );
+    assert_eq!(
+        refused["ok"], false,
+        "a native-vs-native conflict still refuses: {refused}"
+    );
+}
+
+fn origination_count(d: &Double) -> i64 {
+    let c = direct(d);
+    c.query_row("SELECT COUNT(*) FROM origination_mappings", [], |r| {
+        r.get(0)
+    })
+    .expect("origination count")
+}
+
+#[test]
+fn origination_record_readback_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): recording that one
+    // OpenClaw context started one OpenCode session persists
+    // every field of the mapping in the queue DB, readable back
+    // through the broker seam — the record the slice-1/4
+    // attribution consumers were missing.
+    let d = start("orig-record", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    // Blank identities are typed rejections, never stored rows.
+    let no_worker = verb_origination_record(
+        &b,
+        &json!({"openclaw_context_id": "ocx_ctx_16909", "opencode_session_id": "ses_orig16909"}),
+    );
+    assert_eq!(no_worker["ok"], false, "{no_worker}");
+    let blank_ctx = verb_origination_record(
+        &b,
+        &json!({"openclaw_context_id": "  ", "opencode_session_id": "ses_orig16909", "worker": "openclaw-host"}),
+    );
+    assert_eq!(blank_ctx["ok"], false, "{blank_ctx}");
+    assert_eq!(origination_count(&d), 0, "refusals write nothing");
+
+    let out = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_16909",
+            "opencode_session_id": "ses_orig16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:00:00Z",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["created"], true, "{out}");
+    let row = &out["row"];
+    assert_eq!(row["openclaw_context_id"], "ocx_ctx_16909");
+    assert_eq!(row["opencode_session_id"], "ses_orig16909");
+    assert_eq!(row["started_at"], "2026-11-29T21:00:00Z");
+    assert_eq!(row["worker"], "openclaw-host");
+
+    // The stored row itself, read directly, carries the same
+    // fields — the verb's readback is not a request echo.
+    let c = direct(&d);
+    let (ctx, ses, started, worker): (String, String, String, String) = c
+        .query_row(
+            "SELECT openclaw_context_id, opencode_session_id, started_at, worker \
+             FROM origination_mappings",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .expect("stored origination row");
+    assert_eq!(
+        (
+            ctx.as_str(),
+            ses.as_str(),
+            started.as_str(),
+            worker.as_str()
+        ),
+        (
+            "ocx_ctx_16909",
+            "ses_orig16909",
+            "2026-11-29T21:00:00Z",
+            "openclaw-host"
+        )
+    );
+
+    // Readback through the list seam, by session and by context.
+    let by_session = verb_origination_list(&b, &json!({"opencode_session_id": "ses_orig16909"}));
+    assert_eq!(by_session["ok"], true, "{by_session}");
+    assert_eq!(by_session["count"], 1);
+    assert_eq!(
+        by_session["rows"][0]["row"]["openclaw_context_id"],
+        "ocx_ctx_16909"
+    );
+    let by_context = verb_origination_list(&b, &json!({"openclaw_context_id": "ocx_ctx_16909"}));
+    assert_eq!(by_context["count"], 1);
+    // Neither key (or both) is a usage error, not an empty list.
+    let neither = verb_origination_list(&b, &json!({}));
+    assert_eq!(neither["ok"], false, "{neither}");
+}
+
+#[test]
+fn origination_projection_shape_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): the stored record
+    // projects into the existing OperationMapping shape with no
+    // new shape and no reader change — operation_id carries the
+    // originating context identity, session_id the OpenCode
+    // session id, remote_ids carries the OpenClaw context id.
+    let d = start("orig-projection", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    let out = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_proj",
+            "opencode_session_id": "ses_proj16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:05:00Z",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+
+    // The verb's own projection payload.
+    let m = &out["operation_mapping"];
+    assert_eq!(m["operation_id"], "ocx_ctx_proj");
+    assert_eq!(m["session_id"], "ses_proj16909");
+    assert_eq!(m["outbox_id"], Value::Null);
+    assert_eq!(m["remote_ids"], json!(["ocx_ctx_proj"]));
+
+    // The typed projection the classifier consumes.
+    let typed = origination_to_operation_mapping(&out["row"]).expect("the stored row projects");
+    assert_eq!(typed.operation_id, "ocx_ctx_proj");
+    assert_eq!(typed.session_id, "ses_proj16909");
+    assert_eq!(typed.outbox_id, None);
+    assert_eq!(typed.remote_ids, vec!["ocx_ctx_proj".to_string()]);
+
+    // The list seam carries the same projection per entry.
+    let listed = verb_origination_list(&b, &json!({"opencode_session_id": "ses_proj16909"}));
+    assert_eq!(
+        listed["rows"][0]["operation_mapping"]["operation_id"],
+        "ocx_ctx_proj"
+    );
+    assert_eq!(
+        listed["rows"][0]["operation_mapping"]["remote_ids"],
+        json!(["ocx_ctx_proj"])
+    );
+}
+
+#[test]
+fn origination_record_duplicate_is_idempotent_16909() {
+    // Oracle (#16909, #2072 req 5 R2a): recording the same
+    // (context, session) pair twice is idempotent — one record,
+    // no error, no duplicate; the first write wins, so a
+    // re-creation attempt with different marks changes nothing.
+    let d = start("orig-idempotent", Fault::None);
+    schema(&d);
+    let b = backend(&d);
+    let first = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup16909",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:10:00Z",
+        }),
+    );
+    assert_eq!(first["created"], true, "{first}");
+    let again = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup16909",
+            "worker": "another-host",
+            "started_at": "2026-11-29T21:11:00Z",
+        }),
+    );
+    assert_eq!(
+        again["ok"], true,
+        "a duplicate record is not an error: {again}"
+    );
+    assert_eq!(again["created"], false, "{again}");
+    assert_eq!(
+        again["row"]["worker"], "openclaw-host",
+        "the first write wins"
+    );
+    assert_eq!(again["row"]["started_at"], "2026-11-29T21:10:00Z");
+    assert_eq!(origination_count(&d), 1, "one record for the pair");
+
+    // A different session under the same context is a different
+    // pair and does record.
+    let other = verb_origination_record(
+        &b,
+        &json!({
+            "openclaw_context_id": "ocx_ctx_dup",
+            "opencode_session_id": "ses_dup_other",
+            "worker": "openclaw-host",
+            "started_at": "2026-11-29T21:12:00Z",
+        }),
+    );
+    assert_eq!(other["created"], true, "{other}");
+    assert_eq!(origination_count(&d), 2);
 }
 
 #[test]

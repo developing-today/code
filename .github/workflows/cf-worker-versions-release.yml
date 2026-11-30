@@ -6,7 +6,7 @@ name: cf-worker versions release
 # hand and have no bespoke release workflow of their own:
 #
 #   github-ci, fleet-hosted, cold-store-rehydrator, fleet-git-rehost,
-#   lab-ops-hub, cf-container-hello
+#   lab-ops-hub, cf-container-hello, pm-dispatch-hosted
 #
 # Workers that already run a versions-style release workflow keep it
 # (message-bridge, voice-line, muse-agent-handoff, desktop-commander,
@@ -54,6 +54,7 @@ on:
           - fleet-git-rehost
           - lab-ops-hub
           - cf-container-hello
+          - pm-dispatch-hosted
       operation:
         description: "deploy this commit, or roll back to an existing version"
         required: true
@@ -173,6 +174,10 @@ jobs:
               dir="pkgs/cf-container-hello"; build=""
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker="" ;;
+            pm-dispatch-hosted)
+              dir="pm-stack/dispatch-hosted"; build=""
+              health_url="https://pm-dispatch-hosted.developing-today.workers.dev/health"
+              health_marker='"service":"pm-dispatch-hosted"' ;;
             *)
               echo "No table row for worker: $WORKER" >&2; exit 1 ;;
           esac
@@ -231,7 +236,7 @@ jobs:
             # the Workers whose /version route reads it (per-Worker
             # slices; fleet-git-rehost landed first, cf-container-hello
             # second, cold-store-rehydrator third, lab-ops-hub fourth,
-            # fleet-hosted fifth).
+            # fleet-hosted fifth, pm-dispatch-hosted sixth (#16886).
             if [ "$WORKER" = "fleet-git-rehost" ] || [ "$WORKER" = "cf-container-hello" ]; then
               upload_args+=(--var "VERSION:${GITHUB_SHA}")
             fi
@@ -242,6 +247,9 @@ jobs:
               upload_args+=(--var "VERSION:${GITHUB_SHA}")
             fi
             if [ "$WORKER" = "fleet-hosted" ]; then
+              upload_args+=(--var "VERSION:${GITHUB_SHA}")
+            fi
+            if [ "$WORKER" = "pm-dispatch-hosted" ]; then
               upload_args+=(--var "VERSION:${GITHUB_SHA}")
             fi
             $WRANGLER versions upload "${upload_args[@]}" | tee "$upload_log"

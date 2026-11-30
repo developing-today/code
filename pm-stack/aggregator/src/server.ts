@@ -146,6 +146,7 @@ import {
   sloJournal,
   promptsStore,
   loadSpendCards,
+  costAnomalyEvidence,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -2388,7 +2389,7 @@ startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
     stackHealthDown,
     stackHealthStates,
   };
-});
+}, { costAnomalyEvidence });
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

@@ -9,11 +9,27 @@ name: fleet-search-parity-guard
 # envelopes byte-identically to atlas-search. Pure bash -- no nix, no
 # toolchain -- so this stays a seconds-long basic check.
 #
-# Dispatch-only: no push or schedule trigger runs this guard
-# automatically.
+# Runs on any push to main or PR touching the paired copies or the
+# guard itself (#15653: the dispatch-only era missed two silent
+# divergences), and still by hand.
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/atlas-search/crates/atlas-search/src/**"
+      - "pkgs/fleet/crates/fleet-search/src/**"
+      - ".github/scripts/check-fleet-search-parity.sh"
+      - ".github/scripts/check-fleet-search-parity.test.sh"
+      - ".github/workflows/fleet-search-parity-guard.yml"
+  pull_request:
+    paths:
+      - "pkgs/atlas-search/crates/atlas-search/src/**"
+      - "pkgs/fleet/crates/fleet-search/src/**"
+      - ".github/scripts/check-fleet-search-parity.sh"
+      - ".github/scripts/check-fleet-search-parity.test.sh"
+      - ".github/workflows/fleet-search-parity-guard.yml"
 
 permissions:
   contents: read
@@ -24,7 +40,7 @@ concurrency:
 
 jobs:
   parity-guard:
-    name: "basic: fleet-search pyjson/render parity (#5920)"
+    name: "basic: fleet-search/atlas-search parity (#5920)"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -315,13 +315,11 @@ func TestPassthroughToolQuestionsReachTheClient(t *testing.T) {
 	}
 }
 
-// resources/templates/list on a cold daemon reads the upstream first, as
-// resources/list does. It read the daemon's cache as it stood, and the first
-// client to ask got mcpx's own template and nothing from any server.
-func TestTemplatesListedColdIncludeTheServers(t *testing.T) {
+// resources/templates/list on the first request includes the upstream's
+// templates. The daemon may still be warming in the background; the request
+// must wait for the cold catalog rather than answer from an empty cache.
+func TestTemplatesListedOnFirstRequest(t *testing.T) {
 	e := newEnv(t, oneServer)
-	// No startup warm, so nothing has read the server before the request.
-	e.envVars = append(e.envVars, "MCPX_DAEMON_WARM=false")
 	out := e.runStdin(
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`+"\n"+
 			`{"jsonrpc":"2.0","id":2,"method":"resources/templates/list"}`+"\n",

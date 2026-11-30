@@ -1132,3 +1132,88 @@ func pyDefinedName(line string) (string, bool) {
 	}
 	return "", false
 }
+
+// TestPythonGenerateRoundTrip drives the generated Python client's
+// generate() against a fixture daemon (#1925 slice 2): the daemon's
+// discriminated result passes through untouched, the options go over
+// the wire as given, a non-dict argument raises TypeError, and a dead
+// endpoint is a provider result value, never an exception.
+func TestPythonGenerateRoundTrip(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	seen := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/generate" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("fixture daemon: decode generate: %v", err)
+		}
+		seen <- body
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"text":"one sentence","model":"test-model","provider":"openai"}`))
+	}))
+	defer srv.Close()
+
+	l := pythonLang(t)
+	dir := t.TempDir()
+	module := l.EmitModule([]codegen.Namespace{sampleNamespace()}, srv.URL, "sess-gen")
+	if err := os.WriteFile(filepath.Join(dir, "mcpx_client.py"), []byte(module), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	driver := "import json, sys\n" +
+		"sys.path.insert(0, " + pyStrLit(dir) + ")\n" +
+		"from mcpx_client import generate\n" +
+		"print(json.dumps(generate({\"prompt\": \"hi\", \"model\": \"summaries\"})))\n" +
+		"try:\n" +
+		"    generate(\"nope\")\n" +
+		"    print(\"no-raise\")\n" +
+		"except TypeError:\n" +
+		"    print(\"typeerror\")\n"
+	if err := os.WriteFile(filepath.Join(dir, "driver.py"), []byte(driver), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(endpoint string) string {
+		cmd := exec.Command(python, filepath.Join(dir, "driver.py"))
+		cmd.Env = append(os.Environ(),
+			"MCPX_ENDPOINT="+endpoint, "MCPX_SESSION=sess-gen", "MCPX_SOCKET=")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("generated python client failed: %v\n%s\n--- module ---\n%s", err, out, module)
+		}
+		return string(out)
+	}
+	lines := strings.Split(strings.TrimSpace(run(srv.URL)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("driver output = %q, want a result line and a typeerror line", lines)
+	}
+	if got := lines[0]; got != `{"ok": true, "text": "one sentence", "model": "test-model", "provider": "openai"}` {
+		t.Fatalf("generate result = %s, want the daemon result passed through", got)
+	}
+	if lines[1] != "typeerror" {
+		t.Fatalf("second line = %q, want typeerror for a non-dict argument", lines[1])
+	}
+	body := <-seen
+	if body["prompt"] != "hi" || body["model"] != "summaries" {
+		t.Fatalf("fixture daemon got options = %v, want the driver's options as given", body)
+	}
+
+	// A dead endpoint: _post raises OSError, generate returns the
+	// provider-kind result value instead of raising.
+	dead := l.EmitModule([]codegen.Namespace{sampleNamespace()}, "http://127.0.0.1:1", "sess-gen")
+	if err := os.WriteFile(filepath.Join(dir, "mcpx_client.py"), []byte(dead), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lines = strings.Split(strings.TrimSpace(run("http://127.0.0.1:1")), "\n")
+	var res map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &res); err != nil {
+		t.Fatalf("dead-endpoint line = %q: %v", lines[0], err)
+	}
+	if res["ok"] != false || res["errorKind"] != "provider" {
+		t.Fatalf("dead-endpoint result = %v, want ok=false errorKind=provider", res)
+	}
+}

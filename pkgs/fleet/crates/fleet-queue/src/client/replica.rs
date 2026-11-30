@@ -406,7 +406,9 @@ pub(super) fn sync_up_via_broker(
 ) -> Result<ReconcileReport, ReplicaError> {
     let mut report = ReconcileReport::default();
     for claim in replica.local_claims()? {
-        let holder = broker.broker_row(claim.task_id).and_then(|row| row_holder(&row));
+        let holder = broker
+            .broker_row(claim.task_id)
+            .and_then(|row| row_holder(&row));
         match holder {
             Some((w, l)) if w == claim.worker && l == claim.lane => {
                 report.synced_claims.push(claim.task_id);
@@ -423,7 +425,10 @@ pub(super) fn sync_up_via_broker(
             None => match broker.claim_by_id(&claim) {
                 Ok(()) => report.synced_claims.push(claim.task_id),
                 Err(_) => {
-                    match broker.broker_row(claim.task_id).and_then(|row| row_holder(&row)) {
+                    match broker
+                        .broker_row(claim.task_id)
+                        .and_then(|row| row_holder(&row))
+                    {
                         Some((w, l)) if w == claim.worker && l == claim.lane => {
                             report.synced_claims.push(claim.task_id);
                         }
@@ -452,11 +457,8 @@ struct TransportBroker;
 
 impl BrokerClaims for TransportBroker {
     fn broker_row(&self, task_id: i64) -> Option<Value> {
-        let resp = call_result(
-            "/list",
-            &json!({"rich": true, "task": task_id, "limit": 1}),
-        )
-        .ok()?;
+        let resp =
+            call_result("/list", &json!({"rich": true, "task": task_id, "limit": 1})).ok()?;
         if resp.get("ok").and_then(Value::as_bool) != Some(true) {
             return None;
         }
@@ -571,7 +573,10 @@ mod tests {
             replica_path_from(Some("/tmp/r.sqlite3"), Some("off"), Some("/home/x")),
             None
         );
-        assert_eq!(replica_path_from(None, Some(" OFF "), Some("/home/x")), None);
+        assert_eq!(
+            replica_path_from(None, Some(" OFF "), Some("/home/x")),
+            None
+        );
         // No home and no explicit path: the client holds no replica.
         assert_eq!(replica_path_from(None, None, None), None);
         assert_eq!(replica_path_from(None, None, Some("")), None);
@@ -743,7 +748,11 @@ mod tests {
         // honestly reports db-degraded / local-replica.
         let (_tmp, mut replica) = seeded_replica(
             "serve-pick",
-            &[task(1, Some(5), 900), task(2, Some(5), 800), task(3, Some(1), 950)],
+            &[
+                task(1, Some(5), 900),
+                task(2, Some(5), 800),
+                task(3, Some(1), 950),
+            ],
         );
         let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300});
         let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
@@ -764,9 +773,12 @@ mod tests {
         // would choose another; a second by-id claim on the held
         // task is the broker path's no-claim outcome, not a serve
         // of something else.
-        let (_tmp, mut replica) =
-            seeded_replica("serve-by-id", &[task(1, Some(1), 100), task(2, Some(9), 900)]);
-        let body = json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 2});
+        let (_tmp, mut replica) = seeded_replica(
+            "serve-by-id",
+            &[task(1, Some(1), 100), task(2, Some(9), 900)],
+        );
+        let body =
+            json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 2});
         let (out, code) = serve_claim_with(&mut replica, &body).expect("replica serves");
         assert_eq!((out["id"].as_i64(), code), (Some(2), 0));
         let (out, code) = serve_claim_with(&mut replica, &body).expect("refusal is still a serve");
@@ -823,7 +835,8 @@ mod tests {
             json!({"worker": "worker-a", "lane": "lane-x", "lease_seconds": 300, "task_id": 7});
         assert!(serve_claim_with(&mut replica, &claim_body).is_some());
 
-        let hb = json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "extend_seconds": 600});
+        let hb =
+            json!({"task_id": 7, "worker": "worker-a", "lane": "lane-x", "extend_seconds": 600});
         let (out, code) = serve_heartbeat_with(&mut replica, &hb).expect("heartbeat serves");
         assert_eq!(code, 0);
         assert_eq!(out["mode_line"]["route"], json!("local-replica"));
@@ -841,8 +854,8 @@ mod tests {
         assert_eq!(out["stage"], json!("build"));
 
         let cp_foreign = json!({"task_id": 7, "worker": "worker-b", "lane": "lane-x", "stage": "build", "progress": {}});
-        let (_, code) = serve_checkpoint_with(&mut replica, &cp_foreign)
-            .expect("refusal is still a serve");
+        let (_, code) =
+            serve_checkpoint_with(&mut replica, &cp_foreign).expect("refusal is still a serve");
         assert_eq!(code, NOT_HELD_EXIT);
     }
 
@@ -973,5 +986,160 @@ mod tests {
         assert_eq!(report.double_claims[0].task_id, 42);
         assert_eq!(report.double_claims[0].cloud_worker, "worker-c");
         assert!(report.synced_claims.is_empty());
+    }
+
+    #[test]
+    fn drill_partition_cycle_zero_lost_and_every_double_claim_reported() {
+        // The #8583 drill, rehearsed end to end at the client
+        // seam (the deployed run is the runbook's subject —
+        // book/operations/replica-drill.md): the broker's rich
+        // rows populate two lanes' replicas; the database leg
+        // drops mid-shift; both lanes keep claiming through
+        // their replicas (pick, by-id, heartbeat, checkpoint —
+        // and an honest refusal for a foreign verb); one lane's
+        // replica cannot see the other's claim, so the partition
+        // double-claim forms silently, and a broker-side racer
+        // forms a second one; the replica file survives a client
+        // restart; on restoration each lane reconciles and the
+        // combined reports account for every local claim — zero
+        // lost, and each double-claim reported with both holders
+        // named, never silently merged.
+        const T0: i64 = 1_795_946_400; // 2026-11-29T10:00:00Z
+        let rows = vec![
+            json!({"id": 101, "status": "queued", "priority": 5, "created_at": "2026-11-29T10:00:50Z"}),
+            json!({"id": 102, "status": "queued", "priority": 5, "created_at": "2026-11-29T10:01:40Z"}),
+            json!({"id": 103, "status": "queued", "priority": 1, "created_at": "2026-11-29T10:15:00Z"}),
+            json!({"id": 104, "status": "parked", "priority": 0, "created_at": "2026-11-29T09:00:00Z", "not_before": "2026-11-30T10:00:00Z"}),
+        ];
+        let snapshot = snapshot_from_rows(&rows);
+        assert_eq!(snapshot.len(), 4);
+
+        // Two lanes, two replica files, one shared snapshot —
+        // the production population shape (refresh from the
+        // broker's rich /list rows, no per-verb round trip).
+        let dir_a = TempDir::new("drill-a");
+        let path_a = dir_a.0.join("coordination-replica.sqlite3");
+        let mut alpha = open_replica_at(&path_a, T0).expect("alpha replica opens");
+        alpha.refresh_snapshot(&snapshot).unwrap();
+        let dir_b = TempDir::new("drill-b");
+        let path_b = dir_b.0.join("coordination-replica.sqlite3");
+        let mut beta = open_replica_at(&path_b, T0).expect("beta replica opens");
+        beta.refresh_snapshot(&snapshot).unwrap();
+
+        // --- The partition: the broker call fails, the verbs
+        // serve through the replica, and the mode line says so.
+        let pick = json!({"worker": "worker-alpha", "lane": "lane-alpha", "lease_seconds": 300});
+        let (out, code) = serve_claim_with(&mut alpha, &pick).expect("alpha pick serves");
+        assert_eq!(code, 0);
+        assert_eq!(out["id"], json!(103)); // priority 1 wins the pick
+        assert_eq!(out["via"], json!("local-replica"));
+        assert_eq!(out["mode_line"]["mode"], json!("db-degraded"));
+        assert_eq!(out["mode_line"]["route"], json!("local-replica"));
+
+        let by_id = json!({"worker": "worker-beta", "lane": "lane-beta", "lease_seconds": 300, "task_id": 101});
+        let (out, code) = serve_claim_with(&mut beta, &by_id).expect("beta by-id serves");
+        assert_eq!((out["id"].as_i64(), code), (Some(101), 0));
+
+        // Work continues against the local leases.
+        let hb = json!({"task_id": 103, "worker": "worker-alpha", "lane": "lane-alpha", "extend_seconds": 600});
+        let (_, code) = serve_heartbeat_with(&mut alpha, &hb).expect("alpha heartbeat serves");
+        assert_eq!(code, 0);
+        let cp = json!({"task_id": 103, "worker": "worker-alpha", "lane": "lane-alpha", "stage": "drill", "progress": {"pct": 50}});
+        let (out, code) = serve_checkpoint_with(&mut alpha, &cp).expect("alpha checkpoint serves");
+        assert_eq!((out["stage"].as_str(), code), (Some("drill"), 0));
+        let cp = json!({"task_id": 101, "worker": "worker-beta", "lane": "lane-beta", "stage": "drill", "progress": {}});
+        let (_, code) = serve_checkpoint_with(&mut beta, &cp).expect("beta checkpoint serves");
+        assert_eq!(code, 0);
+
+        // A foreign lane's verb on alpha's lease is the honest
+        // not-held refusal, never a silent serve.
+        let foreign = json!({"task_id": 103, "worker": "worker-beta", "lane": "lane-beta", "extend_seconds": 600});
+        let (out, code) =
+            serve_heartbeat_with(&mut alpha, &foreign).expect("refusal is still a serve");
+        assert_eq!(code, NOT_HELD_EXIT);
+        assert_eq!(out["ok"], json!(false));
+
+        // Alpha's replica cannot see beta's claim: its next
+        // picks take 101 and 102 as well — the partition
+        // double-claim on 101 is created here, silently, exactly
+        // as a real partition creates it.
+        let (out, code) = serve_claim_with(&mut alpha, &pick).expect("alpha pick serves");
+        assert_eq!((out["id"].as_i64(), code), (Some(101), 0));
+        let (out, code) = serve_claim_with(&mut alpha, &pick).expect("alpha pick serves");
+        assert_eq!((out["id"].as_i64(), code), (Some(102), 0));
+        // Nothing claimable remains in the snapshot: the parked
+        // task's timer has not passed, so the pick is the honest
+        // no-claim, not a serve of gated work.
+        let (out, code) = serve_claim_with(&mut alpha, &pick).expect("no-claim is still a serve");
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert_eq!(out["task"], Value::Null);
+
+        // On the broker side of the partition, a racer takes 102
+        // directly — the second double-claim shape.
+        let broker = FakeBroker::new();
+        broker.hold(102, "worker-racer", "lane-racer");
+
+        // The replica is durable: alpha's client restarts
+        // mid-partition and its local claims survive the reopen.
+        drop(alpha);
+        let mut alpha = open_replica_at(&path_a, T0 + 120).expect("alpha replica reopens");
+        let held: Vec<i64> = alpha
+            .local_claims()
+            .unwrap()
+            .iter()
+            .map(|c| c.task_id)
+            .collect();
+        assert_eq!(held, vec![101, 102, 103]);
+
+        // --- Restoration: each lane reconciles against the
+        // broker. Alpha syncs first: its unheld claims replay
+        // and land; 102 is the racer's, reported, never replayed
+        // over.
+        let report_a = sync_up_via_broker(&mut alpha, &broker).unwrap();
+        assert_eq!(report_a.synced_claims, vec![101, 103]);
+        assert_eq!(
+            report_a.double_claims,
+            vec![DoubleClaim {
+                task_id: 102,
+                local_worker: "worker-alpha".to_string(),
+                local_lane: "lane-alpha".to_string(),
+                cloud_worker: "worker-racer".to_string(),
+                cloud_lane: "lane-racer".to_string(),
+            }]
+        );
+        assert!(report_a.zero_lost(), "{report_a:?}");
+        // Replays went only to the tasks the broker did not hold.
+        assert_eq!(*broker.claim_calls.borrow(), vec![101, 103]);
+
+        // Beta syncs second: its 101 is now honored broker-side
+        // for alpha — a reported double-claim, never replayed
+        // over, never lost.
+        let report_b = sync_up_via_broker(&mut beta, &broker).unwrap();
+        assert!(report_b.synced_claims.is_empty());
+        assert_eq!(report_b.double_claims.len(), 1);
+        assert_eq!(report_b.double_claims[0].task_id, 101);
+        assert_eq!(report_b.double_claims[0].cloud_worker, "worker-alpha");
+        assert!(report_b.zero_lost(), "{report_b:?}");
+        assert_eq!(*broker.claim_calls.borrow(), vec![101, 103]);
+
+        // The drill bar, in the printed report shape the client
+        // surfaces as replica_sync: zero lost across both lanes,
+        // the double-claim on the record with both holders
+        // named, and every local claim accounted for.
+        let printed = reconcile_report_json(&report_b);
+        assert_eq!(printed["zero_lost"], json!(true));
+        assert_eq!(printed["double_claims"][0]["task_id"], json!(101));
+        assert_eq!(
+            printed["double_claims"][0]["local_worker"],
+            json!("worker-beta")
+        );
+        let accounted: std::collections::HashSet<i64> = report_a
+            .synced_claims
+            .iter()
+            .copied()
+            .chain(report_a.double_claims.iter().map(|d| d.task_id))
+            .chain(report_b.double_claims.iter().map(|d| d.task_id))
+            .collect();
+        assert_eq!(accounted, [101, 102, 103].into_iter().collect());
     }
 }

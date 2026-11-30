@@ -219,6 +219,22 @@ jobs:
           fi
           echo "fence-check, kaneo-cutover and grist-pad-sync script suites passed."
 
+      # Restore-freshness reporter suite for #3989 criteria 4/5:
+      # restore-freshness.test.py proves the per-store RPO report
+      # against the 2026-11-23 drill record's own timestamps (the
+      # drill's verdict table is the oracle), the fail-closed rule
+      # for unverified generations, and the #3352 argument contract.
+      # The file is named explicitly and asserted to exist first, so
+      # a green run cannot be a silently skipped suite.
+      - name: Test restore-freshness reporter suite
+        run: |
+          t=pm-stack/scripts/restore-freshness.test.py
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the restore-freshness suite was not run."
+            exit 1
+          fi
+          python3 -I "$t"
+
       # Ownership-map guard for #3989 criterion 1:
       # pm-stack/scripts/ownership-map.test.sh pins the
       # machine-checkable citations of

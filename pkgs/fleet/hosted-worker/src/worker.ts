@@ -17,7 +17,6 @@ import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
 import { configFromEnv, type HostedConfig, type HostedEnv } from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
-import { ingestionDepsFrom, runIngestionSweep } from "./ingestion.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
@@ -103,7 +102,7 @@ export function queueStoreFor(
 // binding still stamps its queue fields null (not queue-originated).
 const queueRecords = new StoreQueueRecordSource(queueStore, sessions);
 
-/** Assemble the door deps for one invocation (fetch or scheduled),
+/** Assemble the door deps for one invocation (fetch),
  * exactly as the Worker wires them in production. The optional
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
@@ -145,6 +144,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // the credential, the door fails closed (503) per request.
   const bridge = config.bridge && env.BRIDGE ? new BindingBridgeSurface(env.BRIDGE, config.bridge.token) : undefined;
   const kvPrimary = kvPrimaryFor(config);
+  const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
     config,
     sessions: resolvedSessions,
@@ -159,6 +159,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
   };
@@ -182,9 +183,24 @@ export function kvPrimaryFor(config: Pick<HostedConfig, "kvLibsqlUrl" | "kvLibsq
   return primary;
 }
 
-/** The scheduled invocation's context slice this module uses. */
-interface ScheduledContext {
-  waitUntil(promise: Promise<unknown>): void;
+const kvGroupPrimariesCache = new Map<string, KvPrimary>();
+
+/** The kv group door's primaries (#13316): one cached client per
+ * configured group database, keyed by database name. Empty when no
+ * group database is configured — the group door then fails closed
+ * with 503 group_db_unprovisioned. */
+export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">): Map<string, KvPrimary> {
+  const primaries = new Map<string, KvPrimary>();
+  for (const [name, group] of Object.entries(config.kvGroupLibsql)) {
+    const key = JSON.stringify([name, group.url, group.authToken]);
+    let primary = kvGroupPrimariesCache.get(key);
+    if (!primary) {
+      primary = new HttpKvPrimary(group.url, group.authToken);
+      kvGroupPrimariesCache.set(key, primary);
+    }
+    primaries.set(name, primary);
+  }
+  return primaries;
 }
 
 export default {
@@ -192,23 +208,11 @@ export default {
     return dispatch(req, buildDeps(env));
   },
 
-  /** The interval sweeper (#12590; design §7.3): on the cron
-   * trigger (wrangler.toml), re-scan the configured in-scope
-   * repos (INGESTION_REPOS) with the same check the webhook
-   * route runs per delivery. No configured scope → nothing to
-   * scan. A failed sweep is logged, never silent. */
-  scheduled(_controller: unknown, env: HostedEnv, ctx: ScheduledContext): void {
-    const deps = buildDeps(env);
-    if (deps.config.ingestionRepos.length === 0) return;
-    ctx.waitUntil(
-      (async () => {
-        try {
-          const doc = await runIngestionSweep(ingestionDepsFrom(deps), deps.config.ingestionRepos);
-          console.log(`fleet-hosted: ingestion sweep ${JSON.stringify(doc.counts)} over ${doc.repos.join(", ")}`);
-        } catch (e) {
-          console.error("fleet-hosted: ingestion sweep failed", e);
-        }
-      })(),
-    );
-  },
+  // No scheduled handler: the interval ingestion sweep that used
+  // to run here every 15 minutes is retired (C2-S4, #17079;
+  // design D8 — inert: INGESTION_REPOS was never populated in
+  // production and the sweep route was not adopted on a timer).
+  // The sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep, and backfill covers whole-scope
+  // passes; wrangler.toml declares no cron trigger.
 };

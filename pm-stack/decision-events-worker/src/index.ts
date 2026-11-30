@@ -38,6 +38,18 @@
 //     has not published this set's definitions. The edge reads
 //     this so a set's questions are readable with no machine
 //     (#13491).
+//   POST /sets/<setId>/answers
+//     Authenticated: record a batch of answer submissions
+//     ({submissions: [...]}, the laptop submit endpoint's shape)
+//     against the set's stored definitions — the answer write path
+//     at the edge (#13491). Each submission is judged independently
+//     (src/answers.ts mirrors the laptop's rules); an applied ruling
+//     joins the stored definitions as the question's resolution
+//     summary and is appended to the set's events in D1 and fanned
+//     out to its Durable Object, so the laptop reads the answer
+//     back from the event log when it returns. 404 when no
+//     definitions are stored for the set: without the questions
+//     there is nothing to judge an answer against.
 //   GET /sets/<setId>/state
 //     Authenticated: the set's Durable Object state (events fanned
 //     out, last event, live subscriber count) merged with D1's count.
@@ -61,7 +73,8 @@ import {
   parseEventsCursor,
   type DecisionSetEvent,
 } from "./events.ts";
-import { countDefinitionQuestions, validateSetDefinitions } from "./definitions.ts";
+import { countDefinitionQuestions, validateSetDefinitions, type SetDefinitions } from "./definitions.ts";
+import { applyAnswerSubmissions, parseAnswerSubmissions } from "./answers.ts";
 
 export interface Env {
   DB: D1Database;
@@ -398,6 +411,67 @@ async function handleGetDefinitions(env: Env, setId: string): Promise<Response> 
   return Response.json({ ...doc, storedAt: row.stored_at });
 }
 
+async function handlePostAnswers(request: Request, env: Env, setId: string): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null);
+  if (body === null) return jsonError(400, "body must be JSON");
+  const parsed = parseAnswerSubmissions((body as { submissions?: unknown }).submissions);
+  if (!parsed.ok) return jsonError(400, parsed.error);
+  const row = await env.DB.prepare("SELECT definitions FROM decision_set_definitions WHERE set_id = ?")
+    .bind(setId)
+    .first<{ definitions: string }>()
+    .catch(() => null);
+  if (!row) return jsonError(404, "no definitions stored for this set");
+  const stored = validateSetDefinitions(JSON.parse(row.definitions) as unknown);
+  if (!stored.ok) return jsonError(500, "stored definitions for this set could not be read");
+  const now = new Date().toISOString();
+  const applied = applyAnswerSubmissions(stored.value as SetDefinitions, parsed.value, now, () => crypto.randomUUID());
+  const appliedCount = applied.outcomes.filter((o) => o.applied).length;
+  if (applied.events.length === 0) {
+    return Response.json({ setId, outcomes: applied.outcomes, applied: 0, eventIds: [] });
+  }
+  // The judged document must still be a valid definitions document
+  // before anything is stored: a ruling summary that broke the
+  // contract would poison every later read of this set.
+  const judged = validateSetDefinitions(applied.definitions);
+  if (!judged.ok) return jsonError(500, "the judged definitions could not be stored");
+  // Store the answer events first (D1, idempotent), then the judged
+  // definitions, then fan the events out to the set's Durable
+  // Object. D1 is the durable store and the object holds
+  // coordination state only, so a fan-out failure is reported in
+  // the response, not failed as the answer: the answer stands.
+  const statements = applied.events.map((e) =>
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO decision_set_events (event_id, set_id, question_ref, type, payload, ts) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(e.eventId, e.setId, e.questionRef, e.type, JSON.stringify(e.payload), e.ts),
+  );
+  await env.DB.batch(statements);
+  await env.DB.prepare(
+    `INSERT INTO decision_set_definitions (set_id, definitions, stored_at) VALUES (?, ?, ?)
+     ON CONFLICT(set_id) DO UPDATE SET definitions = excluded.definitions, stored_at = excluded.stored_at`,
+  )
+    .bind(setId, JSON.stringify(judged.value), now)
+    .run();
+  let fanout: unknown = null;
+  try {
+    const stub = env.SET_EVENTS.get(env.SET_EVENTS.idFromName(setId));
+    const res = await stub.fetch("https://do/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ setId, events: applied.events }),
+    });
+    fanout = res.ok ? await res.json().catch(() => null) : { error: `do ingest HTTP ${res.status}` };
+  } catch (err) {
+    fanout = { error: err instanceof Error ? err.message : String(err) };
+  }
+  return Response.json({
+    setId,
+    outcomes: applied.outcomes,
+    applied: appliedCount,
+    eventIds: applied.events.map((e) => e.eventId),
+    fanout,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -424,6 +498,13 @@ export default {
       const setId = decodeURIComponent(definitionsMatch[1] as string);
       if (request.method === "PUT") return handlePutDefinitions(request, env, setId);
       return handleGetDefinitions(env, setId);
+    }
+    const answersMatch = /^\/sets\/([^/]+)\/answers$/.exec(url.pathname);
+    if (answersMatch && request.method === "POST") {
+      if (!env.WEBHOOK_SECRET) return jsonError(503, "webhook secret not configured");
+      if (!isAuthorized(request.headers, env.WEBHOOK_SECRET)) return jsonError(401, "unauthorized");
+      const setId = decodeURIComponent(answersMatch[1] as string);
+      return handlePostAnswers(request, env, setId);
     }
     const setMatch = /^\/sets\/([^/]+)\/(events|state|stream)$/.exec(url.pathname);
     if (setMatch && request.method === "GET") {

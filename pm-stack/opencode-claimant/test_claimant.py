@@ -2210,6 +2210,111 @@ class TestSinkByIdFallback(unittest.TestCase):
             self.assertTrue(claimant.SINK_CLAIM_ACTIONS[category], category)
 
 
+class PrimaryCloneStartupTests(unittest.TestCase):
+    """#8170: primary-clone fires stop before task modules are loaded."""
+
+    def test_primary_clone_refuses_before_mode_or_task_code_load(self):
+        with (
+            patch.object(Path, "cwd", return_value=claimant.PRIMARY_CLONE),
+            patch.object(
+                claimant, "read_mode", side_effect=AssertionError("read mode")
+            ),
+            patch.object(
+                claimant, "_load_poll_module", side_effect=AssertionError("load poll")
+            ) as load_poll,
+        ):
+            self.assertEqual(claimant.main(), 2)
+            load_poll.assert_not_called()
+
+    def test_clean_task_worktree_can_start(self):
+        class Lock:
+            def close(self):
+                pass
+
+        with (
+            patch.object(Path, "cwd", return_value=Path("/tmp/clean-task-worktree")),
+            patch.object(claimant, "read_mode", return_value="shadow"),
+            patch.object(claimant, "acquire_fire_lock", return_value=Lock()),
+            patch.object(
+                claimant, "_load_poll_module", side_effect=AssertionError("load poll")
+            ) as load_poll,
+            patch.object(claimant, "_fire", return_value=0) as fire,
+        ):
+            self.assertEqual(claimant.main(), 0)
+            load_poll.assert_not_called()
+            fire.assert_called_once_with("shadow")
+
+
+class TestSendPromptReadBack(unittest.TestCase):
+    """#16992: _send_prompt's True must be backed by a server
+    read-back showing the prompt landed — a 2xx POST alone confirms
+    nothing (#16939's live evidence: prompt POST ok, three read-backs
+    empty). Oracle: the scripted _server_request transcript — the
+    verdict and the exact POST count each case pins."""
+
+    def run_send(self, post_statuses, read_backs):
+        """Drive _send_prompt against a scripted transport.
+
+        post_statuses: HTTP status per prompt POST, in order.
+        read_backs: one entry per GET /message — a list (the message
+        list the server reports) or None (unreadable: non-2xx).
+        Returns (verdict, post_count)."""
+        posts = []
+        gets = list(read_backs)
+
+        def server_request(method, path, body=None, timeout=5):
+            if method == "POST" and path.endswith("/prompt"):
+                posts.append(path)
+                return post_statuses[len(posts) - 1], {}
+            if method == "GET" and path.endswith("/message"):
+                outcome = gets.pop(0)
+                if outcome is None:
+                    return 500, {}
+                return 200, {"data": outcome}
+            raise AssertionError(f"unexpected request {method} {path}")
+
+        with patch.object(claimant, "_server_request", side_effect=server_request):
+            verdict = claimant._send_prompt("ses_1", "do the thing")
+        return verdict, len(posts)
+
+    def test_2xx_post_with_landed_readback_confirms_one_post(self):
+        verdict, posts = self.run_send([200], [[{"id": "m1"}]])
+        self.assertTrue(verdict)
+        self.assertEqual(posts, 1)
+
+    def test_2xx_post_over_empty_session_resends_and_verifies(self):
+        # The #16939 regression shape: the first POST reports ok but
+        # nothing landed; the resend lands and is read back.
+        verdict, posts = self.run_send([200, 200], [[], [{"id": "m1"}]])
+        self.assertTrue(verdict)
+        self.assertEqual(posts, 2)
+
+    def test_2xx_post_persistently_empty_is_not_delivered(self):
+        verdict, posts = self.run_send([200, 200], [[], []])
+        self.assertFalse(verdict)
+        self.assertEqual(posts, 2)
+
+    def test_2xx_post_unreadable_readback_never_resends_never_claims(self):
+        verdict, posts = self.run_send([200], [None])
+        self.assertFalse(verdict)
+        self.assertEqual(posts, 1)
+
+    def test_failed_post_reconciled_by_landed_readback_no_resend(self):
+        verdict, posts = self.run_send([500], [[{"id": "m1"}]])
+        self.assertTrue(verdict)
+        self.assertEqual(posts, 1)
+
+    def test_failed_post_empty_readback_resend_verified(self):
+        verdict, posts = self.run_send([500, 200], [[], [{"id": "m1"}]])
+        self.assertTrue(verdict)
+        self.assertEqual(posts, 2)
+
+    def test_failed_post_unreadable_readback_is_not_delivered(self):
+        verdict, posts = self.run_send([500], [None])
+        self.assertFalse(verdict)
+        self.assertEqual(posts, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

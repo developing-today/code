@@ -15,14 +15,12 @@ use id_import_notion::comments::{CommentClaim, CommentsCoverage};
 use id_import_notion::content::{Externalised, LossLedger, MissingFile, ReferenceSurface};
 use id_import_notion::databases::{SchemaClaim, SchemaClaimRecord};
 use id_import_notion::harness::{CheckStatus, HarnessInputs, evaluate_harness};
-use id_import_notion::reimport::{plan_reimport, ReimportPlan};
+use id_import_notion::reimport::{ReimportPlan, plan_reimport};
 use id_import_notion::rows::{
     ExternalisedReason, ExternalisedRelation, PropertyClaim, RelationReference, RelationSide,
     RelationType, RowClaimKind, RowConversion,
 };
-use id_import_notion::{
-    Inventory, InventoryObject, Manifest, NOTION_API_VERSION, Outcome, Stage,
-};
+use id_import_notion::{Inventory, InventoryObject, Manifest, NOTION_API_VERSION, Outcome, Stage};
 use serde_json::json;
 
 const CLEAN: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -60,14 +58,25 @@ fn inventory() -> Inventory {
         inventory.objects.insert(id.to_owned(), object(id, kind));
     }
     inventory.visible_shares = vec![PUBLISHED.to_owned()];
-    inventory.data_sources.insert(
-        DATABASE.to_owned(),
-        vec![object(SOURCE_ONE, "data_source"), object(SOURCE_TWO, "data_source")],
-    );
+    // Data sources carry their parent database id, exactly as the
+    // production inventory builder sets it (lib.rs) and as the
+    // re-import membership validation requires.
+    let mut source_one = object(SOURCE_ONE, "data_source");
+    source_one.parent_id = Some(DATABASE.to_owned());
+    let mut source_two = object(SOURCE_TWO, "data_source");
+    source_two.parent_id = Some(DATABASE.to_owned());
+    inventory
+        .data_sources
+        .insert(DATABASE.to_owned(), vec![source_one, source_two]);
     inventory
 }
 
-fn schema_claim(source: &str, property_id: &str, name: &str, property_type: &str) -> SchemaClaimRecord {
+fn schema_claim(
+    source: &str,
+    property_id: &str,
+    name: &str,
+    property_type: &str,
+) -> SchemaClaimRecord {
     SchemaClaimRecord {
         database_id: DATABASE.to_owned(),
         database_note_id: "note-database".to_owned(),
@@ -82,7 +91,12 @@ fn schema_claim(source: &str, property_id: &str, name: &str, property_type: &str
     }
 }
 
-fn property_claim(source: &str, property_id: &str, name: &str, property_type: &str) -> PropertyClaim {
+fn property_claim(
+    source: &str,
+    property_id: &str,
+    name: &str,
+    property_type: &str,
+) -> PropertyClaim {
     PropertyClaim {
         kind: RowClaimKind::Value,
         data_source_id: source.to_owned(),
@@ -109,9 +123,13 @@ fn relation_type(source: &str, property_id: &str) -> RelationType {
 /// name with different types, with a relation defined in source one
 /// only.
 fn completed_manifest() -> Manifest {
-    let mut manifest =
-        Manifest::new("ws-fixture".into(), vec!["api".into()], NOTION_API_VERSION.into(), inventory())
-            .unwrap();
+    let mut manifest = Manifest::new(
+        "ws-fixture".into(),
+        vec!["api".into()],
+        NOTION_API_VERSION.into(),
+        inventory(),
+    )
+    .unwrap();
     for (page, note) in [
         (CLEAN, "note-clean"),
         (MESSY, "note-messy"),
@@ -244,7 +262,10 @@ fn expected_degradations() -> BTreeMap<String, usize> {
     BTreeMap::from([("toggle".to_owned(), 2)])
 }
 
-fn evaluate(manifest: &Manifest, plan: Option<&ReimportPlan>) -> id_import_notion::harness::HarnessOutcome {
+fn evaluate(
+    manifest: &Manifest,
+    plan: Option<&ReimportPlan>,
+) -> id_import_notion::harness::HarnessOutcome {
     let report = manifest.fidelity_report.as_ref().unwrap();
     evaluate_harness(&HarnessInputs {
         manifest,
@@ -269,7 +290,11 @@ fn harness_all_eight_checks_pass_over_completed_corpus() {
             check.name,
             check.detail
         );
-        assert!(!check.oracle.is_empty(), "check {} names no oracle", check.check);
+        assert!(
+            !check.oracle.is_empty(),
+            "check {} names no oracle",
+            check.check
+        );
     }
     assert!(outcome.all_pass());
 }
@@ -295,7 +320,10 @@ fn harness_check_1_fails_when_a_non_clean_reason_is_dropped() {
 fn harness_check_3_fails_when_repeat_import_would_create() {
     let manifest = completed_manifest();
     let mut changed = manifest.inventory.clone();
-    changed.objects.insert("dddddddd-0000-0000-0000-000000000000".into(), object("dddddddd-0000-0000-0000-000000000000", "page"));
+    changed.objects.insert(
+        "dddddddd-0000-0000-0000-000000000000".into(),
+        object("dddddddd-0000-0000-0000-000000000000", "page"),
+    );
     let plan = plan_reimport(&manifest.inventory, &changed).unwrap();
     let outcome = evaluate(&manifest, Some(&plan));
     assert_eq!(outcome.check(3).unwrap().status, CheckStatus::Fail);

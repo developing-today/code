@@ -138,6 +138,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             }
         }
     }
+    // #16904: still no stamp — fall back to the enrolled agent
+    // profile's recorded model (#14843), the same stamp
+    // `fleet agent next` forwards into its claims (#1334). A
+    // direct queue claim reaches the broker through this builder
+    // alone, so this is the step that stamps the lane surfaces'
+    // claims; derivation failure never fails the claim.
+    if body.get("model_provider").is_none() {
+        if let Some((provider, model, variant)) = derive_profile_claim_model_stamp() {
+            body["model_provider"] = json!(provider);
+            body["model_id"] = json!(model);
+            if let Some(v) = variant {
+                body["model_variant"] = json!(v);
+            }
+        }
+    }
     // --handoff: the no-id collection of the next recorded
     // opencode handoff from the sink (status 'handed_off', #8234;
     // #8097 Rule 1) — the claimant's default handoff path. The
@@ -2100,6 +2115,12 @@ pub(super) fn cmd_health(rest: &[String]) -> i32 {
         .and_then(|v| v.as_str())
         .unwrap_or("bitwarden");
     println!("project: {netloc} (resolved via {source})");
+    // #17074 item 3: when the hosted door served this call, name
+    // the route — `fleet agent doctor` reads this line to report
+    // the queue leg's route.
+    if let Some(door) = resp.get("hosted_door").and_then(|v| v.as_str()) {
+        println!("route: hosted door ({door})");
+    }
     let rows = resp
         .get("rows")
         .and_then(|r| r.as_array())

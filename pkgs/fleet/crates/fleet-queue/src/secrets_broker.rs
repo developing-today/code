@@ -1808,6 +1808,212 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "queue-broker")]
+    #[test]
+    fn direct_secrets_client_presents_its_bundle_version_to_health() {
+        // Oracle (BT-2, #14400): the queue broker's real secrets
+        // client, validating against a BT-2 trust store, resolves
+        // a secret from this broker over TLS and is recorded in
+        // the trust-bundle inventory with the version it
+        // presented — the health surface a rollover watches.
+        use fleet_cert::algorithm::AlgorithmId;
+        use fleet_cert::bundle::{load_bundle, read_artifact};
+        use fleet_cert::engine;
+        use fleet_cert::graph::CrossSigningMode;
+        use fleet_cert::model::{
+            IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, RootCreateRequest, SignerSource,
+        };
+        use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+        use fleet_cert::trust::{
+            TrustExportRequest, acknowledge, activate, export_trust_bundle, stage_bundle,
+        };
+        let ts = |s: &str| Rfc3339::parse(s).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!(
+            "fleet-secrets-bt2-client-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let root_dir = tmp.join("roots");
+        engine::create_root_set(
+            &RootCreateRequest {
+                organization: "Test Org A LLC".into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.join("issuer");
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let csr = csr_params.serialize_request(&host_key).unwrap();
+        let csr_path = tmp.join("broker.csr.pem");
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+        let leaf_dir = tmp.join("leaf");
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                // broker-server issuance policy requires tailnet
+                // IP SANs; served on loopback, validated by name.
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts("2026-11-01T00:00:00Z"),
+                not_after: CalendarDuration::days(90)
+                    .add_to(ts("2026-11-01T00:00:00Z"))
+                    .unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+        let leaf_bundle = load_bundle(&leaf_dir).unwrap();
+        let leaf_record = leaf_bundle
+            .manifest
+            .certificates
+            .iter()
+            .find(|r| r.role == "leaf")
+            .unwrap();
+        let mut chain_pem = read_artifact(&leaf_bundle, &leaf_record.cert_path).unwrap();
+        let issuer_bundle = load_bundle(&issuer_dir).unwrap();
+        for record in &issuer_bundle.manifest.certificates {
+            if record.role == "issuer" {
+                chain_pem.extend(read_artifact(&issuer_bundle, &record.cert_path).unwrap());
+            }
+        }
+        let bundle_dir = tmp.join("trust-bundle");
+        export_trust_bundle(
+            &TrustExportRequest {
+                root_bundles: vec![root_dir],
+                version: 1,
+                name: "Fleet Trust Bundle".into(),
+                at: ts("2026-11-20T00:00:00Z"),
+            },
+            &bundle_dir,
+        )
+        .unwrap();
+        let store = tmp.join("store");
+        stage_bundle(&store, &bundle_dir).unwrap();
+        acknowledge(&store, None, ts("2026-11-20T00:00:00Z")).unwrap();
+        activate(&store, None).unwrap();
+
+        let state = empty_state();
+        install_list_refresh(
+            &state,
+            &[(
+                "id-a".to_string(),
+                "alpha".to_string(),
+                "v-alpha".to_string(),
+            )],
+            7,
+        );
+        let server = Arc::new(
+            crate::broker_tls::BrokerTlsServer::from_pem(
+                &chain_pem,
+                host_key.serialize_pem().as_bytes(),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve_tls(
+                listener,
+                server,
+                |req| {
+                    pre_body_refusal(
+                        &req.method,
+                        &req.target,
+                        req.header("X-Agent-Token"),
+                        "tok",
+                        None,
+                    )
+                    .map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+                },
+                move |req| {
+                    let (status, body) = handle_http(&observed, "tok", req);
+                    (status, serde_json::to_vec(&body).unwrap())
+                },
+            )
+        });
+
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let client = crate::queue_broker::DirectSecrets {
+            url: format!("http://{address}"),
+            token: "tok".to_string(),
+            agent,
+        };
+        let posture = crate::broker_tls::BrokerTlsClient::validate_from_store_for(
+            &store,
+            crate::broker_tls::BrokerTlsLeg::SecretsBroker,
+        )
+        .unwrap();
+        // Dial loopback, verify the leaf's tailnet identity (in
+        // production both come from the broker URL).
+        let value = client
+            .resolve_tcp_stream(
+                "alpha",
+                &posture,
+                &address,
+                "100.99.113.103",
+                &address.to_string(),
+            )
+            .unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        let clients = state.trust_bundle_clients.lock().unwrap();
+        assert!(
+            clients.keys().any(|(_, version)| *version == Some(1)),
+            "oracle: the validated client is recorded with presented version 1: {clients:?}"
+        );
+        drop(clients);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn health_reports_serving_only_after_a_successful_refresh() {
         // oracle (#10868): a live process whose refresh never

@@ -376,8 +376,8 @@ impl Document {
                 doc_model.1 = DocModel::from_doc(&base, self.mode);
                 doc_model.0 = base;
             }
-            let model = check_steps_in_doc(schema, &doc_model.1, steps)
-                .map_err(StepsRejected::Invalid)?;
+            let model =
+                check_steps_in_doc(schema, &doc_model.1, steps).map_err(StepsRejected::Invalid)?;
             let size = model.content_size();
             doc_model.1 = model;
             size
@@ -2557,9 +2557,12 @@ mod tests {
         assert!(updates.try_recv().is_err());
 
         // Control at exactly the openable bound: an empty paragraph
-        // opens one level on each side (the paragraph-split shape).
+        // opens one level on each side (the paragraph-split shape),
+        // inserted inside the paragraph — position 1, depth 1. At
+        // position 0 (depth 0) the same slice is refused as deeper
+        // than the insertion position, as `ProseMirror` refuses it.
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 0, "to": 0,
+            "stepType": "replace", "from": 1, "to": 1,
             "slice": {"content": [{"type": "paragraph"}], "openStart": 1, "openEnd": 1}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
@@ -2697,9 +2700,12 @@ mod tests {
         );
         assert!(updates.try_recv().is_err());
 
-        // Control: the same step with a numeric level is accepted.
+        // Control: the same step with a numeric level is accepted,
+        // inserted after the paragraph (position 7, document
+        // level) — inside the paragraph a block child is invalid
+        // content for it, as `ProseMirror` also refuses.
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 6, "to": 6,
+            "stepType": "replace", "from": 7, "to": 7,
             "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
@@ -3586,9 +3592,11 @@ mod tests {
             ),
             "a stranger's publication is refused at the boundary: {err}"
         );
+        // Three events: the owner's publish, the `note.set_access`
+        // event (#16717), and the granted author's publish.
         assert_eq!(
             state.note_events().await.len(),
-            2,
+            3,
             "the refusal recorded nothing"
         );
 
@@ -3730,9 +3738,11 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Four events: the owner's publish, the `note.set_access`
+        // event (#16717), and the two chained publishes.
         assert_eq!(
             restarted.note_events().await.len(),
-            3,
+            4,
             "the refusal recorded nothing"
         );
     }
@@ -3801,7 +3811,8 @@ mod tests {
         // the public note has none, so it contributes no record.
         let persisted: NoteCheckpointSnapshot =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted.events.len(), 2);
+        // Two publishes plus the `note.set_access` event (#16717).
+        assert_eq!(persisted.events.len(), 3);
         assert_eq!(persisted.policies.len(), 1);
         let heads_before = live.note_heads(note).await.unwrap();
 
@@ -3842,9 +3853,12 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Five events: the seeded three (the owner's publish, the
+        // public note's publish, and the `note.set_access` event,
+        // #16717) plus the two chained publishes after the restart.
         assert_eq!(
             restarted.note_events().await.len(),
-            4,
+            5,
             "the refusal recorded nothing"
         );
 
@@ -3858,7 +3872,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(appended.revisions.len(), 2);
-        assert_eq!(restarted.note_events().await.len(), 5);
+        assert_eq!(restarted.note_events().await.len(), 6);
     }
 
     #[tokio::test]

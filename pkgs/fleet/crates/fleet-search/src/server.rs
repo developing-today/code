@@ -19,7 +19,6 @@
 //! and fusion happens once over their completed pools.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -42,7 +41,6 @@ use atlas_proto::{
     SearchMode as ProtoSearchMode, SearchPage, SearchRequest, Sensitivity as ProtoSensitivity,
     VectorBackend as ProtoVectorBackend, normalize_corpora,
 };
-use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 /// The disclosure context a service request runs under
@@ -120,149 +118,14 @@ fn secure_eq(a: &str, b: &str) -> bool {
 
 // ------------------------------------------------------------ config ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuntimeLimits {
-    /// TTL for a completed/failed job's stored result: 10 minutes.
-    pub job_ttl: Duration,
-    /// GC bound for the snapshot-bound result cache (#9943): a
-    /// cached ranking may be served for up to this long while its
-    /// snapshot is current. Correctness never comes from this
-    /// clock — a snapshot bump invalidates entries immediately —
-    /// the TTL only bounds how long stale-snapshot / superseded
-    /// entries occupy memory. Default 24h (design #5667 s3.2).
-    pub result_cache_ttl: Duration,
-    /// Hard cap from submit: 60 minutes.
-    pub hard_ttl: Duration,
-    /// Maximum jobs waiting in the global FIFO execution queue.
-    /// Submissions beyond this bound are rejected with 429.
-    pub max_queued_jobs: usize,
-    pub max_concurrent_branch_executions: usize,
-    pub max_concurrent_jobs_per_client: usize,
-    pub max_queued_jobs_per_client: usize,
-    pub retry_after_seconds: u64,
-}
+mod server_config;
 
-impl Default for RuntimeLimits {
-    fn default() -> Self {
-        RuntimeLimits {
-            job_ttl: Duration::from_secs(600),
-            result_cache_ttl: Duration::from_secs(24 * 3600),
-            hard_ttl: Duration::from_secs(3600),
-            max_queued_jobs: 8,
-            max_concurrent_branch_executions: 4,
-            max_concurrent_jobs_per_client: 2,
-            max_queued_jobs_per_client: 8,
-            retry_after_seconds: 5,
-        }
-    }
-}
+pub use server_config::{
+    ClientConfig, DEFAULT_SHARD_REFRESH_SECONDS, RuntimeLimits, ServeOverrides, ServeSettings,
+    init_service_config, load_service_settings,
+};
 
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct RuntimeLimitsFile {
-    job_ttl_ms: Option<u64>,
-    result_cache_ttl_ms: Option<u64>,
-    hard_ttl_ms: Option<u64>,
-    max_queued_jobs: Option<usize>,
-    max_concurrent_branch_executions: Option<usize>,
-    max_concurrent_jobs_per_client: Option<usize>,
-    max_queued_jobs_per_client: Option<usize>,
-    retry_after_seconds: Option<u64>,
-}
-
-impl RuntimeLimitsFile {
-    fn into_limits(self) -> RuntimeLimits {
-        let d = RuntimeLimits::default();
-        RuntimeLimits {
-            job_ttl: self
-                .job_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.job_ttl),
-            result_cache_ttl: self
-                .result_cache_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.result_cache_ttl),
-            hard_ttl: self
-                .hard_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.hard_ttl),
-            max_queued_jobs: self.max_queued_jobs.unwrap_or(d.max_queued_jobs),
-            max_concurrent_branch_executions: self
-                .max_concurrent_branch_executions
-                .unwrap_or(d.max_concurrent_branch_executions),
-            max_concurrent_jobs_per_client: self
-                .max_concurrent_jobs_per_client
-                .unwrap_or(d.max_concurrent_jobs_per_client),
-            max_queued_jobs_per_client: self
-                .max_queued_jobs_per_client
-                .unwrap_or(d.max_queued_jobs_per_client),
-            retry_after_seconds: self.retry_after_seconds.unwrap_or(d.retry_after_seconds),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientConfig {
-    pub name: String,
-    /// Secret. Held only in memory and in the 0600 service config;
-    /// never logged, never serialized by this crate's responses.
-    pub token: String,
-    pub ceiling_cap: ProtoSensitivity,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawClientConfig {
-    name: String,
-    token: String,
-    ceiling_cap: String,
-}
-
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct ServiceConfigFile {
-    listen: Option<String>,
-    vec_table: Option<String>,
-    /// Shard spec for serve-mode fan-out (#6666 slice 1): the
-    /// standalone `--shards` grammar (`dir:<path>` or
-    /// `turso[:<org>]`). Absent = monolith only, as before.
-    shards: Option<String>,
-    /// Seconds between shard re-discoveries in serve mode
-    /// (#6666 slice 1). Default 60; ignored without `shards`.
-    shard_refresh_seconds: Option<u64>,
-    /// Path to the catalog/source-registry database for
-    /// occurrence attribution (#3125 slice 7). Requires
-    /// `shards`; absent = occurrence rows stay unattributed.
-    source_registry: Option<String>,
-    limits: Option<RuntimeLimitsFile>,
-    clients: Vec<RawClientConfig>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ServeSettings {
-    pub listen: SocketAddr,
-    pub clients: Vec<ClientConfig>,
-    pub vec_table: String,
-    pub limits: RuntimeLimits,
-    /// Shard spec for serve-mode fan-out (#6666 slice 1), in the
-    /// standalone `--shards` grammar. `None` = monolith only.
-    pub shards: Option<String>,
-    /// Interval between shard re-discoveries when `shards` is
-    /// set; a changed shard set is swapped in atomically and the
-    /// snapshot-bound result cache invalidates on the new
-    /// snapshot id.
-    pub shard_refresh: Duration,
-    /// Path to the catalog/source-registry database for
-    /// occurrence attribution (#3125 slice 7): opened at serve
-    /// start and attached to the shard fan-out, so served
-    /// get-chunk occurrence rows carry `root_id` for registered
-    /// locators. Requires `shards`; `None` = unattributed rows,
-    /// exactly as before slice 7.
-    pub source_registry: Option<PathBuf>,
-}
-
-/// Default shard re-discovery interval for serve mode (#6666).
-pub const DEFAULT_SHARD_REFRESH_SECONDS: u64 = 60;
+use server_config::{require_loopback, validate_limits};
 
 fn home_dir() -> PathBuf {
     // Home-resolution contract (issues #5640 / #5762): a missing or
@@ -296,292 +159,11 @@ pub fn resolve_service_config_path(flag: Option<&Path>) -> PathBuf {
     default_service_config_path()
 }
 
-/// Optional serve-mode overrides from the command line. Durations
-/// are milliseconds so tests and operators can tune TTL behavior
-/// without editing the service config.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ServeOverrides {
-    pub listen: Option<SocketAddr>,
-    pub job_ttl_ms: Option<u64>,
-    pub hard_ttl_ms: Option<u64>,
-}
-
-pub fn load_service_settings(
-    path: &Path,
-    overrides: ServeOverrides,
-) -> Result<ServeSettings, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        format!(
-            "cannot read service config {}: {e}; run `atlas-search init` first",
-            path.display()
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)
-            .map_err(|e| format!("cannot stat service config {}: {e}", path.display()))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(format!(
-                "service config {} is mode {:04o}; it carries client tokens and must be 0600",
-                path.display(),
-                mode & 0o777
-            ));
-        }
-    }
-    let raw: ServiceConfigFile =
-        serde_json::from_str(&text).map_err(|e| format!("bad service config JSON: {e}"))?;
-    if raw.clients.is_empty() {
-        return Err("service config has no clients; run `atlas-search init`".to_string());
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut clients = Vec::new();
-    for c in raw.clients {
-        if c.name.is_empty() || c.token.is_empty() {
-            return Err("service config client rows need a name and a token".to_string());
-        }
-        if !seen.insert(c.name.clone()) {
-            return Err(format!(
-                "duplicate client name in service config: {}",
-                c.name
-            ));
-        }
-        let cap = ProtoSensitivity::from_ceiling_name(&c.ceiling_cap).ok_or_else(|| {
-            format!(
-                "client {}: ceiling_cap must be one of shareable, personal, local-only, secret-bearing (or public, internal, private, sensitive)",
-                c.name
-            )
-        })?;
-        clients.push(ClientConfig {
-            name: c.name,
-            token: c.token,
-            ceiling_cap: cap,
-        });
-    }
-    let listen_s = raw.listen.as_deref().unwrap_or("127.0.0.1:18760");
-    let listen: SocketAddr = listen_s
-        .parse()
-        .map_err(|e| format!("service config listen `{listen_s}` is not a socket address: {e}"))?;
-    let listen = overrides.listen.unwrap_or(listen);
-    require_loopback(listen)?;
-    let mut limits = raw.limits.map(|l| l.into_limits()).unwrap_or_default();
-    if let Some(ms) = overrides.job_ttl_ms {
-        limits.job_ttl = Duration::from_millis(ms);
-    }
-    if let Some(ms) = overrides.hard_ttl_ms {
-        limits.hard_ttl = Duration::from_millis(ms);
-    }
-    validate_limits(&limits)?;
-    let shards = match raw.shards {
-        Some(spec) if !spec.trim().is_empty() => Some(spec),
-        Some(_) => {
-            return Err("service config shards spec must not be empty".to_string());
-        }
-        None => None,
-    };
-    let shard_refresh_seconds = raw
-        .shard_refresh_seconds
-        .unwrap_or(DEFAULT_SHARD_REFRESH_SECONDS);
-    if shard_refresh_seconds == 0 {
-        return Err("service config shard_refresh_seconds must be at least 1".to_string());
-    }
-    let source_registry = match raw.source_registry {
-        Some(p) if !p.trim().is_empty() => Some(PathBuf::from(p)),
-        Some(_) => {
-            return Err("service config source_registry path must not be empty".to_string());
-        }
-        None => None,
-    };
-    if source_registry.is_some() && shards.is_none() {
-        return Err(
-            "service config source_registry requires shards: occurrence attribution rides the shard fan-out (#3125)"
-                .to_string(),
-        );
-    }
-    Ok(ServeSettings {
-        listen,
-        clients,
-        vec_table: raw
-            .vec_table
-            .unwrap_or_else(|| atlas_core::DEFAULT_VEC_TABLE.to_string()),
-        limits,
-        shards,
-        shard_refresh: Duration::from_secs(shard_refresh_seconds),
-        source_registry,
-    })
-}
-
-fn require_loopback(addr: SocketAddr) -> Result<(), String> {
-    if addr.ip().is_loopback() {
-        Ok(())
-    } else {
-        Err(format!(
-            "refusing to bind {addr}: serve mode binds loopback only in step 4; tailnet exposure is packaging work (#5355)"
-        ))
-    }
-}
-
-fn validate_limits(limits: &RuntimeLimits) -> Result<(), String> {
-    if limits.max_concurrent_branch_executions == 0 {
-        return Err("max_concurrent_branch_executions must be at least 1".to_string());
-    }
-    if limits.max_concurrent_jobs_per_client == 0 {
-        return Err("max_concurrent_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs == 0 {
-        return Err("max_queued_jobs must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs_per_client == 0 {
-        return Err("max_queued_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.job_ttl.is_zero() || limits.hard_ttl.is_zero() {
-        return Err("job TTLs must be positive".to_string());
-    }
-    if limits.result_cache_ttl.is_zero() {
-        return Err("result_cache_ttl must be positive".to_string());
-    }
-    if limits.hard_ttl < limits.job_ttl {
-        return Err("hard_ttl must be at least job_ttl".to_string());
-    }
-    Ok(())
-}
-
-/// The `init` verb: generate the v1 client table (design section
-/// 3) into a new 0600 service config. Token values are written to
-/// the file only — never printed. Returns the client names/caps
-/// for the operator-facing summary.
-pub fn init_service_config(
-    path: &Path,
-    force: bool,
-) -> Result<Vec<(String, ProtoSensitivity)>, String> {
-    if path.exists() && !force {
-        return Err(format!(
-            "service config {} already exists; pass --force to replace it (this rotates every client token)",
-            path.display()
-        ));
-    }
-    let rows: [(&str, ProtoSensitivity); 4] = [
-        ("drew-cli", ProtoSensitivity::SecretBearing),
-        ("openchamber", ProtoSensitivity::Personal),
-        ("fork-server", ProtoSensitivity::Personal),
-        ("sandbox-scripts", ProtoSensitivity::Personal),
-    ];
-    let mut clients = Vec::new();
-    let mut summary = Vec::new();
-    for (name, cap) in rows {
-        clients.push(serde_json::json!({
-            "name": name,
-            "token": new_client_token()?,
-            "ceiling_cap": cap.name(),
-        }));
-        summary.push((name.to_string(), cap));
-    }
-    let doc = serde_json::json!({
-        "listen": "127.0.0.1:18760",
-        "vec_table": atlas_core::DEFAULT_VEC_TABLE,
-        "clients": clients,
-    });
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(path)
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    f.write_all(serde_json::to_string_pretty(&doc).unwrap().as_bytes())
-        .and_then(|_| f.write_all(b"\n"))
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot set 0600 on {}: {e}", path.display()))?;
-    }
-    Ok(summary)
-}
-
-impl ServeSettings {
-    pub fn authenticate_client(&self, token: &str) -> Option<ClientConfig> {
-        self.clients
-            .iter()
-            .find(|c| secure_eq(&c.token, token))
-            .cloned()
-    }
-}
-
 // ------------------------------------------------------------- error ----
 
-#[derive(Debug, Clone)]
-pub struct ServerError {
-    pub status: u16,
-    pub body: ErrorResponse,
-}
+mod server_error;
 
-impl ServerError {
-    pub fn new(status: u16, code: &str, message: impl Into<String>) -> ServerError {
-        ServerError {
-            status,
-            body: ErrorResponse::new(code, message.into()),
-        }
-    }
-
-    pub fn bad_request(message: impl Into<String>) -> ServerError {
-        ServerError::new(400, "bad_request", message)
-    }
-
-    pub fn unauthorized(message: impl Into<String>) -> ServerError {
-        ServerError::new(401, "unauthorized", message)
-    }
-
-    pub fn forbidden(message: impl Into<String>) -> ServerError {
-        ServerError::new(403, "forbidden", message)
-    }
-
-    pub fn job_expired() -> ServerError {
-        ServerError::new(
-            404,
-            "job_expired_or_unknown",
-            "job is expired or unknown; resubmit the search",
-        )
-    }
-
-    pub fn job_gone() -> ServerError {
-        ServerError::new(
-            410,
-            "job_expired",
-            "job expired before its results were read; resubmit the search",
-        )
-    }
-
-    pub fn rate_limited(retry_after_seconds: u64, queue_depth: usize) -> ServerError {
-        ServerError {
-            status: 429,
-            body: ErrorResponse::rate_limited(
-                "atlas service is saturated; retry after the indicated delay",
-                retry_after_seconds,
-                queue_depth,
-            ),
-        }
-    }
-
-    pub fn from_core(e: &CoreError) -> ServerError {
-        match e {
-            CoreError::Fatal(m) => ServerError::new(400, "search_rejected", m.clone()),
-            CoreError::Backend(m) | CoreError::Embed(m) => {
-                ServerError::new(500, "search_failed", m.clone())
-            }
-        }
-    }
-}
+use server_error::*;
 
 // ------------------------------------------------------ proto mapping ----
 
@@ -693,7 +275,9 @@ fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), Serve
     // shape the stage registry accepts. A malformed scope is a
     // bad request, never a silently widened or narrowed search.
     if req.corpora.len() > 64 {
-        return Err(ServerError::bad_request("corpora must name at most 64 corpora"));
+        return Err(ServerError::bad_request(
+            "corpora must name at most 64 corpora",
+        ));
     }
     for corpus in &req.corpora {
         if corpus.is_empty()
@@ -757,6 +341,21 @@ pub trait SearchEngine: Send + Sync {
         neighbors: usize,
         ceiling: ProtoSensitivity,
     ) -> Result<Json, ServerError>;
+
+    /// Hydrate one content item by its canonical SHA-256 hash, under
+    /// the authenticated client's ceiling.
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let _ = (canonical_hash, ceiling);
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
+    }
 
     /// Embed one query text into the production query-vector
     /// space (#6788): the Cloudflare search Worker's miss path
@@ -895,6 +494,39 @@ where
             core_sensitivity(ceiling),
         )
         .map_err(|e| ServerError::from_core(&e))
+    }
+
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let ids = self
+            .backend
+            .chunk_ids_by_hash(canonical_hash)
+            .map_err(|e| ServerError::from_core(&e))?;
+        for chunk_id in ids {
+            match self.chunk(chunk_id, 0, ceiling) {
+                Ok(payload)
+                    if payload
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .is_some_and(|text| {
+                            atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                        }) =>
+                {
+                    return Ok(payload);
+                }
+                Ok(_) => continue,
+                Err(error) if error.status == 404 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
     }
 
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>, ServerError> {
@@ -2160,6 +1792,14 @@ impl JobManager {
             .chunk(chunk_id, neighbors, job.computation.effective_ceiling)
     }
 
+    pub fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        self.engine.content_by_hash(canonical_hash, ceiling)
+    }
+
     /// Embed one query through the engine's shared embedder
     /// (#6788). No job is created: the vector is a pure function
     /// of the text under the pinned model, and the caller (the
@@ -2410,6 +2050,22 @@ impl ServerInner {
                     }),
                 ))
             }
+            ("GET", ["v1", "content", canonical_hash]) => {
+                let client = self.require_client(req)?;
+                if canonical_hash.len() != 64
+                    || !canonical_hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return Err(ServerError::bad_request(
+                        "content hash must be 64 lowercase hexadecimal characters",
+                    ));
+                }
+                let payload = self
+                    .manager
+                    .content_by_hash(canonical_hash, client.ceiling_cap)?;
+                Ok(HttpResponse::json(200, payload))
+            }
             ("POST", ["v1", "search"]) => {
                 let client = self.require_client(req)?;
                 let request: SearchRequest = req.json()?;
@@ -2637,6 +2293,21 @@ mod tests {
                 .collect())
         }
 
+        fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>, CoreError> {
+            Ok([1, 2, 3]
+                .into_iter()
+                .filter(|id| {
+                    let text = match id {
+                        1 => "alpha one",
+                        2 => "alpha two",
+                        3 => "secret canary",
+                        _ => unreachable!(),
+                    };
+                    atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                })
+                .collect())
+        }
+
         fn neighbors(
             &self,
             _message_id: &str,
@@ -2677,6 +2348,78 @@ mod tests {
             shard_refresh: Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS),
             source_registry: None,
         }
+    }
+
+    #[test]
+    fn content_by_hash_reuses_authorized_chunk_hydration_and_refuses_other_content() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls,
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let expected = engine
+            .chunk(1, 0, ProtoSensitivity::Personal)
+            .expect("authorized existing chunk hydration");
+        let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
+        let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
+
+        let response = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, expected);
+
+        let withheld_hash = "694d870b635b9d2084a4b0c32b2303665545a4b90d4a8fbc7300bd4402aa6ab4";
+        let withheld = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{withheld_hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(withheld.status, 404);
+        assert_eq!(withheld.body["error"]["code"], "chunk_not_found");
+        assert!(!withheld.body.to_string().contains("secret canary"));
+
+        let missing = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{}", "0".repeat(64)),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body, withheld.body);
+
+        let malformed = http(
+            handle.addr,
+            "GET",
+            "/v1/content/not-a-sha256",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(malformed.status, 400);
+
+        let unauthenticated = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            None,
+            None,
+        );
+        assert_eq!(unauthenticated.status, 401);
     }
 
     #[test]
@@ -4338,6 +4081,291 @@ mod tests {
             None,
         );
         assert_eq!(result_ids(&pq.body), vec![2]);
+    }
+    // ----- serve-path occurrence attribution (#3125 slice 8) --------
+
+    /// Fixture text whose canonical hash the shard below records.
+    const ATTRIBUTION_TEXT: &str = "dns shared block\n";
+    /// The occurrence's source locator; registered under the
+    /// `repo` root in the slice-8 catalog.
+    const ATTRIBUTION_SOURCE: &str = "repo@abc:infra/dns/a.yaml";
+    /// Chunk id served by the slice-8 monolith stub.
+    const ATTRIBUTION_CHUNK: i64 = 7;
+
+    /// One internal-tier fixture shard carrying a single
+    /// `chunk_occurrences` row for [`ATTRIBUTION_TEXT`]: the same
+    /// DDL the aggregator writes (mirrors the atlas-core
+    /// occurrences oracle fixture), so discovery and the shard
+    /// fan-out see a production-shaped shard.
+    fn attribution_fixture_shard(dir: &Path, hash: &str) -> PathBuf {
+        use atlas_core::DEFAULT_VEC_TABLE;
+        use atlas_core::shards::parse_shard_name;
+        let name = "atlas-core-internal-work-01";
+        let (tier, topic, part) = parse_shard_name(name).expect("shard name parses");
+        let path = dir.join(format!("{name}.db"));
+        let _ = std::fs::remove_file(&path);
+        let con = rusqlite::Connection::open(&path).expect("create shard");
+        con.execute_batch(&format!(
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT NOT NULL, \
+               chunk_idx INTEGER, text TEXT NOT NULL, content_hash TEXT UNIQUE NOT NULL, \
+               sensitivity TEXT);
+             CREATE TABLE {DEFAULT_VEC_TABLE} (chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
+             CREATE TABLE atlas_manifest (\"key\" TEXT PRIMARY KEY, value TEXT);"
+        ))
+        .expect("schema");
+        con.execute_batch(
+            "CREATE TABLE chunk_occurrences ( \
+               shard_chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE, \
+               canonical_hash TEXT NOT NULL, source TEXT NOT NULL, \
+               span_start INTEGER NOT NULL, span_end INTEGER NOT NULL, observed_at TEXT NOT NULL, \
+               PRIMARY KEY (shard_chunk_id, source, span_start)); \
+             CREATE INDEX chunk_occurrences_hash ON chunk_occurrences (canonical_hash);",
+        )
+        .expect("occurrence schema");
+        con.execute(
+            "INSERT INTO chunks VALUES (?1, 'm7', 0, ?2, 'h7', 'personal')",
+            rusqlite::params![ATTRIBUTION_CHUNK, ATTRIBUTION_TEXT],
+        )
+        .expect("chunk");
+        con.execute(
+            &format!("INSERT INTO {DEFAULT_VEC_TABLE} VALUES (?1, x'00000000')"),
+            rusqlite::params![ATTRIBUTION_CHUNK],
+        )
+        .expect("vec");
+        con.execute(
+            "INSERT INTO chunk_occurrences \
+             (shard_chunk_id, canonical_hash, source, span_start, span_end, observed_at) \
+             VALUES (?1, ?2, ?3, 0, 17, '2026-11-24T00:00:00Z')",
+            rusqlite::params![ATTRIBUTION_CHUNK, hash, ATTRIBUTION_SOURCE],
+        )
+        .expect("occurrence");
+        for (k, v) in [
+            ("shard", name.to_string()),
+            ("tier", tier.name().to_string()),
+            ("topic", topic),
+            ("part", part.to_string()),
+            ("expected_chunks", "1".to_string()),
+            ("metric", "cosine".to_string()),
+            (
+                "embedding_model",
+                atlas_core::shards::EMBEDDING_MODEL_ID.to_string(),
+            ),
+            ("engine", "tursodb".to_string()),
+        ] {
+            con.execute(
+                "INSERT OR REPLACE INTO atlas_manifest VALUES (?, ?)",
+                rusqlite::params![k, v],
+            )
+            .expect("manifest");
+        }
+        path
+    }
+
+    /// Discovery connector for the slice-8 fixture shards: local
+    /// files only, every tier admissible (mirrors the atlas-core
+    /// occurrences oracle connector).
+    struct AttributionConnector;
+    impl atlas_core::shards::ShardConnector for AttributionConnector {
+        fn can_open(&self, _tier: atlas_core::shards::Tier) -> bool {
+            true
+        }
+        fn connect(
+            &self,
+            ep: &atlas_core::shards::ShardEndpoint,
+            _tier: atlas_core::shards::Tier,
+        ) -> Result<std::sync::Arc<dyn atlas_core::shards::ShardTransport>, CoreError> {
+            use atlas_core::shards::ShardLocation;
+            let ShardLocation::File(p) = &ep.location else {
+                panic!("slice-8 fixtures are files");
+            };
+            Ok(std::sync::Arc::new(
+                atlas_core::shards::LocalShardTransport::open(p)?,
+            ))
+        }
+    }
+
+    /// Stands in for the wrapped monolith: serves the one chunk
+    /// detail whose text the fixture shard records, and no
+    /// branches (the slice-8 jobs run FTS-only, so the vector
+    /// branch — and the embedder — stay out of the proof).
+    struct AttributionMonolith;
+    impl SearchBackend for AttributionMonolith {
+        fn name(&self) -> &'static str {
+            "turso"
+        }
+        fn vec_table(&self) -> &str {
+            atlas_core::DEFAULT_VEC_TABLE
+        }
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools, CoreError> {
+            Ok(BranchPools::default())
+        }
+        fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>, CoreError> {
+            Ok(ids
+                .iter()
+                .filter(|id| **id == ATTRIBUTION_CHUNK)
+                .map(|id| ChunkDetail {
+                    chunk_id: *id,
+                    text: ATTRIBUTION_TEXT.to_string(),
+                    chunk_idx: 0,
+                    message_id: "m7".to_string(),
+                    m_role: Some("user".to_string()),
+                    session_id: "s7".to_string(),
+                    s_title: None,
+                    s_client: None,
+                    s_created_at: None,
+                    l_kind: None,
+                    l_topics: None,
+                    l_projects: None,
+                    eff_sensitivity: Some("personal".to_string()),
+                })
+                .collect())
+        }
+        fn neighbors(
+            &self,
+            _message_id: &str,
+            _chunk_idx: i64,
+            _n: i64,
+        ) -> Result<Vec<NeighborRow>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn message(&self, _message_id: &str) -> Result<Option<MessageRow>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    /// Boot a serve over the fixture shards, with the catalog at
+    /// `registry_path` attached exactly the way the serve verb
+    /// attaches `--source-registry` (`open_source_registry` into
+    /// `with_source_registry`), or with no registry when `None`.
+    fn start_attribution_server(shard_dir: &Path, registry_path: Option<&Path>) -> ServerHandle {
+        use atlas_core::shards::scan::ShardedBackend;
+        use atlas_core::shards::{DirLister, DiscoveryOptions, Tier, TierCeiling, discover};
+        let set = std::sync::Arc::new(
+            discover(
+                &DirLister {
+                    dir: shard_dir.to_path_buf(),
+                },
+                &AttributionConnector,
+                &DiscoveryOptions::new(TierCeiling(Tier::Secret)),
+            )
+            .expect("discovery"),
+        );
+        let mut sharded = ShardedBackend::new(AttributionMonolith, set);
+        if let Some(path) = registry_path {
+            let conn =
+                atlas_core::source_registry::open_source_registry(path).expect("open registry");
+            sharded = sharded.with_source_registry(conn);
+        }
+        let engine = std::sync::Arc::new(CoreSearchEngine::new(
+            std::sync::Arc::new(sharded),
+            std::sync::Arc::new(FixedEmbedder { raw: vec![1.0] }),
+            std::sync::Arc::new(|| "ready".to_string()),
+        ));
+        start_server(settings(RuntimeLimits::default()), engine).expect("start server")
+    }
+
+    /// Submit an FTS-only job and wait it done, returning the
+    /// (job_id, job_token) capability for job-scoped routes.
+    fn attribution_job(addr: SocketAddr, token: &str) -> (String, String) {
+        let created = submit(
+            addr,
+            token,
+            json!({"query": "provisioned shared block", "mode": "fts"}),
+        );
+        assert_eq!(created.status, 202, "{}", created.body);
+        let job_id = created.body["job_id"].as_str().unwrap().to_string();
+        let job_token = created.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &job_id, &job_token);
+        (job_id, job_token)
+    }
+
+    #[test]
+    fn serve_path_carries_occurrence_attribution_over_the_wire() {
+        // #3125 slice 8: end-to-end serve-path proof. A booted
+        // serve (real HTTP over loopback, like every test in this
+        // module) whose shard fan-out carries a source registry
+        // returns get-chunk occurrence rows with `root_id` over
+        // the wire; the same serve without the registry returns
+        // the same rows unattributed — no `root_id` key at all.
+        // Oracle: slice 6's backend-layer contract, now observed
+        // through the served JSON instead of a direct call. The
+        // secret-bearing client admits the internal fixture shard.
+        let base =
+            std::env::temp_dir().join(format!("atlas-serve-attribution-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let shard_dir = base.join("shards");
+        std::fs::create_dir_all(&shard_dir).expect("shard dir");
+        let hash = atlas_core::classify::sha256_hex(ATTRIBUTION_TEXT.as_bytes());
+        attribution_fixture_shard(&shard_dir, &hash);
+
+        // The catalog: one root with one registered locator, built
+        // through the same `open_source_registry` entry point the
+        // serve verb uses for its source-registry path.
+        let catalog = base.join("catalog.db");
+        {
+            use atlas_core::source_registry::{register_locator, register_source_root};
+            let conn =
+                atlas_core::source_registry::open_source_registry(&catalog).expect("open catalog");
+            register_source_root(&conn, "repo", "repo@abc:", "2026-11-24T00:00:00Z").expect("root");
+            register_locator(&conn, "repo", ATTRIBUTION_SOURCE, "2026-11-24T00:00:00Z")
+                .expect("locator");
+        }
+
+        // Wired serve: the occurrence row carries `root_id`.
+        let wired = start_attribution_server(&shard_dir, Some(&catalog));
+        let (job_id, job_token) = attribution_job(wired.addr, SECRET_TOKEN);
+        let chunk = http(
+            wired.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present over the wire");
+        assert_eq!(occ.len(), 1, "one fixture row: {occ:?}");
+        assert_eq!(occ[0]["root_id"], json!("repo"), "row attributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert_eq!(occ[0]["shard"], json!("atlas-core-internal-work-01"));
+
+        // Unwired serve: the same row, unattributed — no
+        // `root_id` key anywhere in the served body.
+        let plain = start_attribution_server(&shard_dir, None);
+        let (job_id, job_token) = attribution_job(plain.addr, SECRET_TOKEN);
+        let chunk = http(
+            plain.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present without a registry");
+        assert_eq!(occ.len(), 1, "same row, unattributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert!(
+            occ[0].get("root_id").is_none(),
+            "no attribution without a registry: {occ:?}"
+        );
+        assert!(
+            !serde_json::to_string(&chunk.body)
+                .unwrap()
+                .contains("root_id"),
+            "wire shape unchanged without a registry"
+        );
+
+        std::fs::remove_dir_all(&base).ok();
     }
     #[test]
     fn parse_cursor_refuses_malformed_input_without_panicking() {

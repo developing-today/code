@@ -126,6 +126,77 @@ adds, after those:
 | ------------------------ | -------------------------------------------------------------------------------------------- |
 | `public.shared_comments` | dashboard comments (the DashComment record), the shared cross-service comment table of #1744 |
 
+`migrations/20261129_0001_roadmap_annotations.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table                                   | Holds                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `public.agg_roadmap_annotations`        | roadmap annotations (the RoadmapAnnotation record), append-only                           |
+| `public.agg_roadmap_annotation_aliases` | the annotation store's alias map: a reshuffled source-row ref to the canonical stable ref |
+
+`migrations/20261129_0002_agg_views.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table              | Holds                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `public.agg_views` | saved dashboard views (the SavedView record), unique name per owner, at most one default per owner |
+
+`migrations/20261129_0003_agg_alerts.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table                                  | Holds                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `public.agg_alerts_incidents`          | alert incidents (the Incident record), at most one non-closed incident per (source, incident_key)                 |
+| `public.agg_alerts_incident_events`    | the incident lifecycle ledger (opened / duplicate_suppressed / delivered / escalated / acked / closed / reopened) |
+| `public.agg_alerts_notification_sends` | the notification send ledger (one row per send attempt; acted_on_at stamped by the ack transition)                |
+
+`migrations/20261129_0004_shared_items_links.up.sql` (#1744, Move 2 P1)
+adds, after those:
+
+| Table                 | Holds                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `public.shared_items` | GitHub items (issues and PRs) in the projector's common fields, keyed by the repo-qualified ref                |
+| `public.shared_links` | the link registry (the `pmp_links` record): (subject, ref, relation) rows, ref foreign-keyed to `shared_items` |
+
+That migration also records the projector's P1 location decision:
+the shared entity tables live in this shared database alongside
+`shared_comments` and `shared_events`; the projector's operational
+`pmp_*` tables (deliveries, sync state, push/hot events) stay in the
+projector's own libSQL database and get no shared contract. The
+tables hold no rows until the Move 2 execution slice wires the
+projector's dual-write; `projector.db` remains the live backend and
+the rollback target.
+
+`migrations/20261129_0005_agg_quota_current.up.sql` (#1744, Move 1 step 3)
+adds, after those:
+
+| Table                              | Holds                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `public.agg_quota_current_entries` | the quota gatherer's latest measured state per (service, provider), with the snapshot stamp              |
+| `public.agg_quota_current_windows` | per-entry named quota windows, with the reader's ingest gates (state list, non-negative value) as checks |
+
+`migrations/20261129_0006_agg_coverage.up.sql` (#1744, Move 1 step 3)
+adds, after those:
+
+| Table                         | Holds                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `public.agg_coverage_reports` | coverage snapshot reports, one row per file slot (baseline, current, weekly) with the rotation anchor |
+| `public.agg_coverage_repos`   | per-repo coverage census rows: counts non-negative, or null when that count's query failed            |
+
+`migrations/20261129_0007_agg_feed.up.sql` (#1744, Move 1 step 3)
+adds, after those:
+
+| Table                       | Holds                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `public.agg_feed_snapshots` | fleet feed snapshots, one row per published fleet-feed.json document under its (generated_at, hash) snapshot identity |
+
+`migrations/20261129_0008_agg_identity_registry.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table                          | Holds                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `public.agg_identity_sessions` | session identity registry records, one row per SessionRecord under its (source, id) identity, merged in place, never deleted |
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -140,10 +211,12 @@ disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
 
 This supplies reversible DDL for the #6815 slice plus the
-`shared_comments` contract. It does **not** finish the
-remaining `agg_*` / `shared_*` contracts (views, roadmap annotations,
-the projector's `pmp_*` groups), decide the projector's P1 location,
-or complete P1 / Move 1; #1744 acceptance criterion 3 remains unchecked.
+`shared_comments`, roadmap-annotation, `agg_views`, alerts,
+shared items/links, quota-current, coverage, feed and
+identity-registry contracts, and records the projector's P1
+location decision. It does **not** complete P1 / Move 1, or land
+the Move 2 execution slice; #1744 acceptance criterion 3 remains
+unchecked.
 
 ## Disposable test
 
@@ -156,7 +229,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments constraints),
+and the #1744 shared_comments, roadmap-annotation, agg_views, alerts, shared items/links, quota-current, coverage, feed and identity-registry constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose

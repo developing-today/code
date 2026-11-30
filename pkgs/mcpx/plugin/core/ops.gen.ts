@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "98a4586dfa28f6463283ba6c529de421cb084840e9825379e8de220b3d771380"
+export const OPERATION_FINGERPRINT = "035a34681d226a8af7ff5301dd1c3b7093245f7a7524a7edd92e70e6e2f90337"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -380,6 +380,22 @@ export const OPS: Record<string, OpSpec> = {
       retrievalScore: { in: "body" },
       executionScore: { in: "body" },
       notes: { in: "body" },
+    },
+    response: "json",
+  },
+  generate: {
+    method: "POST",
+    path: "/v1/generate",
+    params: {
+      prompt: { in: "body", required: true },
+      system: { in: "body" },
+      model: { in: "body" },
+      maxTokens: { in: "body" },
+      stop: { in: "body" },
+      timeout: { in: "body" },
+      schema: { in: "body" },
+      session: { in: "body" },
+      context: { in: "body" },
     },
     response: "json",
   },
@@ -1271,6 +1287,13 @@ export class DaemonOps {
    */
   feedback(args: { traceId: string; score: number; target?: string; retrievalScore?: number; executionScore?: number; notes?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("feedback", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Ask the configured model for text from a script. `POST /v1/generate`.
+   */
+  generate(args: { prompt: string; system?: string; model?: string; maxTokens?: number; stop?: unknown[]; timeout?: string; schema?: Record<string, unknown>; session?: string; context?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("generate", args, opts) as Promise<unknown>
   }
 
   /**

@@ -193,7 +193,9 @@ def source_sha():
     a .git directory — report null there instead of failing (#16875)."""
     try:
         return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=SRC, text=True,
+            ["git", "rev-parse", "HEAD"],
+            cwd=SRC,
+            text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
     except (OSError, subprocess.CalledProcessError):

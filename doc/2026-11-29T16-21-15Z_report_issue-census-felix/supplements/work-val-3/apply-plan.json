@@ -1,477 +1,329 @@
 [
- {
-  "n": 12338,
-  "verdict": "keep",
-  "state": "OPEN",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12336,
-  "verdict": "keep",
-  "state": "OPEN",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12331,
-  "verdict": "keep",
-  "state": "OPEN",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12325,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; target repo is empty (size 0) and the work is convenience hygiene, not time-sensitive",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12323,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12322,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12318,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12317,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12313,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12309,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12303,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12298,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12296,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12295,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12291,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [
-   "priority/low"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 12229,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/critical"
-  ],
-  "add_pri": [
-   "priority/high"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/critical \u2192 priority/high \u2014 the drop-everything condition has passed: the batched gate exists and is operating (selector, planner, bisect, consecutive-green counting all merged; first green batch landed) \u2014 what remains is the operational consecutive-green acceptance, which is important and time-sensitive but no longer an unmitigated main-broken emergency"
- },
- {
-  "n": 11967,
-  "verdict": "keep",
-  "state": "OPEN",
-  "add_eff": [
-   "effort/l"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 10974,
-  "verdict": "keep",
-  "state": "OPEN",
-  "add_eff": [
-   "effort/s"
-  ],
-  "remove_eff": []
- },
- {
-  "n": 10671,
-  "verdict": "closed-check",
-  "state": "CLOSED",
-  "note": "parent record: lane 0640-R completed item-4 reconciliation 2026-11-29 and issue CLOSED completed \u2014 verify live state at apply; if open, band should be normal (fix landed, reconciliation-only remainder), not high"
- },
- {
-  "n": 10639,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 all repo slices are merged and live probes since 2026-11-26 show socket activation in effect (opencode.socket active/enabled, TriggeredBy present); the remainder is supervised switch-acceptance observation on the laptop \u2014 still a real drain risk to watch (2026-11-27 SIGTERM signal), so normal rather than low, but no longer time-sensitive lane work"
- },
- {
-  "n": 10416,
-  "verdict": "closed-check",
-  "state": "CLOSED",
-  "note": "parent record: lane 0640-Y completed the replication live and closed #10416 on 2026-11-29 \u2014 verify live state at apply"
- },
- {
-  "n": 10355,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 the build's main capability has shipped (fleet proxy get/put client and the copy verb, PR #15586 merged); what remains is deliberately parked laptop-dependent close-out plus one requirement tracked separately in #14219 \u2014 no longer time-sensitive"
- },
- {
-  "n": 10267,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 the serial-handoff half (module wiring) is done and the walking skeleton unblocked; the remaining cross-runtime conformance gate sits behind ~16 open prerequisites with no time-sensitive consumer waiting today, and its sibling summit slices sit at normal"
- },
- {
-  "n": 10185,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 contingent-tier reputation slice whose start-trigger evidence is absent across five triages and whose charter permits adopt-none \u2014 nice-to-have until evidence appears; normal removed"
- },
- {
-  "n": 10175,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 contingent Postgres profile gated on an owning deployment selecting Postgres, which has not happened; parked horizon item \u2014 low fits; normal removed"
- },
- {
-  "n": 10173,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 ordinary V3 store-contract slice (its V4 sibling #10189 sits at normal); sole remaining blocker is the long-horizon #9084 design hub and no time-sensitive consumer waits on this slice"
- },
- {
-  "n": 10156,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10170); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
- },
- {
-  "n": 10155,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10168); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
- },
- {
-  "n": 10154,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9092 hub and gates a single normal-band follow-on (#10166); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
- },
- {
-  "n": 10070,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 this is the home for real un-split implementation remainders (items 1, 2, 5) of production currencies v1 \u2014 substantive feature work that must eventually be split and built, not nice-to-have polish"
- },
- {
-  "n": 10054,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 this is the conformance gate for the whole v3 shared-worlds step chain; the local leg has landed (PR #15951) and the hosted-edge leg remains \u2014 ordinary programme work, not nice-to-have"
- },
- {
-  "n": 9850,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high + priority/normal \u2192 priority/normal \u2014 the fix is deployed (d483f3fe on main) and the projector has been healthy at every soak re-check since 2026-11-26 with 0 restarts; the remainder is soak observation, so the incident band (high) comes off and normal stands"
- },
- {
-  "n": 9569,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/normal"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 main scope is delivered and Drew-approved (chat map executed 2026-11-13, second pass 2026-11-24); the only remainder is the Q3 archive pass \u2014 do-when-convenient; normal removed"
- },
- {
-  "n": 9518,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 REL-08's design record is merged and the remaining implementation follow-on (direct-work CLI) is substantive work in the REL family, whose slices sit at normal; low removed"
- },
- {
-  "n": 9515,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 REL-05 (lease-fenced outbox relay) is a core REL-family design slice like its normal-band siblings; low undersells the outbox mechanism at the family's center; low removed"
- },
- {
-  "n": 9509,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 HYD-07 is a full design slice of the active #9207 hydration programme (record merged, PR #15248) and tracker for real implementation \u2014 the same class as its normal-band HYD siblings, not nice-to-have polish"
- },
- {
-  "n": 9508,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/high"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 HYD-06's design phase is complete (record merged, PR #13663) and no implementation has started; it gates one normal-band sibling (HYD-07) \u2014 a design tracker in the same class as its normal-band HYD siblings, not time-sensitive work"
- },
- {
-  "n": 9510,
-  "verdict": "dual",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 HYD-08's design record is merged (PR #15299) and it is the gated carrier for the bounded refresh/watch/reconcile CLI \u2014 the same class as its normal-band HYD siblings; low removed"
- },
- {
-  "n": 9514,
-  "verdict": "change",
-  "state": "OPEN",
-  "remove_pri": [
-   "priority/low"
-  ],
-  "add_pri": [
-   "priority/normal"
-  ],
-  "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 REL-04's design record is merged (PR #15266) and it is the tracker for the lifecycle-mutation outbox implementation \u2014 the same class as its normal-band REL siblings (REL-05/06/08/09); low was the family outlier"
- }
+  {
+    "n": 12338,
+    "verdict": "keep",
+    "state": "OPEN",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12336,
+    "verdict": "keep",
+    "state": "OPEN",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12331,
+    "verdict": "keep",
+    "state": "OPEN",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12325,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; target repo is empty (size 0) and the work is convenience hygiene, not time-sensitive",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12323,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12322,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12318,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12317,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12313,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12309,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12303,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12298,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12296,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12295,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12291,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": ["priority/low"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal \u2192 priority/low \u2014 same plan-tier-gated ruleset-verify series as its low-band siblings; minor private repo, protection hygiene with no time sensitivity",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 12229,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/critical"],
+    "add_pri": ["priority/high"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/critical \u2192 priority/high \u2014 the drop-everything condition has passed: the batched gate exists and is operating (selector, planner, bisect, consecutive-green counting all merged; first green batch landed) \u2014 what remains is the operational consecutive-green acceptance, which is important and time-sensitive but no longer an unmitigated main-broken emergency"
+  },
+  {
+    "n": 11967,
+    "verdict": "keep",
+    "state": "OPEN",
+    "add_eff": ["effort/l"],
+    "remove_eff": []
+  },
+  {
+    "n": 10974,
+    "verdict": "keep",
+    "state": "OPEN",
+    "add_eff": ["effort/s"],
+    "remove_eff": []
+  },
+  {
+    "n": 10671,
+    "verdict": "closed-check",
+    "state": "CLOSED",
+    "note": "parent record: lane 0640-R completed item-4 reconciliation 2026-11-29 and issue CLOSED completed \u2014 verify live state at apply; if open, band should be normal (fix landed, reconciliation-only remainder), not high"
+  },
+  {
+    "n": 10639,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 all repo slices are merged and live probes since 2026-11-26 show socket activation in effect (opencode.socket active/enabled, TriggeredBy present); the remainder is supervised switch-acceptance observation on the laptop \u2014 still a real drain risk to watch (2026-11-27 SIGTERM signal), so normal rather than low, but no longer time-sensitive lane work"
+  },
+  {
+    "n": 10416,
+    "verdict": "closed-check",
+    "state": "CLOSED",
+    "note": "parent record: lane 0640-Y completed the replication live and closed #10416 on 2026-11-29 \u2014 verify live state at apply"
+  },
+  {
+    "n": 10355,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 the build's main capability has shipped (fleet proxy get/put client and the copy verb, PR #15586 merged); what remains is deliberately parked laptop-dependent close-out plus one requirement tracked separately in #14219 \u2014 no longer time-sensitive"
+  },
+  {
+    "n": 10267,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 the serial-handoff half (module wiring) is done and the walking skeleton unblocked; the remaining cross-runtime conformance gate sits behind ~16 open prerequisites with no time-sensitive consumer waiting today, and its sibling summit slices sit at normal"
+  },
+  {
+    "n": 10185,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 contingent-tier reputation slice whose start-trigger evidence is absent across five triages and whose charter permits adopt-none \u2014 nice-to-have until evidence appears; normal removed"
+  },
+  {
+    "n": 10175,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 contingent Postgres profile gated on an owning deployment selecting Postgres, which has not happened; parked horizon item \u2014 low fits; normal removed"
+  },
+  {
+    "n": 10173,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 ordinary V3 store-contract slice (its V4 sibling #10189 sits at normal); sole remaining blocker is the long-horizon #9084 design hub and no time-sensitive consumer waits on this slice"
+  },
+  {
+    "n": 10156,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10170); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  {
+    "n": 10155,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9084 design hub and gates a single normal-band follow-on (#10168); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  {
+    "n": 10154,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 crucial-tier specification slice, but it sits behind the open #9092 hub and gates a single normal-band follow-on (#10166); no time-sensitive work waits on it \u2014 the scheduling band is normal even though the design tier is crucial"
+  },
+  {
+    "n": 10070,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 this is the home for real un-split implementation remainders (items 1, 2, 5) of production currencies v1 \u2014 substantive feature work that must eventually be split and built, not nice-to-have polish"
+  },
+  {
+    "n": 10054,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 this is the conformance gate for the whole v3 shared-worlds step chain; the local leg has landed (PR #15951) and the hosted-edge leg remains \u2014 ordinary programme work, not nice-to-have"
+  },
+  {
+    "n": 9850,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high + priority/normal \u2192 priority/normal \u2014 the fix is deployed (d483f3fe on main) and the projector has been healthy at every soak re-check since 2026-11-26 with 0 restarts; the remainder is soak observation, so the incident band (high) comes off and normal stands"
+  },
+  {
+    "n": 9569,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/normal"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/low \u2014 main scope is delivered and Drew-approved (chat map executed 2026-11-13, second pass 2026-11-24); the only remainder is the Q3 archive pass \u2014 do-when-convenient; normal removed"
+  },
+  {
+    "n": 9518,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 REL-08's design record is merged and the remaining implementation follow-on (direct-work CLI) is substantive work in the REL family, whose slices sit at normal; low removed"
+  },
+  {
+    "n": 9515,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 REL-05 (lease-fenced outbox relay) is a core REL-family design slice like its normal-band siblings; low undersells the outbox mechanism at the family's center; low removed"
+  },
+  {
+    "n": 9509,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 HYD-07 is a full design slice of the active #9207 hydration programme (record merged, PR #15248) and tracker for real implementation \u2014 the same class as its normal-band HYD siblings, not nice-to-have polish"
+  },
+  {
+    "n": 9508,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/high"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/high \u2192 priority/normal \u2014 HYD-06's design phase is complete (record merged, PR #13663) and no implementation has started; it gates one normal-band sibling (HYD-07) \u2014 a design tracker in the same class as its normal-band HYD siblings, not time-sensitive work"
+  },
+  {
+    "n": 9510,
+    "verdict": "dual",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": [],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/normal + priority/low \u2192 priority/normal \u2014 HYD-08's design record is merged (PR #15299) and it is the gated carrier for the bounded refresh/watch/reconcile CLI \u2014 the same class as its normal-band HYD siblings; low removed"
+  },
+  {
+    "n": 9514,
+    "verdict": "change",
+    "state": "OPEN",
+    "remove_pri": ["priority/low"],
+    "add_pri": ["priority/normal"],
+    "comment": "Priority validation 2026-11-29 (Felix): priority/low \u2192 priority/normal \u2014 REL-04's design record is merged (PR #15266) and it is the tracker for the lifecycle-mutation outbox implementation \u2014 the same class as its normal-band REL siblings (REL-05/06/08/09); low was the family outlier"
+  }
 ]

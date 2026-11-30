@@ -260,18 +260,12 @@ mod tests {
                         Value::Bytes(key.as_bytes()[prefix..].to_vec()),
                     ),
                     ("v".to_string(), Value::Link(*value)),
-                    (
-                        "t".to_string(),
-                        right.map_or(Value::Null, Value::Link),
-                    ),
+                    ("t".to_string(), right.map_or(Value::Null, Value::Link)),
                 ]));
                 prev = key.clone();
             }
             self.store(&Value::Map(vec![
-                (
-                    "l".to_string(),
-                    left.map_or(Value::Null, Value::Link),
-                ),
+                ("l".to_string(), left.map_or(Value::Null, Value::Link)),
                 ("e".to_string(), Value::Array(encoded)),
             ]))
         }
@@ -283,10 +277,7 @@ mod tests {
         /// root key goes to its left subtree, between keys into right
         /// subtrees, recursively.
         fn build(&mut self, records: &[(String, Cid)]) -> Cid {
-            fn build_level(
-                b: &mut Builder,
-                records: &[(String, Cid)],
-            ) -> Option<Cid> {
+            fn build_level(b: &mut Builder, records: &[(String, Cid)]) -> Option<Cid> {
                 if records.is_empty() {
                     return None;
                 }

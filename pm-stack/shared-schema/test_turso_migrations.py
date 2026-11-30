@@ -345,6 +345,403 @@ class ConstraintTests(unittest.TestCase):
             (AUTHOR,),
         )
 
+    def test_annotation_kind_contract(self):
+        insert = (
+            "INSERT INTO agg_roadmap_annotations (id, stable_ref, kind,"
+            " annotation_date, author, body, created_at)"
+            " VALUES (?, 'roadmap:row-1', ?, '2026-11-01', ?, 'b',"
+            " '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("ra-1", "decision", AUTHOR))
+        self.ok(insert, ("ra-2", "outcome", AUTHOR))
+        self.refused(insert, ("ra-3", "memo", AUTHOR))
+
+    def test_view_name_unique_per_owner_case_insensitive(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, 'drew:drew', '{\"repo\":\"developing-today/code\"}', 0,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("vw-1", "Alpha"))
+        self.refused(insert, ("vw-2", "alpha"))
+        self.ok(insert, ("vw-3", "Beta"))
+
+    def test_view_one_default_per_owner(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, 'drew:drew', '{\"repo\":\"developing-today/code\"}', ?,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.ok(insert, ("vw-1", "Alpha", 1))
+        self.refused(insert, ("vw-2", "Beta", 1))
+        self.ok(insert, ("vw-3", "Beta", 0))
+
+    def test_view_filters_must_be_a_non_empty_object(self):
+        insert = (
+            "INSERT INTO agg_views (id, name, owner, filters, is_default,"
+            " created_at, updated_at)"
+            " VALUES ('vw-1', 'Alpha', 'drew:drew', ?, 0,"
+            " '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')"
+        )
+        self.refused(insert, ("{}",))
+        self.refused(insert, ("[]",))
+
+    def test_incident_severity_and_status_contract(self):
+        insert = (
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES (?, 'svc-a', ?, ?, 'Disk full')"
+        )
+        self.ok(insert, ("inc-1", "k1", "critical"))
+        self.ok(insert, ("inc-2", "k2", "warning"))
+        self.ok(insert, ("inc-3", "k3", "info"))
+        self.refused(insert, ("inc-4", "k4", "fatal"))
+        row = self.db.execute(
+            "SELECT status, occurrences FROM agg_alerts_incidents WHERE id = 'inc-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("open", 1))
+
+    def test_incident_open_key_is_unique_until_closed(self):
+        insert = (
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES (?, 'svc-a', 'k1', 'warning', 't')"
+        )
+        self.ok(insert, ("inc-1",))
+        self.refused(insert, ("inc-2",))
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-3', 'svc-a', 'k2', 'info', 't')"
+        )
+        self.ok("UPDATE agg_alerts_incidents SET status = 'closed' WHERE id = 'inc-1'")
+        self.ok(insert, ("inc-4",))
+
+    def test_incident_event_kind_contract(self):
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-1', 'svc-a', 'k1', 'info', 't')"
+        )
+        insert = (
+            "INSERT INTO agg_alerts_incident_events (id, incident_id,"
+            " kind, detail) VALUES (?, 'inc-1', ?, ?)"
+        )
+        self.ok(insert, (1, "opened", '{"occurrences":1}'))
+        self.ok(insert, (2, "duplicate_suppressed", None))
+        self.refused(insert, (3, "exploded", None))
+        self.refused(insert, (4, "delivered", '"text"'))
+        self.refused(
+            "INSERT INTO agg_alerts_incident_events (id, incident_id,"
+            " kind) VALUES (5, 'missing', 'opened')"
+        )
+
+    def test_notification_send_shape(self):
+        self.ok(
+            "INSERT INTO agg_alerts_incidents (id, source, incident_key,"
+            " severity, title) VALUES ('inc-1', 'svc-a', 'k1', 'info', 't')"
+        )
+        insert = (
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, incident_id, outcome)"
+            " VALUES (?, 'incident', 'incident:inc-1', ?, 'sent')"
+        )
+        self.ok(insert, (1, "inc-1"))
+        self.ok(
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, incident_id, outcome) VALUES (2, 'digest',"
+            " 'digest:1', NULL, 'sent')"
+        )
+        self.refused(insert, (3, "missing"))
+        self.refused(
+            "INSERT INTO agg_alerts_notification_sends (id, class,"
+            " object_ref, outcome) VALUES (4, '', 'x', 'sent')"
+        )
+
+    def item(self, **overrides):
+        row = {
+            "ref": "developing-today/code#1744",
+            "repo": "developing-today/code",
+            "number": 1744,
+            "kind": "issue",
+            "url": "https://github.com/developing-today/code/issues/1744",
+            "api_url": "https://api.github.com/repos/developing-today/code/issues/1744",
+            "title": "pm stack: centralize all service data",
+            "state": "open",
+            "created_at": "2026-10-28T00:00:00Z",
+            "updated_at": "2026-11-29T00:00:00Z",
+            "source_updated_at": "2026-11-29T00:00:00Z",
+            "fetched_at": "2026-11-29T00:00:00Z",
+        }
+        row.update(overrides)
+        return row
+
+    def insert_item(self, **overrides):
+        row = self.item(**overrides)
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self.db.execute(
+            f"INSERT INTO shared_items ({cols}) VALUES ({marks})",
+            tuple(row.values()),
+        )
+        self.db.commit()
+        return row
+
+    def test_shared_item_round_trip_and_defaults(self):
+        self.insert_item()
+        row = self.db.execute(
+            "SELECT draft, merged, labels, assignees, state_reason"
+            " FROM shared_items WHERE ref = 'developing-today/code#1744'"
+        ).fetchone()
+        self.assertEqual(tuple(row), (0, 0, "[]", "[]", None))
+
+    def test_shared_item_kind_and_state_contract(self):
+        insert = (
+            "INSERT INTO shared_items (ref, repo, number, kind, url,"
+            " api_url, title, state, created_at, updated_at,"
+            " source_updated_at, fetched_at) VALUES"
+            " ('o/r#1', 'o/r', 1, ?, 'u', 'a', 't', ?,"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+        self.ok(insert, ("issue", "open"))
+        self.ok(insert.replace("'o/r#1'", "'o/r#2'"), ("pr", "closed"))
+        self.refused(insert.replace("'o/r#1'", "'o/r#3'"), ("task", "open"))
+        self.refused(insert.replace("'o/r#1'", "'o/r#4'"), ("issue", "merged"))
+
+    def test_shared_item_number_must_be_positive(self):
+        self.refused(
+            "INSERT INTO shared_items (ref, repo, number, kind, url,"
+            " api_url, title, state, created_at, updated_at,"
+            " source_updated_at, fetched_at) VALUES"
+            " ('o/r#0', 'o/r', 0, 'issue', 'u', 'a', 't', 'open',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',"
+            " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+
+    def test_shared_link_triple_is_the_key(self):
+        self.insert_item()
+        insert = (
+            "INSERT INTO shared_links (subject, ref, relation, created_at)"
+            " VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', ?,"
+            " '2026-11-29T00:00:00Z')"
+        )
+        self.ok(insert, ("tracks",))
+        self.ok(insert, ("relates",))
+        self.refused(insert, ("tracks",))
+        row = self.db.execute(
+            "SELECT relation FROM shared_links"
+            " WHERE subject = 'kaneo:proj/task-1' ORDER BY relation"
+        ).fetchall()
+        self.assertEqual([r[0] for r in row], ["relates", "tracks"])
+
+    def test_shared_link_relation_defaults_to_relates(self):
+        self.insert_item()
+        self.ok(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('gh:developing-today/code#1',"
+            " 'developing-today/code#1744', '2026-11-29T00:00:00Z')"
+        )
+        row = self.db.execute(
+            "SELECT relation FROM shared_links"
+            " WHERE subject = 'gh:developing-today/code#1'"
+        ).fetchone()
+        self.assertEqual(row[0], "relates")
+
+    def test_shared_link_needs_a_known_item(self):
+        self.refused(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('kaneo:proj/task-1', 'o/r#404',"
+            " '2026-11-29T00:00:00Z')"
+        )
+
+    def test_shared_item_with_links_cannot_be_deleted(self):
+        self.insert_item()
+        self.ok(
+            "INSERT INTO shared_links (subject, ref, created_at)"
+            " VALUES ('kaneo:proj/task-1',"
+            " 'developing-today/code#1744', '2026-11-29T00:00:00Z')"
+        )
+        self.refused(
+            "DELETE FROM shared_items WHERE ref = 'developing-today/code#1744'"
+        )
+
+    def insert_quota_entry(self, **overrides):
+        row = {
+            "service_id": "claude",
+            "provider_id": "claude-code",
+            "provider_name": "Claude",
+            "state": "ok",
+            "measured_at": "2026-11-29T00:00:00Z",
+            "source": "gatherer",
+            "generated_at": "2026-11-29T00:00:00Z",
+        }
+        row.update(overrides)
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self.db.execute(
+            f"INSERT INTO agg_quota_current_entries ({cols}) VALUES ({marks})",
+            tuple(row.values()),
+        )
+        self.db.commit()
+        return row
+
+    def test_quota_entry_round_trip_and_defaults(self):
+        self.insert_quota_entry()
+        row = self.db.execute(
+            "SELECT credential_watch, credential_source, error"
+            " FROM agg_quota_current_entries"
+            " WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+        ).fetchone()
+        self.assertEqual(tuple(row), (0, None, None))
+
+    def test_quota_entry_state_and_credential_source_contract(self):
+        insert = (
+            "INSERT INTO agg_quota_current_entries (service_id,"
+            " provider_id, provider_name, state, measured_at, source,"
+            " credential_source, generated_at) VALUES ('svc', 'p1', 'P',"
+            " ?, '2026-01-01T00:00:00Z', 'g', ?, '2026-01-01T00:00:00Z')"
+        )
+        self.ok(insert, ("unconfigured", "opencode"))
+        self.refused(insert, ("fresh", "opencode"))
+        self.refused(insert, ("ok", "vault"))
+
+    def test_quota_window_contract(self):
+        self.insert_quota_entry()
+        insert = (
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, value, pct_of_limit, window_seconds,"
+            " measured_at, source, state) VALUES ('claude',"
+            " 'claude-code', ?, ?, ?, ?, '2026-11-29T00:00:00Z', 'g', ?)"
+        )
+        self.ok(insert, ("weekly", 42.0, 0.5, 604800.0, "ok"))
+        self.ok(insert, ("daily", None, None, None, "lapsed"))
+        self.refused(insert, ("bad-value", -1.0, None, None, "ok"))
+        self.refused(insert, ("bad-state", 1.0, None, None, "unconfigured"))
+        self.refused(insert, ("weekly", 1.0, None, None, "error"))
+
+    def test_quota_window_needs_a_known_entry(self):
+        self.refused(
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, measured_at, source, state) VALUES"
+            " ('nope', 'nope', 'weekly', '2026-11-29T00:00:00Z', 'g', 'ok')"
+        )
+
+    def test_quota_entry_with_windows_cannot_be_deleted(self):
+        self.insert_quota_entry()
+        self.ok(
+            "INSERT INTO agg_quota_current_windows (service_id,"
+            " provider_id, name, measured_at, source, state) VALUES"
+            " ('claude', 'claude-code', 'weekly',"
+            " '2026-11-29T00:00:00Z', 'g', 'ok')"
+        )
+        self.refused(
+            "DELETE FROM agg_quota_current_entries"
+            " WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+        )
+
+    def test_coverage_report_slots_and_repo_counts(self):
+        insert_report = (
+            "INSERT INTO agg_coverage_reports (slot, generated_at,"
+            " anchor_at) VALUES (?, '2026-11-29T00:00:00Z',"
+            " '2026-11-24T00:00:00Z')"
+        )
+        self.ok(insert_report, ("current",))
+        self.ok(insert_report, ("baseline",))
+        self.refused(insert_report, ("yesterday",))
+        self.refused(insert_report, ("current",))
+        insert_repo = (
+            "INSERT INTO agg_coverage_repos (slot, repo, open_issues,"
+            " gate_now, gate_next, stale_open_issues, pool_items,"
+            " pool_unset_status, pool_unset_area) VALUES ('current',"
+            " 'developing-today/code', ?, ?, ?, ?, ?, ?, ?)"
+        )
+        self.ok(insert_repo, (1200, 3, 9, 400, 55, 2, 1))
+        self.ok(
+            insert_repo.replace("'developing-today/code'", "'developing-today/fleet'"),
+            (None, None, None, None, None, None, None),
+        )
+        self.refused(insert_repo, (-1, 0, 0, 0, 0, 0, 0))
+
+    def test_coverage_repo_needs_a_known_report(self):
+        self.refused(
+            "INSERT INTO agg_coverage_repos (slot, repo) VALUES"
+            " ('weekly', 'developing-today/code')"
+        )
+
+    def test_coverage_report_with_repos_cannot_be_deleted(self):
+        self.ok(
+            "INSERT INTO agg_coverage_reports (slot, generated_at)"
+            " VALUES ('weekly', '2026-11-29T00:00:00Z')"
+        )
+        self.ok(
+            "INSERT INTO agg_coverage_repos (slot, repo) VALUES"
+            " ('weekly', 'developing-today/code')"
+        )
+        self.refused("DELETE FROM agg_coverage_reports WHERE slot = 'weekly'")
+
+    def test_feed_snapshot_round_trip_and_identity(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES (?, 1, ?, ?)"
+        )
+        self.ok(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # The collection instant is the snapshot key: a second row at
+        # the same instant is a duplicate, not a new snapshot.
+        self.refused(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # A later collection is a new snapshot, even with equal content.
+        self.ok(insert, ("2026-11-29T01:00:00Z", HASH, '{"version": 1}'))
+
+    def test_feed_snapshot_contract(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES ('2026-11-29T00:00:00Z', ?, ?, ?)"
+        )
+        self.refused(insert, (2, HASH, '{"version": 2}'))
+        self.refused(insert, (1, "not-a-hash", '{"version": 1}'))
+        self.refused(insert, (1, HASH, "[1, 2]"))
+
+    def test_identity_session_round_trip_and_defaults(self):
+        insert = (
+            "INSERT INTO agg_identity_sessions (source, id, label,"
+            " agent_id, agent_label, status) VALUES"
+            " ('opencode-sandbox', 'ses_1', 'Session one',"
+            " 'opencode:main', 'OpenCode main', 'idle')"
+        )
+        self.ok(insert)
+        row = self.db.execute(
+            "SELECT task_refs, provenance FROM agg_identity_sessions"
+            " WHERE source = 'opencode-sandbox' AND id = 'ses_1'"
+        ).fetchone()
+        self.assertEqual(row[0], "[]")
+        self.assertIsNone(row[1])
+        # Identity is the (source, id) pair: the same id under a
+        # different source is a different record.
+        self.ok(insert.replace("'opencode-sandbox'", "'claude-code'"))
+        self.refused(insert)
+
+    def test_identity_session_contract(self):
+        insert = (
+            "INSERT INTO agg_identity_sessions (source, id, label,"
+            " agent_id, agent_label, status, provenance, tokens_total,"
+            " task_refs) VALUES (?, 'ses_2', 'Session two',"
+            " 'opencode:main', 'OpenCode main', 'in-progress', ?, ?, ?)"
+        )
+        self.ok(
+            insert, ("cron", "asserted-legacy", 1200, '["developing-today/code#1744"]')
+        )
+        self.refused(insert, ("carrier-pigeon", "asserted-legacy", 1200, "[]"))
+        self.refused(insert, ("cron", "claimed", 1200, "[]"))
+        self.refused(insert, ("cron", "verified", -1, "[]"))
+
+    def test_annotation_alias_cannot_point_at_itself(self):
+        self.ok(
+            "INSERT INTO agg_roadmap_annotation_aliases"
+            " (alias_ref, stable_ref) VALUES ('roadmap:old', 'roadmap:row-1')"
+        )
+        self.refused(
+            "INSERT INTO agg_roadmap_annotation_aliases"
+            " (alias_ref, stable_ref) VALUES ('roadmap:row-1', 'roadmap:row-1')"
+        )
+
 
 class FailureTests(unittest.TestCase):
     def test_broken_migration_stops_the_run_and_is_not_recorded(self):

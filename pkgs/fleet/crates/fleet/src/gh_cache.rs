@@ -475,6 +475,20 @@ pub const CONNECT_TIMEOUT: Duration = TIER_CONNECT_TIMEOUT;
 /// This was 60s before #16826, which is exactly what made a
 /// wedged daemon indistinguishable from a hang.
 pub const REQUEST_TIMEOUT: Duration = TIER_DAEMON_TIMEOUT;
+/// Pause after a failed accept before accepting again: long
+/// enough that a persistent listener error cannot busy-spin the
+/// daemon, short enough that a transient one costs a caller
+/// nothing measurable (code#17165).
+pub const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+/// How long one accepted connection may go without delivering a
+/// request line, or block on a response write, before the daemon
+/// ends it. A healthy client sends its single request line the
+/// moment it connects; the connections that sit silent are the
+/// stuck-client herd whose pinned threads and file descriptors
+/// are the daemon half of the code#17165 wedge. Generous next to
+/// the 5s client budget on purpose: this bounds resource drain,
+/// not request latency.
+pub const CONN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Run the cache daemon forever on `bind` (code#10742
 /// `cache-serve`): accept loop, one thread per connection, one
@@ -528,7 +542,19 @@ pub fn serve_on<B: Backend + 'static>(
                     let cache = Arc::clone(&cache_worker);
                     std::thread::spawn(move || handle_conn(&cache, stream));
                 }
-                Err(_) => break,
+                // An accept error ends one pending connection,
+                // never the daemon (serve's contract above): the
+                // transient shapes — ECONNABORTED from a client
+                // that already hung up, EMFILE while a stuck-client
+                // herd drains — all pass, and breaking here is
+                // what turned them into a dead daemon that only a
+                // restart revives (code#17165). Log, back off
+                // briefly so a persistent error cannot spin, and
+                // keep accepting.
+                Err(e) => {
+                    eprintln!("fleet gh cache-serve: accept error (continuing): {e}");
+                    std::thread::sleep(ACCEPT_ERROR_BACKOFF);
+                }
             }
         }
     });
@@ -536,6 +562,16 @@ pub fn serve_on<B: Backend + 'static>(
 }
 
 fn handle_conn<B: Backend>(cache: &Cache<B>, stream: TcpStream) {
+    handle_conn_with_timeout(cache, stream, CONN_TIMEOUT);
+}
+
+fn handle_conn_with_timeout<B: Backend>(cache: &Cache<B>, stream: TcpStream, timeout: Duration) {
+    // Bound the connection's whole life (code#17165): without
+    // socket timeouts a client that connects and never finishes
+    // a request line pins this thread and one file descriptor
+    // forever, and a herd of them starves the accept loop.
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
     let mut reader = BufReader::new(stream);
     loop {
         let mut line = String::new();
@@ -858,6 +894,52 @@ mod tests {
         let bad = serde_json::json!({"v": 999u32, "op": "personal"});
         let resp = fetch_one(&addr, &bad, Duration::from_secs(2), REQUEST_TIMEOUT).unwrap();
         assert!(response_token(&resp).is_err());
+    }
+
+    // Oracle: code#17165 — a client that connects and never sends
+    // a request line does not pin its connection forever: the
+    // daemon ends the connection when the connection timeout
+    // elapses, returning the thread and the file descriptor.
+    #[test]
+    fn silent_connection_is_closed_at_the_connection_timeout() {
+        struct Never;
+        impl Backend for Never {
+            fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+                unreachable!()
+            }
+            fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+                unreachable!()
+            }
+            fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+                unreachable!()
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let cache = Cache::new(Never);
+            handle_conn_with_timeout(&cache, stream, Duration::from_millis(200));
+        });
+        // Connect as the stuck client: send nothing, just read.
+        // The daemon's close surfaces as a clean EOF (0 bytes).
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let started = Instant::now();
+        let mut buf = [0u8; 1];
+        let n = std::io::Read::read(&mut client, &mut buf).unwrap();
+        assert_eq!(n, 0, "daemon closed the silent connection");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "closed at the connection timeout, took {:?}",
+            started.elapsed()
+        );
+        server.join().unwrap();
     }
 
     // Oracle: the daemon ENTRY POINT (serve, what `fleet gh

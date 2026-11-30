@@ -643,6 +643,70 @@ describe("step chunking over a live connection (#4324)", () => {
   });
 });
 
+describe("in-flight step batches are not resent (#15146)", () => {
+  const MSG_STEPS = 1;
+  const MSG_UPDATE = 2;
+
+  const frame = (socket: FakeWebSocket, index: number): unknown[] =>
+    unpackr.unpack(socket.sent[index] as Uint8Array) as unknown[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+  });
+
+  afterEach(() => {
+    while (liveConnections.length > 0) {
+      liveConnections.pop()?.disconnect();
+    }
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  it("holds a second edit until the first batch confirms, then sends it at the confirmed version", () => {
+    const { conn, socket } = openCollab();
+    socket.deliver(validInit());
+    const view = conn.editor!.view;
+
+    // First edit: one batch goes out at version 0.
+    view.dispatch(view.state.tr.insertText("a", 1));
+    expect(socket.sent).toHaveLength(1);
+    const first = frame(socket, 0);
+    expect(first[0]).toBe(MSG_STEPS);
+    expect(first[1]).toBe(0);
+    const firstBatch = first[2] as unknown[];
+    const clientID = first[3] as number;
+    expect(firstBatch).toHaveLength(1);
+
+    // Second edit while the first batch is still unconfirmed:
+    // prosemirror-collab still reports both steps as sendable, but
+    // they must NOT go out again — the server accepts the first copy
+    // and rejects a resend at version 0 ("Version mismatch: expected
+    // 1, got 0"), and the error path resyncs the session, discarding
+    // unconfirmed edits and churning the save flow.
+    view.dispatch(view.state.tr.insertText("b", 2));
+    expect(socket.sent).toHaveLength(1);
+    expect(getSendableSteps(view)?.steps).toHaveLength(2);
+
+    // The server confirms the first batch (its broadcast Update echoes
+    // the step back): the pending step is flushed exactly once, at the
+    // now-current version 1.
+    socket.deliver([MSG_UPDATE, firstBatch, [clientID]]);
+    expect(socket.sent).toHaveLength(2);
+    const second = frame(socket, 1);
+    expect(second[0]).toBe(MSG_STEPS);
+    expect(second[1]).toBe(1);
+    expect(second[2] as unknown[]).toHaveLength(1);
+
+    // Confirming the second batch leaves nothing pending.
+    socket.deliver([MSG_UPDATE, second[2] as unknown[], [clientID]]);
+    expect(socket.sent).toHaveLength(2);
+    expect(getVersion(view.state)).toBe(2);
+  });
+});
+
 describe("UPDATE/CURSOR frame validation (#7873)", () => {
   const MSG_UPDATE = 2;
   const MSG_CURSOR = 4;

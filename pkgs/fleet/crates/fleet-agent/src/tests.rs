@@ -595,7 +595,7 @@ fn legs_that_are_down_are_named_and_the_shortlist_answers() {
     // The taken entry is gone from the file and remembered as handed out.
     let list = shortlist::load(&fake.shortlist_path()).unwrap();
     assert_eq!(list.entries.len(), 3);
-    assert!(list.recently_handed("developing-today/code", 805));
+    assert!(list.recently_handed("developing-today/code", 557));
 }
 
 #[test]
@@ -1023,7 +1023,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     fake.on("gh api", vec![ok(json!([]))]);
     crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(count_calls(&fake, "fleet gh api"), 0);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
 
     // Named plain, but plain is down: the rotation still answers, and
     // is then the route for the rest of the lookup.
@@ -1034,7 +1034,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(found[0].issue, 557);
     assert_eq!(count_calls(&fake, "gh api repos/"), 1);
-    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 10);
 
     // A value that names no route changes nothing: rotation first.
     let fake = Fake::new();
@@ -3577,6 +3577,46 @@ fn doctor_with_a_readable_mailbox_reports_the_push_rung() {
     assert_eq!(code, EXIT_OK);
     assert_eq!(out["rungs"]["push"], true);
     assert_eq!(out["legs"][0]["detail"], "the mailbox answers");
+}
+
+#[test]
+fn doctor_names_the_hosted_door_when_the_queue_leg_answers_through_it() {
+    // Oracle (#17074 item 3): the queue health answer names the
+    // hosted door as its route, so doctor's queue leg reports the
+    // door as its route — an off-tailnet seat can see which door
+    // its queue leg actually runs on.
+    let fake = Fake::new();
+    fake.on("fleet bridge inbox", vec![fail(3, NO_TOKEN)])
+        .on(
+            "fleet queue health",
+            vec![Out {
+                code: 0,
+                stdout: "project: devtoday (resolved via bitwarden)\n\
+                         route: hosted door (https://fleet-hosted.developing-today.workers.dev)\n"
+                    .to_string(),
+                stderr: String::new(),
+            }],
+        )
+        .on("fleet gh api", vec![fail(3, "no token")])
+        .on("gh api", vec![fail(1, "gh: not signed in")])
+        .on(
+            "fleet laptop-agent health",
+            vec![fail(3, "no leg answered")],
+        );
+    let (out, code) = run(&fake, &["doctor", "--agent", "muse-7"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rungs"]["queue"], true);
+    assert_eq!(out["legs"][1]["leg"], "queue");
+    assert_eq!(out["legs"][1]["ok"], true);
+    assert_eq!(out["legs"][1]["route"], "hosted");
+    assert!(
+        out["legs"][1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("hosted door"),
+        "{}",
+        out["legs"][1]
+    );
 }
 
 #[test]
