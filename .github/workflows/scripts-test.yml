@@ -119,6 +119,18 @@ jobs:
         run: |
           test -f infra/github-backup/systemd/drain-wrapper.test.sh
           bash infra/github-backup/systemd/drain-wrapper.test.sh
+      - name: Run github-backup freshness argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-freshness-arguments.sh
+          bash infra/github-backup/systemd/test-freshness-arguments.sh
+      - name: Run github-backup r2 argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-r2-arguments.sh
+          bash infra/github-backup/systemd/test-r2-arguments.sh
+      - name: Run github-backup rehost argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-rehost-arguments.sh
+          bash infra/github-backup/systemd/test-rehost-arguments.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh
