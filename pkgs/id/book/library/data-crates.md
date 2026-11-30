@@ -30,11 +30,11 @@ Features: `default = []` only. Dependents: the facade, `id-cli`, `id-events`, `i
 
 Embedding example: the facade `lib.rs` quick-start is this crate's surface reached through `id::` paths — `open_store(false).await?`, `store.as_store().blobs().add_bytes(…)`, `store.as_store().tags().set(…)`. The tag commands in [Tutorial: organise a library with tags and claims](../tutorials/organise-with-tags.md) write into this crate's tag store.
 
-## id-events — 12 public modules
+## id-events — 13 public modules
 
 Purpose (from its `Cargo.toml`): "Events layer of the id crate: event store, group projection, writer sets and sync gating (pkgs/id crate split step 2b, #4405)".
 
-Public modules: `attestation` (with `attestation/v1`), `event_store` (with submodules `anchors`, `author_events`, `chat`, `claims`, `documents`, `ingest`, `range`, `resolve`, `sync`, `validity`, `waiting_rows`, `writer_set`), `event_sync`, `graph_admission`, `groups` (with submodules `delegation`, `event`, `fold`, `friendship`, `policy`, `wire`), `idset` (with submodules `expand`, `project`, `view`), `local_claims`, `local_events`, `pull_policy`, `residency_routes`, `residency_sync`, and `world_access`; plus `pub use id_core::port`.
+Public modules: `admission` (the fixed admission pipeline that retained-event ingress routes through, #10192 slice 2), `attestation` (with `attestation/v1`), `event_store` (with submodules `anchors`, `author_events`, `chat`, `claims`, `documents`, `ingest`, `range`, `resolve`, `sync`, `validity`, `waiting_rows`, `writer_set`), `event_sync`, `graph_admission`, `groups` (with submodules `delegation`, `event`, `fold`, `friendship`, `policy`, `wire`), `idset` (with submodules `expand`, `project`, `view`), `local_claims`, `local_events`, `pull_policy`, `residency_routes`, `residency_sync`, and `world_access`; plus `pub use id_core::port`.
 
 Key types and functions: `EventStore` (behind the `Storage` / `FileStorage` file seam) and `Ingest`; the attestation family — `GenesisAgreement`, `ResultClaim`, `MatchState`, `sign_genesis`, `sign_claim`, `compute_state`, `SignError`, and in v1 `WitnessDecision`, `Objection`, `sign_witness_decision`; the group model with the deterministic `groups::fold` projection — `GroupView`, `Projection`, `Refusal`, `FoldError`, `DeviceGrant`, `friendship_id`; writer sets — `idset::{WriterSet, Entry, Excludes}` and `idset::view::expand_set`; `WorldAccess`; and `LocalEvents`, surfaced to command code through the `id-cli` bridge module `local_events`.
 
