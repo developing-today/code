@@ -1842,9 +1842,14 @@
       "id": "nixos.services.keyring-auto-unlock",
       "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
       "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "notes": "Wiring attempted by #17799 (split from #17747): with dbus/keyutils/gnome-keyring installed the suite starts and its addressing leg passes, but leg 1's locked-fresh-default-collection state does not reproduce under Ubuntu's gnome-keyring (run 46531762776). Split to #17824 (locked-login fixture or deployed-package venue); do not wire it red.",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "keyring-auto-unlock / Run keyring auto-unlock acceptance tests (#17824)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17824 (via #17799, split from #17747): the suite runs in nix-ci's keyring-auto-unlock job with gnome-keyring/keyutils/dbus/busctl from the repo's pinned nixpkgs (the deployed package set), STASH_BIN/UNLOCK_BIN at the in-repo packaged scripts. Under Ubuntu's packaged gnome-keyring its leg-1 locked-fresh-default-collection state does not reproduce (run 46531762776), which is why the venue is the nix one.",
       "related_issues": [17824, 17799, 17747, 10724]
     },
     {
