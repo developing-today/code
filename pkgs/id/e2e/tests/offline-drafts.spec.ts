@@ -47,7 +47,16 @@ const OWN_PORT = (Number(process.env.TEST_PORT) || 4173) + 11;
 const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
 const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
-/** A disposable `id serve --web --ephemeral` the spec can stop and restart. */
+/**
+ * A disposable `id serve --web` the spec can stop and restart.
+ *
+ * Deliberately NOT `--ephemeral`: that flag is in-memory storage
+ * ("content is lost when the server stops"), so a restarted server
+ * would resolve no file by name and this spec's reopen leg could
+ * never work. With `--data-dir` (which also sets the process cwd)
+ * the persistent store at `<dir>/.iroh-store` keeps the created
+ * file's blob and name tag alive across the restart (#17070).
+ */
 class OwnServer {
   private child: ChildProcess | null = null;
   private readonly dir = mkdtempSync(join(tmpdir(), "id-e2e-drafts-"));
@@ -59,7 +68,7 @@ class OwnServer {
     // created file alive for the sync leg.
     const child = spawn(
       ID_BIN,
-      ["--data-dir", this.dir, "serve", "--web", "--port", String(OWN_PORT), "--ephemeral", ...SANDBOX_FLAGS],
+      ["--data-dir", this.dir, "serve", "--web", "--port", String(OWN_PORT), ...SANDBOX_FLAGS],
       { cwd: this.dir, stdio: ["ignore", "inherit", "inherit"] },
     );
     this.child = child;
