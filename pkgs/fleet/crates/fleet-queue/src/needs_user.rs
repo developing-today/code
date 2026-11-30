@@ -18,7 +18,7 @@
 //!     [`ALERTS_INTAKE_TOKEN_SECRET`], resolved by name through
 //!     fleet-secrets — never read from a file here)
 //!   {"source": "fleet-queue",
-//!    "key": "needs-drew:<ledgerId>",
+//!    "key": "needs-user:<ledgerId>",
 //!    "severity": "warning",
 //!    "title": <question>,
 //!    "body": <context or blocker text>,
@@ -96,7 +96,7 @@ pub fn build_throat_body(block: &BlockNeedsUser) -> Value {
     let body = block.context.as_deref().unwrap_or(&block.blocker);
     json!({
         "source": "fleet-queue",
-        "key": format!("needs-drew:{}", block.ledger_id),
+        "key": format!("needs-user:{}", block.ledger_id),
         "severity": "warning",
         "title": block.question,
         "body": body,
@@ -489,7 +489,7 @@ mod tests {
             body,
             json!({
                 "source": "fleet-queue",
-                "key": "needs-drew:ledger-42",
+                "key": "needs-user:ledger-42",
                 "severity": "warning",
                 "title": "Ship the red or the blue build?",
                 "body": "Both pass CI; blue is 2 days older.",
@@ -518,7 +518,7 @@ mod tests {
             blocker: "blocked on Drew".to_string(),
         };
         let body = build_throat_body(&block);
-        assert_eq!(body["key"], json!("needs-drew:99"));
+        assert_eq!(body["key"], json!("needs-user:99"));
         assert_eq!(body["title"], json!("Proceed?"));
         // No context: the blocker text is the alert body.
         assert_eq!(body["body"], json!("blocked on Drew"));
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(nd.links.len(), 1);
         assert_eq!(nd.blocker, "waiting on Drew");
         // And the throat body built from it carries the same key.
-        assert_eq!(build_throat_body(&nd)["key"], json!("needs-drew:ledger-7"));
+        assert_eq!(build_throat_body(&nd)["key"], json!("needs-user:ledger-7"));
     }
 
     #[test]
