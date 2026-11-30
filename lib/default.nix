@@ -1866,6 +1866,48 @@ let
               python3 ${../pkgs/deploy/test_argv_property.py} ${../pkgs/deploy/deploy.py}
               mkdir -p $out
             '';
+        deploy-cloudflare-tests =
+          pkgs.runCommandLocal "check-deploy-cloudflare-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_cloudflare.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-release-tests =
+          pkgs.runCommandLocal "check-deploy-release-tests"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_release.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-iroh-dns-server-tests =
+          pkgs.runCommandLocal "check-deploy-iroh-dns-server-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              mkdir -p repo/pkgs repo/lib
+              cp -r ${../pkgs/deploy} repo/pkgs/deploy
+              cp ${../lib/default.nix} repo/lib/default.nix
+              python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              mkdir -p $out
+            '';
+        deploy-quota-recorder-tests =
+          pkgs.runCommandLocal "check-deploy-quota-recorder-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy}/test_quota_recorder.py
+              mkdir -p $out
+            '';
         deploy-list-malformed = pkgs.runCommandLocal "check-deploy-list-malformed" { } ''
           expect_invalid() {
             registry="$1"
