@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""C2 event drain runner (#9570 design record D2/D4/D5; slice C2-S2 #17077).
+"""C2 event drain runner (#9570 design record D2/D4/D5; slices
+C2-S2 #17077 and C2-S3 #17078).
+
+C2-S3 (#17078) completes the drain actions for the other queued
+kinds — `pr_open`, `ci_failure`, `mention`, `pr_review` — each
+ensuring exactly one task per item under the D5 dedupe keys, and
+wires the report's quota lines in live mode: `--quota-file` (or
+`EVENT_DRAIN_QUOTA_FILE`) points at a JSON record shaped
+`{"current": ..., "projected": ...}` written from the quota
+gatherer's latest record and C4's prediction records; without one
+the lines say so rather than guessing (D5).
 
 The github-ci Worker (slice C2-S1, #15834) is the intake of record: it
 appends raw events and derived per-kind queue rows to the fleet-queue
@@ -301,7 +311,10 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
     if not repo or not key:
         return None
     number = detail.get("number")
-    url = f"https://github.com/{repo}/issues/{number}" if number else f"https://github.com/{repo}"
+    if kind in ("pr_open", "pr_review"):
+        url = f"https://github.com/{repo}/pull/{number}" if number else f"https://github.com/{repo}"
+    else:
+        url = f"https://github.com/{repo}/issues/{number}" if number else f"https://github.com/{repo}"
     if kind == "issue_new":
         title = detail.get("title") or f"issue {number}"
         return {
@@ -335,12 +348,11 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: issue_new event past the drain cursor."},
             },
         }
-    if kind in ("pr_open", "pr_review"):
-        action = "opened" if kind == "pr_open" else "received a changes-requested review"
+    if kind == "pr_open":
         return {
-            "title": f"Shepherd {repo}#{number}: PR {action} (event drain)"[:180],
+            "title": f"Shepherd {repo}#{number}: PR opened (event drain)"[:180],
             "body": (
-                f"Ensured by the C2 event drain (#9570, slice C2-S2): {url} {action}; "
+                f"Ensured by the C2 event drain (#9570, slice C2-S3): {url} opened; "
                 "a review/shepherd task must mind the PR."
             ),
             "priority": 40,
@@ -351,8 +363,8 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "repo": repo,
                 "queue": queue,
                 "issue": {"number": number, "url": url, "title": detail.get("title"), "state_checked_at": checked_at},
-                "problem": f"PR {action} and its event crossed the drain threshold; ensure a task reviews/shepherds it.",
-                "evidence": [f"Event drain {checked_at}: {kind} event for {url}", url],
+                "problem": "PR opened and its event crossed the drain threshold; ensure a task reviews/shepherds it.",
+                "evidence": [f"Event drain {checked_at}: pr_open event for {url}", url],
                 "acceptance": ["PR reviewed or shepherded to a recorded disposition (merge, changes, or park with a wake)"],
                 "tests": ["Disposition recorded on the PR"],
                 "scope": {"include": [f"Review/shepherd of PR {repo}#{number}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
@@ -361,7 +373,46 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
                 "context_refs": [url],
-                "dedupe": {"checked_at": checked_at, "basis": f"C2 event drain: {kind} event past the drain cursor."},
+                "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: pr_open event past the drain cursor."},
+            },
+        }
+    if kind == "pr_review":
+        # The Worker derives pr_review only for a submitted
+        # changes-requested review (derive.ts), and the row carries
+        # the review id. The action is "ensure the PR's task sees
+        # the review" (#17078): the dedupe key is the PR's own key,
+        # so when a pr_open drain already ensured the PR's task this
+        # ensure returns that same task (found, never a twin), and
+        # the packet itself names the review so a task created from
+        # a review-first event carries it.
+        review_id = detail.get("review_id")
+        review_ref = f"review {review_id}" if review_id else "a changes-requested review"
+        return {
+            "title": f"Shepherd {repo}#{number}: PR received a changes-requested review (event drain)"[:180],
+            "body": (
+                f"Ensured by the C2 event drain (#9570, slice C2-S3): {url} received "
+                f"{review_ref} requesting changes; the PR's task must see the review."
+            ),
+            "priority": 40,
+            "dedupe_key": key,
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "pr_shepherd",
+                "repo": repo,
+                "queue": queue,
+                "issue": {"number": number, "url": url, "title": detail.get("title"), "state_checked_at": checked_at},
+                "review": {"review_id": review_id, "state": "changes_requested"},
+                "problem": "A changes-requested review was submitted on the PR and its event crossed the drain threshold; ensure the PR's task sees the review.",
+                "evidence": [f"Event drain {checked_at}: pr_review event for {url} ({review_ref})", url],
+                "acceptance": ["The changes requested in the named review are addressed or answered on the PR, or the PR is shepherded to a recorded disposition (merge, changes, or park with a wake)"],
+                "tests": ["Disposition recorded on the PR"],
+                "scope": {"include": [f"Review/shepherd of PR {repo}#{number}", f"The changes requested in {review_ref}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
+                "risk": {"level": "low", "flags": ["event-drain"]},
+                "priority_reason": "Normal (40): ensured by the event drain on the pr threshold.",
+                "timebox_minutes": 45,
+                "max_attempts": 1000,
+                "context_refs": [url],
+                "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: pr_review event past the drain cursor."},
             },
         }
     if kind == "ci_failure":
@@ -370,7 +421,7 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
         return {
             "title": f"CI failure {repo}: run {run_id} ({detail.get('workflow') or 'workflow'})"[:180],
             "body": (
-                f"Ensured by the C2 event drain (#9570, slice C2-S2): workflow run {run_id} "
+                f"Ensured by the C2 event drain (#9570, slice C2-S3): workflow run {run_id} "
                 f"completed with failure on the default branch of {repo}."
             ),
             "priority": 40,
@@ -382,7 +433,7 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "queue": queue,
                 "issue": {"number": number, "url": run_url, "title": detail.get("workflow"), "state_checked_at": checked_at},
                 "problem": "A default-branch workflow run failed; a task must mind the failing run.",
-                "evidence": [f"Event drain {checked_at}: ci_failure event for run {run_id}", run_url],
+                "evidence": [f"Event drain {checked_at}: ci_failure event for run {run_id} on branch {detail.get('branch') or 'default'}", run_url],
                 "acceptance": ["Failing run dispositioned: fixed forward, or filed as an issue with the failure evidence"],
                 "tests": ["Disposition recorded on the run's issue or the queue task"],
                 "scope": {"include": [f"CI failure run {run_id} in {repo}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
@@ -399,7 +450,7 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
         return {
             "title": f"Mention in {repo}#{number}: comment {comment_id} names a fleet identity"[:180],
             "body": (
-                f"Ensured by the C2 event drain (#9570, slice C2-S2): comment {comment_id} on "
+                f"Ensured by the C2 event drain (#9570, slice C2-S3): comment {comment_id} on "
                 f"{url} names a configured fleet identity; a task must answer the mention."
             ),
             "priority": 40,
@@ -640,7 +691,7 @@ def format_report(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="C2 event drain runner (#9570 slice C2-S2)")
+    ap = argparse.ArgumentParser(description="C2 event drain runner (#9570 slices C2-S2/C2-S3)")
     ap.add_argument("--run", action="store_true", help="actually drain (default: observe-only)")
     ap.add_argument("--kind", action="append", dest="kinds", help="drain only this kind (repeatable); default: kinds whose drain-due signal is set")
     ap.add_argument("--all-kinds", action="store_true", help="drain every queued kind, signal or not")
@@ -650,11 +701,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--broker-url", default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
     ap.add_argument("--queue-token-file", default=os.environ.get("REPO_QUEUE_TOKEN_FILE", ""))
     ap.add_argument("--fixture", help="JSON fixture replacing the store and enqueue path (offline/tests)")
+    ap.add_argument("--quota-file", default=os.environ.get("EVENT_DRAIN_QUOTA_FILE", ""), help="JSON quota record for the report's quota lines in live mode: {\"current\": ..., \"projected\": ...} from the quota gatherer and C4's prediction records (default: env EVENT_DRAIN_QUOTA_FILE; without one the lines say so)")
     ap.add_argument("--now", help="ISO8601 timestamp to stamp the drain with (default: now, UTC)")
     args = ap.parse_args(argv)
 
     now_iso = args.now or queue_now()
     quota = None
+    if not args.fixture and args.quota_file:
+        try:
+            quota = json.loads(Path(args.quota_file).read_text())
+        except (OSError, ValueError) as exc:
+            print(f"quota file unreadable: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(quota, dict):
+            print("quota file unreadable: top level is not a JSON object", file=sys.stderr)
+            return 2
     if args.fixture:
         try:
             fixture = json.loads(Path(args.fixture).read_text())
