@@ -3,7 +3,7 @@
 # create+save via API in process 1, SIGTERM, inspect on-disk store,
 # restart process 2, check name resolution via /api/files and /edit.
 set -u
-BIN="${1:-$PWD/target/debug/id}"
+BIN="${1:-${CARGO_TARGET_DIR:-$PWD/target}/debug/id}"
 PORT=14811
 ORIGIN="http://localhost:$PORT"
 DIR="$(mktemp -d /tmp/probe17070-XXXXXX)"
