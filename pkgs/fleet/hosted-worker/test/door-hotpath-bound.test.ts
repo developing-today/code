@@ -238,7 +238,10 @@ async function listScenario(store: QueueStore, label: string): Promise<void> {
   const evList = await executeQueueVerb(store, "timeline", { task_id: idA, limit: 1 }, env);
   const evRows = (evList["row"] as JsonObject)["rows"] as Array<Record<string, unknown>>;
   assert.equal(evRows.length, 1, `${label}: events-list limit applied in store`);
-  assert.equal(evRows[0]["kind"], "claimed", `${label}: events-list id ASC`);
+  // The enqueue verb itself emits idA's first event ("enqueued",
+  // queue.ts verbEnqueue), ahead of the appended claimed/completed —
+  // id ASC with limit 1 must surface it on every store.
+  assert.equal(evRows[0]["kind"], "enqueued", `${label}: events-list id ASC`);
 
   // Dep-recheck due scan: blocked + deps + recheck due, bounded.
   await store.updateTask(idA, {
