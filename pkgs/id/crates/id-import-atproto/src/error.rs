@@ -87,6 +87,11 @@ pub enum Error {
     /// previous manifest does not belong to the DID being applied.
     #[error("store error: {0}")]
     Store(String),
+    /// A blob fetch or blob store operation failed (slice 4): fetched
+    /// bytes that do not hash to the CID that referenced them, or a
+    /// blob backend failure.
+    #[error("blob error: {0}")]
+    Blob(String),
 }
 
 /// Result alias for this crate.
