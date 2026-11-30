@@ -1026,6 +1026,20 @@
       "related_issues": [6090]
     },
     {
+      "id": "pm-stack.dispatch-hosted",
+      "paths": ["pm-stack/dispatch-hosted/test/auth.test.ts", "pm-stack/dispatch-hosted/test/jobs.test.ts", "pm-stack/dispatch-hosted/test/worker.test.ts"],
+      "invocation": "cd pm-stack/dispatch-hosted && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test dispatch-hosted suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17804, 16886],
+      "notes": "Wired by #17804: the hosted pm-dispatch control plane's suites (29 tests: fail-closed caller auth, jobs-store Hrana wire contract, Worker surface + cron wiring) were run by no workflow and unregistered — the package's own bun test script was invoked nowhere and the release lane promotes the Worker on a /health marker alone; pm-stack-tests.yml gains a guarded step asserting the three files exist before running bun test in the package directory."
+    },
+    {
       "id": "pm-stack.claimant.poll",
       "paths": ["pm-stack/opencode-claimant/test_poll.py"],
       "invocation": "python3 -m unittest pm-stack/opencode-claimant/test_poll.py",
