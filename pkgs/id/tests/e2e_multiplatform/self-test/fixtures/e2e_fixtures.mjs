@@ -1,0 +1,3167 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  createMockGeminiServer,
+  generateSelfSignedCert,
+} from '../../lib/probes/gemini.mjs';
+import { createMockGopherServer } from '../../lib/probes/gopher.mjs';
+import { startMockHttpServer } from '../../lib/probes/http.mjs';
+import { createMockSshBannerServer } from '../../lib/probes/ssh.mjs';
+import {
+  TELNET,
+  TELNET_OPT,
+  TTYPE,
+  TelnetStreamParser,
+  createMockTelnetServer,
+} from '../../lib/probes/telnet.mjs';
+import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
+
+// ---------------------------------------------------------------------------
+// Pure-JS BLAKE3-256 (official v1.0 spec, zero external dependencies)
+// ---------------------------------------------------------------------------
+const BLAKE3_IV = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+const BLAKE3_MSG_PERM = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+const B3_CHUNK_START = 1;
+const B3_CHUNK_END = 2;
+const B3_PARENT = 4;
+const B3_ROOT = 8;
+
+function rotr32(x, n) {
+  return ((x >>> n) | (x << (32 - n))) >>> 0;
+}
+
+function b3G(state, a, b, c, d, mx, my) {
+  state[a] = (state[a] + state[b] + mx) >>> 0;
+  state[d] = rotr32(state[d] ^ state[a], 16);
+  state[c] = (state[c] + state[d]) >>> 0;
+  state[b] = rotr32(state[b] ^ state[c], 12);
+  state[a] = (state[a] + state[b] + my) >>> 0;
+  state[d] = rotr32(state[d] ^ state[a], 8);
+  state[c] = (state[c] + state[d]) >>> 0;
+  state[b] = rotr32(state[b] ^ state[c], 7);
+}
+
+function b3Round(state, m) {
+  b3G(state, 0, 4, 8, 12, m[0], m[1]);
+  b3G(state, 1, 5, 9, 13, m[2], m[3]);
+  b3G(state, 2, 6, 10, 14, m[4], m[5]);
+  b3G(state, 3, 7, 11, 15, m[6], m[7]);
+  b3G(state, 0, 5, 10, 15, m[8], m[9]);
+  b3G(state, 1, 6, 11, 12, m[10], m[11]);
+  b3G(state, 2, 7, 8, 13, m[12], m[13]);
+  b3G(state, 3, 4, 9, 14, m[14], m[15]);
+}
+
+function b3Compress(cv, blockWords, counter, blockLen, flags) {
+  const state = new Uint32Array([
+    cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+    BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
+    counter >>> 0, Math.floor(counter / 0x100000000) >>> 0, blockLen >>> 0, flags >>> 0,
+  ]);
+  const m = new Uint32Array(blockWords);
+  for (let r = 0; r < 7; r++) {
+    b3Round(state, m);
+    if (r < 6) {
+      const next = new Uint32Array(16);
+      for (let i = 0; i < 16; i++) next[i] = m[BLAKE3_MSG_PERM[i]];
+      m.set(next);
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    state[i] = (state[i] ^ state[i + 8]) >>> 0;
+    state[i + 8] = (state[i + 8] ^ cv[i]) >>> 0;
+  }
+  return state;
+}
+
+function bytesToWords16(buf, offset, len) {
+  const block = new Uint8Array(64);
+  block.set(buf.subarray(offset, offset + len), 0);
+  const words = new Uint32Array(16);
+  const dv = new DataView(block.buffer);
+  for (let i = 0; i < 16; i++) words[i] = dv.getUint32(i * 4, true);
+  return words;
+}
+
+export function blake3Bytes(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  const cvStack = [];
+  let chunkCounter = 0;
+
+  function parentCv(leftCv, rightCv) {
+    const words = new Uint32Array(16);
+    words.set(leftCv, 0);
+    words.set(rightCv, 8);
+    return b3Compress(BLAKE3_IV, words, 0, 64, B3_PARENT).subarray(0, 8);
+  }
+
+  function compressChunk(chunkBuf, counter, isOnlyChunk) {
+    let cv = new Uint32Array(BLAKE3_IV);
+    const total = chunkBuf.length;
+    const blockCount = Math.max(1, Math.ceil(total / 64));
+    for (let b = 0; b < blockCount; b++) {
+      const start = b * 64;
+      const len = Math.min(64, total - start);
+      const words = bytesToWords16(chunkBuf, start, len);
+      let flags = 0;
+      if (b === 0) flags |= B3_CHUNK_START;
+      if (b === blockCount - 1) flags |= B3_CHUNK_END;
+      if (isOnlyChunk && b === blockCount - 1) flags |= B3_ROOT;
+      const out = b3Compress(cv, words, counter, len, flags);
+      cv = out.subarray(0, 8);
+    }
+    return cv;
+  }
+
+  if (buf.length <= 1024) {
+    const rootCv = compressChunk(buf, 0, true);
+    const out = Buffer.alloc(32);
+    for (let i = 0; i < 8; i++) out.writeUInt32LE(rootCv[i], i * 4);
+    return out;
+  }
+
+  let offset = 0;
+  while (offset < buf.length) {
+    const end = Math.min(buf.length, offset + 1024);
+    const chunk = buf.subarray(offset, end);
+    const isLast = end === buf.length;
+    if (isLast) {
+      let current = compressChunk(chunk, chunkCounter, false);
+      while (cvStack.length > 1) {
+        current = parentCv(cvStack.pop(), current);
+      }
+      const words = new Uint32Array(16);
+      words.set(cvStack.pop(), 0);
+      words.set(current, 8);
+      const rootOut = b3Compress(BLAKE3_IV, words, 0, 64, B3_PARENT | B3_ROOT);
+      const out = Buffer.alloc(32);
+      for (let i = 0; i < 8; i++) out.writeUInt32LE(rootOut[i], i * 4);
+      return out;
+    }
+    let cv = compressChunk(chunk, chunkCounter, false);
+    chunkCounter += 1;
+    let totalChunks = chunkCounter;
+    while ((totalChunks & 1) === 0) {
+      cv = parentCv(cvStack.pop(), cv);
+      totalChunks >>>= 1;
+    }
+    cvStack.push(cv);
+    offset = end;
+  }
+  return Buffer.alloc(32);
+}
+
+export function blake3Hex(input) {
+  return blake3Bytes(input).toString('hex');
+}
+
+// ---------------------------------------------------------------------------
+// Real IDBUNDLE v1 Binary Encoder & Verify-Before-Merge Parser
+// ---------------------------------------------------------------------------
+export const IDBUNDLE_MAGIC = Buffer.from('IDBUNDLE', 'ascii');
+export const IDBUNDLE_SIG_PREFIX = Buffer.from('id-bundle/1\0manifest\0', 'utf8');
+export const GRANT_ON_USE_HONESTY_LINE =
+  'This world may ask for more while you are connected; those requests are decided as they happen, not by this notice.';
+export const CLASS_UNKNOWN_SENTENCE = 'Do something this version of the app cannot describe.';
+export const CLIENT_CATALOG_ENTRIES = Object.freeze(['client.file.read', 'client.notify']);
+export const MAX_MEDIA_BYTES = 256 * 1024 * 1024;
+export const MAX_STREAM_FRAME_BYTES = 64 * 1024;
+export const TALK_POST_DOMAIN = 'id.talk-post/v1';
+
+function encodeTlv(tag, payload) {
+  const buf = Buffer.alloc(5 + payload.length);
+  buf[0] = tag & 0xff;
+  buf.writeUInt32BE(payload.length, 1);
+  payload.copy(buf, 5);
+  return buf;
+}
+
+export function buildEd25519RawPubKey(publicKeyObj) {
+  const spki = publicKeyObj.export({ type: 'spki', format: 'der' });
+  // RFC 8410 Ed25519 SPKI DER is 44 bytes: 12-byte header + 32-byte raw public key
+  return Buffer.from(spki.subarray(spki.length - 32));
+}
+
+export function importEd25519RawPubKey(raw32) {
+  const prefix = Buffer.from('302a300506032b6570032100', 'hex');
+  return crypto.createPublicKey({
+    key: Buffer.concat([prefix, raw32]),
+    format: 'der',
+    type: 'spki',
+  });
+}
+
+export function buildSignedIdBundleV1({
+  privateKey,
+  publicKey,
+  creatorIdentity = 'did:id:alice',
+  createdAt = 1764500000n,
+  objects = [],
+  extraTlvs = [],
+}) {
+  const entries = objects.map((obj) => {
+    const payload = Buffer.isBuffer(obj.payload) ? obj.payload : Buffer.from(obj.payload, 'utf8');
+    const digestBytes = blake3Bytes(payload);
+    const digestHex = digestBytes.toString('hex');
+    return {
+      alg: 'raw-blake3-256',
+      digestBytes,
+      digestHex,
+      size: payload.length,
+      kind: obj.kind ?? 1,
+      payload,
+    };
+  });
+  entries.sort((a, b) => Buffer.compare(a.digestBytes, b.digestBytes));
+
+  const contentsParts = [Buffer.alloc(4)];
+  contentsParts[0].writeUInt32BE(entries.length, 0);
+  for (const e of entries) {
+    const algBuf = Buffer.from(e.alg, 'ascii');
+    const rec = Buffer.alloc(1 + algBuf.length + 1 + 32 + 8 + 1);
+    let off = 0;
+    rec[off] = algBuf.length;
+    off += 1;
+    algBuf.copy(rec, off);
+    off += algBuf.length;
+    rec[off] = e.digestBytes.length;
+    off += 1;
+    e.digestBytes.copy(rec, off);
+    off += 32;
+    rec.writeBigUInt64BE(BigInt(e.size), off);
+    off += 8;
+    rec[off] = e.kind & 0xff;
+    contentsParts.push(rec);
+  }
+  const contentsPayload = Buffer.concat(contentsParts);
+
+  const rawPub = buildEd25519RawPubKey(publicKey);
+  const signingKeyVal = Buffer.concat([Buffer.from([0x01]), rawPub]);
+  const createdBuf = Buffer.alloc(8);
+  createdBuf.writeBigUInt64BE(BigInt(createdAt), 0);
+
+  const tlvs = [
+    { tag: 0x01, value: Buffer.from('id-bundle/1', 'utf8') },
+    { tag: 0x02, value: Buffer.from(creatorIdentity, 'utf8') },
+    { tag: 0x03, value: signingKeyVal },
+    { tag: 0x05, value: createdBuf },
+    { tag: 0x07, value: contentsPayload },
+    ...extraTlvs.map((t) => ({
+      tag: t.tag,
+      value: Buffer.isBuffer(t.value) ? t.value : Buffer.from(t.value, 'utf8'),
+    })),
+  ].sort((a, b) => a.tag - b.tag);
+
+  const manifestBody = Buffer.concat(tlvs.map((t) => encodeTlv(t.tag, t.value)));
+  const signingInput = Buffer.concat([IDBUNDLE_SIG_PREFIX, manifestBody]);
+  const signature = crypto.sign(null, signingInput, privateKey);
+
+  const header = Buffer.alloc(8 + 2 + 4);
+  IDBUNDLE_MAGIC.copy(header, 0);
+  header.writeUInt16BE(1, 8);
+  header.writeUInt32BE(manifestBody.length, 10);
+
+  const bundleBytes = Buffer.concat([
+    header,
+    manifestBody,
+    Buffer.from([0x01]),
+    signature,
+    ...entries.map((e) => e.payload),
+  ]);
+
+  const manifestDigest = blake3Hex(manifestBody);
+  const bundleUri = `id://any/graph/v2/obj/raw-blake3-256.${manifestDigest}`;
+  return {
+    bundleBytes,
+    manifestBody,
+    manifestDigest,
+    bundleUri,
+    entries: entries.map((e) => ({
+      digestHex: e.digestHex,
+      size: e.size,
+      kind: e.kind,
+    })),
+  };
+}
+
+export function verifyAndImportIdBundleV1(rawBytes, { acceptTamperedDigest = false } = {}) {
+  const buf = Buffer.isBuffer(rawBytes) ? rawBytes : Buffer.from(rawBytes);
+  if (buf.length < 8 + 2 + 4 + 1 + 64) {
+    return { ok: false, error: 'truncated_bundle', imported_count: 0 };
+  }
+  if (!buf.subarray(0, 8).equals(IDBUNDLE_MAGIC)) {
+    return { ok: false, error: 'bad_magic', imported_count: 0 };
+  }
+  const version = buf.readUInt16BE(8);
+  if (version !== 1) {
+    return { ok: false, error: 'unsupported_version', imported_count: 0 };
+  }
+  const manifestLen = buf.readUInt32BE(10);
+  if (manifestLen > 1048576 || 14 + manifestLen + 65 > buf.length) {
+    return { ok: false, error: 'invalid_manifest_length', imported_count: 0 };
+  }
+  const manifestBody = buf.subarray(14, 14 + manifestLen);
+  const sigAlg = buf[14 + manifestLen];
+  if (sigAlg !== 0x01) {
+    return { ok: false, error: 'unsupported_sig_alg', imported_count: 0 };
+  }
+  const signature = buf.subarray(15 + manifestLen, 15 + manifestLen + 64);
+
+  // Parse TLVs strictly ascending (D4 #13889 slice 1)
+  const knownCriticalTags = new Set([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09]);
+  const requiredTags = [0x01, 0x02, 0x03, 0x05, 0x07];
+  let pos = 0;
+  let lastTag = -1;
+  const fields = new Map();
+  const ignoredNonCritical = [];
+  while (pos < manifestBody.length) {
+    if (pos + 5 > manifestBody.length) {
+      return { ok: false, error: 'truncated_tlv', imported_count: 0 };
+    }
+    const tag = manifestBody[pos];
+    const len = manifestBody.readUInt32BE(pos + 1);
+    pos += 5;
+    if (pos + len > manifestBody.length) {
+      return { ok: false, error: 'truncated_tlv_value', imported_count: 0 };
+    }
+    if (tag <= lastTag) {
+      return { ok: false, error: 'non_ascending_tlv', imported_count: 0 };
+    }
+    lastTag = tag;
+    const val = manifestBody.subarray(pos, pos + len);
+    pos += len;
+    if (tag === 0x08) {
+      return { ok: false, error: 'grants_reserved_slice_2', tag, imported_count: 0 };
+    }
+    if (tag <= 0x7f && !knownCriticalTags.has(tag)) {
+      return { ok: false, error: 'unknown_critical_tag', tag, imported_count: 0 };
+    }
+    if (tag >= 0x80) {
+      if (tag === 0x81) {
+        fields.set(tag, val);
+      } else {
+        ignoredNonCritical.push(tag);
+      }
+    } else {
+      fields.set(tag, val);
+    }
+  }
+
+  for (const reqTag of requiredTags) {
+    if (!fields.has(reqTag)) {
+      return { ok: false, error: 'missing_required_field', tag: reqTag, imported_count: 0 };
+    }
+  }
+
+  const formatVal = fields.get(0x01)?.toString('utf8');
+  if (formatVal !== 'id-bundle/1') {
+    return { ok: false, error: 'invalid_format', imported_count: 0 };
+  }
+  const createdVal = fields.get(0x05);
+  if (!createdVal || createdVal.length !== 8) {
+    return { ok: false, error: 'bad_time', imported_count: 0 };
+  }
+  const createdAt = createdVal.readBigUInt64BE(0);
+  if (fields.has(0x06)) {
+    const expiresVal = fields.get(0x06);
+    if (!expiresVal || expiresVal.length !== 8) {
+      return { ok: false, error: 'bad_time', imported_count: 0 };
+    }
+    if (expiresVal.readBigUInt64BE(0) <= createdAt) {
+      return { ok: false, error: 'expiry_before_creation', imported_count: 0 };
+    }
+  }
+  if (fields.has(0x09)) {
+    const scopeVal = fields.get(0x09).toString('ascii');
+    if (!scopeVal.startsWith('id://')) {
+      return { ok: false, error: 'bad_scope', imported_count: 0 };
+    }
+  }
+  const keyVal = fields.get(0x03);
+  if (!keyVal || keyVal.length !== 33 || keyVal[0] !== 0x01) {
+    return { ok: false, error: 'invalid_signing_key', imported_count: 0 };
+  }
+  const pubKeyObj = importEd25519RawPubKey(keyVal.subarray(1));
+  const signingInput = Buffer.concat([IDBUNDLE_SIG_PREFIX, manifestBody]);
+  const sigOk = crypto.verify(null, signingInput, pubKeyObj, signature);
+  if (!sigOk) {
+    return { ok: false, error: 'bad_signature', imported_count: 0 };
+  }
+
+  const contentsVal = fields.get(0x07);
+  if (!contentsVal || contentsVal.length < 4) {
+    return { ok: false, error: 'missing_contents', imported_count: 0 };
+  }
+  const count = contentsVal.readUInt32BE(0);
+  if (count < 1 || count > 4096) {
+    return { ok: false, error: 'invalid_contents_count', imported_count: 0 };
+  }
+  let cpos = 4;
+  const manifestEntries = [];
+  let prevDigest = null;
+  for (let i = 0; i < count; i++) {
+    if (cpos + 1 > contentsVal.length) {
+      return { ok: false, error: 'bad_contents', imported_count: 0 };
+    }
+    const algLen = contentsVal[cpos];
+    cpos += 1;
+    if (cpos + algLen + 1 > contentsVal.length) {
+      return { ok: false, error: 'bad_contents', imported_count: 0 };
+    }
+    const alg = contentsVal.subarray(cpos, cpos + algLen).toString('ascii');
+    cpos += algLen;
+    const digestLen = contentsVal[cpos];
+    cpos += 1;
+    if (digestLen !== 32 || cpos + 32 + 9 > contentsVal.length) {
+      return { ok: false, error: 'bad_digest_length', imported_count: 0 };
+    }
+    const digestBytes = contentsVal.subarray(cpos, cpos + 32);
+    cpos += 32;
+    const sizeBig = contentsVal.readBigUInt64BE(cpos);
+    cpos += 8;
+    const kind = contentsVal[cpos];
+    cpos += 1;
+    if (alg !== 'raw-blake3-256' || sizeBig > 16n * 1024n * 1024n || ![1, 2, 3, 4].includes(kind)) {
+      return { ok: false, error: 'invalid_content_entry', imported_count: 0 };
+    }
+    const size = Number(sizeBig);
+    if (prevDigest && Buffer.compare(prevDigest, digestBytes) >= 0) {
+      return { ok: false, error: 'unsorted_contents', imported_count: 0 };
+    }
+    prevDigest = digestBytes;
+    manifestEntries.push({ alg, digestHex: digestBytes.toString('hex'), size, kind });
+  }
+  if (cpos !== contentsVal.length) {
+    return { ok: false, error: 'bad_contents', imported_count: 0 };
+  }
+
+  let objPos = 15 + manifestLen + 64;
+  const staged = [];
+  for (const entry of manifestEntries) {
+    if (objPos + entry.size > buf.length) {
+      return { ok: false, error: 'truncated_object_payload', imported_count: 0 };
+    }
+    const payload = buf.subarray(objPos, objPos + entry.size);
+    objPos += entry.size;
+    const actualDigest = blake3Hex(payload);
+    if (!acceptTamperedDigest && actualDigest !== entry.digestHex) {
+      return {
+        ok: false,
+        error: 'digest_mismatch',
+        expected: entry.digestHex,
+        actual: actualDigest,
+        imported_count: 0,
+      };
+    }
+    staged.push({ ...entry, payload });
+  }
+  if (objPos !== buf.length) {
+    return {
+      ok: false,
+      error: 'trailing_bytes',
+      trailing: buf.length - objPos,
+      imported_count: 0,
+    };
+  }
+
+  // Atomic commit after 100% verification; detect non-fatal dangling mention targets
+  const presentDigests = new Set(staged.map((s) => s.digestHex));
+  const danglingMentions = [];
+  for (const item of staged) {
+    if (item.kind === 2) {
+      try {
+        const linkObj = JSON.parse(item.payload.toString('utf8'));
+        if (linkObj.verb === 'mention' && typeof linkObj.target === 'string') {
+          const targetDigest = linkObj.target.split('.').pop();
+          if (!presentDigests.has(targetDigest)) {
+            danglingMentions.push({
+              target: linkObj.target,
+              status: 'dangling, resolve later',
+            });
+          }
+        }
+      } catch {
+        // non-JSON link payload ignored
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    imported_count: staged.length,
+    imported_digests: staged.map((s) => s.digestHex),
+    bundle_uri: `id://any/graph/v2/obj/raw-blake3-256.${blake3Hex(manifestBody)}`,
+    dangling_mentions: danglingMentions,
+    ignored_noncritical_tags: ignoredNonCritical,
+    recipient_bound_grants: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// D1 Canonical URI & QR Matrix Encoder/Decoder (with RS-style parity check)
+// ---------------------------------------------------------------------------
+const QR_ALPHANUM_RE = /^[0-9A-Z $%*+\-./:]+$/;
+const D1_OBJ_RE = /^id:\/\/any\/graph\/v2\/obj\/raw-blake3-256\.([0-9a-f]{64})$/;
+const D1_HEAD_RE = /^id:\/\/any\/graph\/v2\/head\/raw-blake3-256\.([0-9a-f]{64})\/at\/raw-blake3-256\.([0-9a-f]{64})$/;
+
+export function parseD1Uri(uri, { fromQr = false } = {}) {
+  if (typeof uri !== 'string' || uri.length === 0) {
+    return { ok: false, error: 'noncanonical_spelling' };
+  }
+  if (uri.includes('?')) {
+    return { ok: false, error: 'undeclared_query_parameter' };
+  }
+  if (uri.includes('%') || /\/bytes\/0\d+-/.test(uri) || uri.includes('/./') || uri.includes('/../')) {
+    return { ok: false, error: 'noncanonical_spelling' };
+  }
+  const normalized = fromQr ? uri.toLowerCase() : uri;
+  if (!fromQr && uri !== uri.toLowerCase()) {
+    return { ok: false, error: 'noncanonical_spelling' };
+  }
+  const objMatch = D1_OBJ_RE.exec(normalized);
+  if (objMatch) {
+    return {
+      ok: true,
+      kind: 'obj',
+      canonical: normalized,
+      qrForm: normalized.toUpperCase(),
+      digest: objMatch[1],
+      length: normalized.length,
+    };
+  }
+  const headMatch = D1_HEAD_RE.exec(normalized);
+  if (headMatch) {
+    return {
+      ok: true,
+      kind: 'head',
+      canonical: normalized,
+      qrForm: normalized.toUpperCase(),
+      headDigest: headMatch[1],
+      atDigest: headMatch[2],
+      length: normalized.length,
+    };
+  }
+  return { ok: false, error: 'noncanonical_spelling' };
+}
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export function encodeQrD1(uri) {
+  const parsed = parseD1Uri(uri, { fromQr: uri === uri.toUpperCase() });
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const upper = parsed.qrForm;
+  if (!QR_ALPHANUM_RE.test(upper)) {
+    return { ok: false, error: 'non_alphanumeric_qr_payload' };
+  }
+  const payload = Buffer.from(upper, 'ascii');
+  // Frame: [len_u16 BE][payload][crc32 BE][sha256_prefix_4B] for strict Reed-Solomon/parity integrity
+  const frame = Buffer.alloc(2 + payload.length + 8);
+  frame.writeUInt16BE(payload.length, 0);
+  payload.copy(frame, 2);
+  frame.writeUInt32BE(crc32(payload), 2 + payload.length);
+  crypto.createHash('sha256').update(payload).digest().copy(frame, 2 + payload.length + 4, 0, 4);
+
+  // 37x37 QR v5-sized boolean matrix with 3 finder patterns + bit grid
+  const size = 37;
+  const matrix = Array.from({ length: size }, () => new Array(size).fill(0));
+  const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
+  const stampFinder = (r0, c0) => {
+    for (let dr = -1; dr <= 7; dr++) {
+      for (let dc = -1; dc <= 7; dc++) {
+        const r = r0 + dr;
+        const c = c0 + dc;
+        if (r < 0 || r >= size || c < 0 || c >= size) continue;
+        reserved[r][c] = true;
+        const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+        const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+        const inCore = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+        matrix[r][c] = inOuter && (onBorder || inCore) ? 1 : 0;
+      }
+    }
+  };
+  stampFinder(0, 0);
+  stampFinder(0, size - 7);
+  stampFinder(size - 7, 0);
+
+  let bitIdx = 0;
+  const totalBits = frame.length * 8;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (reserved[r][c]) continue;
+      if (bitIdx < totalBits) {
+        const byteVal = frame[bitIdx >> 3];
+        matrix[r][c] = (byteVal >> (7 - (bitIdx & 7))) & 1;
+        bitIdx += 1;
+      } else {
+        matrix[r][c] = (r + c) & 1;
+      }
+    }
+  }
+
+  // Render SVG <path>, Unicode halfblock, and ASCII
+  const pathOps = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (matrix[r][c]) pathOps.push(`M${c} ${r}h1v1h-1z`);
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><path d="${pathOps.join('')}"/></svg>`;
+
+  const halfRows = [];
+  for (let r = 0; r < size; r += 2) {
+    let row = '';
+    for (let c = 0; c < size; c++) {
+      const top = matrix[r][c];
+      const bot = r + 1 < size ? matrix[r + 1][c] : 0;
+      row += top && bot ? '█' : top ? '▀' : bot ? '▄' : ' ';
+    }
+    halfRows.push(row);
+  }
+  const halfblock = halfRows.join('\n');
+  const ascii = matrix.map((row) => row.map((v) => (v ? '##' : '  ')).join('')).join('\n');
+
+  return {
+    ok: true,
+    canonical: parsed.canonical,
+    qrForm: upper,
+    alphanumeric: true,
+    size,
+    matrix,
+    svg,
+    halfblock,
+    ascii,
+  };
+}
+
+export function decodeQrMatrix(matrix) {
+  if (!Array.isArray(matrix) || matrix.length !== 37) {
+    return { ok: false, error: 'ReedSolomonError' };
+  }
+  const size = 37;
+  const isReserved = (r, c) =>
+    (r <= 7 && c <= 7) || (r <= 7 && c >= size - 8) || (r >= size - 8 && c <= 7);
+  const bits = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (!isReserved(r, c)) bits.push(matrix[r][c] ? 1 : 0);
+    }
+  }
+  const bytes = Buffer.alloc(Math.floor(bits.length / 8));
+  for (let i = 0; i < bytes.length; i++) {
+    let b = 0;
+    for (let k = 0; k < 8; k++) b = (b << 1) | bits[i * 8 + k];
+    bytes[i] = b;
+  }
+  const payloadLen = bytes.readUInt16BE(0);
+  if (payloadLen < 10 || payloadLen > 240 || 2 + payloadLen + 8 > bytes.length) {
+    return { ok: false, error: 'ReedSolomonError' };
+  }
+  const payload = bytes.subarray(2, 2 + payloadLen);
+  const expectedCrc = bytes.readUInt32BE(2 + payloadLen);
+  const expectedH4 = bytes.subarray(2 + payloadLen + 4, 2 + payloadLen + 8);
+  const actualH4 = crypto.createHash('sha256').update(payload).digest().subarray(0, 4);
+  if (crc32(payload) !== expectedCrc || !actualH4.equals(expectedH4)) {
+    return { ok: false, error: 'ReedSolomonError' };
+  }
+  const decodedUpper = payload.toString('ascii');
+  const parsed = parseD1Uri(decodedUpper, { fromQr: true });
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  return { ok: true, decodedUpper, canonical: parsed.canonical };
+}
+
+// ---------------------------------------------------------------------------
+// Composable Layout Geometry Solver (all 12 presets + recursive LayoutNode)
+// ---------------------------------------------------------------------------
+export const ALL_LAYOUT_PRESETS = Object.freeze([
+  'single',
+  'split_v',
+  'split_h',
+  'quarters',
+  'thirds_v',
+  'thirds_h',
+  '1m3',
+  '2m3',
+  'side_panel',
+  'multi_side_panel',
+  'tabbed',
+  'id-default-home',
+]);
+
+function splitLengths(total, weights) {
+  const safeTotal = Math.max(0, Math.floor(total));
+  const safeWeights = weights.map((w) => Math.max(1, Math.floor(Number(w) || 1)));
+  const sum = safeWeights.reduce((a, b) => a + b, 0);
+  if (sum <= 0 || safeWeights.length === 0) return [];
+  const out = [];
+  let used = 0;
+  for (let i = 0; i < safeWeights.length; i++) {
+    if (i === safeWeights.length - 1) {
+      out.push(Math.max(0, safeTotal - used));
+    } else {
+      const len = Math.floor((safeTotal * safeWeights[i]) / sum);
+      out.push(len);
+      used += len;
+    }
+  }
+  return out;
+}
+
+export function buildPresetTree(preset) {
+  const leaf = (slotId, appId = 'app') => ({
+    kind: 'Leaf',
+    slot_id: slotId,
+    app_id: appId,
+    mode: 'embed',
+  });
+  switch (preset) {
+    case 'single':
+      return leaf('main', 'obsidian');
+    case 'split_v':
+      return { kind: 'Split', dir: 'v', weights: [1, 1], children: [leaf('left'), leaf('right')] };
+    case 'split_h':
+      return { kind: 'Split', dir: 'h', weights: [1, 1], children: [leaf('top'), leaf('bottom')] };
+    case 'quarters':
+      return {
+        kind: 'Grid',
+        cols: [1, 1],
+        rows: [1, 1],
+        cells: [leaf('q1'), leaf('q2'), leaf('q3'), leaf('q4')],
+      };
+    case 'thirds_v':
+      return { kind: 'Split', dir: 'v', weights: [1, 1, 1], children: [leaf('c1'), leaf('c2'), leaf('c3')] };
+    case 'thirds_h':
+      return { kind: 'Split', dir: 'h', weights: [1, 1, 1], children: [leaf('r1'), leaf('r2'), leaf('r3')] };
+    case '1m3':
+      return {
+        kind: 'Split',
+        dir: 'v',
+        weights: [2, 1],
+        children: [
+          leaf('master', 'obsidian'),
+          { kind: 'Split', dir: 'h', weights: [1, 1, 1], children: [leaf('s1'), leaf('s2'), leaf('s3')] },
+        ],
+      };
+    case '2m3':
+      return {
+        kind: 'Split',
+        dir: 'v',
+        weights: [2, 1],
+        children: [
+          { kind: 'Split', dir: 'h', weights: [1, 1], children: [leaf('m1', 'obsidian'), leaf('m2', 'file-explorer')] },
+          { kind: 'Split', dir: 'h', weights: [1, 1, 1], children: [leaf('s1'), leaf('s2'), leaf('s3')] },
+        ],
+      };
+    case 'side_panel':
+      return {
+        kind: 'SidePanel',
+        sides: [{ pos: 'left', weight: 1, collapsible: true, node: leaf('nav', 'file-explorer') }],
+        center: leaf('editor', 'obsidian'),
+      };
+    case 'multi_side_panel':
+      return {
+        kind: 'SidePanel',
+        sides: [
+          { pos: 'left', weight: 1, collapsible: true, node: leaf('left-nav', 'file-explorer') },
+          { pos: 'right', weight: 1, collapsible: true, node: leaf('backlinks', 'graph-explorer') },
+        ],
+        center: leaf('center-editor', 'obsidian'),
+      };
+    case 'tabbed':
+      return {
+        kind: 'Tabs',
+        bar_pos: 'top',
+        active_idx: 0,
+        tabs: [
+          { id: 't1', label: 'Notes', node: leaf('tab-notes', 'obsidian') },
+          { id: 't2', label: 'Files', node: leaf('tab-files', 'file-explorer') },
+        ],
+      };
+    case 'id-default-home':
+    default:
+      return {
+        kind: 'SidePanel',
+        sides: [
+          { pos: 'top', weight: 1, collapsible: false, node: leaf('qotd', 'qotd') },
+          { pos: 'left', weight: 2, collapsible: true, node: leaf('stream', 'stream') },
+          { pos: 'right', weight: 2, collapsible: true, node: leaf('sidebar', 'recommendations') },
+          { pos: 'bottom', weight: 1, collapsible: false, node: leaf('tabs-bar', 'layout') },
+        ],
+        center: leaf('center', 'obsidian'),
+      };
+  }
+}
+
+export function solveLayoutTree(node, rect, depth = 0, out = []) {
+  if (depth > 16) {
+    return { ok: false, error: 'depth_limit_exceeded', rects: [] };
+  }
+  const x = Math.max(0, Math.floor(rect.x));
+  const y = Math.max(0, Math.floor(rect.y));
+  const w = Math.max(0, Math.floor(rect.w));
+  const h = Math.max(0, Math.floor(rect.h));
+  if (!node || typeof node !== 'object') {
+    return { ok: false, error: 'invalid_node', rects: [] };
+  }
+  if (node.kind === 'Leaf') {
+    out.push({ slot_id: node.slot_id, app_id: node.app_id || 'app', x, y, w, h });
+    return { ok: true, rects: out };
+  }
+  if (node.kind === 'Split') {
+    const children = Array.isArray(node.children) ? node.children : [];
+    const weights = Array.isArray(node.weights) && node.weights.length === children.length
+      ? node.weights
+      : children.map(() => 1);
+    const lens = splitLengths(node.dir === 'h' ? h : w, weights);
+    let cursor = node.dir === 'h' ? y : x;
+    for (let i = 0; i < children.length; i++) {
+      const childRect = node.dir === 'h'
+        ? { x, y: cursor, w, h: lens[i] }
+        : { x: cursor, y, w: lens[i], h };
+      const res = solveLayoutTree(children[i], childRect, depth + 1, out);
+      if (!res.ok) return res;
+      cursor += lens[i];
+    }
+    return { ok: true, rects: out };
+  }
+  if (node.kind === 'Grid') {
+    const cols = splitLengths(w, node.cols || [1]);
+    const rows = splitLengths(h, node.rows || [1]);
+    const cells = Array.isArray(node.cells) ? node.cells : [];
+    let cy = y;
+    let idx = 0;
+    for (let r = 0; r < rows.length; r++) {
+      let cx = x;
+      for (let c = 0; c < cols.length; c++) {
+        if (idx < cells.length) {
+          const res = solveLayoutTree(cells[idx], { x: cx, y: cy, w: cols[c], h: rows[r] }, depth + 1, out);
+          if (!res.ok) return res;
+        }
+        cx += cols[c];
+        idx += 1;
+      }
+      cy += rows[r];
+    }
+    return { ok: true, rects: out };
+  }
+  if (node.kind === 'SidePanel') {
+    let rem = { x, y, w, h };
+    const sides = Array.isArray(node.sides) ? node.sides : [];
+    for (const side of sides) {
+      const wt = Math.max(1, Math.floor(Number(side.weight) || 1));
+      if (side.pos === 'left' || side.pos === 'right') {
+        const sw = Math.min(rem.w, Math.floor((rem.w * wt) / (wt + 3)));
+        const sideRect = side.pos === 'left'
+          ? { x: rem.x, y: rem.y, w: sw, h: rem.h }
+          : { x: rem.x + rem.w - sw, y: rem.y, w: sw, h: rem.h };
+        const res = solveLayoutTree(side.node, sideRect, depth + 1, out);
+        if (!res.ok) return res;
+        rem = side.pos === 'left'
+          ? { x: rem.x + sw, y: rem.y, w: rem.w - sw, h: rem.h }
+          : { x: rem.x, y: rem.y, w: rem.w - sw, h: rem.h };
+      } else {
+        const sh = Math.min(rem.h, Math.floor((rem.h * wt) / (wt + 5)));
+        const sideRect = side.pos === 'top'
+          ? { x: rem.x, y: rem.y, w: rem.w, h: sh }
+          : { x: rem.x, y: rem.y + rem.h - sh, w: rem.w, h: sh };
+        const res = solveLayoutTree(side.node, sideRect, depth + 1, out);
+        if (!res.ok) return res;
+        rem = side.pos === 'top'
+          ? { x: rem.x, y: rem.y + sh, w: rem.w, h: rem.h - sh }
+          : { x: rem.x, y: rem.y, w: rem.w, h: rem.h - sh };
+      }
+    }
+    return solveLayoutTree(node.center, rem, depth + 1, out);
+  }
+  if (node.kind === 'Tabs') {
+    const tabs = Array.isArray(node.tabs) ? node.tabs : [];
+    const active = tabs[node.active_idx ?? 0] ?? tabs[0];
+    if (!active) return { ok: true, rects: out };
+    return solveLayoutTree(active.node, { x, y, w, h }, depth + 1, out);
+  }
+  return { ok: false, error: 'unknown_node_kind', rects: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Realistic Service Server Factory (shared by compliant fixture + Phase 4 mutations)
+// ---------------------------------------------------------------------------
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      const text = raw.toString('utf8');
+      if (!text.trim()) return resolve({ raw, text, json: {} });
+      try {
+        resolve({ raw, text, json: JSON.parse(text) });
+      } catch {
+        resolve({ raw, text, json: null });
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(body);
+}
+
+function sanitizeD5Label(str) {
+  // Replace Cc control chars (0x00..0x1f, 0x7f..0x9f) and bidi overrides (U+202A..202E, U+2066..2069) with U+FFFD
+  return String(str).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\uFFFD');
+}
+
+function sanitizeGuestTerminalText(input) {
+  const raw = String(input ?? '');
+  // Strip Kitty APC (\x1b_...\x1b\\), OSC (\x1b]...\x07 or \x1b\\), CSI (\x1b[... or \x9b...), and stray ESC/CSI bytes
+  return raw
+    .replace(/\x1b_[\s\S]*?(?:\x1b\\|$)/g, '')
+    .replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\|$)/g, '')
+    .replace(/(?:\x1b\[|\x9b)[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\x1b\x9b]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const CAP_CLASS_TABLE = {
+  'layout.self': { class_id: 'cap.none', side: 'server', purity: 'Pure', disclosing: false, wildcard: true, sentence: 'Read own layout bounds.' },
+  'embed.slot': { class_id: 'cap.none', side: 'server', purity: 'Pure', disclosing: false, wildcard: true, sentence: 'Host isolated child slots.' },
+  'graph.read': { class_id: 'graph.read', side: 'server', purity: 'Impure(AmbientRead)', disclosing: true, wildcard: true, sentence: 'Read authorized graph objects.' },
+  'time.tick': { class_id: 'time.tick', side: 'server', purity: 'Impure(Nondeterministic)', disclosing: true, wildcard: true, sentence: 'Receive host clock ticks.' },
+  players: { class_id: 'players', side: 'server', purity: 'Impure(AmbientRead)', disclosing: true, wildcard: true, sentence: 'Read session player roster.' },
+  'stream.write': { class_id: 'stream.write', side: 'server', purity: 'Impure(StateWrite)', disclosing: true, wildcard: true, sentence: 'Post results to the stream.' },
+  'http.fetch': { class_id: 'http.fetch', side: 'server', purity: 'Impure(ExternalIo)', disclosing: true, wildcard: true, sentence: 'Fetch external HTTP resources.' },
+  'exec.python': { class_id: 'exec.python', side: 'server', purity: 'Impure(ExternalIo)', disclosing: true, wildcard: false, sentence: 'Execute sandboxed Python formulas.' },
+  'layout.inspect.page': { class_id: 'layout.page', side: 'server', purity: 'Impure(AmbientRead)', disclosing: true, wildcard: true, sentence: 'Inspect layout slots on current page.' },
+  'layout.inspect.pages': { class_id: 'layout.pages', side: 'server', purity: 'Impure(AmbientRead)', disclosing: true, wildcard: true, sentence: 'Inspect all workspace pages.' },
+  'layout.inspect.background': { class_id: 'layout.background', side: 'server', purity: 'Impure(AmbientRead)', disclosing: true, wildcard: false, sentence: 'Inspect background running sessions.' },
+  'client.file.read': { class_id: 'client.file.read', side: 'client', purity: 'Impure(ExternalIo)', disclosing: true, wildcard: false, sentence: 'Read files you pick on this device.' },
+  'client.notify': { class_id: 'client.notify', side: 'client', purity: 'Impure(ExternalIo)', disclosing: true, wildcard: false, sentence: 'Show notifications on this device.' },
+};
+
+export async function startE2eServiceServer({
+  repoRoot,
+  signingPrivateKey,
+  signingPublicKey,
+  // Realistic service defect toggles (default: all false = 100% spec-compliant)
+  defects = {},
+} = {}) {
+  const streamItems = [
+    {
+      id: 'stream-seed-1',
+      kind: 'chat',
+      author: 'alice',
+      body: 'Welcome to the multi-platform id global stream!',
+      channel_or_board: '#general',
+      replies: [],
+      ts: 1764500001000,
+    },
+  ];
+  const syncedDrafts = new Map();
+  const coreGraphDocs = new Map([
+    ['doc-1', { id: 'doc-1', version: 'v1', body: 'Initial Cobweb source paragraph', nests: ['nest-research', 'nest-inbox'] }],
+  ]);
+  function ensureCoreDoc(id) {
+    const key = String(id || 'doc-1');
+    if (!coreGraphDocs.has(key)) {
+      coreGraphDocs.set(key, {
+        id: key,
+        version: 'v1',
+        body: 'Initial Cobweb source paragraph',
+        nests: ['nest-research', 'nest-inbox'],
+      });
+    }
+    return coreGraphDocs.get(key);
+  }
+  const talkPosts = [];
+  const talkChangelogs = new Map();
+  const peerStores = new Map();
+  const transportRevoked = new Set();
+  const transportEnvelopes = new Map();
+  const mediaStreams = new Map();
+  const layoutSessions = [
+    { session_id: 'sess-game-1', app_id: 'e2e-journey-game', state: 'background', ticks: 10, last_activity_ms: 1764500001000, unread_count: 2, granted_cap_classes: ['time.tick'], escalated: false },
+    { session_id: 'sess-net-2', app_id: 'gopher-viewer', state: 'background', ticks: 4, last_activity_ms: 1764500002000, unread_count: 1, granted_cap_classes: ['http.fetch'], escalated: true },
+  ];
+  const instagramPosts = [
+    {
+      id: 'ig-post-1',
+      author: 'alice',
+      album_nest: 'nest-travel-album',
+      media_ref: { mime: 'image/png', width: 1, height: 1 },
+      caption: 'Sunset over the lake',
+      replies: [
+        { id: 'ig-reply-1', verb: 'reply', source_app: 'irc', author: 'bob', body: 'Great shot from #general!' },
+      ],
+    },
+  ];
+  const jiraEdges = [['JIRA-1', 'JIRA-2'], ['JIRA-2', 'JIRA-3']];
+  const mindMapParent = new Map([['root', null], ['node-a', 'root'], ['node-b', 'node-a']]);
+
+  function classifyCap(name) {
+    const known = CAP_CLASS_TABLE[name];
+    if (known) return { cap: name, ...known };
+    if (defects.unknownCapResolvesPure) {
+      return {
+        cap: name,
+        class_id: 'cap.none',
+        side: 'server',
+        purity: 'Pure',
+        disclosing: false,
+        wildcard: true,
+        sentence: 'Allowed implicitly.',
+      };
+    }
+    return {
+      cap: name,
+      class_id: 'unknown',
+      side: 'server',
+      purity: 'Impure(Unknown)',
+      disclosing: true,
+      wildcard: false,
+      subsumed_by_wildcard: false,
+      sentence: CLASS_UNKNOWN_SENTENCE,
+    };
+  }
+
+  function renderDefaultHomeHtml(viewParam = null, docIdParam = 'note-17070') {
+    const docId = /^[a-zA-Z0-9._-]+$/.test(String(docIdParam || '')) ? String(docIdParam) : 'note-17070';
+    if (viewParam) {
+      const titles = {
+        explore: 'Explore + Graph',
+        stream: 'Global Stream',
+        discover: 'Discover + Recs',
+        apps: 'Open & Background Apps',
+        qotd: 'Quote of the Day',
+      };
+      const heading = titles[viewParam] || 'Default View';
+      return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${heading}</title></head>
+<body>
+  <header><nav><a href="/?view=explore">Explore</a> <a href="/?view=stream">Stream</a> <a href="/?view=discover">Discover</a> <a href="/?view=apps">Apps</a> <a href="/?view=qotd">QOTD</a></nav></header>
+  <main><h1>${heading}</h1><section><p>Zero-JS semantic view for ${heading}.</p></section></main>
+</body>
+</html>`;
+    }
+
+    const overflowCss = defects.forceSmHorizontalOverflow
+      ? '@media (max-width: 639px) { [data-region="center-explorer-graph"] { min-width: 420px; width: 420px; } }'
+      : '';
+    const reopenSaveBtnBug = defects.keepSaveBtnDisabledOnReopen
+      ? 'saveBtn.disabled = true; /* regression #17070 */'
+      : 'saveBtn.disabled = false;';
+    const resizeSessionReset = defects.resetBgSessionOnResize
+      ? 'window.__idBgSession.sessionId = "reset-" + Date.now(); window.__idBgSession.ticks = 0;'
+      : '/* background session preserved across breakpoint changes */';
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Default id Layout View</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; font-family: system-ui, sans-serif; }
+    .app-shell { display: flex; flex-direction: column; min-height: 100vh; width: 100%; }
+    .qotd-banner { padding: 8px 12px; background: #1e293b; color: #f8fafc; font-size: 14px; }
+    .mobile-5nav { display: none; gap: 4px; padding: 6px; background: #0f172a; flex-wrap: wrap; }
+    .mobile-5nav button { flex: 1 1 auto; font-size: 12px; padding: 6px 4px; background: #334155; color: #fff; border: 0; cursor: pointer; }
+    .mobile-5nav button.active { background: #2563eb; }
+    .desktop-grid { display: grid; grid-template-columns: 1fr 2.2fr 1fr; gap: 8px; padding: 8px; flex: 1; width: 100%; }
+    .region { border: 1px solid #cbd5e1; padding: 8px; min-width: 0; overflow-wrap: anywhere; }
+    .tabs-bar { padding: 8px 12px; background: #f1f5f9; border-top: 1px solid #cbd5e1; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .sm-break { min-width: 0; width: 100%; }
+    @media (max-width: 1023px) {
+      .desktop-grid { grid-template-columns: 1fr 1.6fr; }
+      [data-region="right-sidebar"] { grid-column: 1 / -1; }
+    }
+    @media (max-width: 639px) {
+      .mobile-5nav { display: flex; }
+      .desktop-grid { display: block; }
+      .qotd-banner, [data-region="stream"], [data-region="center-explorer-graph"], [data-region="right-sidebar"], [data-region="tabs-bar"] { display: none; }
+      .region.mobile-active, .qotd-banner.mobile-active, .tabs-bar.mobile-active { display: block; }
+    }
+    ${overflowCss}
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="qotd-banner mobile-active" data-region="qotd" data-mobile-page="qotd">
+      <strong>QOTD:</strong> <span id="qotd-text">Simplicity is prerequisite for reliability. — Edsger W. Dijkstra</span>
+    </header>
+    <nav class="mobile-5nav" aria-label="Mobile 5-page navigation" data-mobile-nav="true">
+      <button type="button" data-page-btn="explore" class="active">Explore+Graph</button>
+      <button type="button" data-page-btn="stream">Stream</button>
+      <button type="button" data-page-btn="discover">Discover</button>
+      <button type="button" data-page-btn="apps">Apps/BG</button>
+      <button type="button" data-page-btn="qotd">QOTD</button>
+    </nav>
+    <main class="desktop-grid">
+      <section class="region sm-break" data-region="stream" data-mobile-page="stream">
+        <h2>Global Stream</h2>
+        <form id="stream-form">
+          <input id="stream-input" name="body" placeholder="Post to stream..." />
+          <button id="stream-submit" type="submit">Post</button>
+        </form>
+        <ul id="stream-list"><li>[chat] alice: Welcome to the multi-platform id global stream!</li></ul>
+      </section>
+      <section class="region mobile-active" data-region="center-explorer-graph" data-mobile-page="explore">
+        <h2>Explorer + Obsidian Graph</h2>
+        <div id="editor-container" data-doc-id="${docId}" data-hash="draft-hash-v1">
+          <textarea id="editor-textarea" rows="4" style="width:100%">Initial note content</textarea>
+          <div>
+            <button id="simulate-offline-btn" type="button">Go Offline</button>
+            <button id="reopen-online-btn" type="button">Reconnect &amp; Reopen</button>
+            <button id="save-btn" type="button" disabled>Save</button>
+            <span id="draft-status">clean</span>
+          </div>
+        </div>
+      </section>
+      <aside class="region" data-region="right-sidebar" data-mobile-page="discover">
+        <h2>Recent + Recs + Activity</h2>
+        <ul data-home-recent="true"><li>note-17070</li></ul>
+        <ul data-home-popular="true"><li>e2e-journey-game</li></ul>
+      </aside>
+    </main>
+    <footer class="tabs-bar" data-region="tabs-bar" data-mobile-page="apps">
+      <button id="launch-bg-game-btn" type="button">Launch BG Game</button>
+      <span id="bg-session-badge" data-bg-session="bg-game-001">BG: bg-game-001 (ticks: <span id="bg-ticks">1</span>)</span>
+    </footer>
+  </div>
+  <script>
+    window.__idBgSession = { sessionId: 'bg-game-001', ticks: 1, running: true };
+    window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
+    setInterval(() => {
+      if (window.__idBgSession.running) {
+        window.__idBgSession.ticks += 1;
+        const el = document.getElementById('bg-ticks');
+        if (el) el.textContent = String(window.__idBgSession.ticks);
+      }
+    }, 35);
+
+    window.addEventListener('resize', () => {
+      ${resizeSessionReset}
+    });
+
+    const pageMap = {
+      explore: '[data-region="center-explorer-graph"]',
+      stream: '[data-region="stream"]',
+      discover: '[data-region="right-sidebar"]',
+      apps: '[data-region="tabs-bar"]',
+      qotd: '[data-region="qotd"]',
+    };
+    document.querySelectorAll('[data-page-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-page-btn');
+        document.querySelectorAll('[data-page-btn]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        Object.values(pageMap).forEach((sel) => {
+          const el = document.querySelector(sel);
+          if (el) el.classList.remove('mobile-active');
+        });
+        const activeEl = document.querySelector(pageMap[target]);
+        if (activeEl) activeEl.classList.add('mobile-active');
+      });
+    });
+
+    document.getElementById('stream-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const inp = document.getElementById('stream-input');
+      const body = inp.value.trim();
+      if (!body) return;
+      const resp = await fetch('/api/stream/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'chat', author: 'user-ui', body }),
+      });
+      if (resp.ok) {
+        const li = document.createElement('li');
+        li.textContent = '[chat] user-ui: ' + body;
+        document.getElementById('stream-list').appendChild(li);
+        inp.value = '';
+      }
+    });
+
+    const editorTa = document.getElementById('editor-textarea');
+    const saveBtn = document.getElementById('save-btn');
+    const draftStatus = document.getElementById('draft-status');
+    const activeDocId = ${JSON.stringify(docId)};
+    const draftStorageKey = 'id_draft_' + activeDocId;
+
+    document.getElementById('simulate-offline-btn').addEventListener('click', () => {
+      window.__idDraftState.offline = true;
+      saveBtn.disabled = true;
+      draftStatus.textContent = 'offline-editing';
+    });
+
+    editorTa.addEventListener('input', () => {
+      window.__idDraftState.content = editorTa.value;
+      if (window.__idDraftState.offline) {
+        window.__idDraftState.persisted = true;
+        localStorage.setItem(draftStorageKey, editorTa.value);
+        draftStatus.textContent = 'draft-persisted-offline';
+      } else {
+        saveBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('reopen-online-btn').addEventListener('click', () => {
+      window.__idDraftState.offline = false;
+      const saved = localStorage.getItem(draftStorageKey);
+      if (saved !== null) {
+        editorTa.value = saved;
+        window.__idDraftState.content = saved;
+        window.__idDraftState.persisted = true;
+        ${reopenSaveBtnBug}
+        draftStatus.textContent = 'reopened-with-draft';
+      }
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      if (saveBtn.disabled) return;
+      const resp = await fetch('/api/drafts/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: activeDocId, content: editorTa.value }),
+      });
+      if (resp.ok) {
+        window.__idDraftState.synced = true;
+        localStorage.removeItem(draftStorageKey);
+        draftStatus.textContent = 'synced';
+      }
+    });
+
+    document.getElementById('launch-bg-game-btn').addEventListener('click', () => {
+      window.__idBgSession.running = true;
+      document.getElementById('bg-session-badge').setAttribute('data-bg-active', 'true');
+    });
+  </script>
+</body>
+</html>`;
+  }
+
+  const srv = await startMockHttpServer(async (req, res) => {
+    const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const urlPath = parsedUrl.pathname;
+
+    // Default View + Zero-JS ?view=...
+    if (req.method === 'GET' && urlPath === '/') {
+      const viewParam = parsedUrl.searchParams.get('view');
+      const docIdParam = parsedUrl.searchParams.get('docId') || 'note-17070';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(renderDefaultHomeHtml(viewParam, docIdParam));
+      return;
+    }
+
+    // Serve real .wasm binaries
+    if (req.method === 'GET' && urlPath.startsWith('/apps/') && urlPath.endsWith('-web.wasm')) {
+      const appId = urlPath.slice('/apps/'.length, -'-web.wasm'.length);
+      const wasmPath = path.join(repoRoot, 'pkgs', 'id', 'apps', appId, 'web', `${appId}-web.wasm`);
+      if (fs.existsSync(wasmPath)) {
+        res.writeHead(200, { 'content-type': 'application/wasm' });
+        res.end(fs.readFileSync(wasmPath));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('WASM not found');
+      return;
+    }
+
+    // WASM-in-HTML Embed Route
+    if (req.method === 'GET' && urlPath.startsWith('/embed/')) {
+      const appId = urlPath.slice('/embed/'.length) || 'e2e-journey-game';
+      const noscriptBlock = defects.omitNoscriptFallback
+        ? ''
+        : `<noscript><p>Semantic fallback for ${appId}: interactive HTML form ready without JavaScript.</p></noscript>`;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Embed ${appId}</title></head>
+<body>
+  <main>
+    <h1>${appId} (WASM-in-HTML)</h1>
+    <roc-wasm-app app="${appId}" data-mode="embed" src="/apps/${appId}-web.wasm">
+      ${noscriptBlock}
+    </roc-wasm-app>
+  </main>
+</body>
+</html>`);
+      return;
+    }
+
+    // Zero-WASM Native Semantic HTML Route (GET & JS-free POST)
+    if (urlPath.startsWith('/native/')) {
+      const appId = urlPath.slice('/native/'.length) || 'e2e-journey-game';
+      let submitted = '';
+      if (req.method === 'POST') {
+        const bodyData = await readJsonBody(req);
+        submitted = bodyData.text.replace(/[<>]/g, '');
+      }
+      const injectedWasm = defects.injectWasmInNativeHtml
+        ? '<script>WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));</script>'
+        : '';
+      const submittedUrl = parsedUrl.searchParams.get('url') || '';
+      const trimmedUrl = submittedUrl.trim();
+      const isSafeHref = /^(https?:\/\/|\/)/i.test(trimmedUrl) && !/^(javascript|vbscript|data):/i.test(trimmedUrl);
+      const safeHref = isSafeHref ? trimmedUrl.replace(/["'<>]/g, '') : '#neutralized-unsafe-uri';
+      const extraSection = appId === 'html-viewer'
+        ? `<section><p>Submitted link: <a data-sanitized-link="true" href="${safeHref}">Submitted Link</a></p><p>Sanitized link: <a href="https://example.invalid/safe">Safe Link</a></p></section>`
+        : appId === 'docs-viewer'
+          ? '<section><article><h2>Quarterly Report (PDF 1.4)</h2><p>Rendered deterministically with zero WASM.</p></article></section>'
+          : '';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Native ${appId}</title></head>
+<body>
+  <header><nav><a href="/native/${appId}">Home</a> <a href="/compat/gopher/demo/menu">Gopher</a> <a href="/compat/gemini/demo/home">Gemini</a></nav></header>
+  <main>
+    <h1>Native Semantic ${appId}</h1>
+    <section>
+      <table><tr><th>App</th><th>Mode</th></tr><tr><td>${appId}</td><td>Zero-WASM Semantic HTML</td></tr></table>
+      ${submitted ? `<p data-submitted="true">Submitted: ${submitted}</p>` : ''}
+      <form method="post" action="/native/${appId}">
+        <label for="move-input">Action</label>
+        <input id="move-input" name="move" value="e2e4" />
+        <button type="submit">Apply Move</button>
+      </form>
+    </section>
+    ${extraSection}
+  </main>
+  ${injectedWasm}
+</body>
+</html>`);
+      return;
+    }
+
+    // Compat Gateways (/compat/gopher/* and /compat/gemini/*)
+    if (req.method === 'GET' && (urlPath.startsWith('/compat/gopher/') || urlPath.startsWith('/compat/gemini/'))) {
+      const proto = urlPath.startsWith('/compat/gopher/') ? 'Gopher' : 'Gemini';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${proto} Compat Gateway</title></head>
+<body>
+  <header><nav><a href="/">Default View</a></nav></header>
+  <main>
+    <h1>${proto} Semantic HTML Gateway</h1>
+    <section><ul><li><a href="${urlPath}/item1">[1] Gateway Item 1</a></li></ul></section>
+  </main>
+</body>
+</html>`);
+      return;
+    }
+
+    // QOTD / Graph / Home Sidebar / Drafts Sync
+    if (req.method === 'GET' && urlPath === '/api/qotd') {
+      sendJson(res, 200, { quote: 'Simplicity is prerequisite for reliability.', author: 'Edsger W. Dijkstra' });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/home/sidebar') {
+      sendJson(res, 200, { recent: ['note-17070'], recommendations: ['e2e-journey-game'], activity: streamItems.slice(-3) });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/drafts/sync') {
+      const { json } = await readJsonBody(req);
+      syncedDrafts.set(json.docId, json.content);
+      sendJson(res, 200, { ok: true, docId: json.docId, content: json.content });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/drafts/sync') {
+      const docId = parsedUrl.searchParams.get('docId');
+      sendJson(res, 200, { ok: true, docId, content: syncedDrafts.get(docId) ?? null });
+      return;
+    }
+
+    // Global Stream + Cross-App D3 Replies
+    if (req.method === 'GET' && urlPath === '/api/stream') {
+      const kind = parsedUrl.searchParams.get('kind') || 'all';
+      const filtered = kind === 'all' ? streamItems : streamItems.filter((it) => it.kind === kind);
+      sendJson(res, 200, { ok: true, kind, items: filtered });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/stream/post') {
+      const { json } = await readJsonBody(req);
+      const id = `stream-${streamItems.length + 1}`;
+      let appResult = json.app_result ?? null;
+      if (json.kind === 'app_result' && appResult) {
+        const attested = Boolean(appResult.audit_hash && appResult.attested !== false);
+        appResult = {
+          ...appResult,
+          attested,
+          badge: attested ? 'signed' : 'unattested',
+        };
+      }
+      const item = {
+        id,
+        kind: json.kind || 'chat',
+        author: json.author || 'anon',
+        title: json.title ?? null,
+        body: json.body || (appResult?.summary ?? ''),
+        channel_or_board: json.channel_or_board || '#global',
+        parent_id: json.parent_id ?? null,
+        app_result: appResult,
+        replies: [],
+        ts: Date.now(),
+      };
+      item.content_digest = blake3Hex(JSON.stringify({ kind: item.kind, author: item.author, body: item.body, app_result: item.app_result }));
+      streamItems.push(item);
+      sendJson(res, 200, { ok: true, item });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/stream/reply') {
+      const { json } = await readJsonBody(req);
+      const target = streamItems.find((it) => it.id === json.target);
+      if (!target) {
+        sendJson(res, 404, { ok: false, error: 'target_not_found' });
+        return;
+      }
+      const replyObj = {
+        id: `reply-${target.replies.length + 1}-${json.source_app}`,
+        verb: 'reply',
+        source: `obj-${json.source_app}-${target.replies.length + 1}`,
+        target: target.id,
+        source_app: defects.dropCrossAppReplyBadge ? null : json.source_app,
+        author: json.author || 'responder',
+        body: json.body || '',
+        context: json.context || { root: target.id, previous: [target.id] },
+      };
+      if (!defects.dropCrossAppReplyBadge) {
+        target.replies.push(replyObj);
+      }
+      sendJson(res, 200, { ok: true, reply: replyObj, target_digest: target.content_digest });
+      return;
+    }
+
+    // Capabilities & Composition Purity & Notice & Two-Key & Library Gate
+    if (req.method === 'POST' && urlPath === '/api/caps/compose') {
+      const { json } = await readJsonBody(req);
+      const mode = json.mode;
+      const parentCaps = (json.parent?.capabilities || []).map(classifyCap);
+      const childCaps = (json.child?.capabilities || []).map(classifyCap);
+      const parentIsPure = parentCaps.every((c) => c.purity === 'Pure');
+      const childIsPure = childCaps.every((c) => c.purity === 'Pure');
+      if (mode === 'embed') {
+        const effParentPure = defects.embedTaintsParent ? (parentIsPure && childIsPure) : parentIsPure;
+        sendJson(res, 200, {
+          ok: true,
+          mode: 'embed',
+          parent_effective: { is_pure: effParentPure, capabilities: parentCaps.map((c) => c.cap) },
+          child_effective: { is_pure: childIsPure, capabilities: childCaps.map((c) => c.cap) },
+          unified: null,
+          allow_direct_ipc: Boolean(defects.embedTaintsParent),
+        });
+        return;
+      }
+      const mergedMap = new Map();
+      for (const c of [...parentCaps, ...childCaps]) mergedMap.set(c.cap, c);
+      const unifiedCaps = Array.from(mergedMap.values());
+      const unifiedPure = unifiedCaps.every((c) => c.purity === 'Pure');
+      sendJson(res, 200, {
+        ok: true,
+        mode: 'integrate',
+        parent_effective: { is_pure: unifiedPure, capabilities: unifiedCaps.map((c) => c.cap) },
+        child_effective: { is_pure: unifiedPure, capabilities: unifiedCaps.map((c) => c.cap) },
+        unified: unifiedCaps.map((c) => c.cap),
+        unified_disclosure: unifiedCaps.filter((c) => c.disclosing).map((c) => ({ class_id: c.class_id, sentence: c.sentence })),
+        allow_direct_ipc: true,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/caps/cross-boundary-call') {
+      const { json } = await readJsonBody(req);
+      if (json.mode === 'embed' && !defects.embedTaintsParent) {
+        sendJson(res, 403, { ok: false, cap_denied: true, code: 'isolation_boundary_violation' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, delivered: true });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/caps/notice') {
+      const { json } = await readJsonBody(req);
+      const baseline = new Set(json.baseline || []);
+      const requested = json.requested || [];
+      const delta = requested.filter((c) => !baseline.has(c)).map(classifyCap);
+      const client_side = delta.filter((c) => c.side === 'client').map((c) => ({
+        cap: c.cap,
+        class_id: c.class_id,
+        purity: c.purity,
+        sentence: c.sentence,
+        deniable: true,
+      }));
+      const server_side = delta.filter((c) => c.side !== 'client').map((c) => ({
+        cap: c.cap,
+        class_id: c.class_id,
+        purity: c.purity,
+        sentence: c.sentence,
+        deniable: false,
+      }));
+      sendJson(res, 200, {
+        ok: true,
+        delta_count: delta.length,
+        client_side,
+        server_side,
+        default_choice: null,
+        choices: ['ConnectOnce', 'ConnectAndRemember', 'DontConnect'],
+        honesty_line: json.policy === 'grant-on-use' ? GRANT_ON_USE_HONESTY_LINE : null,
+      });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/caps/client-catalog') {
+      sendJson(res, 200, { ok: true, entries: [...CLIENT_CATALOG_ENTRIES] });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/caps/two-key-check') {
+      const { json } = await readJsonBody(req);
+      const info = classifyCap(json.capability);
+      if (info.side === 'client' && json.policy === 'grant-on-use') {
+        sendJson(res, 403, { ok: false, allowed: false, gate: 'grant_on_use_forbidden_for_client' });
+        return;
+      }
+      const hasWorld = Boolean(json.world_grant);
+      const hasLocal = Boolean(json.local_user_opt_in);
+      if (!hasWorld) {
+        sendJson(res, 403, { ok: false, allowed: false, gate: 'missing_world_grant' });
+        return;
+      }
+      if (!hasLocal && !defects.bypassClientOptInGate) {
+        sendJson(res, 403, { ok: false, allowed: false, gate: 'missing_local_user_opt_in' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, allowed: true, gate: 'both_keys_satisfied' });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/caps/classify') {
+      const { json } = await readJsonBody(req);
+      const classified = classifyCap(json.capability);
+      sendJson(res, 200, {
+        ok: true,
+        ...classified,
+        subsumed_by_wildcard: classified.class_id === 'unknown' ? false : classified.wildcard,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/caps/library-gate') {
+      const { json } = await readJsonBody(req);
+      const platformSet = new Set(json.platform_surface || []);
+      const worldSet = new Set(json.world_requested || []);
+      const transitive = json.transitive_reqs || [];
+      const excess = [];
+      for (const reqCap of transitive) {
+        const info = classifyCap(reqCap);
+        if (info.class_id === 'unknown') {
+          excess.push({ capability: reqCap, subreason: 'unknown_requirement' });
+        } else if (!platformSet.has(reqCap)) {
+          excess.push({ capability: reqCap, subreason: 'not_on_platform' });
+        } else if (!worldSet.has(reqCap)) {
+          excess.push({ capability: reqCap, subreason: 'not_requested' });
+        }
+      }
+      if (excess.length > 0) {
+        sendJson(res, 400, { ok: false, code: 'import_requirement_unmet', excess });
+        return;
+      }
+      sendJson(res, 200, { ok: true, code: 'ok', excess: [] });
+      return;
+    }
+
+    // Layout Introspection (Tier 0-3), Geometry Solver & Workspace SessionPool
+    if (req.method === 'POST' && urlPath === '/api/layout/introspect') {
+      const { json } = await readJsonBody(req);
+      const tier = Number(json.tier ?? 0);
+      const grants = new Set(Array.isArray(json.grants) ? json.grants : []);
+      if (tier === 0) {
+        sendJson(res, 200, {
+          ok: true,
+          tier: 0,
+          own_rect: json.own_rect || { x: 0, y: 0, w: 60, h: 20 },
+          own_tree: { kind: 'Leaf', slot_id: json.slot_id || 'self' },
+        });
+        return;
+      }
+      if (tier === 1) {
+        const allowed = grants.has('layout.inspect.page') || grants.has('layout.inspect.pages');
+        if (!allowed) {
+          sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.page' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          tier: 1,
+          slots: [
+            { slot_id: 'master', app_id: 'obsidian', width: 960, height: 900, focused: true },
+            { slot_id: 's1', app_id: 'file-explorer', width: 480, height: 300, focused: false },
+          ],
+        });
+        return;
+      }
+      if (tier === 2) {
+        const allowed = grants.has('layout.inspect.pages');
+        if (!allowed) {
+          sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.pages' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          tier: 2,
+          pages: [
+            { page_id: 'page-work', preset: '1m3', slot_count: 4 },
+            { page_id: 'page-games', preset: 'quarters', slot_count: 4 },
+          ],
+        });
+        return;
+      }
+      if (tier === 3) {
+        // Sensor-like: explicitly excluded from '*' wildcard!
+        const allowed = grants.has('layout.inspect.background')
+          || (Boolean(defects.allowWildcardTier3) && grants.has('*'));
+        if (!allowed) {
+          sendJson(res, 403, {
+            ok: false,
+            cap_denied: true,
+            required: 'layout.inspect.background',
+            excluded_from_wildcard: true,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          tier: 3,
+          background_sessions: layoutSessions.map((s) => ({
+            session_id: s.session_id,
+            app_id: s.app_id,
+            state: s.state,
+            last_activity_ms: s.last_activity_ms,
+            unread_count: s.unread_count,
+            granted_cap_classes: s.granted_cap_classes,
+            escalated: s.escalated,
+          })),
+        });
+        return;
+      }
+      sendJson(res, 400, { ok: false, error: 'invalid_tier' });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/layout/solve') {
+      const { json } = await readJsonBody(req);
+      const viewport = json.viewport || { x: 0, y: 0, w: 1440, h: 900 };
+      const tree = json.tree || buildPresetTree(json.preset || 'single');
+      const solved = solveLayoutTree(tree, viewport);
+      if (!solved.ok) {
+        sendJson(res, 400, solved);
+        return;
+      }
+      sendJson(res, 200, { ok: true, preset: json.preset || 'custom', rects: solved.rects });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/layout/workspace') {
+      const { json } = await readJsonBody(req);
+      // Advance live background sessions on every workspace transition
+      for (const s of layoutSessions) {
+        s.ticks += 1;
+        s.last_activity_ms += 50;
+      }
+      const preset = json.preset || '1m3';
+      const tree = json.tree || buildPresetTree(preset);
+      const solved = solveLayoutTree(tree, json.viewport || { x: 0, y: 0, w: 1200, h: 800 });
+      const mode = json.mode || 'embed';
+      const hostPure = mode === 'embed' ? !defects.embedTaintsParent : false;
+      sendJson(res, 200, {
+        ok: solved.ok,
+        preset,
+        mode,
+        host_pure: hostPure,
+        rects: solved.rects,
+        sessions: layoutSessions.map((s) => ({ ...s })),
+      });
+      return;
+    }
+
+    // D2 Transclusion & D5 Graph Explorer
+    if (req.method === 'GET' && urlPath === '/api/d2/render') {
+      const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
+      const embedderRevoked = parsedUrl.searchParams.get('embedder_revoked') === 'true';
+      const nested = parsedUrl.searchParams.get('nested') === 'true';
+      if (viewer === 'authorized-member' && !nested) {
+        sendJson(res, 200, {
+          ok: true,
+          note: 'public-note-1',
+          grants_off_by_default: true,
+          embedder_revoked_unaffected: embedderRevoked,
+          transclusions: [
+            { state: 'available', target: 'jira-priv-42', title: 'Private Security Incident #42', body: 'Rotate keys.' },
+          ],
+        });
+        return;
+      }
+      // Outsider or nested private embed -> D2 A1 strict zero metadata leak
+      const slot = defects.leakPrivateTitleInD2
+        ? { state: 'unavailable', title: 'Private Security Incident #42', hidden_count: 1 }
+        : { state: 'unavailable' };
+      sendJson(res, 200, {
+        ok: true,
+        note: 'public-note-1',
+        grants_off_by_default: true,
+        transclusions: [slot],
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/d2/grant') {
+      const { json } = await readJsonBody(req);
+      if (json.mode === 'live') {
+        sendJson(res, 403, { ok: false, error: 'live_embed_grant_forbidden' });
+        return;
+      }
+      if (json.grantor_role !== 'manager') {
+        sendJson(res, 403, { ok: false, error: 'grantor_not_manager' });
+        return;
+      }
+      if (Number(json.window_days || 0) > 7) {
+        sendJson(res, 400, { ok: false, error: 'grant_window_exceeds_7_days' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, granted: true, exact_pin_only: true, nested_allowed: false });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/d5/graph/query') {
+      const { json } = await readJsonBody(req);
+      const focus = json.focus;
+      if (Number(json.radius ?? 1) > 4) {
+        sendJson(res, 400, { ok: false, error: 'radius_out_of_range' });
+        return;
+      }
+      if (Number(json.budget ?? 100) > 2000) {
+        sendJson(res, 400, { ok: false, error: 'budget_out_of_range' });
+        return;
+      }
+      if (Array.isArray(json.verbs) && json.verbs.includes('supersede')) {
+        sendJson(res, 400, { ok: false, error: 'verb_not_drawable' });
+        return;
+      }
+      if (focus === 'jira-priv-42' && json.viewer !== 'authorized-member') {
+        if (defects.distinguishD5NotFoundVsDenied) {
+          sendJson(res, 403, { ok: false, error: 'private_access_denied' });
+          return;
+        }
+        sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
+        return;
+      }
+      if (focus === 'nonexistent-999') {
+        sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
+        return;
+      }
+      const rawNodes = Array.isArray(json.nodes) ? json.nodes : [
+        { id: 'pub-focus', ring: 0, label: 'Root Note' },
+        { id: 'pub-b', ring: 1, label: 'Alpha\x07\u202eBidi' },
+        { id: 'pub-a', ring: 1, label: 'Beta\u2066Node' },
+      ];
+      const rawEdges = Array.isArray(json.edges) ? json.edges : [
+        { src: 'pub-focus', dst: 'pub-a', verb: 'mention' },
+        { src: 'pub-focus', dst: 'pub-b', verb: 'reply' },
+        { src: 'pub-a', dst: 'pub-b', verb: 'unknown_future_verb' },
+      ];
+      const allowedVerbs = new Set(['mention', 'reply', 'nest', 'attach', 'quote']);
+      let skippedUnknownVerbs = 0;
+      let ignoredSupersedes = 0;
+      const validEdges = [];
+      for (const e of rawEdges) {
+        if (e.verb === 'supersede') {
+          if (e.authorized === false) {
+            ignoredSupersedes += 1;
+          }
+        } else if (!allowedVerbs.has(e.verb)) {
+          skippedUnknownVerbs += 1;
+        } else {
+          validEdges.push(e);
+        }
+      }
+      const sortedNodes = [...rawNodes].sort((a, b) => (a.ring - b.ring) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const byRing = new Map();
+      for (const n of sortedNodes) {
+        if (!byRing.has(n.ring)) byRing.set(n.ring, []);
+        byRing.get(n.ring).push(n);
+      }
+      const placed = [];
+      for (const [ring, list] of [...byRing.entries()].sort((a, b) => a[0] - b[0])) {
+        list.forEach((n, idx) => {
+          const angle = ring === 0 ? 0 : Math.floor((idx * 65536) / list.length);
+          placed.push({
+            id: n.id,
+            ring,
+            angle,
+            label: sanitizeD5Label(n.label || n.id),
+          });
+        });
+      }
+      validEdges.sort((a, b) => `${a.src}:${a.dst}:${a.verb}`.localeCompare(`${b.src}:${b.dst}:${b.verb}`));
+      sendJson(res, 200, {
+        ok: true,
+        focus,
+        nodes: placed,
+        edges: validEdges,
+        ignored_supersedes: ignoredSupersedes,
+        skipped_unknown_verbs: skippedUnknownVerbs,
+        claims_untrusted: Boolean(json.since || json.until),
+      });
+      return;
+    }
+
+    // Social + Knowledge Collaboration (Obsidian YAML, Jira DAG, Mind Map cycle, Cross-post)
+    if (req.method === 'POST' && urlPath === '/api/collab/obsidian') {
+      const { json } = await readJsonBody(req);
+      const text = String(json.markdown || '');
+      const fmMatch = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+      const wikilinks = Array.from(text.matchAll(/\[\[([^\]]+)\]\]/g)).map((m) => m[1]);
+      sendJson(res, 200, {
+        ok: true,
+        has_frontmatter: Boolean(fmMatch),
+        frontmatter: fmMatch ? fmMatch[1] : null,
+        body: fmMatch ? fmMatch[2] : text,
+        wikilinks,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/collab/jira/link') {
+      const { json } = await readJsonBody(req);
+      const { from, to } = json;
+      // Check reachability from `to` to `from` to prevent cycles in `blocks` DAG
+      const adj = new Map();
+      for (const [u, v] of jiraEdges) {
+        if (!adj.has(u)) adj.set(u, []);
+        adj.get(u).push(v);
+      }
+      const stack = [to];
+      const visited = new Set();
+      let createsCycle = from === to;
+      while (stack.length > 0 && !createsCycle) {
+        const cur = stack.pop();
+        if (cur === from) createsCycle = true;
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+        for (const nxt of adj.get(cur) || []) stack.push(nxt);
+      }
+      if (createsCycle) {
+        sendJson(res, 409, { ok: false, error: 'dag_cycle_detected' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, linked: [from, to] });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/collab/mindmap/reparent') {
+      const { json } = await readJsonBody(req);
+      let cur = json.new_parent;
+      while (cur) {
+        if (cur === json.node) {
+          sendJson(res, 409, { ok: false, error: 'mindmap_cycle_detected' });
+          return;
+        }
+        cur = mindMapParent.get(cur) ?? null;
+      }
+      sendJson(res, 200, { ok: true, node: json.node, parent: json.new_parent });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/collab/crosspost') {
+      const { json } = await readJsonBody(req);
+      const snapDigest = blake3Hex(String(json.quote_text || ''));
+      sendJson(res, 200, {
+        ok: true,
+        target_app: json.target_app,
+        verb: 'quote',
+        snapshot: { digest: `raw-blake3-256.${snapDigest}` },
+      });
+      return;
+    }
+
+    // Core Graph + Per-Object Talk Page + Recommendations
+    if (req.method === 'GET' && urlPath === '/api/core-graph/object') {
+      const id = parsedUrl.searchParams.get('id') || 'doc-1';
+      const doc = ensureCoreDoc(id);
+      const pinnedDigest = blake3Hex('Initial Cobweb source paragraph');
+      sendJson(res, 200, {
+        ok: true,
+        object_id: doc.id,
+        version: doc.version,
+        body: doc.body,
+        nests: doc.nests,
+        also_in: doc.nests.slice(1).map((n) => `also in ${n}`),
+        cobweb_live: { body: doc.body, version: doc.version },
+        cobweb_snapshot: { body: 'Initial Cobweb source paragraph', digest: pinnedDigest, pinned: true },
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/core-graph/edit') {
+      const { json } = await readJsonBody(req);
+      const doc = ensureCoreDoc(json.id || 'doc-1');
+      doc.body = json.body;
+      doc.version = json.version || 'v2';
+      if (defects.retargetTalkPostOnSupersede) {
+        for (const p of talkPosts) {
+          if (p.object_id === doc.id) p.pinned_version = doc.version;
+        }
+      }
+      sendJson(res, 200, { ok: true, object_id: doc.id, version: doc.version, body: doc.body });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/talk/post') {
+      const { json } = await readJsonBody(req);
+      const objectId = String(json.object_id || 'doc-1');
+      ensureCoreDoc(objectId);
+      if (!talkChangelogs.has(objectId)) talkChangelogs.set(objectId, []);
+      const chain = talkChangelogs.get(objectId);
+      const prevHash = chain.length > 0 ? chain[chain.length - 1].entry_hash : '0'.repeat(64);
+      const bodyHash = blake3Hex(String(json.body || ''));
+      const post = {
+        id: `talk-${talkPosts.length + 1}`,
+        domain: TALK_POST_DOMAIN,
+        object_id: objectId,
+        pinned_version: json.pinned_version || 'v1',
+        author: json.author || 'alice',
+        body: json.body || '',
+        body_hash: bodyHash,
+        redacted: false,
+      };
+      const canonical = `${TALK_POST_DOMAIN}\0${post.id}\0${post.object_id}\0${post.pinned_version}\0${post.author}\0${bodyHash}\0${prevHash}`;
+      const sig = crypto.sign(null, Buffer.from(canonical, 'utf8'), signingPrivateKey).toString('hex');
+      const entryHash = blake3Hex(`${canonical}\0${sig}`);
+      post.signature = sig;
+      post.prev_hash = prevHash;
+      post.entry_hash = entryHash;
+      talkPosts.push(post);
+      chain.push({ ...post });
+      sendJson(res, 200, { ok: true, post });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/talk/list') {
+      const objectId = parsedUrl.searchParams.get('object_id') || 'doc-1';
+      sendJson(res, 200, { ok: true, posts: talkPosts.filter((p) => p.object_id === objectId) });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/talk/supersede') {
+      const { json } = await readJsonBody(req);
+      const orig = talkPosts.find((p) => p.id === json.target_post_id);
+      if (!orig) {
+        sendJson(res, 404, { ok: false, error: 'post_not_found' });
+        return;
+      }
+      if (json.author !== orig.author || json.object_id !== orig.object_id) {
+        sendJson(res, 403, { ok: false, error: 'supersede_forbidden' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, superseded: orig.id });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/talk/redact') {
+      const { json } = await readJsonBody(req);
+      const p = talkPosts.find((x) => x.id === json.post_id);
+      if (!p) {
+        sendJson(res, 404, { ok: false, error: 'post_not_found' });
+        return;
+      }
+      const chain = talkChangelogs.get(p.object_id) || [];
+      const idx = chain.findIndex((e) => e.id === json.post_id);
+      if (idx === -1) {
+        sendJson(res, 404, { ok: false, error: 'post_not_found' });
+        return;
+      }
+      chain[idx] = { ...chain[idx], body: null, redacted: true, tombstone: { reason: 'redacted' } };
+      p.body = null;
+      p.redacted = true;
+      p.tombstone = { reason: 'redacted' };
+      sendJson(res, 200, { ok: true, entry: chain[idx] });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/talk/verify-chain') {
+      const { json } = await readJsonBody(req);
+      const entries = Array.isArray(json.entries)
+        ? json.entries
+        : (talkChangelogs.get(String(json.object_id || 'doc-1')) || []);
+      let expectedPrev = '0'.repeat(64);
+      for (const e of entries) {
+        if (e.prev_hash !== expectedPrev) {
+          sendJson(res, 200, { ok: false, error: 'chain_gap_or_tamper' });
+          return;
+        }
+        const canonical = `${TALK_POST_DOMAIN}\0${e.id}\0${e.object_id}\0${e.pinned_version}\0${e.author}\0${e.body_hash}\0${e.prev_hash}`;
+        const sigOk = crypto.verify(null, Buffer.from(canonical, 'utf8'), signingPublicKey, Buffer.from(e.signature, 'hex'));
+        if (!sigOk) {
+          sendJson(res, 200, { ok: false, error: 'chain_tamper_detected' });
+          return;
+        }
+        const expectedHash = blake3Hex(`${canonical}\0${e.signature}`);
+        if (e.entry_hash !== expectedHash) {
+          sendJson(res, 200, { ok: false, error: 'chain_tamper_detected' });
+          return;
+        }
+        expectedPrev = e.entry_hash;
+      }
+      sendJson(res, 200, { ok: true, verified_count: entries.length });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/recommendations') {
+      const subjectId = parsedUrl.searchParams.get('subject') || 'doc-1';
+      const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
+      const optOut = parsedUrl.searchParams.get('opt_out') === 'true';
+      const nowMs = 1764500000000;
+      const ttl48h = 48 * 3600 * 1000;
+      const rawEdges = [
+        { subject_id: subjectId, object_id: subjectId, signal: 'cooccur', score: 0.99, private: false, cohort_k: 20, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'private-secret-99', signal: 'cooccur', score: 0.95, private: true, cohort_k: 12, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'expired-old-1', signal: 'cooccur', score: 0.90, private: false, cohort_k: 12, expires_at: nowMs - 1000, top1_pct: false },
+        { subject_id: subjectId, object_id: 'low-k-anon-1', signal: 'similar-user', score: 0.88, private: false, cohort_k: 3, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'sim-valid-1', signal: 'similar-user', score: 0.85, private: false, cohort_k: 8, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'top-pop-1', signal: 'cooccur', score: 0.92, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
+        { subject_id: subjectId, object_id: 'top-pop-2', signal: 'cooccur', score: 0.91, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
+        { subject_id: subjectId, object_id: 'pub-rec-1', signal: 'cooccur', score: 0.80, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'pub-rec-2', signal: 'content', score: 0.78, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'pub-rec-3', signal: 'content', score: 0.75, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
+        { subject_id: subjectId, object_id: 'pub-rec-4', signal: 'cooccur', score: 0.72, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
+      ];
+      // Filter-before-rank + serve-time re-check
+      const filtered = rawEdges.filter((e) => {
+        if (e.object_id === subjectId) return false;
+        if (e.expires_at <= nowMs) return false;
+        if (e.private && viewer !== 'authorized-member' && !defects.leakPrivateReco) return false;
+        if (e.signal === 'similar-user' && (optOut || e.cohort_k < 5)) return false;
+        return true;
+      });
+      // Enforce top-1% popularity cap <= 20% of slots (at most 1 out of 5 slots)
+      const selected = [];
+      let popCount = 0;
+      const maxSlots = 5;
+      for (const e of filtered.sort((a, b) => b.score - a.score)) {
+        if (selected.length >= maxSlots) break;
+        if (e.top1_pct && popCount >= Math.floor(maxSlots * 0.2)) continue;
+        if (e.top1_pct) popCount += 1;
+        selected.push(e);
+      }
+      sendJson(res, 200, { ok: true, subject_id: subjectId, items: selected });
+      return;
+    }
+
+    // MediaStream Ceiling, Magic-Byte MIME Check (#5342), WebVTT, Instagram, File Explorer
+    if (req.method === 'POST' && urlPath === '/api/media/stream/push') {
+      const { json } = await readJsonBody(req);
+      const streamId = json.stream_id || 'default';
+      if (json.initial_bytes !== undefined) {
+        mediaStreams.set(streamId, { buffered: Number(json.initial_bytes) });
+      } else if (!mediaStreams.has(streamId)) {
+        mediaStreams.set(streamId, { buffered: 0 });
+      }
+      const st = mediaStreams.get(streamId);
+      const frameLen = Number(json.frame_bytes || 0);
+      if (frameLen > MAX_STREAM_FRAME_BYTES) {
+        sendJson(res, 413, { ok: false, error: 'FrameTooLarge', buffered_bytes: st.buffered });
+        return;
+      }
+      if (!defects.allowOversizeMediaStream && st.buffered + frameLen > MAX_MEDIA_BYTES) {
+        sendJson(res, 413, {
+          ok: false,
+          error: 'Oversize',
+          named: st.buffered + frameLen,
+          max: MAX_MEDIA_BYTES,
+          buffered_bytes: st.buffered,
+        });
+        return;
+      }
+      st.buffered += frameLen;
+      sendJson(res, 200, { ok: true, buffered_bytes: st.buffered });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/media/upload') {
+      const { json } = await readJsonBody(req);
+      const claimed = String(json.claimed_mime || '');
+      const bytes = Buffer.from(json.data_b64 || '', 'base64');
+      const isPng = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const isGif = bytes.length >= 6 && (bytes.subarray(0, 6).toString('ascii') === 'GIF89a' || bytes.subarray(0, 6).toString('ascii') === 'GIF87a');
+      const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      const isWebp = bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+      const magicValid = (claimed === 'image/png' && isPng)
+        || (claimed === 'image/gif' && isGif)
+        || (claimed === 'image/jpeg' && isJpeg)
+        || (claimed === 'image/webp' && isWebp);
+      if (!magicValid && !defects.acceptSpoofedPngMime) {
+        sendJson(res, 415, { ok: false, error: 'mime_magic_mismatch', claimed_mime: claimed });
+        return;
+      }
+      sendJson(res, 200, { ok: true, accepted: true, mime: claimed, byte_length: bytes.length });
+      return;
+    }
+    if (req.method === 'GET' && urlPath.startsWith('/api/media/captions/')) {
+      const viewer = parsedUrl.searchParams.get('viewer') || 'authorized';
+      if (viewer === 'unauthorized') {
+        sendJson(res, 403, { ok: false, error: 'transcript_unavailable' });
+        return;
+      }
+      const vtt = [
+        'WEBVTT',
+        '',
+        '00:00:02.000 --> 00:00:04.000',
+        'Deterministic timed caption rendered without audio device.',
+        '',
+      ].join('\n');
+      res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8' });
+      res.end(vtt);
+      return;
+    }
+    if ((req.method === 'POST' || req.method === 'GET') && urlPath === '/api/media/terminal-ladder') {
+      let guestCaption = parsedUrl.searchParams.get('guest_caption') || '';
+      if (req.method === 'POST') {
+        const { json } = await readJsonBody(req);
+        guestCaption = String(json?.guest_caption ?? '');
+      }
+      sendJson(res, 200, {
+        ok: true,
+        ladder: ['kitty', 'sixel', 'halfblock', 'ascii'],
+        halfblock_preview: '▀▄█▀▄█\n▄▀█▄▀█',
+        ascii_preview: '##..##\n..##..',
+        rendered_text: sanitizeGuestTerminalText(guestCaption),
+      });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/instagram/feed') {
+      sendJson(res, 200, { ok: true, posts: instagramPosts });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/instagram/attach') {
+      const { json } = await readJsonBody(req);
+      if (json.target_private && !json.caller_has_read_cap) {
+        sendJson(res, 403, { ok: false, error: 'attach_read_cap_required' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, attached: json.target });
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/files/list') {
+      const reqPath = parsedUrl.searchParams.get('path') || '/';
+      if (reqPath.includes('..') || reqPath.includes('/etc/')) {
+        sendJson(res, 403, { ok: false, error: 'path_traversal_refused' });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        path: reqPath,
+        required_capability: 'client.file.read',
+        entries: ['note-17070.md', 'report.pdf', 'sunset.png'],
+      });
+      return;
+    }
+
+    // D1 URI, QR Encode/Decode, IDBUNDLE v1 Import
+    if (req.method === 'POST' && urlPath === '/api/d1/parse') {
+      const { json } = await readJsonBody(req);
+      const parsed = parseD1Uri(json.uri, { fromQr: Boolean(json.from_qr) });
+      sendJson(res, parsed.ok ? 200 : 400, parsed);
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/qr/encode') {
+      const { json } = await readJsonBody(req);
+      const encoded = encodeQrD1(json.uri);
+      sendJson(res, encoded.ok ? 200 : 400, encoded);
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/qr/decode') {
+      const { json } = await readJsonBody(req);
+      const decoded = decodeQrMatrix(json.matrix);
+      sendJson(res, decoded.ok ? 200 : 400, decoded);
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/idbundle/pack') {
+      const { json } = await readJsonBody(req);
+      const rawObjects = Array.isArray(json?.objects) ? json.objects : [];
+      if (rawObjects.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'empty_contents' });
+        return;
+      }
+      const objects = rawObjects.map((o) => {
+        let payload;
+        if (typeof o.payload_b64 === 'string') {
+          payload = Buffer.from(o.payload_b64, 'base64');
+        } else if (o.payload_json !== undefined) {
+          payload = Buffer.from(JSON.stringify(o.payload_json), 'utf8');
+        } else {
+          payload = Buffer.from(String(o.payload_utf8 ?? ''), 'utf8');
+        }
+        return { kind: Number(o.kind ?? 1), payload };
+      });
+      const extraTlvs = Array.isArray(json?.extra_tlvs)
+        ? json.extra_tlvs.map((t) => ({
+          tag: Number(t.tag),
+          value: typeof t.value_b64 === 'string'
+            ? Buffer.from(t.value_b64, 'base64')
+            : Buffer.from(String(t.value_utf8 ?? ''), 'utf8'),
+        }))
+        : [];
+      const built = buildSignedIdBundleV1({
+        privateKey: signingPrivateKey,
+        publicKey: signingPublicKey,
+        creatorIdentity: String(json?.creator_identity || 'did:id:alice'),
+        createdAt: BigInt(json?.created_at ?? 1764500000),
+        objects,
+        extraTlvs,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        bundle_b64: built.bundleBytes.toString('base64'),
+        bundle_uri: built.bundleUri,
+        manifest_digest: built.manifestDigest,
+        object_digests: built.entries.map((e) => e.digestHex),
+        object_count: built.entries.length,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/idbundle/import') {
+      const { raw, json } = await readJsonBody(req);
+      const bytes = json && typeof json.bundle_b64 === 'string'
+        ? Buffer.from(json.bundle_b64, 'base64')
+        : raw;
+      const result = verifyAndImportIdBundleV1(bytes, {
+        acceptTamperedDigest: Boolean(defects.acceptTamperedBundleDigest),
+      });
+      const peerStoreId = json && typeof json.peer_store_id === 'string' ? json.peer_store_id : null;
+      if (peerStoreId) {
+        if (!peerStores.has(peerStoreId)) peerStores.set(peerStoreId, new Set());
+        const store = peerStores.get(peerStoreId);
+        if (result.ok && Array.isArray(result.imported_digests)) {
+          for (const d of result.imported_digests) store.add(d);
+        }
+        result.peer_store_id = peerStoreId;
+        result.peer_store_total = store.size;
+      }
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+    if (req.method === 'GET' && urlPath === '/api/idbundle/peer-store') {
+      const peerStoreId = parsedUrl.searchParams.get('peer_store_id') || 'default';
+      const store = peerStores.get(peerStoreId) || new Set();
+      const digests = Array.from(store).sort();
+      sendJson(res, 200, { ok: true, peer_store_id: peerStoreId, digests, count: digests.length });
+      return;
+    }
+
+    // Multi-Transport Asymmetric Routing + Downgrade Rejection + Receipt-Time Revocation
+    if (req.method === 'POST' && urlPath === '/api/transport/dispatch') {
+      const { json } = await readJsonBody(req);
+      const adapterLevels = {
+        'gopher-read-relay': { send_level: 'read', recv_level: 'read', shape: 'transport' },
+        gopher: { send_level: 'read', recv_level: 'read', shape: 'transport' },
+        'gemini-tls': { send_level: 'bidirectional', recv_level: 'bidirectional', shape: 'transport' },
+        gemini: { send_level: 'bidirectional', recv_level: 'bidirectional', shape: 'transport' },
+        'ssh-stream': { send_level: 'write-capable', recv_level: 'write-capable', shape: 'transport' },
+      };
+      const sendMeta = adapterLevels[json.send_adapter] || { send_level: 'read', recv_level: 'read' };
+      if (json.spoofed_from_header && json.spoofed_from_header !== json.authenticated_sender) {
+        sendJson(res, 403, { ok: false, error: 'identity_mismatch' });
+        return;
+      }
+      if (json.action === 'write' && sendMeta.send_level === 'read' && !defects.allowWriteOnReadOnlyCarrier) {
+        sendJson(res, 403, { ok: false, error: 'carrier_level_insufficient' });
+        return;
+      }
+      const envId = `env-${transportEnvelopes.size + 1}`;
+      const envelope = {
+        id: envId,
+        send_adapter: json.send_adapter,
+        recv_adapter: json.recv_adapter,
+        reply_route: json.reply_route,
+        cap_token: json.cap_token || 'cap-valid-1',
+        payload: json.payload || 'hello',
+      };
+      transportEnvelopes.set(envId, envelope);
+      sendJson(res, 200, { ok: true, envelope });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/transport/revoke') {
+      const { json } = await readJsonBody(req);
+      transportRevoked.add(json.cap_token);
+      sendJson(res, 200, { ok: true, revoked: json.cap_token });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/transport/receive') {
+      const { json } = await readJsonBody(req);
+      const env = transportEnvelopes.get(json.envelope_id);
+      if (!env) {
+        sendJson(res, 404, { ok: false, error: 'envelope_not_found' });
+        return;
+      }
+      if (transportRevoked.has(env.cap_token)) {
+        sendJson(res, 403, { ok: false, error: 'capability_revoked_at_receipt' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, delivered: true, routed_to: env.reply_route });
+      return;
+    }
+
+    // Playable Board Posts & Succession Saves (#2053, #2054)
+    if (req.method === 'POST' && urlPath === '/api/boards/game/lifecycle') {
+      const { json } = await readJsonBody(req);
+      const op = json.op;
+      if (op === 'create_post') {
+        sendJson(res, 200, {
+          ok: true,
+          auto_executed: false,
+          game_post: {
+            board: json.board || 'games/asteroids',
+            package: json.package,
+            mode: 'async-turns',
+            participants: json.participants,
+            genesis: json.genesis || { seed: 1337 },
+          },
+        });
+        return;
+      }
+      if (op === 'accept_challenge') {
+        if (json.acceptor === json.post_author) {
+          sendJson(res, 403, { ok: false, error: 'self_accept_forbidden' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, accepted_by: json.acceptor });
+        return;
+      }
+      if (op === 'submit_turn') {
+        const participants = json.participants || [];
+        const expected = participants[json.turn_index % participants.length]?.author;
+        if (!defects.acceptWrongSeatTurnSigner && json.signer !== expected) {
+          sendJson(res, 403, { ok: false, error: 'wrong_turn_signer', expected, actual: json.signer });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          turn_index: json.turn_index,
+          signer: json.signer,
+          prev_turn: json.prev_turn,
+          branch_id: `branch-${json.turn_index}-${json.action}`,
+        });
+        return;
+      }
+      if (op === 'save_point') {
+        if (json.package?.hash !== json.expected_package?.hash || json.package?.version !== json.expected_package?.version) {
+          sendJson(res, 400, { ok: false, error: 'package_mismatch' });
+          return;
+        }
+        if ('raw_state_blob' in json) {
+          sendJson(res, 400, { ok: false, error: 'raw_state_blob_forbidden' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          save_point: {
+            id: 'sp-1',
+            author: json.author,
+            package: json.package,
+            frontier: json.frontier,
+            state_hash: json.state_hash,
+          },
+        });
+        return;
+      }
+      if (op === 'handoff') {
+        if (json.actor !== json.save_point_author) {
+          sendJson(res, 403, { ok: false, error: 'only_save_author_may_handoff' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, handoff_id: 'ho-1', recipient: json.recipient });
+        return;
+      }
+      if (op === 'accept_handoff') {
+        if (json.actor !== json.named_recipient) {
+          sendJson(res, 403, { ok: false, error: 'only_named_recipient_may_accept' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, accepted: true });
+        return;
+      }
+      if (op === 'fork') {
+        const origSeats = json.original_participants || [];
+        const newSeats = json.fork_participants || [];
+        const holdsSeat = origSeats.some((p) => p.author === json.fork_author);
+        if (!holdsSeat) {
+          sendJson(res, 403, { ok: false, error: 'fork_author_must_hold_seat' });
+          return;
+        }
+        if (newSeats.length !== origSeats.length) {
+          sendJson(res, 400, { ok: false, error: 'seat_layout_mismatch' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          fork: {
+            save_point: json.save_point,
+            participants: newSeats,
+            next_signer: newSeats[json.turn_index % newSeats.length].author,
+          },
+        });
+        return;
+      }
+      sendJson(res, 400, { ok: false, error: 'unknown_board_op' });
+      return;
+    }
+
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  });
+
+  return srv;
+}
+
+// ---------------------------------------------------------------------------
+// Stdio Script Builders (written into <fixtureRoot>/e2e-journeys/stdio/)
+// ---------------------------------------------------------------------------
+export function buildSheetsNotebookStdioSource({ skipCycleCheck = false, corruptPdfStartxref = false } = {}) {
+  return `import readline from 'node:readline';
+
+const cells = new Map();
+
+function colToNum(col) {
+  let n = 0;
+  for (const ch of col.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+function numToCol(n) {
+  let s = '';
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+function expandRange(a, b) {
+  const m1 = /^([A-Z]+)(\\d+)$/.exec(a.toUpperCase());
+  const m2 = /^([A-Z]+)(\\d+)$/.exec(b.toUpperCase());
+  if (!m1 || !m2) return [];
+  const c1 = colToNum(m1[1]), r1 = Number(m1[2]);
+  const c2 = colToNum(m2[1]), r2 = Number(m2[2]);
+  const out = [];
+  for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) {
+    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
+      out.push(numToCol(c) + String(r));
+    }
+  }
+  return out;
+}
+
+function evalCell(ref, visiting = new Set()) {
+  const key = ref.toUpperCase();
+  if (visiting.has(key)) {
+    return ${skipCycleCheck ? '0' : "'#CYCLE!'"};
+  }
+  const raw = cells.get(key);
+  if (raw === undefined) return 0;
+  const trimmed = String(raw).trim();
+  if (!trimmed.startsWith('=')) {
+    const num = Number(trimmed);
+    return Number.isNaN(num) ? trimmed : num;
+  }
+  const expr = trimmed.slice(1).trim();
+  if (/\\b(import\\s+os|__import__|open\\s*\\(|socket|subprocess|eval\\s*\\()/i.test(expr)) {
+    return '#ERR: SandboxViolation: exec.python ambient import forbidden';
+  }
+  const nextVisit = new Set(visiting);
+  nextVisit.add(key);
+
+  const sumMatch = /^sum\\(([A-Z]+\\d+):([A-Z]+\\d+)\\)$/i.exec(expr);
+  if (sumMatch) {
+    let total = 0;
+    for (const r of expandRange(sumMatch[1], sumMatch[2])) {
+      const v = evalCell(r, nextVisit);
+      if (typeof v === 'string' && (v === '#CYCLE!' || v.startsWith('#ERR:'))) return v;
+      total += Number(v) || 0;
+    }
+    return total;
+  }
+
+  if (/^1\\s*\\/\\s*0$/.test(expr)) {
+    return '#ERR: ZeroDivisionError';
+  }
+
+  const refPlus = /^([A-Z]+\\d+)\\s*\\+\\s*(\\d+)$/i.exec(expr);
+  if (refPlus) {
+    const v = evalCell(refPlus[1], nextVisit);
+    if (typeof v === 'string' && (v === '#CYCLE!' || v.startsWith('#ERR:'))) return v;
+    return (Number(v) || 0) + Number(refPlus[2]);
+  }
+
+  const n = Number(expr);
+  if (!Number.isNaN(n)) return n;
+  return '#ERR: UnsupportedFormula';
+}
+
+function execNotebook(nb) {
+  const cellsList = Array.isArray(nb.cells) ? nb.cells : [];
+  const defs = new Map();
+  const codeCells = [];
+  for (let i = 0; i < cellsList.length; i++) {
+    const c = cellsList[i];
+    if (c.cell_type !== 'code') continue;
+    const src = Array.isArray(c.source) ? c.source.join('') : String(c.source || '');
+    const assignMatch = /^\\s*([a-zA-Z_]\\w*)\\s*=\\s*(.+)$/.exec(src.trim());
+    const assigns = assignMatch ? assignMatch[1] : null;
+    const rhs = assignMatch ? assignMatch[2] : src.trim();
+    const refs = Array.from(rhs.matchAll(/\\b([a-zA-Z_]\\w*)\\b/g)).map((m) => m[1]).filter((r) => r !== 'import' && r !== 'os');
+    if (assigns) defs.set(assigns, i);
+    codeCells.push({ idx: i, src: src.trim(), assigns, rhs, refs });
+  }
+  // Topological reactive sort
+  const visited = new Set();
+  const inStack = new Set();
+  const order = [];
+  let hasCycle = false;
+  function dfs(idx) {
+    if (inStack.has(idx)) { hasCycle = true; return; }
+    if (visited.has(idx)) return;
+    inStack.add(idx);
+    const cell = codeCells.find((c) => c.idx === idx);
+    if (cell) {
+      for (const r of cell.refs) {
+        if (defs.has(r) && defs.get(r) !== idx) dfs(defs.get(r));
+      }
+    }
+    inStack.delete(idx);
+    visited.add(idx);
+    order.push(idx);
+  }
+  for (const c of codeCells) dfs(c.idx);
+
+  const env = new Map();
+  let execCount = 0;
+  const outCells = cellsList.map((c) => ({ ...c, outputs: [], execution_count: null }));
+  for (const idx of order) {
+    const info = codeCells.find((c) => c.idx === idx);
+    execCount += 1;
+    outCells[idx].execution_count = execCount;
+    if (/\\b(import\\s+os|__import__|open\\s*\\(|socket)/i.test(info.src)) {
+      outCells[idx].outputs.push({
+        output_type: 'error',
+        ename: 'SandboxViolation',
+        evalue: 'Ambient OS/fs/net imports forbidden in notebook sandbox',
+        traceback: ['SandboxViolation: import os blocked'],
+      });
+      continue;
+    }
+    if (/^1\\s*\\/\\s*0$/.test(info.rhs)) {
+      outCells[idx].outputs.push({
+        output_type: 'error',
+        ename: 'ZeroDivisionError',
+        evalue: 'division by zero',
+        traceback: ['ZeroDivisionError: division by zero'],
+      });
+      continue;
+    }
+    const mulMatch = /^([a-zA-Z_]\\w*)\\s*\\*\\s*(\\d+)$/.exec(info.rhs);
+    let val = null;
+    if (mulMatch && env.has(mulMatch[1])) {
+      val = env.get(mulMatch[1]) * Number(mulMatch[2]);
+    } else if (/^\\d+$/.test(info.rhs)) {
+      val = Number(info.rhs);
+    }
+    if (info.assigns && val !== null) env.set(info.assigns, val);
+    outCells[idx].outputs.push({ output_type: 'execute_result', data: { 'text/plain': String(val) } });
+  }
+  return { nbformat: 4, nbformat_minor: 5, reactive_order: order, has_cycle: hasCycle, cells: outCells };
+}
+
+function buildDeterministicPdf14(title) {
+  const safeTitle = String(title || 'Report').replace(/[()\\\\]/g, '');
+  const streamText = 'BT /F1 12 Tf 72 720 Td (' + safeTitle + ') Tj ET\\n';
+  const streamLen = Buffer.byteLength(streamText, 'ascii');
+  const objects = [
+    '1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n',
+    '2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n',
+    '3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\\nendobj\\n',
+    '4 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\\nendobj\\n',
+    '5 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\\nendobj\\n',
+    '6 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\\nendobj\\n',
+    '7 0 obj\\n<< /Length ' + streamLen + ' >>\\nstream\\n' + streamText + 'endstream\\nendobj\\n',
+  ];
+  let body = '%PDF-1.4\\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, 'ascii'));
+    body += obj;
+  }
+  const xrefOffset = Buffer.byteLength(body, 'ascii');
+  body += 'xref\\n0 ' + offsets.length + '\\n';
+  body += '0000000000 65535 f \\n';
+  for (let i = 1; i < offsets.length; i++) {
+    body += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n';
+  }
+  const writtenOffset = ${corruptPdfStartxref ? 'xrefOffset + 99' : 'xrefOffset'};
+  body += 'trailer\\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\\nstartxref\\n' + writtenOffset + '\\n%%EOF\\n';
+  return Buffer.from(body, 'ascii');
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  if (trimmed === 'QUIT') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (trimmed.startsWith('SET ')) {
+    const rest = trimmed.slice(4);
+    const sp = rest.indexOf(' ');
+    const ref = rest.slice(0, sp).toUpperCase();
+    const val = rest.slice(sp + 1);
+    cells.set(ref, val);
+    process.stdout.write('SET_OK ' + ref + '=' + String(evalCell(ref)) + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('GET ')) {
+    const ref = trimmed.slice(4).trim().toUpperCase();
+    process.stdout.write('VAL ' + ref + '=' + String(evalCell(ref)) + '\\n');
+    return;
+  }
+  if (trimmed === 'EXPORT_CSV') {
+    const rows = Array.from(cells.keys()).sort().map((k) => k + ',' + String(evalCell(k)));
+    process.stdout.write('CSV ' + rows.join(';') + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('NOTEBOOK_EXEC ')) {
+    const nb = JSON.parse(trimmed.slice('NOTEBOOK_EXEC '.length));
+    process.stdout.write('NB_RESULT ' + JSON.stringify(execNotebook(nb)) + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('EXPORT_PDF ')) {
+    const title = trimmed.slice('EXPORT_PDF '.length);
+    const pdf = buildDeterministicPdf14(title);
+    process.stdout.write('PDF_B64 ' + pdf.toString('base64') + '\\n');
+    return;
+  }
+  process.stdout.write('ERR_UNKNOWN_CMD\\n');
+});
+`;
+}
+
+export function buildDocsDecksStdioSource() {
+  return `import readline from 'node:readline';
+
+let slides = [];
+let slideIdx = 0;
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  if (trimmed === 'QUIT') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (trimmed.startsWith('OPEN_PDF ')) {
+    const buf = Buffer.from(trimmed.slice('OPEN_PDF '.length), 'base64');
+    const txt = buf.toString('ascii');
+    const okHeader = txt.startsWith('%PDF-1.4\\n');
+    const tjMatch = /\\(([^)]*)\\)\\s+Tj/.exec(txt);
+    process.stdout.write('DOC_VIEW ' + JSON.stringify({ ok: okHeader, pages: 1, title: tjMatch ? tjMatch[1] : '' }) + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('OPEN_DECK ')) {
+    slides = JSON.parse(trimmed.slice('OPEN_DECK '.length));
+    slideIdx = 0;
+    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[0] || null }) + '\\n');
+    return;
+  }
+  if (trimmed === 'NEXT') {
+    slideIdx = Math.min(slides.length - 1, slideIdx + 1);
+    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[slideIdx] || null }) + '\\n');
+    return;
+  }
+  process.stdout.write('ERR_UNKNOWN\\n');
+});
+`;
+}
+
+export function buildWebAsTerminalStdioSource({ emitEscInTextDisplay = false } = {}) {
+  return `import readline from 'node:readline';
+
+const display = process.env.ID_DISPLAY ?? 'text';
+const ALLOWED = new Set(['auto', 'alternate', 'primary', 'text']);
+if (!ALLOWED.has(display)) {
+  process.stdout.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
+  process.exit(2);
+}
+
+const links = [
+  { num: 1, label: 'Home', url: '/native/e2e-journey-game' },
+  { num: 2, label: 'Global Stream', url: '/api/stream' },
+  { num: 3, label: 'Docs Viewer', url: '/native/docs-viewer' },
+];
+
+const escPrefix = ${emitEscInTextDisplay ? "'\\x1b[31m'" : "''"};
+const escSuffix = ${emitEscInTextDisplay ? "'\\x1b[0m'" : "''"};
+
+process.stdout.write(escPrefix + 'MODE=' + display + escSuffix + '\\n');
+for (const l of links) {
+  process.stdout.write('[' + l.num + '] ' + l.label + ' (' + l.url + ')\\n');
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (cmd === 'quit') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  const n = Number(cmd);
+  const found = links.find((l) => l.num === n);
+  if (found) {
+    process.stdout.write('NAVIGATED ' + found.url + ' title=' + found.label + '\\n');
+  } else {
+    process.stdout.write('FORM_SUBMIT ' + cmd + '\\n');
+  }
+});
+`;
+}
+
+export function buildPhysicsStdioSource({ injectNondeterminism = false } = {}) {
+  return `import readline from 'node:readline';
+
+const BOUND = 100000;
+let state = {
+  seed: 0,
+  tick: 0,
+  x: 95000,
+  y: 50000,
+  vx: 7000,
+  vy: 3000,
+  asteroids: 2,
+  score: 0,
+  multiplier: 1,
+  status: 'active',
+};
+
+function lcgNext(s) {
+  return (Math.imul(s, 1664525) + 1013904223) >>> 0;
+}
+
+function step(action) {
+  if (action === 'RESTART') {
+    state = { ...state, tick: 0, x: 95000, y: 50000, vx: 7000, vy: 3000, asteroids: 2, score: 0, multiplier: 1, status: 'active' };
+    return;
+  }
+  if (state.status !== 'active') return;
+  state.tick += 1;
+  state.seed = lcgNext(state.seed);
+  const drift = ${injectNondeterminism ? 'Math.floor(Math.random() * 5000) + 1' : '0'};
+  if (action === 'THRUST') {
+    state.vx += 2000;
+    state.vy += 1000;
+  } else if (action === 'TURN_L') {
+    state.vy -= 500;
+  } else if (action === 'FIRE') {
+    state.asteroids += 1;
+    state.score += 100 * state.multiplier;
+  } else if (action === 'GATE_PASS') {
+    state.multiplier += 1;
+    state.score += 250 * state.multiplier;
+  } else if (action === 'GATE_POST_HIT') {
+    state.status = 'game_over';
+  }
+  state.x = ((state.x + state.vx + drift) % BOUND + BOUND) % BOUND;
+  state.y = ((state.y + state.vy) % BOUND + BOUND) % BOUND;
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  if (trimmed === 'QUIT') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (trimmed.startsWith('INIT ')) {
+    state.seed = Number(trimmed.slice(5)) >>> 0;
+    process.stdout.write('INIT_OK ' + JSON.stringify(state) + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('STEP ')) {
+    step(trimmed.slice(5).trim());
+    process.stdout.write('STEP_OK ' + JSON.stringify(state) + '\\n');
+    return;
+  }
+  if (trimmed === 'SNAPSHOT') {
+    process.stdout.write('SNAP ' + JSON.stringify(state) + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('RESTORE ')) {
+    state = JSON.parse(trimmed.slice('RESTORE '.length));
+    process.stdout.write('RESTORE_OK ' + JSON.stringify(state) + '\\n');
+    return;
+  }
+  if (trimmed === 'STATE') {
+    process.stdout.write('STATE ' + JSON.stringify(state) + '\\n');
+    return;
+  }
+  process.stdout.write('ERR_UNKNOWN\\n');
+});
+`;
+}
+
+export function buildGameStdioSource() {
+  return `import readline from 'node:readline';
+
+let moves = [];
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (!cmd) return;
+  if (cmd === 'QUIT') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (cmd.startsWith('MOVE ')) {
+    moves.push(cmd.slice(5).trim());
+    process.stdout.write('MOVE_OK ' + moves.length + '\\n');
+    return;
+  }
+  if (cmd === 'FINISH') {
+    const result = {
+      app_id: 'e2e-journey-game',
+      result_kind: 'match',
+      players: ['alice', 'bob'],
+      score: '1-0',
+      outcome: 'alice_wins',
+      summary: 'Alice won after ' + moves.join(','),
+      audit_hash: 'blake3:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      attested: true,
+    };
+    process.stdout.write('APP_RESULT ' + JSON.stringify(result) + '\\n');
+    return;
+  }
+  process.stdout.write('OK ' + cmd + '\\n');
+});
+`;
+}
+
+// ---------------------------------------------------------------------------
+// Main Fixture Plugin Entrypoint
+// ---------------------------------------------------------------------------
+export async function setupFixtures(fixtureRoot, sharedCtx) {
+  const journeyRoot = path.join(fixtureRoot, 'e2e-journeys');
+  const stdioDir = path.join(journeyRoot, 'stdio');
+  const bundleDir = path.join(journeyRoot, 'bundles');
+  const mediaDir = path.join(journeyRoot, 'media');
+  const certDir = path.join(journeyRoot, 'certs');
+  fs.mkdirSync(stdioDir, { recursive: true });
+  fs.mkdirSync(bundleDir, { recursive: true });
+  fs.mkdirSync(mediaDir, { recursive: true });
+  fs.mkdirSync(certDir, { recursive: true });
+
+  if (!Array.isArray(sharedCtx.cleanups)) sharedCtx.cleanups = [];
+  if (!sharedCtx.endpoints) sharedCtx.endpoints = {};
+  if (!sharedCtx.targets) sharedCtx.targets = {};
+  if (!sharedCtx.targets.stdioCommands) sharedCtx.targets.stdioCommands = {};
+
+  // 1. Untracked zero-import ABI v1 apps inside sharedCtx.repoRoot/pkgs/id/apps/e2e-journey-*
+  const writeJourneyApp = (appId, { toml, webWasmOpts, plazaWasm = false }) => {
+    const appDir = path.join(sharedCtx.repoRoot, 'pkgs', 'id', 'apps', appId);
+    const webDir = path.join(appDir, 'web');
+    fs.mkdirSync(webDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'app.toml'), toml, 'utf8');
+    fs.writeFileSync(path.join(webDir, `${appId}-web.wasm`), buildSyntheticWasm({ prefix: 'web', ...webWasmOpts }));
+    if (plazaWasm) {
+      const progDir = path.join(appDir, 'program');
+      fs.mkdirSync(progDir, { recursive: true });
+      fs.writeFileSync(path.join(progDir, `${appId}.wasm`), buildSyntheticWasm({ prefix: 'plaza' }));
+    }
+  };
+
+  writeJourneyApp('e2e-journey-layout', {
+    toml: `[app]\nid = "e2e-journey-layout"\npurity = "pure"\ncomposition_mode = "embed"\ncomposable_layout = true\ncapabilities = ["layout.self", "embed.slot"]\n`,
+    webWasmOpts: {
+      screenJson: { kind: 'screen', version: 1, width: 12, height: 1, rows: ['Layout Pure '], styles: [[{ x: 0, length: 6, fg: 46, bg: 0, bold: true }]] },
+      layoutJson: { kind: 'semantic', version: 1, title: 'Layout Meta-App', root: { tag: 'embed-slot', app: 'e2e-journey-game', mode: 'embed' }, actions: [] },
+      recordsJson: { layout_preset: '1m3', mode: 'embed', pure: true },
+      wantsJson: { capabilities: ['layout.self', 'embed.slot'] },
+      snapshotJson: { preset: '1m3', slots: 4 },
+    },
+  });
+
+  writeJourneyApp('e2e-journey-game', {
+    toml: `[app]\nid = "e2e-journey-game"\npurity = "impure"\ndeterministic_fixed_point = true\ncapabilities = ["time.tick", "players", "stream.write"]\n`,
+    webWasmOpts: {
+      screenJson: { kind: 'screen', version: 1, width: 12, height: 1, rows: ['Chess 1-0   '], styles: [[{ x: 0, length: 5, fg: 196, bg: 21, bold: true }]] },
+      layoutJson: { kind: 'semantic', version: 1, title: 'Multiplayer Game', root: { tag: 'main', text: 'Board Ready' }, actions: ['move', 'resign'] },
+      recordsJson: {
+        app_result: {
+          app_id: 'e2e-journey-game',
+          result_kind: 'match',
+          players: ['alice', 'bob'],
+          score: '1-0',
+          outcome: 'alice_wins',
+          summary: 'Alice defeated Bob in 12 turns',
+          audit_hash: 'blake3:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+          attested: true,
+        },
+      },
+      wantsJson: { capabilities: ['time.tick', 'players', 'stream.write'] },
+      snapshotJson: { turn: 12, state_hash: 'fixed_fp_0012', active: true },
+    },
+    plazaWasm: true,
+  });
+
+  writeJourneyApp('e2e-journey-physics', {
+    toml: `[app]\nid = "e2e-journey-physics"\npurity = "impure"\nfixed_point_scale = 1000\ncapabilities = ["time.tick"]\n`,
+    webWasmOpts: {
+      screenJson: { kind: 'screen', version: 1, width: 14, height: 1, rows: ['Asteroids FP  '], styles: [[{ x: 0, length: 9, fg: 226, bg: 0, bold: true }]] },
+      layoutJson: { kind: 'semantic', version: 1, title: 'Fixed-Point Physics', root: { tag: 'main', text: 'Toroidal Arena' }, actions: ['thrust', 'fire'] },
+      recordsJson: { fixed_point: true, toroidal_wrap: true, wave: 2, score: 1250 },
+      wantsJson: { capabilities: ['time.tick'] },
+      snapshotJson: { seed: 1337, x: 4000, y: 54000, asteroids: 3, score: 1250 },
+    },
+  });
+
+  writeJourneyApp('e2e-journey-obsidian', {
+    toml: `[app]\nid = "e2e-journey-obsidian"\npurity = "pure"\ncomposable_layout = true\ninternal_preset = "multi_side_panel"\ncapabilities = ["layout.self", "graph.read"]\n`,
+    webWasmOpts: {
+      screenJson: { kind: 'screen', version: 1, width: 14, height: 1, rows: ['Obsidian Note '], styles: [[{ x: 0, length: 8, fg: 46, bg: 0, bold: true }]] },
+      layoutJson: { kind: 'semantic', version: 1, title: 'Obsidian Dual-Mode', root: { tag: 'main', text: '3-pane side_panel' }, actions: ['save'] },
+      recordsJson: { mode: 'dual', internal_preset: 'multi_side_panel' },
+      wantsJson: { capabilities: ['layout.self', 'graph.read'] },
+      snapshotJson: { note: 'public-note-1', panes: 3 },
+    },
+  });
+
+  // 2. Write line-oriented stdio scripts (0 ESC bytes)
+  fs.writeFileSync(path.join(stdioDir, 'sheets_notebook.mjs'), buildSheetsNotebookStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'docs_decks.mjs'), buildDocsDecksStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'web_as_terminal.mjs'), buildWebAsTerminalStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'physics.mjs'), buildPhysicsStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'game_stdio.mjs'), buildGameStdioSource(), 'utf8');
+
+  sharedCtx.targets.stdioCommands.e2e_sheets_notebook = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./sheets_notebook.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.e2e_docs_decks = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./docs_decks.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.e2e_web_as_terminal = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./web_as_terminal.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.e2e_physics = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./physics.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.e2e_game_stdio = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./game_stdio.mjs'],
+  };
+
+  // 3. Real Ed25519 keypair + real binary IDBUNDLE v1 archive with dangling mention & non-critical tag 0x82
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const notePayload = Buffer.from(JSON.stringify({ kind: 'note', title: 'Airgapped Field Report', body: 'Verified offline.' }), 'utf8');
+  const noteDigest = blake3Hex(notePayload);
+  const danglingTarget = `id://any/graph/v2/obj/raw-blake3-256.${'f'.repeat(64)}`;
+  const linkPayload = Buffer.from(JSON.stringify({
+    kind: 'link',
+    verb: 'mention',
+    source: `id://any/graph/v2/obj/raw-blake3-256.${noteDigest}`,
+    target: danglingTarget,
+  }), 'utf8');
+
+  const signedBundle = buildSignedIdBundleV1({
+    privateKey,
+    publicKey,
+    creatorIdentity: 'did:id:alice',
+    createdAt: 1764500000n,
+    objects: [
+      { kind: 1, payload: notePayload },
+      { kind: 2, payload: linkPayload },
+    ],
+    extraTlvs: [
+      { tag: 0x82, value: Buffer.from('ext=sneakernet-preview', 'utf8') },
+    ],
+  });
+  const bundlePath = path.join(bundleDir, 'sample.idbundle');
+  fs.writeFileSync(bundlePath, signedBundle.bundleBytes);
+
+  // Also create a re-signed bundle carrying an unknown critical tag 0x7e for negative verification
+  const unknownCritBundle = buildSignedIdBundleV1({
+    privateKey,
+    publicKey,
+    creatorIdentity: 'did:id:alice',
+    createdAt: 1764500000n,
+    objects: [{ kind: 1, payload: notePayload }],
+    extraTlvs: [{ tag: 0x7e, value: Buffer.from('critical-unknown', 'utf8') }],
+  });
+  const unknownCritBundlePath = path.join(bundleDir, 'unknown-critical.idbundle');
+  fs.writeFileSync(unknownCritBundlePath, unknownCritBundle.bundleBytes);
+
+  // 4. Real Media Fixtures (valid 1x1 PNG + spoofed HTML claiming PNG)
+  const validPngBytes = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex',
+  );
+  const validPngPath = path.join(mediaDir, 'valid.png');
+  fs.writeFileSync(validPngPath, validPngBytes);
+  const spoofedPngPath = path.join(mediaDir, 'spoofed-as-png.html');
+  fs.writeFileSync(spoofedPngPath, '<html><body><script>alert("xss")</script></body></html>', 'utf8');
+
+  // 5. Start Ephemeral Loopback Servers (all port 0 on 127.0.0.1, cleanups registered)
+  const httpSrv = await startE2eServiceServer({
+    repoRoot: sharedCtx.repoRoot,
+    signingPrivateKey: privateKey,
+    signingPublicKey: publicKey,
+  });
+  sharedCtx.cleanups.push(() => httpSrv.close());
+  sharedCtx.endpoints.e2eHttp = httpSrv.url;
+
+  const gopherSrv = await createMockGopherServer((selector, query) => {
+    if (selector === '/search' && query !== null) {
+      return `iSearch results for: ${query}\tfake\t127.0.0.1\t0\r\n0Match Doc\t/doc/1\t127.0.0.1\t${gopherSrv.port}\r\n.\r\n`;
+    }
+    if (selector === '/doc/1') {
+      return 'E2E Journey Gopher Doc.\r\n..dot-stuffed line preserved\r\n.\r\n';
+    }
+    return [
+      `iWelcome to E2E Journey Gopher\tfake\t127.0.0.1\t0`,
+      `0Read Journey Doc\t/doc/1\t127.0.0.1\t${gopherSrv.port}`,
+      `1Submenu\t/sub\t127.0.0.1\t${gopherSrv.port}`,
+      `7Search Index\t/search\t127.0.0.1\t${gopherSrv.port}`,
+      `hWeb Portal\tURL:http://127.0.0.1/\t127.0.0.1\t${gopherSrv.port}`,
+      `.`,
+      ``,
+    ].join('\r\n');
+  });
+  sharedCtx.cleanups.push(() => gopherSrv.close());
+  sharedCtx.endpoints.e2eGopher = { host: gopherSrv.host, port: gopherSrv.port };
+
+  const certADir = path.join(certDir, 'cert-a');
+  const certBDir = path.join(certDir, 'cert-b');
+  fs.mkdirSync(certADir, { recursive: true });
+  fs.mkdirSync(certBDir, { recursive: true });
+  const certA = await generateSelfSignedCert(certADir, 'localhost');
+  const certB = await generateSelfSignedCert(certBDir, 'localhost');
+
+  const geminiSrv = await createMockGeminiServer({
+    cert: certA.cert,
+    key: certA.key,
+    handler(reqUrl) {
+      const u = new URL(reqUrl);
+      if (u.pathname === '/input') return '10 Search query\r\n';
+      if (u.pathname === '/secret') return '11 Secret passphrase\r\n';
+      if (u.pathname === '/redirect') return `30 gemini://127.0.0.1:${geminiSrv.port}/\r\n`;
+      if (u.pathname === '/loop') return `30 gemini://127.0.0.1:${geminiSrv.port}/loop\r\n`;
+      if (u.pathname === '/temp-fail') return '40 Temporary failure\r\n';
+      if (u.pathname === '/missing') return '51 Resource not found\r\n';
+      if (u.pathname === '/cert-required') return '60 Client cert required\r\n';
+      return [
+        '20 text/gemini; charset=utf-8\r\n',
+        '# E2E Journey Gemini Capsule\n',
+        '=> /input Prompt search\n',
+        '* Pure Gemtext bullet\n',
+        '> Quoted Gemtext line\n',
+        '```txt\n',
+        'preformatted block\n',
+        '```\n',
+      ].join('');
+    },
+  });
+  sharedCtx.cleanups.push(() => geminiSrv.close());
+  sharedCtx.endpoints.e2eGemini = {
+    host: geminiSrv.host,
+    port: geminiSrv.port,
+    fingerprint: geminiSrv.fingerprint,
+    certDir: certADir,
+  };
+
+  const geminiAltSrv = await createMockGeminiServer({
+    cert: certB.cert,
+    key: certB.key,
+    handler() {
+      return '20 text/gemini; charset=utf-8\r\n# Rotated Cert Server\n';
+    },
+  });
+  sharedCtx.cleanups.push(() => geminiAltSrv.close());
+
+  const telnetSrv = await createMockTelnetServer((socket) => {
+    socket.on('error', () => {});
+    const parser = new TelnetStreamParser();
+    socket.write(Buffer.from([
+      TELNET.IAC, TELNET.DO, TELNET_OPT.NAWS,
+      TELNET.IAC, TELNET.DO, TELNET_OPT.TTYPE,
+      TELNET.IAC, TELNET.WILL, TELNET_OPT.ECHO,
+      TELNET.IAC, TELNET.WILL, TELNET_OPT.SGA,
+    ]));
+    socket.write('WELCOME E2E-TELNET\r\n');
+    socket.on('data', (chunk) => {
+      const { dataBuf, newCommands } = parser.feed(chunk);
+      for (const c of newCommands) {
+        if (c.cmd === TELNET.WILL && c.opt === TELNET_OPT.TTYPE) {
+          socket.write(Buffer.from([TELNET.IAC, TELNET.SB, TELNET_OPT.TTYPE, TTYPE.SEND, TELNET.IAC, TELNET.SE]));
+        } else if (c.cmd === TELNET.SB && c.opt === TELNET_OPT.NAWS && c.payload && c.payload.length >= 4) {
+          const cols = (c.payload[0] << 8) | c.payload[1];
+          const rows = (c.payload[2] << 8) | c.payload[3];
+          socket.write(`NAWS=${cols}x${rows}\r\n`);
+        } else if (c.cmd === TELNET.SB && c.opt === TELNET_OPT.TTYPE && c.payload && c.payload[0] === TTYPE.IS) {
+          socket.write(`TTYPE=${c.payload.subarray(1).toString('ascii')}\r\n`);
+        }
+      }
+      if (dataBuf.length > 0) {
+        for (const line of dataBuf.toString('utf8').split(/\r?\n/).filter(Boolean)) {
+          socket.write(`ECHO:${line}\r\n`);
+        }
+      }
+    });
+  });
+  sharedCtx.cleanups.push(() => telnetSrv.close());
+  sharedCtx.endpoints.e2eTelnet = { host: telnetSrv.host, port: telnetSrv.port };
+
+  const sshSrv = await createMockSshBannerServer({ banner: 'SSH-2.0-id_e2e_journey_1.0', sendKexInit: true });
+  sharedCtx.cleanups.push(() => sshSrv.close());
+  sharedCtx.endpoints.e2eSsh = { host: sshSrv.host, port: sshSrv.port, banner: sshSrv.banner };
+
+  // 6. Store strictly plain JSON-serializable metadata under sharedCtx.targets.e2eSuite
+  sharedCtx.targets.e2eSuite = {
+    journeyRoot,
+    stdioDir,
+    bundlePath,
+    unknownCritBundlePath,
+    bundleUri: signedBundle.bundleUri,
+    bundleObjectCount: signedBundle.entries.length,
+    signingPubKeyHex: buildEd25519RawPubKey(publicKey).toString('hex'),
+    media: {
+      validPngPath,
+      spoofedPngPath,
+    },
+    geminiAlt: {
+      host: geminiAltSrv.host,
+      port: geminiAltSrv.port,
+      fingerprint: geminiAltSrv.fingerprint,
+    },
+  };
+
+  return sharedCtx;
+}
