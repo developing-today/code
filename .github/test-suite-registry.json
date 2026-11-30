@@ -2048,6 +2048,41 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "fleet.python-client",
+      "paths": [
+        "pkgs/fleet/tests/test_heartbeat_lease.py",
+        "pkgs/fleet/tests/test_laptop_agent_delegate.py",
+        "pkgs/fleet/tests/test_laptop_agent_fetch_failure.py",
+        "pkgs/fleet/tests/test_python_client_selector.py",
+        "pkgs/fleet/tests/test_tailnet_proxy_env.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_<suite>.py' -v (one step per suite)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet * tests (#17764)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17764]
+    },
+    {
+      "id": "infra.queue-backup",
+      "paths": [
+        "infra/queue-backup/tests/test_export_d1.py",
+        "infra/queue-backup/tests/test_restore_drill.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_<suite>.py' -v (one step per suite)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run queue-backup * tests (#17766)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17766]
     }
   ],
   "waivers": []
