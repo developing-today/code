@@ -14,9 +14,9 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 ## Environment variables: the complete table
 
-71 named variables are read across the tree: **32 production/build**, **21 bench**, **18 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 71.
+72 named variables are read across the tree: **33 production/build**, **21 bench**, **18 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 72.
 
-### Production and build variables (32)
+### Production and build variables (33)
 
 | #   | Name                               | Read site                                                                                                          | Default behaviour when unset                                                                                                                   |
 | --- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -52,6 +52,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 | 30  | `ID_HOSTED_URL`                    | clap env for `--url` of the `hosted` group, `crates/id-cli/src/cli/hosted.rs` | Required (flag or env) for every `id hosted` command. `http://` is accepted only for localhost or `127.0.0.1`. See [The hosted group](cli-groups-identity.md). |
 | 31  | `ID_HOSTED_BINDING`                | clap env for `--binding` of the `hosted` group, `crates/id-cli/src/cli/hosted.rs` | Required (flag or env): the binding id, 32 lowercase hex characters. |
 | 32  | `ID_WORLD_SSH_KITTY_KEYBOARD`      | `env::var` in `crates/id-cli/src/commands/serve.rs` | Off. `1` or `true` (case-insensitive) enables kitty keyboard negotiation (kitty-disambiguate-v1) for the world SSH serve path; every other world keeps legacy input semantics. |
+| 33  | `ID_WORLDS_MODULE_CACHE_DIR`       | `var_os` in `crates/id-worlds/src/sandbox.rs` (`MODULE_CACHE_ENV`) | A per-machine directory under the OS temp dir. The guest-module compilation cache lives there, bounded at 512 MiB with oldest-first eviction. The value `off` disables the cache; any other value names the directory — hosts that want the cache to survive reboots point it at a durable per-machine directory. |
 
 Notes on the logging set: an unrecognised `ID_LOG_FORMAT` or `ID_LOG_TZ` value, or a log file that cannot be opened, warns on stderr and logging continues without that piece. Blank flag and environment values count as unset in log-level resolution.
 
