@@ -3,7 +3,7 @@ name: atlas-search python tests
 # CI tier policy: see .github/ci-policy.md
 #
 # Test verification for the pkgs/atlas-search Python suites
-# (#17778). The eight self-executing suites under tests/,
+# (#17778). The Python suites under tests/,
 # tools/tests/ and eval/ were run by nothing — the two atlas
 # workflows cover the Rust and Worker surfaces only, and no flake
 # check, justfile recipe, or package script names them — so the
@@ -20,6 +20,11 @@ name: atlas-search python tests
 # so); it is the set's only third-party import, installed below.
 # The run step checks each suite file exists first, so a green
 # run can never be a silently skipped suite.
+#
+# Deliberately not here: tests/test_github_comments_checkpoint.py
+# is an oracle script that takes the built collector CLI's path as
+# argv[1]; it cannot run bare and is tracked for wiring where the
+# CLI is built in #17794.
 
 on:
   workflow_dispatch:
@@ -62,7 +67,6 @@ jobs:
           for t in \
             pkgs/atlas-search/tests/test_branch_concurrency.py \
             pkgs/atlas-search/tests/test_eval3_log_hygiene.py \
-            pkgs/atlas-search/tests/test_github_comments_checkpoint.py \
             pkgs/atlas-search/tools/tests/test_atlas_census.py \
             pkgs/atlas-search/tools/tests/test_disclosure.py \
             pkgs/atlas-search/tools/tests/test_embed_storage_bench.py \
