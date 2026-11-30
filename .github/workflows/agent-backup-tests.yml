@@ -54,3 +54,20 @@ jobs:
             exit 1
           fi
           bash pkgs/agent-backup/test-backup.sh
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Python suite for #17802: pkgs/agent-backup/test_turso_client.py
+      # (the #8545 session-baton regression suite — a baton-less
+      # pipeline chunk boundary used to lose the CREATE TEMP staging
+      # table) was run by no workflow. The suite is hermetic (stdlib
+      # unittest, fake in-process libsql HTTP server). The file is
+      # asserted to exist first, so a green run cannot be a silently
+      # skipped suite.
+      - name: Run the turso_client session regression suite
+        run: |
+          if [ ! -f pkgs/agent-backup/test_turso_client.py ]; then
+            echo "::error::pkgs/agent-backup/test_turso_client.py is missing — the suite was not run."
+            exit 1
+          fi
+          python3 -I pkgs/agent-backup/test_turso_client.py -v

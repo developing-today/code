@@ -16,6 +16,7 @@ pub mod lifecycle;
 pub mod operations;
 pub mod priority;
 pub mod relations;
+pub mod relations_import;
 pub mod routing;
 pub mod selection;
 pub mod source_keys;

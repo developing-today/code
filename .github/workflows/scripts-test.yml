@@ -86,8 +86,40 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)
         run: python3 -m unittest discover -s nixos/services/power-guard -p 'test_*.py' -v
+      - name: Run turso mesh snapshot verification tests (#17760)
+        run: |
+          test -f nixos/home/turso_mesh_verify_snapshots_test.py
+          python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
+      - name: Run fleet heartbeat lease tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_heartbeat_lease.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_heartbeat_lease.py' -v
+      - name: Run fleet laptop-agent delegate tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_delegate.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_delegate.py' -v
+      - name: Run fleet laptop-agent fetch failure tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_fetch_failure.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_fetch_failure.py' -v
+      - name: Run fleet python client selector tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_python_client_selector.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_python_client_selector.py' -v
+      - name: Run fleet tailnet proxy env tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_tailnet_proxy_env.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_tailnet_proxy_env.py' -v
+      - name: Run queue-backup D1 export tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_export_d1.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_export_d1.py' -v
+      - name: Run queue-backup restore drill tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_restore_drill.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_restore_drill.py' -v
       - name: Run queue-reconcile coverage contract tests (#8028)
         run: |
           test -f scripts/fleet/queue-reconcile/test_check_coverage.py
@@ -199,6 +231,14 @@ jobs:
         run: |
           test -f infra/github-backup/systemd/test-rehost-arguments.sh
           bash infra/github-backup/systemd/test-rehost-arguments.sh
+      - name: Run dot-bridge site build/staging contract tests (#17793)
+        run: |
+          test -f pkgs/dot-bridge/site/scripts/test-helpers.sh
+          bash pkgs/dot-bridge/site/scripts/test-helpers.sh
+      - name: Run fleet book backup-inventory drift guard tests (#17786)
+        run: |
+          test -f pkgs/fleet/book/operations/backup-inventory.test.sh
+          bash pkgs/fleet/book/operations/backup-inventory.test.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh
@@ -208,6 +248,22 @@ jobs:
         run: |
           test -f pkgs/t3code-seed-providers/test_seed.py
           python3 -m unittest discover -s pkgs/t3code-seed-providers -p test_seed.py -v
+      - name: Run lab-tunnel watchdog regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+          bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+      - name: Run lab-tunnel units regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/tunnel-units.test.sh
+          bash nixos/services/lab-tunnel/tunnel-units.test.sh
+      - name: Run pm-apps health regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-health.test.sh
+          bash nixos/services/pm-apps/pm-apps-health.test.sh
+      - name: Run pm-apps units regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-units.test.sh
+          bash nixos/services/pm-apps/pm-apps-units.test.sh
       - name: Run laptop-db-backup import regression tests (#17743)
         run: |
           test -f infra/laptop-db-backup/tests/test_import_to_turso.py
@@ -292,3 +348,4 @@ jobs:
           test -f pkgs/mcpx/scripts/tests/test_affected_embeds.py
           command -v git >/dev/null
           python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_affected_embeds.py' -v
+

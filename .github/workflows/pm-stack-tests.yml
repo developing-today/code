@@ -289,6 +289,68 @@ jobs:
           fi
           echo "pm-stack Python suites: test_poll.py + test_claimant.py + test/test_claimant.py (#7670) + grist discovery passed."
 
+      # Python suites for #17776: the claimant's hermetic runner
+      # (run_hermetic_tests.py — offline audit-hook guard over
+      # test_claimant, test_babysitter (27), test_nudges (26),
+      # test_poll, test/test_claimant, test_prompt_constants (11))
+      # was invoked by no workflow, and three further claimant
+      # suites were in no runner at all: test_claimant_args.py (5,
+      # the #3352 argument contract), test_harness_safety.py (6),
+      # and test_poll_transport.py (10, run separately from the
+      # hermetic runner per its header). Files are named explicitly
+      # and asserted to exist first, so a green run cannot be a
+      # silently skipped suite; any failure fails the job.
+      - name: Test claimant hermetic runner and standalone suites
+        working-directory: pm-stack/opencode-claimant
+        run: |
+          set -euo pipefail
+          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/opencode-claimant/$t — the claimant suites were not run in full."
+              exit 1
+            fi
+          done
+          python3 -I run_hermetic_tests.py
+          python3 -m unittest test_claimant_args.py
+          python3 -m unittest test_harness_safety.py
+          python3 -m unittest test_poll_transport.py
+          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport suites passed."
+
+      # Remaining pm-stack suites for #17779: nine suites under
+      # health-hooks, provider-usage, scheduled-history, scripts,
+      # and shared-schema were run by nothing. Each file is named
+      # explicitly and asserted to exist first, so a green run
+      # cannot be a silently skipped suite; script-style suites are
+      # invoked directly and their pass line is required in the
+      # output, like the scheduled-history collector step below.
+      - name: Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites
+        run: |
+          set -euo pipefail
+          fail=0
+          for t in pm-stack/health-hooks/test_run.py pm-stack/provider-usage/test_reconcile.py pm-stack/scheduled-history/test_watchdog.py pm-stack/scripts/restore-rehearsal.test.sh pm-stack/shared-schema/test_ainventory_turso_guards.py pm-stack/shared-schema/test_orchestration_writer_args.py pm-stack/shared-schema/test_orchestration_writer_turso.py pm-stack/shared-schema/test-migration.sh pm-stack/shared-schema/test-orchestration-migration.sh; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the #17779 suites were not run in full."
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            exit 1
+          fi
+          python3 -I pm-stack/health-hooks/test_run.py
+          out="$(python3 -I pm-stack/provider-usage/test_reconcile.py 2>&1)" || { printf '%s\n' "$out"; echo "::error::provider-usage reconcile suite failed."; exit 1; }
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'all reconcile fixture tests pass' || { echo "::error::provider-usage reconcile suite did not report its pass line — the suite did not run in full."; exit 1; }
+          out="$(python3 -I pm-stack/scheduled-history/test_watchdog.py 2>&1)" || { printf '%s\n' "$out"; echo "::error::scheduled-history watchdog suite failed."; exit 1; }
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'checks passed' || { echo "::error::scheduled-history watchdog suite did not report its checks-passed line — the suite did not run in full."; exit 1; }
+          bash pm-stack/scripts/restore-rehearsal.test.sh
+          python3 -I pm-stack/shared-schema/test_ainventory_turso_guards.py
+          python3 -I pm-stack/shared-schema/test_orchestration_writer_args.py
+          python3 -I pm-stack/shared-schema/test_orchestration_writer_turso.py
+          bash pm-stack/shared-schema/test-migration.sh
+          bash pm-stack/shared-schema/test-orchestration-migration.sh
+          echo "health-hooks + provider-usage + watchdog + restore-rehearsal + shared-schema suites passed."
+
       # Python suite for #10423: pm-stack/scheduled-history/
       # test_collect.py (19 checks, the regression suite for the
       # scheduled-history reconciler/collector from #2174 Gap 1) was
@@ -352,6 +414,30 @@ jobs:
           done
           python3 -m unittest "$@"
 
+      # Claimant migration shell runners (#17787): hermetic throwaway-
+      # Postgres runners for migrations 0026 (#5400) and 0027. Each
+      # script asserts its own scenarios with ON_ERROR_STOP and prints
+      # PASS; they were run by nothing. The runners need initdb/pg_ctl/
+      # psql on PATH, which the runner image keeps under
+      # /usr/lib/postgresql/*/bin.
+      - name: Test claimant migration 0026/0027 shell runners (#17787)
+        run: |
+          set -euo pipefail
+          for suite in pm-stack/opencode-claimant/test/test_migration_0026.sh pm-stack/opencode-claimant/test/test_migration_0027.sh; do
+            if [ ! -f "$suite" ]; then
+              echo "::error::Missing claimant migration suite file $suite; the migration tests did not run."
+              exit 1
+            fi
+          done
+          for pgdir in /usr/lib/postgresql/*/bin; do
+            if [ -x "$pgdir/initdb" ]; then
+              export PATH="$pgdir:$PATH"
+              break
+            fi
+          done
+          bash pm-stack/opencode-claimant/test/test_migration_0026.sh
+          bash pm-stack/opencode-claimant/test/test_migration_0027.sh
+
       # Lane guard: assignee-is-not-a-hold and park-note dedupe checks
       # that queue lanes run before parking or commenting (#7616).
       - name: Test lane guard
@@ -381,6 +467,53 @@ jobs:
             exit 1
           fi
           python3 -m unittest test_content_creation_gap.py
+
+      # Python suites for #17780: nine pm-stack suites were named by
+      # no workflow — the fleet-monitor step above runs only
+      # test_content_creation_gap.py by name, the scheduled-history
+      # step runs only test_collect.py, and health-hooks,
+      # provider-usage, alignment-handler and the shared-schema
+      # writer/guard suites were named nowhere. Each file is asserted
+      # to exist first, so a green run cannot be a silently skipped
+      # suite; any failure in a suite fails the job. The script-style
+      # suites (health-hooks, provider-usage, scheduled-history
+      # watchdog) are not unittest-discoverable and run directly, per
+      # the test_collect.py precedent.
+      - name: Test fleet-monitor epic-close and review-loop Python suites (#17780)
+        working-directory: pm-stack/fleet-monitor
+        run: |
+          set -euo pipefail
+          for t in test_epic_close_check.py test_review_loop_checks.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/fleet-monitor/$t — the suite was not run."
+              exit 1
+            fi
+          done
+          python3 -m unittest test_epic_close_check.py
+          python3 -m unittest test_review_loop_checks.py
+      - name: Test alignment-handler and shared-schema Python suites (#17780)
+        run: |
+          set -euo pipefail
+          for t in pm-stack/alignment-handler/test_handler.py pm-stack/shared-schema/test_ainventory_turso_guards.py pm-stack/shared-schema/test_orchestration_writer_args.py pm-stack/shared-schema/test_orchestration_writer_turso.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the suite was not run."
+              exit 1
+            fi
+          done
+          python3 -m unittest discover -s pm-stack/alignment-handler -p 'test_handler.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_ainventory_turso_guards.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_orchestration_writer_args.py'
+          python3 -m unittest discover -s pm-stack/shared-schema -p 'test_orchestration_writer_turso.py'
+      - name: Test health-hooks, provider-usage and scheduled-history watchdog Python suites (#17780)
+        run: |
+          set -euo pipefail
+          for t in pm-stack/health-hooks/test_run.py pm-stack/provider-usage/test_reconcile.py pm-stack/scheduled-history/test_watchdog.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the suite was not run."
+              exit 1
+            fi
+            python3 -I "$t"
+          done
 
       # Bun suite for #6091: pm-stack/opencode-claimant/
       # test/install.test.mjs (13 tests, the #3278 typo'd-flag
@@ -465,6 +598,26 @@ jobs:
           fi
           bun test ../exporters/test/watchdog-state.test.ts
 
+      # watchdog siblings (#17803): the other three exporters suites —
+      # watchdog.test.ts (oneshot entry, #6032), watchdog-escalation
+      # .test.ts (rung-4 hand-off, #6033) and watchdog-wedge.test.ts
+      # (CDP wedge probe, #10630), 42 tests — were run by no workflow;
+      # only the decision-layer suite above was wired (#8026). Same
+      # invocation shape as watchdog-state: run from pm-stack/aggregator
+      # per the exporters README. Each file is asserted to exist first,
+      # so a green run cannot be a silently skipped suite; any failure
+      # fails the job.
+      - name: Test watchdog sibling suites (exporters)
+        working-directory: pm-stack/aggregator
+        run: |
+          for f in watchdog.test.ts watchdog-escalation.test.ts watchdog-wedge.test.ts; do
+            if [ ! -f "../exporters/test/$f" ]; then
+              echo "::error::Missing suite file pm-stack/exporters/test/$f - the watchdog sibling suites were not run."
+              exit 1
+            fi
+          done
+          bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts
+
       # Bun suite for #9860: pm-stack/decision-events-worker/test/
       # (14 tests: events.test.ts + pagination.test.ts, the #9335
       # decision-set event pipeline) was run by no venue. The
@@ -478,6 +631,26 @@ jobs:
             echo "::error::Missing decision-events-worker test suite — pm-stack/decision-events-worker/test has no *.test.ts files; the suite was not run."
             exit 1
           fi
+          bun test
+
+      # Bun suite for #17804: pm-stack/dispatch-hosted/test/ (29 tests:
+      # auth.test.ts, the fail-closed caller-auth contract; jobs.test.ts,
+      # the jobs-store Hrana wire contract; worker.test.ts, the Worker
+      # surface + cron wiring) was run by no venue — the package's own
+      # "test": "bun test" script is invoked nowhere, and the release
+      # lane promotes this Worker on a /health marker alone. The three
+      # files are asserted to exist first, so a green run cannot be a
+      # silently skipped suite; any failure fails the job. It needs
+      # only bun, no install step.
+      - name: Test dispatch-hosted suite
+        working-directory: pm-stack/dispatch-hosted
+        run: |
+          for f in test/auth.test.ts test/jobs.test.ts test/worker.test.ts; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing suite file pm-stack/dispatch-hosted/$f - the dispatch-hosted suite was not run."
+              exit 1
+            fi
+          done
           bun test
 
       # Bun suites for #12825 + #12826 + #12828: pm-stack/pm-service/test/

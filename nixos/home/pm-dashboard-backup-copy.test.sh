@@ -147,17 +147,26 @@ expect_copy_failure() {
   fi
 }
 
-setup_and_run unreadable-agg ".local/state/pm-aggregator/actions.json"
-expect_copy_failure unreadable-agg "actions.json"
+# The unreadable-* fixtures are chmod 000 files; root bypasses file
+# permission checks, so under a root executor the staged copies succeed
+# and these cases cannot exercise the failure path. They run in full
+# under the non-root executors the suite is wired for (the nix-ci
+# basic tier); under root they are skipped with a notice, not failed.
+if [[ "$(id -u)" -ne 0 ]]; then
+  setup_and_run unreadable-agg ".local/state/pm-aggregator/actions.json"
+  expect_copy_failure unreadable-agg "actions.json"
 
-setup_and_run unreadable-snapshots ".local/state/pm-aggregator/snapshots/snap1.json"
-expect_copy_failure unreadable-snapshots "snapshots"
+  setup_and_run unreadable-snapshots ".local/state/pm-aggregator/snapshots/snap1.json"
+  expect_copy_failure unreadable-snapshots "snapshots"
 
-setup_and_run unreadable-meta "atlas/meta-quota-export/latest.json"
-expect_copy_failure unreadable-meta "latest.json"
+  setup_and_run unreadable-meta "atlas/meta-quota-export/latest.json"
+  expect_copy_failure unreadable-meta "latest.json"
 
-setup_and_run unreadable-dumps "backups/pm-stack/$DATE_ARG/dump.sql"
-expect_copy_failure unreadable-dumps "pm-stack"
+  setup_and_run unreadable-dumps "backups/pm-stack/$DATE_ARG/dump.sql"
+  expect_copy_failure unreadable-dumps "pm-stack"
+else
+  echo "skip: unreadable-* cases require a non-root executor (root bypasses the chmod 000 fixtures)"
+fi
 
 # Control: a missing dataset file still only WARNs at staging (absent
 # is not unreadable — no dataset-copy failure), but comments.json is a
