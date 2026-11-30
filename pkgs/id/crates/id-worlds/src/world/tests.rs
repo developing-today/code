@@ -10227,6 +10227,132 @@ mod tests {
         );
     }
 
+    #[test]
+    fn walkthrough_journal_mirror_lag_at_handoff_keeps_exactly_one_writer() {
+        // #17197 scenario 4: journal mirror lag at handoff. The
+        // mechanism under test is #13938 item 2 (landed in PR #17252):
+        // mirror position receipts + the replay barrier. The outgoing
+        // writer's epoch-0 appends are confirmed by the mirror through
+        // position 5, and the lease hands off to native-1 — but the
+        // incoming writer's replay has consumed only 3 journal
+        // positions when the handoff lands, so it lags the mirror's
+        // confirmed position. Fidelity: the journal, lease machinery,
+        // receipt validation, and barrier are the real components; the
+        // mirror sync round and the incoming writer's catch-up replay
+        // are simulated at the in-process transport seam (journaled
+        // receipt entries + `note_replayed_position`), because native
+        // transport (item 3 of #13938) has not landed — reduced
+        // fidelity, named here, on the PR, and on #13938.
+        let mut core = barrier_world();
+        // The handoff armed the barrier at the mirror-confirmed
+        // position for the outgoing epoch; replay lags it by 2.
+        assert_eq!(
+            core.replay_barrier(),
+            Some(&ReplayBarrier {
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert_eq!(core.replayed_position(), 3);
+        // No append crosses the replay barrier: while replay lags the
+        // mirror-confirmed position, the incoming writer's mutation
+        // append is refused with the typed error — never queued.
+        let mutation = JournalEntry::KvSet {
+            key: "k".to_owned(),
+            value: "\"v\"".to_owned(),
+        };
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        // Catch-up short of the confirmed position changes nothing.
+        core.note_replayed_position(4);
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 4,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        // Replay reaching exactly the mirror-confirmed position
+        // clears the barrier; only then may the incoming writer
+        // append, and its first sync round records a receipt under
+        // its own epoch.
+        core.note_replayed_position(5);
+        assert_eq!(core.replay_barrier(), None);
+        assert_eq!(core.check_replay_barrier(&mutation), Ok(()));
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 5,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            }),
+            Ok(())
+        );
+        // The lagging mirror's late epoch-0 round is stale now: it is
+        // refused and moves nothing.
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 9,
+                epoch: 0,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+            }),
+            Err(ReplayBarrierError::StaleEpoch {
+                receipt_epoch: 0,
+                current_epoch: 1,
+            })
+        );
+
+        // The invariant over the resulting journal: the outgoing
+        // epoch's appends sit under the DO's stamp, the incoming
+        // epoch's under native-1's — exactly one writer per epoch,
+        // stamp chain unbroken — and full replay rebuilds the same
+        // state with no barrier standing (replay consumed past the
+        // receipt position the handoff targeted).
+        let journal = TransferJournal(Arc::new(std::sync::Mutex::new(vec![
+            mirror_header(),
+            append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+            JournalEntry::KvSet {
+                key: "k1".to_owned(),
+                value: "\"v1\"".to_owned(),
+            },
+            JournalEntry::KvSet {
+                key: "k2".to_owned(),
+                value: "\"v2\"".to_owned(),
+            },
+            mirror_receipt(5, 0, DO_WRITE_LEASE_HOLDER),
+            spill_handoff(),
+            append_stamp("native-1", 1, 2),
+            JournalEntry::KvSet {
+                key: "k3".to_owned(),
+                value: "\"v3\"".to_owned(),
+            },
+        ])));
+        let writers = assert_exactly_one_writer_per_epoch(&journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-1"));
+        assert_eq!(lease.epoch, 1);
+        assert_eq!(
+            restored.core.mirror_receipt(),
+            Some(&MirrorPositionReceipt {
+                position: 5,
+                epoch: 0,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+            })
+        );
+        assert_eq!(restored.core.replay_barrier(), None);
+        assert_eq!(restored.core.kv.len(), 3);
+    }
+
     #[tokio::test]
     async fn failover_measurements_match_the_q2_design_bounds() {
         // Q2 measurements (design #5787 Q2, #7572): the §7
