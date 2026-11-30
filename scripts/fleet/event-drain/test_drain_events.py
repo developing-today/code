@@ -35,11 +35,27 @@ C2-S3 (#17078) oracles — the other queued kinds drain:
 - test_multi_kind_report_carries_quota_lines — S3/D5: a drain
   report over the other kinds carries the quota current +
   projected lines, with the no-prediction case stated plainly.
+
+Quota-file oracles (#17131 — live-mode quota sourcing):
+
+- test_quota_file_record_reaches_the_report — a `--quota-file`
+  record's current + projected values land on the report's quota
+  lines in a (fixture-driven) main run, overriding the fixture's
+  embedded quota.
+- test_quota_record_missing_key_says_so — a record carrying only
+  one leg leaves the other leg's plain-spoken line in place.
+- test_quota_file_malformed_is_a_usage_error — an unreadable or
+  malformed quota file exits 2 with a named error, never a silent
+  fall back to the unavailable lines.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -48,11 +64,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from drain_events import (  # noqa: E402
     QUEUED_KINDS,
     FixtureStore,
+    QuotaError,
     RecordingEnqueuer,
     dedupe_key_for,
     drain_kind,
     due_kinds,
     format_report,
+    load_quota_record,
+    main,
     packet_for,
     quota_lines,
     run_drain,
@@ -295,6 +314,61 @@ class TestOtherKindsDrain(unittest.TestCase):
         # And with no C4 prediction supplied, the line says so.
         report2 = run_drain(multi_kind_store(events), RecordingEnqueuer(), NOW, run=True)
         self.assertIn("no C4 prediction available yet", format_report(report2))
+
+
+class TestQuotaFile(unittest.TestCase):
+    """#17131: live-mode quota lines source from a quota record
+    file (--quota-file / EVENT_DRAIN_QUOTA_FILE)."""
+
+    def _write(self, text: str) -> str:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp.write(text)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, missing_ok=True)
+        return tmp.name
+
+    def test_quota_file_record_reaches_the_report(self):
+        fixture_path = self._write(json.dumps({
+            "events": [],
+            "watermarks": {},
+            "quota": {"current": "fixture current", "projected": "fixture projected"},
+        }))
+        quota_path = self._write(json.dumps({
+            "current": "41% of weekly pool",
+            "projected": "C4 record 2026-11-30: 63%",
+        }))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = main(["--fixture", fixture_path, "--quota-file", quota_path, "--now", NOW])
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        # The named record wins over the fixture's embedded quota.
+        self.assertIn("quota current: 41% of weekly pool", text)
+        self.assertIn("quota projected: C4 record 2026-11-30: 63%", text)
+        self.assertNotIn("fixture current", text)
+
+    def test_quota_record_missing_key_says_so(self):
+        record = load_quota_record(self._write(json.dumps({"current": "41% of weekly pool"})))
+        lines = quota_lines(record)
+        self.assertTrue(any("41%" in line for line in lines))
+        self.assertTrue(any("no C4 prediction" in line for line in lines))
+
+    def test_quota_file_malformed_is_a_usage_error(self):
+        bad_path = self._write("{not json")
+        with self.assertRaises(QuotaError):
+            load_quota_record(bad_path)
+        with self.assertRaises(QuotaError):
+            load_quota_record(self._write(json.dumps(["not", "an", "object"])))
+        fixture_path = self._write(json.dumps({"events": [], "watermarks": {}}))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = main(["--fixture", fixture_path, "--quota-file", bad_path, "--now", NOW])
+        self.assertEqual(rc, 2)
+        self.assertIn("quota file malformed", err.getvalue())
+        # An unreadable (missing) quota file is likewise exit 2.
+        with contextlib.redirect_stderr(err):
+            rc = main(["--fixture", fixture_path, "--quota-file", "/nonexistent/quota.json", "--now", NOW])
+        self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":
