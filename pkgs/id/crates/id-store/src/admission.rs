@@ -58,6 +58,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use id_core::admission_gate::{
@@ -1018,6 +1021,297 @@ impl AdmissionPipeline {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Durable policy-epoch source (issue #17179, slice 1)
+// ---------------------------------------------------------------------------
+
+/// The value [`DurableEpochReauthorizer::policy_epoch`] reports
+/// when the durable epoch record cannot be read. The
+/// [`Reauthorizer::policy_epoch`] accessor is infallible and
+/// audit-only: the pipeline reads it only *after*
+/// [`Reauthorizer::reauthorize`] has succeeded, and reauthorization
+/// refuses whenever the epoch source is unreadable — so this
+/// sentinel can never be recorded as the epoch of a committed
+/// outcome. It exists so a broken epoch store is visible in any
+/// direct call instead of silently reporting a plausible epoch.
+pub const POLICY_EPOCH_UNREADABLE: u64 = u64::MAX;
+
+/// Why a durable policy-epoch read or advance failed. Every
+/// variant is fail-closed: a caller judging admission against the
+/// epoch must refuse, never fall back to a guessed epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyEpochError {
+    /// No epoch record exists yet. Policy that has never been
+    /// stamped is not policy a commit may rely on.
+    Missing,
+    /// The epoch record exists but is not one canonical decimal
+    /// `u64` (empty, non-numeric, negative, or overflowing).
+    Corrupt {
+        /// What was wrong with the record.
+        problem: String,
+    },
+    /// An advance tried to move the epoch backwards or sideways.
+    /// Epochs are monotone: a policy revision, once current, is
+    /// never un-currented by replaying an older stamp.
+    Regression {
+        /// The epoch currently recorded.
+        current: u64,
+        /// The epoch the caller tried to move to.
+        attempted: u64,
+    },
+    /// The record could not be read or written at the OS level.
+    Io {
+        /// The OS error, rendered for the operator.
+        problem: String,
+    },
+}
+
+impl fmt::Display for PolicyEpochError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "no policy epoch record exists"),
+            Self::Corrupt { problem } => write!(f, "policy epoch record is corrupt: {problem}"),
+            Self::Regression { current, attempted } => {
+                write!(
+                    f,
+                    "policy epoch regression refused: current {current}, attempted {attempted}"
+                )
+            }
+            Self::Io { problem } => write!(f, "policy epoch record I/O failed: {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for PolicyEpochError {}
+
+/// A durable source of the current policy epoch (issue #17179):
+/// the production counterpart of the fixed epochs test
+/// reauthorizers hard-code. Commit-time reauthorization reads the
+/// epoch through this seam, so a policy revision — a revocation —
+/// stamped by another process or a previous run is what the next
+/// commit is judged against, across process restarts.
+pub trait PolicyEpochSource: Send + Sync {
+    /// The currently recorded epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyEpochError`] when no trustworthy epoch exists
+    /// (missing, corrupt, or unreadable). Callers must treat every
+    /// error as fail-closed.
+    fn current_epoch(&self) -> Result<u64, PolicyEpochError>;
+
+    /// Records `epoch` as the current epoch and returns it. The
+    /// advance is monotone: it refuses any value at or below the
+    /// recorded epoch, and it never overwrites a corrupt record
+    /// (a corrupt record is an operator incident, not a stamp to
+    /// paper over).
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyEpochError::Regression`] for a non-advancing value,
+    /// or the read/write failure that made the advance unsafe.
+    fn advance_to(&self, epoch: u64) -> Result<u64, PolicyEpochError>;
+}
+
+/// A [`PolicyEpochSource`] backed by one small file holding the
+/// epoch as canonical decimal text. Writes are atomic (a sibling
+/// temporary file, fsynced and renamed over the record), so a
+/// crash mid-advance leaves either the old epoch or the new one —
+/// never a torn record — and a reader in another process sees the
+/// same. This is the durable adapter behind the admission gate's
+/// commit-time reauthorization (issue #17179, slice 1); the ledger
+/// and outbox durable adapters are the follow-on slices.
+#[derive(Debug)]
+pub struct FilePolicyEpochSource {
+    path: PathBuf,
+    advance_lock: Mutex<()>,
+}
+
+static EPOCH_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl FilePolicyEpochSource {
+    /// A source over the epoch record at `path`. The record is
+    /// neither created nor read until first use: a missing record
+    /// is the fail-closed [`PolicyEpochError::Missing`], not an
+    /// implicit epoch 0.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            advance_lock: Mutex::new(()),
+        }
+    }
+
+    /// The path of the epoch record.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read_epoch(&self) -> Result<u64, PolicyEpochError> {
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(PolicyEpochError::Missing);
+            }
+            Err(error) => {
+                return Err(PolicyEpochError::Io {
+                    problem: error.to_string(),
+                });
+            }
+        };
+        parse_epoch_record(&content)
+    }
+
+    fn write_epoch(&self, epoch: u64) -> Result<(), PolicyEpochError> {
+        let io_error = |error: std::io::Error| PolicyEpochError::Io {
+            problem: error.to_string(),
+        };
+        let counter = EPOCH_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = self.path.with_extension(format!(
+            "tmp-{}-{counter}",
+            std::process::id()
+        ));
+        let write_result = (|| {
+            let mut tmp = fs::File::create(&tmp_path).map_err(io_error)?;
+            std::io::Write::write_all(&mut tmp, format!("{epoch}\n").as_bytes())
+                .map_err(io_error)?;
+            tmp.sync_all().map_err(io_error)?;
+            drop(tmp);
+            fs::rename(&tmp_path, &self.path).map_err(io_error)?;
+            // Best-effort directory fsync so the rename itself is
+            // durable; some filesystems refuse it, and the record
+            // fsync above already ordered the contents.
+            if let Some(parent) = self.path.parent() {
+                if let Ok(dir) = fs::File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        write_result
+    }
+}
+
+/// Parses one epoch record: canonical decimal `u64` text with at
+/// most one trailing newline. Anything else is
+/// [`PolicyEpochError::Corrupt`] — never a best-effort number.
+fn parse_epoch_record(content: &str) -> Result<u64, PolicyEpochError> {
+    let corrupt = |problem: &str| PolicyEpochError::Corrupt {
+        problem: problem.to_owned(),
+    };
+    let digits = content.strip_suffix('\n').unwrap_or(content);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(corrupt("record is not canonical decimal u64 text"));
+    }
+    digits
+        .parse::<u64>()
+        .map_err(|_| corrupt("record overflows u64"))
+}
+
+impl PolicyEpochSource for FilePolicyEpochSource {
+    fn current_epoch(&self) -> Result<u64, PolicyEpochError> {
+        self.read_epoch()
+    }
+
+    fn advance_to(&self, epoch: u64) -> Result<u64, PolicyEpochError> {
+        let _guard = self
+            .advance_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match self.read_epoch() {
+            Ok(current) if epoch <= current => {
+                return Err(PolicyEpochError::Regression {
+                    current,
+                    attempted: epoch,
+                });
+            }
+            Ok(_) | Err(PolicyEpochError::Missing) => {}
+            Err(error) => return Err(error),
+        }
+        self.write_epoch(epoch)?;
+        // Read back what the rename landed: the advance reports
+        // success only for the epoch a fresh reader would see.
+        match self.read_epoch() {
+            Ok(read_back) if read_back == epoch => Ok(epoch),
+            Ok(read_back) => Err(PolicyEpochError::Io {
+                problem: format!("epoch read-back mismatch: wrote {epoch}, read {read_back}"),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// A [`Reauthorizer`] that binds commit-time reauthorization to a
+/// durable [`PolicyEpochSource`] (issue #17179, slice 1). The
+/// inner reauthorizer still renders the policy judgment; this
+/// wrapper guarantees the judgment is made against policy state
+/// that survives restarts:
+///
+/// - [`Self::reauthorize`] reads the durable epoch first. A
+///   missing, corrupt, or unreadable record refuses the commit
+///   with [`AdmissionRejection::Policy`] — fail-closed, exactly as
+///   the issue's oracle requires ("commit-time reauthorization
+///   reads it, fail-closed on absence/corruption").
+/// - [`Self::policy_epoch`] reports the durable epoch, or
+///   [`POLICY_EPOCH_UNREADABLE`] when it cannot be read (see that
+///   constant for why the sentinel can never reach a committed
+///   outcome).
+pub struct DurableEpochReauthorizer<S, R> {
+    source: S,
+    inner: R,
+}
+
+impl<S, R> DurableEpochReauthorizer<S, R> {
+    /// Wraps `inner` so its judgments are gated on the durable
+    /// epoch held by `source`.
+    pub fn new(source: S, inner: R) -> Self {
+        Self { source, inner }
+    }
+
+    /// The durable epoch source.
+    #[must_use]
+    pub fn source(&self) -> &S {
+        &self.source
+    }
+
+    /// The reauthorizer rendering the policy judgment.
+    #[must_use]
+    pub fn inner(&self) -> &R {
+        &self.inner
+    }
+}
+
+impl<S, R> Reauthorizer for DurableEpochReauthorizer<S, R>
+where
+    S: PolicyEpochSource,
+    R: Reauthorizer,
+{
+    fn policy_epoch(&self) -> u64 {
+        self.source
+            .current_epoch()
+            .unwrap_or(POLICY_EPOCH_UNREADABLE)
+    }
+
+    fn reauthorize(
+        &self,
+        receipt: &AdmissionReceipt,
+        context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        self.source
+            .current_epoch()
+            .map_err(|error| AdmissionRejection::Policy {
+                problem: format!(
+                    "durable policy epoch unavailable ({error}); refusing commit fail-closed"
+                ),
+            })?;
+        self.inner.reauthorize(receipt, context)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -1493,5 +1787,155 @@ mod tests {
             rig.ledger.entry(&op("op-child")).is_none(),
             "a follow-up is a request for a new run, never an inline execution"
         );
+    }
+}
+
+#[cfg(test)]
+mod epoch_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use id_core::admission_gate::{GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory};
+    use id_core::id_shape::HashProfile;
+    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+
+    const RAW: HashProfile = HashProfile::RawBlake3_256;
+
+    fn temp_epoch_path(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "id-admission-epoch-{}-{tag}-{n}",
+            std::process::id()
+        ))
+    }
+
+    fn receipt_and_context() -> (AdmissionReceipt, AdmissionContext) {
+        let key = SigningKey::from_bytes(&[11u8; 32]);
+        let payload = vec![1u8; 8];
+        let body = Body {
+            domain: "id/atlas".to_string(),
+            context: "tenant-a".to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "alice".to_string(),
+            key: key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_string(),
+            payload_id: PayloadId::of(RAW, &payload).unwrap(),
+            payload_length: payload.len() as u64,
+        };
+        let envelope = Envelope::sign(body, payload, &key).unwrap();
+        let context = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("alice", key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting(["id/atlas".to_string()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+        (gate.admit(&envelope, &context).unwrap(), context)
+    }
+
+    struct AlwaysOk;
+
+    impl Reauthorizer for AlwaysOk {
+        fn policy_epoch(&self) -> u64 {
+            0
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn missing_record_is_fail_closed() {
+        let path = temp_epoch_path("missing");
+        let source = FilePolicyEpochSource::new(&path);
+        assert_eq!(source.current_epoch(), Err(PolicyEpochError::Missing));
+
+        let (receipt, context) = receipt_and_context();
+        let reauthorizer = DurableEpochReauthorizer::new(
+            FilePolicyEpochSource::new(&path),
+            AlwaysOk,
+        );
+        assert_eq!(reauthorizer.policy_epoch(), POLICY_EPOCH_UNREADABLE);
+        match reauthorizer.reauthorize(&receipt, &context) {
+            Err(AdmissionRejection::Policy { problem }) => {
+                assert!(problem.contains("fail-closed"), "{problem}");
+            }
+            other => panic!("expected fail-closed Policy rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn advance_survives_reopen_and_is_monotone() {
+        let path = temp_epoch_path("monotone");
+        {
+            let source = FilePolicyEpochSource::new(&path);
+            assert_eq!(source.advance_to(7), Ok(7));
+            assert_eq!(source.current_epoch(), Ok(7));
+            assert_eq!(
+                source.advance_to(7),
+                Err(PolicyEpochError::Regression {
+                    current: 7,
+                    attempted: 7
+                })
+            );
+            assert_eq!(
+                source.advance_to(3),
+                Err(PolicyEpochError::Regression {
+                    current: 7,
+                    attempted: 3
+                })
+            );
+        }
+        // A fresh source over the same record — the restart case —
+        // sees the stamped epoch, not a default.
+        let reopened = FilePolicyEpochSource::new(&path);
+        assert_eq!(reopened.current_epoch(), Ok(7));
+        assert_eq!(reopened.advance_to(8), Ok(8));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_record_is_refused_and_never_clobbered() {
+        let path = temp_epoch_path("corrupt");
+        fs::write(&path, "not-an-epoch\n").unwrap();
+        let source = FilePolicyEpochSource::new(&path);
+        assert!(matches!(
+            source.current_epoch(),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        assert!(matches!(
+            source.advance_to(9),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not-an-epoch\n");
+
+        fs::write(&path, "99999999999999999999999999999\n").unwrap();
+        assert!(matches!(
+            source.current_epoch(),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wrapper_delegates_when_epoch_is_readable() {
+        let path = temp_epoch_path("delegate");
+        let source = FilePolicyEpochSource::new(&path);
+        assert_eq!(source.advance_to(7), Ok(7));
+        let reauthorizer = DurableEpochReauthorizer::new(source, AlwaysOk);
+        let (receipt, context) = receipt_and_context();
+        assert_eq!(reauthorizer.policy_epoch(), 7);
+        assert!(reauthorizer.reauthorize(&receipt, &context).is_ok());
+        let _ = fs::remove_file(&path);
     }
 }
