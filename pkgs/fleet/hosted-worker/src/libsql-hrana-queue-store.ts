@@ -28,7 +28,18 @@
 // from last_insert_rowid()/changes() on a held connection.
 
 import type { Json } from "./queue-validate.ts";
-import type { EventRow, HealthSnapshot, LaneRow, LedgerRow, LeaseRow, QueueStore, TaskRow } from "./queue-store.ts";
+import type {
+  EventCountFilter,
+  EventListFilter,
+  EventRow,
+  HealthSnapshot,
+  LaneRow,
+  LedgerRow,
+  LeaseRow,
+  QueueStore,
+  TaskPageFilter,
+  TaskRow,
+} from "./queue-store.ts";
 import {
   LIBSQL_QUEUE_SCHEMA,
   LEDGER_COLS,
@@ -36,6 +47,9 @@ import {
   TASK_COLS,
   TASK_INSERT_COLS,
   encodeTaskValue,
+  eventCountSql,
+  eventListSql,
+  taskPageSql,
   failWhere,
   intOrNull,
   jsonValue,
@@ -351,6 +365,35 @@ export class HranaQueueStore implements QueueStore {
       terminal7: t7.map((r) => ({ queue: str(r["queue"]), count: num(r["n"]) })),
       terminal24: t24.map((r) => ({ queue: str(r["queue"]), count: num(r["n"]) })),
     };
+  }
+
+  async listTasksPage(filter: TaskPageFilter): Promise<{ rows: TaskRow[]; total: number }> {
+    const { where, args, orderBy } = taskPageSql(filter);
+    const countRows = (await this.exec(`SELECT COUNT(*) AS n FROM tasks${where}`, ...args)).rows;
+    const total = Number((countRows[0] as Record<string, unknown>).n);
+    const { rows } = await this.exec(
+      `SELECT ${TASK_COLS} FROM tasks${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+      ...args,
+      filter.limit,
+      filter.offset,
+    );
+    return { rows: rows.map((r) => readTask(r as Record<string, unknown>)), total };
+  }
+
+  async countEvents(filter: EventCountFilter): Promise<number> {
+    const { where, args } = eventCountSql(filter);
+    const { rows } = await this.exec(`SELECT COUNT(*) AS n FROM events${where}`, ...args);
+    return Number((rows[0] as Record<string, unknown>).n);
+  }
+
+  async listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]> {
+    const { where, args } = eventListSql(filter);
+    const { rows } = await this.exec(
+      `SELECT id, worker_id, task_id, kind, detail, created_at FROM events${where} ORDER BY id ASC LIMIT ?`,
+      ...args,
+      limit,
+    );
+    return rows.map((r) => readEvent(r as Record<string, unknown>));
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
