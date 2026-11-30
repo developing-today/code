@@ -1740,15 +1740,10 @@
       "id": "nixos.services.keyring-auto-unlock",
       "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
       "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
-      "venue": {
-        "workflow": ".github/workflows/scripts-test.yml",
-        "job_step": "keyring-auto-unlock / Run keyring auto-unlock acceptance tests (#17799)",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "mapped",
-      "notes": "Wired by #17799 (split from #17747): the isolated Secret Service acceptance suite runs in a dedicated scripts-test job that installs dbus, keyutils and gnome-keyring and points the suite's STASH_BIN/UNLOCK_BIN knobs at the in-repo packaged scripts.",
-      "related_issues": [17799, 17747, 10724]
+      "venue": null,
+      "status": "uncovered",
+      "notes": "Wiring attempted by #17799 (split from #17747): with dbus/keyutils/gnome-keyring installed the suite starts and its addressing leg passes, but leg 1's locked-fresh-default-collection state does not reproduce under Ubuntu's gnome-keyring (run 46531762776). Split to #17824 (locked-login fixture or deployed-package venue); do not wire it red.",
+      "related_issues": [17824, 17799, 17747, 10724]
     },
     {
       "id": "cf.record-worker-deploy",
