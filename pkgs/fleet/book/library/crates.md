@@ -26,13 +26,19 @@ embedder touches most: [The queue client](queue-client.md),
 
 > "One multicall binary for the fleet's tools: search, queue, dispatch, proxy — with compile-time capability-selected variants (epic developing-today/code#5412)."
 
-The bin crate: `[[bin]] name = "fleet"`, and **no `lib.rs`**. Its
+The bin crate: `[[bin]] name = "fleet"`, plus a `[lib]` target at
+`src/lib.rs` (added for #16333, so `cargo test -p fleet --lib`
+resolves) that exposes only the `id` domain's module closure —
+`id_key`, `id_postcard`, `id_proxy` and `id_serve`, each gated on the
+`id` feature — so the `id_serve` golden tests run under `--lib`; with
+`--no-default-features` the library is empty and still compiles. Its
 `src/main.rs` is the multicall entrypoint — argv0 routing, the
 capability surface, the stub machinery, root built-ins — and it also
 carries two domains as bin-crate modules rather than library crates:
 `secrets` (the `fleet secrets` verbs, over `fleet-secrets`) and `gh`
 (the `fleet gh` passthrough, with its `gh_cache`, `gh_closure`,
-`gh_guard` and `gh_metadata` modules). Unconditional modules include
+`gh_content_ledger`, `gh_guard`, `gh_metadata` and `gh_sync`
+modules). Unconditional modules include
 `invocation_ledger`, `session_state` and `derived_version` (the last
 also included by path from `build.rs`, which bakes the source revision
 and the derived version into the binary).
