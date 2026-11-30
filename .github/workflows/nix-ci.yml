@@ -150,6 +150,13 @@ jobs:
         run: |
           nix eval --impure .#nixosConfigurations.amd.config.system.build.toplevel.drvPath
           nix eval --impure .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath
+      # The follow-main timer suite (#17799, split from #17747) evaluates
+      # the amd host's timer fields with nix, so it belongs in this
+      # nix-provided job rather than the stock scripts-test environment.
+      - name: Test the pm-stack follow-main timer shape (#17799)
+        run: |
+          test -f nixos/services/pm-stack/follow-main-timer.test.sh
+          bash nixos/services/pm-stack/follow-main-timer.test.sh
 
   flake-check:
     name: "full (main tier): Nix flake evaluation"
