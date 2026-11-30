@@ -1,0 +1,21 @@
+[app]
+id = "graph-explorer"
+name = "Graph Explorer"
+version = "0.1.0"
+description = "Obsidian-style D5 polar radial graph explorer (0..65535 integer angles) with read-authority isolation, permutation invariance, all 5 canonical intents, and §6 plain-text List/Tree floor."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/graph-explorer"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/graph-explorer-web.wasm"
+purity = "pure"
+permissions = []
