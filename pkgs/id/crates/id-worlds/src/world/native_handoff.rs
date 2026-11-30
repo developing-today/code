@@ -42,7 +42,8 @@
 //! would be.
 
 use std::io::{Read, Write};
-use std::os::unix::net::{Shutdown, UnixListener, UnixStream};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
