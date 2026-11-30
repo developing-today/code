@@ -3061,7 +3061,11 @@
     "canopylabs/orpheus-v1-english": { "purposes": ["speak"], "capabilities": ["tts"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "canopylabs/orpheus-arabic-saudi": { "purposes": ["speak"], "capabilities": ["tts"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "meta-llama/llama-prompt-guard-2-22m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
-    "meta-llama/llama-prompt-guard-2-86m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" }
+    "meta-llama/llama-prompt-guard-2-86m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
+    "gpt-live-1": { "purposes": ["voice"], "capabilities": ["audio-bidir"], "source": "code#10306 design doc/2026-11-30-1253 (Zen realtime voice seat, hand-mark); models.dev openai/gpt-live-1 audio in/out, 2026-11-30" },
+    "nemotron-3.5-super-vl-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-super-vl:free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" }
   },
   "experimental": {
     "provider_routes": {
