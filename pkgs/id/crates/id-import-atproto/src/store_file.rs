@@ -6,6 +6,7 @@
 //! ```text
 //! <root>/<did>/manifest.json            the last applied ingest's provenance manifest
 //! <root>/<did>/<collection>/<rkey>.cbor the record's exact verified DAG-CBOR block bytes
+//! <root>/<did>/blobs/<cid>              a fetched blob's exact bytes, named by its CID
 //! ```
 //!
 //! The manifest is the store's memory of what it holds: [`FileRecordStore::apply_car`]
@@ -30,6 +31,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::apply::{ApplyOutcome, RecordStore, StoredRecord, apply_ingest};
+use crate::blobs::BlobStore;
 use crate::cbor::Value;
 use crate::cid::Cid;
 use crate::error::{Error, Result};
@@ -73,6 +75,12 @@ impl FileRecordStore {
         self.did_dir(did)
             .join(sanitise(collection))
             .join(format!("{}.cbor", sanitise(rkey)))
+    }
+
+    fn blob_path(&self, did: &str, cid: &Cid) -> PathBuf {
+        // A CID's string form is base32/base58 alphanumerics — already
+        // a safe single path component, and self-describing on disk.
+        self.did_dir(did).join("blobs").join(cid.to_string())
     }
 
     /// The manifest of the last ingest applied for `did`, if any.
@@ -228,6 +236,48 @@ impl RecordStore for FileRecordStore {
             records.push(stored);
         }
         Ok(records)
+    }
+}
+
+impl BlobStore for FileRecordStore {
+    fn put_blob(&mut self, did: &str, cid: &Cid, bytes: &[u8]) -> Result<()> {
+        // The CID is the content address: refuse bytes that do not
+        // hash to it, so the blob directory can never hold a blob
+        // under a name its bytes do not earn.
+        let actual = Cid::for_bytes(bytes);
+        if actual != *cid {
+            return Err(Error::Blob(format!(
+                "refusing to store bytes hashing to {actual} under blob {cid}"
+            )));
+        }
+        let path = self.blob_path(did, cid);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                Error::Blob(format!(
+                    "cannot create blob directory {}: {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+        fs::write(&path, bytes)
+            .map_err(|e| Error::Blob(format!("cannot write blob {}: {e}", path.display())))?;
+        Ok(())
+    }
+
+    fn get_blob(&self, did: &str, cid: &Cid) -> Result<Option<Vec<u8>>> {
+        let path = self.blob_path(did, cid);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| Error::Blob(format!("cannot read blob {}: {e}", path.display())))?;
+        if Cid::for_bytes(&bytes) != *cid {
+            return Err(Error::Blob(format!(
+                "blob file {} does not hash to {cid}",
+                path.display()
+            )));
+        }
+        Ok(Some(bytes))
     }
 }
 
