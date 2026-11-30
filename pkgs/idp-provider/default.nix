@@ -7,6 +7,7 @@
   rustPlatform,
   pkg-config,
   libclang,
+  libtool,
   libxml2,
   openssl,
   xmlsec,
@@ -24,6 +25,7 @@ rustPlatform.buildRustPackage {
     xmlsec
   ];
   buildInputs = [
+    libtool
     libxml2
     openssl
     xmlsec
