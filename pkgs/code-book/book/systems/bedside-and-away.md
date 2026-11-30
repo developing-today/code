@@ -31,11 +31,13 @@ of the other.
   [#9361](https://github.com/developing-today/code/pull/9361) merged on
   2026-11-13. The owner authorised full implementation the same day, as
   recorded in `pkgs/bedside-and-away/WORK-GRAPH.md` and in each workstream
-  issue. The design record under `doc/` still describes itself as an
-  intake with no implementation approval; that framing is stale against
-  the package record and the issues, and the disagreement is filed as
-  [#16849](https://github.com/developing-today/code/issues/16849) for
-  reconciliation rather than smoothed over here.
+  issue. The design record under `doc/` originally carried the intake-time
+  "no implementation approval" framing; that disagreement was reconciled
+  on 2026-11-29 in PR
+  [#16867](https://github.com/developing-today/code/pull/16867) (closing
+  [#16849](https://github.com/developing-today/code/issues/16849)), which
+  marked `README.md` and `architecture.md` as superseded by the 2026-11-13
+  authorisation while preserving the historical intake text.
 - The initial implementation (PR
   [#9379](https://github.com/developing-today/code/pull/9379)) merged, and
   the package now carries component contracts under

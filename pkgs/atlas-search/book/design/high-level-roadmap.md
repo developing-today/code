@@ -84,7 +84,7 @@ Types used below: a _capability set_ is a capability set to reach; a _problem_ i
 
 One line each. The full treatment lives in the primary book's high-level roadmap chapter.
 
-- **Item 6 — Talos cluster booted live, accepting data on Cozystack** (lab primary; Atlas consumes its storage tiers): [Lab Book](https://developing-today.github.io/code/lab/).
+- **Item 6 — Talos cluster booted live, accepting data on Cozystack** (lab primary; Atlas consumes its storage tiers): [Lab Book — High-level roadmap](https://developing-today.github.io/code/lab/roadmap/high-level-roadmap.html).
 - **Item 15 — ID apps on one graph** (ID primary; Atlas is the publication consumer): [ID book — High-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html).
 - **Item 17 — Tunnels to spin up ID servers dynamically** (ID primary; the D1 cache shape is shared with item 11): [ID book — High-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html).
 - **Item 25 — mcpx completion** (mcpx primary; the Atlas MCP server is live through mcpx): [mcpx book — High-level roadmap](https://developing-today.github.io/code/program/high-level-roadmap.html).
