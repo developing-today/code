@@ -5,6 +5,7 @@
 //! .github/scripts/check-fleet-search-parity.sh.
 
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
