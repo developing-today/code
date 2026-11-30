@@ -121,6 +121,31 @@ jobs:
           nix eval .#packages.x86_64-linux.mcpx.drvPath
           nix eval .#apps.x86_64-linux.format-check.program
 
+  # The keyring auto-unlock acceptance suite (#17824, split from
+  # #17747 via #17799) needs a real Secret Service whose fresh-state
+  # behaviour matches the deployed system: under Ubuntu's packaged
+  # gnome-keyring its leg 1 (locked fresh default collection) does not
+  # reproduce (run 46531762776), so the suite runs here with
+  # gnome-keyring/keyutils/dbus/busctl taken from this repo's pinned
+  # nixpkgs — the deployed package set. The suite self-wraps in
+  # dbus-run-session and drives the in-repo packaged scripts via its
+  # STASH_BIN/UNLOCK_BIN env knobs.
+  keyring-auto-unlock:
+    name: "basic: keyring auto-unlock (nix venue)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Run keyring auto-unlock acceptance tests (#17824)
+        env:
+          STASH_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-password-stash.sh
+          UNLOCK_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-auto-unlock.sh
+        run: |
+          test -f nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh
+          nix shell --inputs-from . nixpkgs#gnome-keyring nixpkgs#keyutils nixpkgs#dbus nixpkgs#systemd nixpkgs#coreutils nixpkgs#gnugrep nixpkgs#gnused nixpkgs#gawk \
+            --command bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh
+
   # ci-fix: when any main job above fails, dispatch a pm-dispatch
   # ci-fix task from inside this failing run (via the thin
   # pm-dispatch-ci-fix wrapper over pm-dispatch-task). This replaces
