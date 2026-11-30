@@ -73,6 +73,20 @@ jobs:
           test -f site/index.html.md
           grep -q 'rel="alternate" type="text/markdown"' site/index.html
 
+      # P3.3 (#17071): fail the docs build on broken internal links in
+      # the staged site, so book drift is caught in CI instead of
+      # shipping silently. Offline lychee run over the staged HTML:
+      # only links that resolve inside the staged tree are checked
+      # (root-relative hrefs resolve against the site root); external
+      # URLs are never fetched, so the step has no network dependence
+      # and cannot flake on an upstream site.
+      - name: Check internal links in staged site
+        run: |
+          nix shell nixpkgs#lychee --command lychee \
+            --offline --no-progress \
+            --root-dir "$GITHUB_WORKSPACE/site" \
+            'site/**/*.html'
+
   deploy:
     name: "stage: build + upload Pages artifact"
     # Deploys only from main: pushes to main and manual dispatches
