@@ -70,8 +70,7 @@ jobs:
             pkgs/atlas-search/tools/tests/test_atlas_census.py \
             pkgs/atlas-search/tools/tests/test_disclosure.py \
             pkgs/atlas-search/tools/tests/test_embed_storage_bench.py \
-            pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py \
-            pkgs/atlas-search/eval/test_session_cooccurrence.py; do
+            pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py; do
             if [ ! -f "$t" ]; then
               echo "::error::$t is missing — the suite was not run."
               exit 1
@@ -79,3 +78,13 @@ jobs:
             echo "== $t"
             python3 -I "$t"
           done
+          # eval/test_session_cooccurrence.py imports its sibling
+          # module session_cooccurrence.py by name; isolated mode
+          # (-I) drops the script's directory from sys.path, so this
+          # one runs unisolated, by path.
+          if [ ! -f pkgs/atlas-search/eval/test_session_cooccurrence.py ]; then
+            echo "::error::pkgs/atlas-search/eval/test_session_cooccurrence.py is missing — the suite was not run."
+            exit 1
+          fi
+          echo "== pkgs/atlas-search/eval/test_session_cooccurrence.py"
+          python3 pkgs/atlas-search/eval/test_session_cooccurrence.py
