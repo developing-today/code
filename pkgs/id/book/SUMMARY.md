@@ -15,7 +15,7 @@
 - [Events and the signed audit chain](concepts/events.md)
 - [Residency, jurisdiction and boundaries](concepts/residency.md)
 - [The hosted edition](concepts/hosted.md)
-- [Shells: terminal, web, native and hardware](concepts/shells.md)
+- [Shells: terminal, web, native, hardware and tui](concepts/shells.md)
 - [Agents in worlds: the MCP bridge and policy](concepts/mcp-and-agents.md)
 - [Currency, tokens and metering](concepts/currency.md)
 
