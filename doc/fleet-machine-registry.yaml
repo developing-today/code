@@ -96,31 +96,51 @@ machines:
       # validator requires the earned checks record below).
       source: watchdog
       last_seen: '2026-11-29T18:55:26Z'
-      status: unreachable
+      status: unknown
       checks:
-        reported_at: '2026-11-30T20:54:21Z'
+        reported_at: '2026-11-30T21:25:10Z'
         reachable:
-          state: failed
-          ssh: true
-          opencode_server_http: null
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         load_headroom:
-          state: ok
-          load15: 13.79
-          cpu_cores: 16
-          load15_per_core: 0.862
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         disk_headroom:
-          state: ok
-          volume: worktree (home)
-          total_gb: 250
-          free_gb: 94
-          free_pct: 37.6
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         sessions:
           state: unknown
-          reason: attach API HTTP None
-          source: openchamber attach api
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
         last_queue_job:
-          state: ok
-          task_id: '23885'
-          queue: repo-health-code-pilot
-          worker: repo-worker-code
-          completed_at: '2026-11-26T13:18:38Z'
+          state: unknown
+          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
+      
+      
+            Usage: fleet <domain> [args...]
+      
+      
+            For the full domain registry, run: fleet --help'
