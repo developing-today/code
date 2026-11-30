@@ -25,17 +25,22 @@
 //!    blocks put, upstream deletions honoured by removing the local
 //!    copy — with a file-backed store ([`store_file`]) and a CLI binary
 //!    (`id-import-atproto apply|show`) as the shipped surfaces.
+//! 6. **Enumerate blob references** ([`blobs`], slice 3): the blob
+//!    objects stored records point at, with paths, CIDs and declared
+//!    mime types/sizes — reference-only accounting for what a mirror
+//!    does not yet hold.
 //!
 //! Unknown lexicons ingest as opaque verbatim records — this crate never
 //! interprets `app.bsky.*` or any other collection's contents.
 //!
 //! Deliberately **not** in these slices (named remainders on #13787):
-//! live follow (`subscribeRepos` / Jetstream) and blob fetching.
+//! live follow (`subscribeRepos` / Jetstream) and blob *fetching*.
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
 //! from files the caller fetched.
 
 pub mod apply;
+pub mod blobs;
 pub mod car;
 pub mod cbor;
 pub mod cid;
@@ -50,6 +55,7 @@ pub mod resolve;
 pub mod store_file;
 
 pub use apply::{ApplyOutcome, ApplyReport, MemoryRecordStore, RecordStore, StoredRecord};
+pub use blobs::BlobReference;
 pub use cid::Cid;
 pub use did::AtprotoKey;
 pub use error::{Error, Result};
