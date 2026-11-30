@@ -1887,7 +1887,10 @@ let
               nativeBuildInputs = [ pkgs.python3 ];
             }
             ''
-              python3 ${../pkgs/deploy}/test_iroh_dns_server.py
+              mkdir -p repo/pkgs repo/lib
+              cp -r ${../pkgs/deploy} repo/pkgs/deploy
+              cp ${../lib/default.nix} repo/lib/default.nix
+              python3 repo/pkgs/deploy/test_iroh_dns_server.py
               mkdir -p $out
             '';
         deploy-quota-recorder-tests =
