@@ -18,7 +18,7 @@ require (
 	github.com/charmbracelet/ssh v0.0.0-20250128164007-98fd5ae11894
 	github.com/charmbracelet/wish v1.4.7
 	github.com/go-chi/chi v4.1.2+incompatible
-	github.com/golang-jwt/jwt v3.2.2+incompatible
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/gowebly/helpers v0.4.0
 	github.com/knadh/koanf v1.5.1-0.20230129133018-38c5fe1d9b40
 	github.com/knadh/koanf/parsers/kdl v1.0.1
