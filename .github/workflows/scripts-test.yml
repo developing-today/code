@@ -120,6 +120,30 @@ jobs:
         run: |
           test -f infra/queue-backup/tests/test_restore_drill.py
           python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_restore_drill.py' -v
+      - name: Run gh-post App-leg tests (#17815)
+        run: |
+          test -f pkgs/gh-fleet/test-gh-post-app-leg.py
+          python3 -I pkgs/gh-fleet/test-gh-post-app-leg.py
+      - name: Run gh-post runtime tests (#17815)
+        run: |
+          test -f pkgs/gh-fleet/test-gh-post-runtime.py
+          python3 -I pkgs/gh-fleet/test-gh-post-runtime.py -v
+      - name: Run gh-fleet content-ledger tests (#17815)
+        run: |
+          test -f pkgs/gh-fleet/content-ledger/test_content_ledger.py
+          python3 -I pkgs/gh-fleet/content-ledger/test_content_ledger.py
+      - name: Run gh-fleet content-throttle tests (#17815)
+        run: |
+          test -f pkgs/gh-fleet/content-throttle/test_content_throttle.py
+          python3 -I pkgs/gh-fleet/content-throttle/test_content_throttle.py
+      - name: Run id benchmarks cloud preflight tests (#17816)
+        run: |
+          test -f pkgs/id/benchmarks/tests/test_cloud_preflight.py
+          python3 -I pkgs/id/benchmarks/tests/test_cloud_preflight.py
+      - name: Run id benchmarks local runner tests (#17816)
+        run: |
+          test -f pkgs/id/benchmarks/tests/test_local_runner.py
+          python3 -I pkgs/id/benchmarks/tests/test_local_runner.py --fixture-only
       - name: Run queue-reconcile coverage contract tests (#8028)
         run: |
           test -f scripts/fleet/queue-reconcile/test_check_coverage.py

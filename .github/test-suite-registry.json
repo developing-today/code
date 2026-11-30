@@ -2294,6 +2294,40 @@
       },
       "status": "mapped",
       "related_issues": [17766]
+    },
+    {
+      "id": "pkgs.gh-fleet",
+      "paths": [
+        "pkgs/gh-fleet/test-gh-post-app-leg.py",
+        "pkgs/gh-fleet/test-gh-post-runtime.py",
+        "pkgs/gh-fleet/content-ledger/test_content_ledger.py",
+        "pkgs/gh-fleet/content-throttle/test_content_throttle.py"
+      ],
+      "invocation": "python3 -I <suite path> (script-form suites, one step per suite)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run gh-post * tests + Run gh-fleet * tests (#17815)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17815]
+    },
+    {
+      "id": "id.benchmarks.python",
+      "paths": [
+        "pkgs/id/benchmarks/tests/test_cloud_preflight.py",
+        "pkgs/id/benchmarks/tests/test_local_runner.py"
+      ],
+      "invocation": "python3 -I pkgs/id/benchmarks/tests/test_cloud_preflight.py; python3 -I pkgs/id/benchmarks/tests/test_local_runner.py --fixture-only (script-form suites, one step per suite)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id benchmarks * tests (#17816)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17816]
     }
   ],
   "waivers": []
