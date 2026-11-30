@@ -26,6 +26,13 @@ name: atlas-search python tests
 # argv[1]; it cannot run bare. It is wired where the CLI is built:
 # atlas-search-pr.yml builds the atlas-github-comments collector
 # and runs the oracle against it (#17794).
+#
+# The docs/ suite (#17874) pins the DOC-01 book-coverage checker
+# itself: check_book_coverage.py runs in the nix docs build, but
+# its mutation tests (docs/test_book_coverage.py) were run by
+# nothing, so a checker that silently stopped checking would keep
+# every build green. It runs below with the same fail-if-missing
+# discipline.
 
 on:
   workflow_dispatch:
@@ -89,3 +96,13 @@ jobs:
           fi
           echo "== pkgs/atlas-search/eval/test_session_cooccurrence.py"
           python3 pkgs/atlas-search/eval/test_session_cooccurrence.py
+          # docs/test_book_coverage.py imports its sibling module
+          # check_book_coverage by name; isolated mode (-I) drops
+          # the script's directory from sys.path, so — like the
+          # eval suite above — this one runs unisolated, by path.
+          if [ ! -f pkgs/atlas-search/docs/test_book_coverage.py ]; then
+            echo "::error::pkgs/atlas-search/docs/test_book_coverage.py is missing — the suite was not run."
+            exit 1
+          fi
+          echo "== pkgs/atlas-search/docs/test_book_coverage.py"
+          python3 pkgs/atlas-search/docs/test_book_coverage.py
