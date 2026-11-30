@@ -1695,6 +1695,20 @@
       "related_issues": [14999]
     },
     {
+      "id": "fleet.book.backup-inventory",
+      "paths": ["pkgs/fleet/book/operations/backup-inventory.test.sh"],
+      "invocation": "bash pkgs/fleet/book/operations/backup-inventory.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet book backup-inventory drift guard tests (#17786)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17786: the hermetic drift guard for pkgs/fleet/book/operations/backup-inventory.md (every repo path the inventory cites must exist) now runs as an explicit scripts-test step in the sibling explicit-suite style.",
+      "related_issues": [17786]
+    },
+    {
       "id": "cf.record-worker-deploy",
       "paths": ["scripts/tests/test_record_worker_deploy.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v",
