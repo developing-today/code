@@ -230,6 +230,62 @@ grep -Fq -- 'snapshots are off for this repo' "$TMP_ROOT/deploy.log" ||
 REPO_KEEPER_NO_SNAPSHOT='' run_keeper "$H10" "$TMP_ROOT/deploy-off.log"
 check 'opt-out disabled: deploy clone snapshots' '2' "$(git -C "$R10" rev-list --count HEAD)"
 
+# code#12520: a CLEAN diverged primary (a rebuild committed a
+# flake.lock change on local main while origin/main moved) hands its
+# local commits to origin on rebuild/<host>-<short hash> WITHOUT
+# moving local main; a second run pushes nothing new; a dirty
+# diverged tree pushes nothing.
+ORIGIN2_BARE="$TMP_ROOT/origin2.git"
+git init -q --bare -b main "$ORIGIN2_BARE"
+ADV2="$TMP_ROOT/advancer2"
+git clone -q "$ORIGIN2_BARE" "$ADV2"
+printf 'lock v1\n' >"$ADV2/flake.lock"
+git -C "$ADV2" add -- flake.lock
+git -C "$ADV2" commit -q -m initial
+git -C "$ADV2" push -q origin main
+
+H11="$TMP_ROOT/diverged-home"
+R11="$H11/code"
+git clone -q "$ORIGIN2_BARE" "$R11"
+printf 'lock v2 (rebuild)\n' >"$R11/flake.lock"
+git -C "$R11" commit -q -am 'rebuild: flake.lock update'
+printf 'upstream\n' >>"$ADV2/flake.lock"
+git -C "$ADV2" commit -q -am upstream
+git -C "$ADV2" push -q origin main
+local_head_before="$(git -C "$R11" rev-parse HEAD)"
+short_hash="$(git -C "$R11" rev-parse --short HEAD)"
+rbranch="rebuild/$(hostname -s)-$short_hash"
+run_keeper "$H11" "$TMP_ROOT/diverged.log"
+check 'diverged case: local commits pushed to the rebuild branch' \
+  "$local_head_before" "$(git --git-dir="$ORIGIN2_BARE" rev-parse "$rbranch")"
+check 'diverged case: local main untouched' \
+  "$local_head_before" "$(git -C "$R11" rev-parse main)"
+grep -Fq -- "pushed local commits to origin/$rbranch" "$TMP_ROOT/diverged.log" ||
+  fail 'diverged case: report missing rebuild-branch push line'
+
+run_keeper "$H11" "$TMP_ROOT/diverged2.log"
+check 'diverged case: second run pushes nothing new' \
+  "$local_head_before" "$(git --git-dir="$ORIGIN2_BARE" rev-parse "$rbranch")"
+grep -Fq -- "already on origin/$rbranch" "$TMP_ROOT/diverged2.log" ||
+  fail 'diverged case: second run missing already-pushed line'
+
+H12="$TMP_ROOT/diverged-dirty-home"
+R12="$H12/code"
+git clone -q "$ORIGIN2_BARE" "$R12"
+printf 'lock v3 (rebuild)\n' >"$R12/flake.lock"
+git -C "$R12" commit -q -am 'rebuild: flake.lock update'
+printf 'upstream again\n' >>"$ADV2/flake.lock"
+git -C "$ADV2" commit -q -am 'upstream again'
+git -C "$ADV2" push -q origin main
+printf 'uncommitted edit\n' >>"$R12/flake.lock"
+run_keeper "$H12" "$TMP_ROOT/diverged-dirty.log"
+dirty_short="$(git -C "$R12" rev-parse --short HEAD)"
+if git --git-dir="$ORIGIN2_BARE" rev-parse -q --verify "rebuild/$(hostname -s)-$dirty_short" >/dev/null; then
+  fail 'diverged-dirty case: dirty tree pushed a rebuild branch'
+fi
+grep -Fq -- 'DIVERGED' "$TMP_ROOT/diverged-dirty.log" ||
+  fail 'diverged-dirty case: report missing diverged line'
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
