@@ -49,10 +49,25 @@ func TestSupervisorServesExitedReportForTheWholeGrace(t *testing.T) {
 			InheritEnv: true,
 		})
 	}()
-	deadline := time.Now().Add(5 * time.Second)
+	// The appearance wait is not the test's subject (the report grace
+	// below is), so it must not be the flaky part: in the full-suite
+	// stress leg on a loaded macOS runner the supervisor goroutine's
+	// startup was starved past a 5s wall-clock deadline 3/3, while the
+	// test passes isolated and full-package on macOS (#3016 blocker
+	// (c), lane 0640-MQ runs 46377170459 and 46378297288). The bound is
+	// load-tolerant, and an early supervisor return surfaces its real
+	// error here instead of timing out behind "never appeared" — the
+	// old loop left the return unread in done until the end, hiding
+	// listen and spawn failures entirely.
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if _, err := os.Stat(sock); err == nil {
 			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("supervisor returned before its socket appeared: %v", err)
+		default:
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("supervisor socket never appeared")
