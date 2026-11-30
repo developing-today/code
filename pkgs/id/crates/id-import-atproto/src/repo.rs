@@ -220,7 +220,7 @@ mod tests {
     /// commit signed by the repo key.
     fn fixture() -> Fixture {
         let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
         let key = AtprotoKey::P256(key_bytes);
@@ -361,7 +361,7 @@ mod tests {
             Err(Error::Commit(_))
         ));
         let other_sk = p256::ecdsa::SigningKey::from_slice(&[12u8; 32]).unwrap();
-        let compressed = other_sk.verifying_key().to_encoded_point(true);
+        let compressed = other_sk.verifying_key().to_sec1_point(true);
         let mut kb = [0u8; 33];
         kb.copy_from_slice(compressed.as_bytes());
         assert!(matches!(
