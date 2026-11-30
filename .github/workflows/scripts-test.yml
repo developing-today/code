@@ -248,6 +248,22 @@ jobs:
         run: |
           test -f pkgs/t3code-seed-providers/test_seed.py
           python3 -m unittest discover -s pkgs/t3code-seed-providers -p test_seed.py -v
+      - name: Run lab-tunnel watchdog regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+          bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+      - name: Run lab-tunnel units regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/tunnel-units.test.sh
+          bash nixos/services/lab-tunnel/tunnel-units.test.sh
+      - name: Run pm-apps health regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-health.test.sh
+          bash nixos/services/pm-apps/pm-apps-health.test.sh
+      - name: Run pm-apps units regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-units.test.sh
+          bash nixos/services/pm-apps/pm-apps-units.test.sh
       - name: Run laptop-db-backup import regression tests (#17743)
         run: |
           test -f infra/laptop-db-backup/tests/test_import_to_turso.py
