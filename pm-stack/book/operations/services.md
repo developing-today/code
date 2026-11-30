@@ -67,7 +67,7 @@ The coverage ledger assigns 12 Workers to this book. Their deployment state, as 
 | pm-stack aggregator worker | —                                                                       | Named by the #13844 audit as a Cloudflare Worker writing `fleet-platform`; no wrangler config exists in `pm-stack/aggregator/`, and its deploy path is UNVERIFIED |
 | pm-stack dashboard worker  | —                                                                       | Named by the audit as a reader and writer of `fleet-platform` ingest families; no wrangler config found in the census                                             |
 
-The platform registry itself, `pm-stack/platform/workers.json`, lists 23 Workers across the estate (D6). The console's Platform screen at `#more/platform` is drawn from that file.
+The platform registry itself, `pm-stack/platform/workers.json`, lists 24 Workers across the estate (D6). The console's Platform screen at `#more/platform` is drawn from that file.
 
 The D5 caveat is resolved: the relay was deployed by hand on 2026-11-26 (#14950), its heartbeat target, `stack.silent` push, and answer-intake routes exist in production, and `GET /status` on the relay is live. What remains is the laptop-side wiring (the aggregator's `PM_AGG_NOTIFY_RELAY_URL`) and the real-device dead-man's-switch drill, both #14950 — until that wiring lands, procedures in this book that involve phone answers still route them to the laptop aggregator. See [Health checks and the heal stack](health-and-healing.md) for the detection layer that does run.
 

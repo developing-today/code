@@ -20,7 +20,7 @@ The console does, and the aggregator service does not (D4). The aggregator's cen
 
 ## How many Cloudflare Workers are there?
 
-Twenty-three in the platform registry, 22 in the programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 23, and its test holds the list to the repository's wrangler files. The platform README now states the same registry figure (its earlier "eighteen" was stale, corrected 2026-11-30). The census ledger counts 22 across its wider estate scope. Cite the count with its source.
+Twenty-four in the platform registry, 22 in the programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 24, and its test holds the list to the repository's wrangler files. The platform README now states the same registry figure (its earlier "eighteen" was stale, corrected 2026-11-30). The census ledger counts 22 across its wider estate scope. Cite the count with its source.
 
 ## Does the PM stack call an LLM, or use embeddings?
 

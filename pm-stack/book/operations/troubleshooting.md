@@ -53,8 +53,8 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 
 ## Worker counts disagree: 18, 22, 23
 
-- **Symptom:** Three documents give three Worker counts: the platform README says eighteen, `workers.json` lists 23, and the programme census counts 22.
-- **Cause:** Staleness in the README, and two different counting scopes (D6). `workers.json` lists 23 Workers, counted directly, and its own test, `workers.test.ts`, holds the JSON to the repository's wrangler files — the JSON is the live list. The README's "eighteen", "fourteen answered", and "two Actions-deployed" figures were stale as of the file's own checked date, 2026-11-23; the README was corrected on 2026-11-30 and now states the registry figures (twenty-three listed, nineteen in service, seventeen Actions-deployed, two deployed by hand). The census count of 22 covers the estate scope of its ledger, a wider scope than the platform registry.
+- **Symptom:** Three documents give three Worker counts: the platform README says eighteen, `workers.json` lists 24, and the programme census counts 22.
+- **Cause:** Staleness in the README, and two different counting scopes (D6). `workers.json` lists 24 Workers, counted directly, and its own test, `workers.test.ts`, holds the JSON to the repository's wrangler files — the JSON is the live list. The README's "eighteen", "fourteen answered", and "two Actions-deployed" figures were stale as of the file's own checked date, 2026-11-23; the README was corrected on 2026-11-30 and now states the registry figures (twenty-four listed, nineteen in service, seventeen Actions-deployed, two deployed by hand). The census count of 22 covers the estate scope of its ledger, a wider scope than the platform registry.
 - **Confirm:** Count `workers.json` and run its test. Read the census ledger's Table A for its scope.
 - **Fix:** Cite the count with its source: 23 in the platform registry, 22 in the census ledger's estate scope. Correct the README figure in the platform docs; do not edit `workers.json` to match the README — the test holds the JSON to the wrangler files, and the JSON is right.
 

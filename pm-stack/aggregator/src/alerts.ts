@@ -60,7 +60,7 @@ import {
 import { JsonlNotificationHistory, type NotificationHistoryStore } from "./notification-history.ts";
 import { postCostAnomalyTick, type CostEvidence } from "./cost-anomaly.ts";
 import { runPushSentinelTick } from "./push-sentinel.ts";
-import { getNeedsDrew } from "./needs-drew.ts";
+import { getNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet } from "./decisions.ts";
 import {
   notifyRelayIncidentEventCursor,
@@ -1402,7 +1402,7 @@ async function runDashboardNotificationTick(
       // the payload url becomes the token-carrying answer page.
       if (candidate.needsDrew) {
         try {
-          const item = await getNeedsDrew(cfg.needsDrewFile, candidate.needsDrew.ledgerId);
+          const item = await getNeedsUser(cfg.needsDrewFile, candidate.needsDrew.ledgerId);
           if (item) {
             // #13469: with the edge relay configured, the answer page
             // and its POST live on the Worker, so a push answers even
