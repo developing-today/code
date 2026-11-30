@@ -24,6 +24,7 @@ BUN_DIRS = {
     "pkgs/mcpx/plugin/opencode",
     "pm-stack/aggregator",
     "pm-stack/dispatch",
+    "pm-stack/dispatch-hosted",
     "pm-stack/pm-service",
     "pm-stack/projector",
     "pm-stack/voice-line-worker",
