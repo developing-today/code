@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 34,
+  "uncovered_count": 33,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -754,12 +754,12 @@
       "venue": {
         "workflow": ".github/workflows/cargo-target-janitor.yml",
         "job_step": "test / Run deletion-safety tests",
-        "state": "unknown",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
-      "phase2_issue": 5952,
-      "reason": "New venue requires an observed successful Actions run and enablement audit."
+      "status": "mapped",
+      "related_issues": [5952, 8516, 17872],
+      "notes": "Truthed by #17872: the deletion-safety suite was already wired in cargo-target-janitor.yml (the test job asserts the file exists before running it) and the workflow is active with observed successful main runs — run 46503865630 (2026-11-30) ran 35 tests, OK, with daily successful main runs before it — while this entry still read uncovered-in-fact / venue state unknown. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "t3code.seed-providers",
