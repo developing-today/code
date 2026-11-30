@@ -14,35 +14,40 @@ root. Its book predates the house form the later books follow, and the
 2026-11-23 run aligned it: a coverage audit against the binary's own dumped
 surface, with disagreements filed as #13420 and #13422.
 
-## Current state (2026-11-23)
+## Current state (2026-11-30T11:28Z)
 
+- **Active P0 emergency (`#16561`):** `main-broken` MCPX CI failure
+  (`priority/critical`, `status/in-progress`, `queue/claimed`) is the top
+  live override on MCPX (`#3016` closed `2026-11-30T07:31Z`; `#16797` closed
+  `03:17Z`).
+- **Live issue census (`2026-11-30T11:28Z`):** **51** live open MCPX-domain
+  issues (`9` `app/mcpx`, `24` `epic/mcpx-platform`, plus seam/adjacent
+  issues).
 - The daemon, about 50 commands and 252 settings are live. Census figures in
   programme documents rot fast, and the mcpx audit re-derived them from the
   binary on the day: the settings count differs by whether test fixtures are
   counted, and the book states its counting rule with the number.
-- Completion work is merged-list item 25, in flight and close on several
-  fronts: the supervisor design (#1384) and supervised stdio by default
-  (#9963) have merged PRs with their acceptance check carried by the
-  programme tracker; session resume (#1414) has phases 1–2 landed with the
-  phase-3 question open; OAuth for remote servers (#1950) landed 2026-11-23
-  (PR #12869).
-- The settings effect-probe exemption tail is exactly 8 settings: 5 unheld
-  and unclaimed, and 3 held under platform execution-risk flags
-  (`plugin.instructions` and `plugin.disabledTools` via #8472,
-  `protoTasks.cancelGrace` via #8473).
+- Completion work is merged-list item 25, with major Census B trackers now
+  closed: supervisor design (`#1384`, closed 2026-11-30), supervised stdio
+  by default (`#9963`, closed 2026-11-30), session resume (`#1414`, closed
+  2026-11-25), and both held exemption trackers (`#8473` closed 2026-11-23;
+  `#8472` closed 2026-11-26). OAuth for remote servers (`#1950`) remains
+  **OPEN** for follow-on work alongside `#13264`, `#1900`, and `#1877`.
+- **Documentation contract (`DOC-01`):** added in `pkgs/mcpx/docs/story.md`,
+  preserving `pkgs/mcpx/README.md` as a symlink to `docs/story.md`.
 - The Atlas integration is live: the laptop's mcpx carries the `atlas`
   remote server, so agents reach Atlas search through the gateway.
 
 ## Where its detail lives
 
 - Book: the [mcpx book](https://developing-today.github.io/code/) — the site
-  root; sources at `pkgs/mcpx/docs/`.
+  root (130 chapters, sources at `pkgs/mcpx/docs/`).
+- Canonical issue map: the mcpx book's [issue
+  map](https://developing-today.github.io/code/program/issue-map.html).
 - This programme's slice: the mcpx book's [high-level
   roadmap](https://developing-today.github.io/code/program/high-level-roadmap.html)
-  carries mcpx's share of the merged list (item 25 in full). The mcpx book
-  had no programme-roadmap chapter before this programme; its roadmap lived
-  in its trackers, headlined by the super-tracker
-  [#1900](https://github.com/developing-today/code/issues/1900).
+  carries mcpx's share of the merged list (item 25 in full), alongside
+  super-tracker [#1900](https://github.com/developing-today/code/issues/1900).
 - Programme tracker: [#13264](https://github.com/developing-today/code/issues/13264).
 - Merged-list items: 25 is mcpx-primary; mcpx also carries cross-links to
   items 12, 14, 22, 27, 28, 29 and 30.

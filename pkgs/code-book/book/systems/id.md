@@ -24,34 +24,38 @@ application platform built on the Iroh networking stack. Its parts:
 The code is a Rust workspace of 17 packages under `pkgs/id/`, surveyed for
 the ID book at commit `1ccb4a19457` on 2026-11-23.
 
-## Current state (2026-11-23)
+## Current state (2026-11-30T11:28Z)
 
+- **Live issue census (`2026-11-30T11:28Z`):** **123** live open ID-domain
+  issues (`122` strict 3-label + `#12238`) with **23** acyclic native
+  `blockedBy` edges (`0` cycles). All 26 stale closed blockers on `#10267`
+  have been pruned live (`26→0`), leaving `#10192` as its sole open blocker.
+  Note on ownership: `#9084` closed on `2026-11-30T05:13Z` and belongs to
+  **PM-Stack** (`app/pm-stack`), not ID.
 - The platform core is built and in daily use locally; the build-out is the
-  merged list's Tier 4 (items 16–23). The store abstraction's conformance
-  fixtures landed (#10191, PR #13194); the remaining foundational step at
-  census was #9082's adopt/defer/reject decision on the IndexedDB
-  profile. Correction (2026-11-23, re-verified against live state):
-  #9082 has since closed as completed on 2026-11-23, adopting the
-  IndexedDB request-batch profile.
-- Hosted worlds are in flight with the chain blocked at its head: #10693 to
-  #10697 were all verified open with a blocked status at census, with the
-  queue tasks recorded as blocked until 2026-11-26. The export/import halves
-  of #3810 landed 2026-11-23 (PRs #13201 and #13212).
-- Scale measurement is under way with real numbers: the stress-world
-  generator produced 10× scale (11,001 worlds, 200,000 events in 35.7
-  seconds, #13083, closed) and frame cost measured flat to 1,000,000 events
-  (#13085, closed).
-- The ID graph programme was unified under a new epic during the census
-  window: [#13880](https://github.com/developing-today/code/issues/13880),
-  ID apps on one graph (item 15).
-- The Bevy incorporation design was adopted 2026-11-23 (#5781), making Bevy
-  the native reference shell speaking the same shell contract as the Android
-  and web shells (item 22).
+  merged list's Tier 4 (items 16–23). Store abstraction conformance fixtures
+  (`#10191`, PR `#13194`), IndexedDB profile adoption (`#9082`), `#10155`
+  (PR `#17150`), and `#10253` (PR `#17147`) are closed; production wiring
+  continues under `#10192`.
+- Hosted worlds and discovery chains have cleared their earlier head blocks:
+  `#10693`, `#10698`, `#10706`, `#10708`, and `#3810` (PRs `#13201`,
+  `#13212`) are closed; `#10697`, `#6276` (now unblocked), `#6277`, and
+  `#10712` remain open.
+- Scale measurement has closed five of its measurement slices (`#13083`–
+  `#13087`); `#13088`, `#6281`, `#6304`, and `#5685` remain open.
+- Offline web app initial slices (`#13918`, `#14774`) closed; remaining
+  offline work tracks under `#17070`. The ID graph programme continues under
+  epic [#13880](https://github.com/developing-today/code/issues/13880) (item
+  15), and Bevy remains the adopted native reference shell (`#5781`, closed;
+  item 22).
 
 ## Where its detail lives
 
-- Book: the [ID book](https://developing-today.github.io/code/id/) — 67
+- Book: the [ID book](https://developing-today.github.io/code/id/) — 107
   chapters, sources at `pkgs/id/book/`.
+- Canonical issue map: the ID book's [current issue
+  map](https://developing-today.github.io/code/id/research/current-issue-map.html)
+  (consolidated single source retiring earlier overlapping maps).
 - This programme's slice: the ID book's [high-level
   roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
   carries ID's share of the merged list (items 15–23 in full).
