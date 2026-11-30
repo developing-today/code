@@ -607,7 +607,7 @@ async function setup(
     }
     if (method === "GET" && path === "contents/pm-stack/platform/workers.json") {
       // The repository's own list, as it stands in this checkout.
-      return ok({ content: btoa(readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8")) });
+      return ok({ content: btoa(String.fromCharCode(...new TextEncoder().encode(readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8")))) });
     }
     if (method === "GET" && path === "contents/planning/roadmaps/pm-stack.md") {
       const file =
