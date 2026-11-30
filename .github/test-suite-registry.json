@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 30,
+  "uncovered_count": 27,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -659,12 +659,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-conformance.yml",
         "job_step": "leg matrix / Run the leg",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "The official conformance workflow is disabled_manually.",
+      "related_issues": [17892],
+      "reason": "The mcpx-conformance workflow is active (Actions API read 2026-11-30, lane 0900-HX) and ran green on main on schedule: runs 2026-11-30T20:17:49Z, 2026-11-29T16:18:50Z and 2026-11-28T16:13:26Z all completed/success. The earlier disabled_manually claim was stale (#17892).",
       "notes": "Not a branch-protection block. Upstream skips and OAuth client limitations are documented in the workflow/spec."
     },
     {
@@ -687,12 +688,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-tier2-containers.yml",
         "job_step": "image and legs",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "The tier-2 container workflow is disabled_manually.",
+      "related_issues": [17892],
+      "reason": "The mcpx-tier2-containers workflow is active (Actions API read 2026-11-30, lane 0900-HX) and ran green on main on schedule: runs 2026-11-30T17:21:30Z, 2026-11-29T14:30:01Z and 2026-11-28T14:28:10Z all completed/success. The earlier disabled_manually claim was stale (#17892).",
       "notes": "Tier-2 main/nightly verification, not a PR gate (#1987)."
     },
     {
@@ -702,13 +704,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-nixbuild.yml",
         "job_step": "nix-build / Packaging test",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [1981],
-      "reason": "The registered packaging-check workflow is disabled_manually."
+      "related_issues": [1981, 17892],
+      "reason": "The mcpx-nixbuild workflow is active (Actions API read 2026-11-30, lane 0900-HX) and its latest scheduled main run completed/success 2026-11-30T20:16:10Z. The earlier disabled_manually claim was stale (#17892)."
     },
     {
       "id": "scripts.program-tending",
