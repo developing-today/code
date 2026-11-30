@@ -81,6 +81,27 @@ class OwnServer {
     throw new Error(`id serve did not answer on ${OWN_ORIGIN} within 60s`);
   }
 
+  async dumpStore(tag: string): Promise<void> {
+    try {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const storeDir = path.join(this.dir, ".iroh-store");
+      const listing: string[] = [];
+      const walk = (d: string, prefix: string): void => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) walk(p, `${prefix}${e.name}/`);
+          else listing.push(`${prefix}${e.name}:${fs.statSync(p).size}`);
+        }
+      };
+      walk(storeDir, "");
+      const db = fs.readFileSync(path.join(storeDir, "blobs.db"));
+      console.log(`[probe] store dump (${tag}):`, listing.join(" "), "blobs.db has-name=", db.includes(Buffer.from(filename)));
+    } catch (err) {
+      console.log("[probe] store dump failed:", String(err));
+    }
+  }
+
   async stop(): Promise<void> {
     const child = this.child;
     this.child = null;
@@ -189,6 +210,7 @@ test.describe("Offline drafts", () => {
       // The network to the server is gone: the next save cannot reach
       // /api/save, so the store layer must keep the edit as a draft.
       await server.stop();
+      await server.dumpStore("after-stop-1");
 
       await page.locator(".ProseMirror").click();
       await page.keyboard.press("End");
@@ -212,6 +234,7 @@ test.describe("Offline drafts", () => {
       // Back online: reopening the editor syncs the draft through the
       // store layer and clears the local record.
       await server.start();
+      await server.dumpStore("after-start-2");
       for (let i = 0; i < 15; i++) {
         const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(filename)}`);
         const html = await resp.text();
