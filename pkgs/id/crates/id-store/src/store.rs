@@ -723,4 +723,3 @@ mod tests {
         assert_eq!(first.public(), on_disk.public());
     }
 }
-
