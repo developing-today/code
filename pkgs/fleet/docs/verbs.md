@@ -501,7 +501,9 @@ daemon's general client.
 | `kill JOB`                                              | Stop a daemon job.                                                                   |
 | `exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...` | Execute a guarded command and wait; exit codes propagate (daemon timeout exits 124). |
 | `run [--cwd DIR] [--shell] -- CMD...`                   | Submit a guarded command as a job.                                                   |
+| `sessions [--json]`                                     | List daemon jobs as connect sessions: id, origin, state, start, spooled bytes, bytes dropped, owning context id. |
 | `poll JOB [--wait SECS]`                                | Read a job result or wait for it to finish.                                          |
+| `attach JOB [--wait S]`                                 | Stream a session's output from the saved cursor; a finished session is read to the end. |
 | `fetch REMOTE_PATH LOCAL_PATH`                          | Fetch a file from the laptop.                                                        |
 
 ## `ssh` — tier T3 (ssh/fleet)
