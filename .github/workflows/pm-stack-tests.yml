@@ -325,6 +325,18 @@ jobs:
       # discovered by the aggregator or Python test jobs.
       - name: Test host-health collector Python suite
         run: python3 -m unittest discover -s pm-stack/tests -p 'test_host_health_collector.py'
+      - name: Test closure watchdog Python suite (#17746)
+        run: |
+          test -f pm-stack/tests/test_closure_watchdog.py
+          python3 -m unittest discover -s pm-stack/tests -p 'test_closure_watchdog.py'
+      - name: Test invariant sweeper timeouts Python suite (#17746)
+        run: |
+          test -f pm-stack/tests/test_invariant_sweeper_timeouts.py
+          python3 -m unittest discover -s pm-stack/tests -p 'test_invariant_sweeper_timeouts.py'
+      - name: Test kaneo sync guard Python suite (#17746)
+        run: |
+          test -f pm-stack/tests/test_kaneo_sync_guard.py
+          python3 -m unittest discover -s pm-stack/tests -p 'test_kaneo_sync_guard.py'
 
       # Required inputs are explicit so discovery cannot silently drop a suite.
       - name: Test claimant launch, handoff, and batch dispatch (#9877)
