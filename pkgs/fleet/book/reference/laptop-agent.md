@@ -102,6 +102,35 @@ $ fleet laptop-agent exec --timeout 300 -- cargo build
 
 Runs `cargo build` synchronously on the laptop with a 300 s timeout and returns its exit code.
 
+## fleet laptop-agent exec-batch
+
+```
+fleet laptop-agent exec-batch FILE.json
+```
+
+| Flag | Argument    | Default | Meaning                                                                                                       |
+| ---- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| —    | `FILE.json` | —       | Exactly one positional: the batch file. Zero or two positionals, or a leading dash, is a usage error, exit 2. |
+
+### Behaviour
+
+**Synchronous** batch run: the file is a JSON object — the same body `exec` posts — `{cmds: [spec, …], timeout_s}`, with `timeout_s` defaulting to 120 when absent. Each spec is an `exec` command spec (`{cwd, argv}` or `{cwd, shell}`). Before anything is sent, every command's `cwd`/words pass the job guard; a guard rejection, an unreadable file, or invalid JSON (the file must contain a JSON object, `cmds` must be an array, `timeout_s` a whole number) exits 1 with nothing sent. The file body is then posted unchanged as one `POST /exec`, and the daemon's reply renders as pretty JSON. A result truncated at the **1 MiB per stream** capture cap (tail kept) warns once per truncated result on stderr. On client-deadline expiry (timeout + 15 s transport grace) it best-effort cancels by trip and exits **124**.
+
+### Exit codes
+
+- The worst per-command outcome: an error counts `1`, a timeout `124`, otherwise the largest per-command exit code.
+- `1` — transport failure, guard rejection, or an unreadable/invalid batch file.
+- `2` — usage.
+- `124` — client-deadline timeout.
+
+### Example
+
+```console
+$ fleet laptop-agent exec-batch batch.json
+```
+
+Runs every command in `batch.json` synchronously on the laptop as one request and prints the daemon's reply as pretty JSON.
+
 ## fleet laptop-agent run
 
 ```
