@@ -22,7 +22,24 @@ func TestSupervisorServesExitedReportForTheWholeGrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(t.TempDir(), "sup.sock")
+	// The socket must live in a short directory: t.TempDir() nests under
+	// TMPDIR as <tmp>/<TestName><random>/001, and a nix sandbox build's
+	// TMPDIR is long and deeply nested itself, so the path exceeds
+	// Darwin's 104-byte sockaddr_un limit and bind fails with EINVAL
+	// (#17062) -- in a test whose subject is the report grace, not
+	// socket paths. This mirrors testsupport.SocketDir, which this
+	// internal test package cannot import (testsupport imports
+	// mcpclient, so the import would cycle). Oracle: the sup.sock path
+	// fits the 100-byte usable ceiling daemon.maxSocketPath uses.
+	sockDir, err := os.MkdirTemp("/tmp", "mcpx-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "sup.sock")
+	if len(sock) > 100 {
+		t.Fatalf("socket path %q is %d bytes, over the 100-byte unix socket ceiling", sock, len(sock))
+	}
 	done := make(chan error, 1)
 	go func() {
 		done <- RunSupervisor(SupervisorOptions{
