@@ -152,6 +152,26 @@ record has no timing, this chapter says so; no date in it is invented.
   the work; it does not precede it. Its per-book sections are
   nevertheless the delivery vehicle for this whole list.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 26:** decision sets v2 (#9335) closed 2026-11-24. The
+  Cloudflare-first programme (#14866: move PM Stack, queues, and all
+  unblocked services to Workers + D1) is this item's deployment
+  substrate and is in flight.
+- **Item 27:** the OpenCode 2 plugin-array verdict pass (#3286) closed
+  2026-11-25; #730, #1858, #2841, #13874 and #1334 remain open.
+- **Item 29:** the design-gaps lane (#13873) closed 2026-11-24, and the
+  pm-orchestration family is now closed except #9444 — #9443 closed
+  2026-11-30 under the priority-graph remediation.
+- **Item 30:** both programme trackers have closed (#13900 on
+  2026-11-24, #13905 on 2026-11-26) with the books standing; this
+  chapter and the Lab book's issue-map chapter — both missing at census
+  — landed 2026-11-30.
+
 ## Cross-linked items — primary in another book
 
 Each entry is one line: the item as this book consumes it, linking to
