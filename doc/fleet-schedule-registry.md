@@ -443,7 +443,7 @@ states on the primary seat are unverified, and this registry does
 not carry guesses. Full reconciliation:
 `doc/2026-11-26T07-50-00Z_reconciliation_repo-queue-shift-roster/`.
 
-### 2b. Laptop systemd user timers (69 listed: 53 enabled; 5 Nix-configured pending deployment; 7 repo-shipped pending laptop install; 1 declared in repo pending laptop install; 1 continuous service, no timer; 2 retired)
+### 2b. Laptop systemd user timers (77 listed: 53 enabled; 5 Nix-configured pending deployment; 15 repo-shipped pending laptop install; 1 declared in repo pending laptop install; 1 continuous service, no timer; 2 retired)
 
 The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitActiveUSec` spec, read live from `systemctl --user show`. Specs are recorded **complete** — the full effective calendar expression, date **and** time components (e.g. `*-*-* *:*:00`); never truncate a spec to a date-only prefix, because a bare `*-*-*` normalizes to daily at midnight and misstates the cadence (issue #5313). Prompt/brief pointer is the unit file in `~/.config/systemd/user/` (or its Nix store target for linked units). Installed-but-disabled timer units ARE listed in this table and marked `(disabled)` after the unit name: the registry inventories what is installed on the laptop, not only what is currently scheduled, so a disabled unit stays visible until it is uninstalled (reconciled 2026-11-04, issue #5661).
 
@@ -527,6 +527,20 @@ The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitAc
 | `systemd-tmpfiles-clean.timer` | `OnUnitActiveUSec=1d,OnStartupUSec=5min` | `systemd-tmpfiles-clean.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `tldr-update.timer` | `OnCalendar=Mon *-*-* 00:00:00` | `tldr-update.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `worktree-reaper.timer` | `OnCalendar=*-*-* *:00:00` | `worktree-reaper.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
+| `age-feed-drill.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=Wed *-*-* 03:43:00` + `RandomizedDelaySec=15min` | `age-feed-drill.service` | laptop (user systemd; code#1283, epic #1184; unit `pm-stack/aggregator/systemd/age-feed-drill.timer` — weekly age-the-feed chaos drill; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `drop-service-drill.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=Fri *-*-* 04:07:00` + `RandomizedDelaySec=15min` | `drop-service-drill.service` | laptop (user systemd; code#1283, epic #1184; unit `pm-stack/aggregator/systemd/drop-service-drill.timer` — weekly drop-a-service chaos drill; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `external-comms-pusher.timer` (repo-shipped, not yet installed, #17365) | `OnBootSec=2min,OnUnitActiveSec=1min` (`Persistent=true`) | `external-comms-pusher.service` | laptop (user systemd; unit `pm-stack/external-comms/external-comms-pusher.timer` — drains the external-comms send-time outbox into Turso fleet-platform `agent_external_comms`; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `pm-quota-watchdog.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=*-*-* *:03/15:00` (`Persistent=true`, `RandomizedDelaySec=20`) | `pm-quota-watchdog.service` | laptop (user systemd; code#6032; unit `pm-stack/systemd/pm-quota-watchdog.timer` — quota watchdog for browser-dependent quota sources; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `queue-transport-alert.timer` (repo-shipped, not yet installed, #17365) | `OnBootSec=5m,OnUnitActiveSec=10m` + `RandomizedDelaySec=30s` | `queue-transport-alert.service` | laptop (user systemd; code#6369; unit `scripts/fleet/queue-transport-alert/systemd/queue-transport-alert.timer` — systemd sibling of the retired Worker cron trigger in §6; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `repo-universe-pull-in.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=daily` (`Persistent=true`, `RandomizedDelaySec=30m`) | `repo-universe-pull-in.service` | laptop (user systemd; code#1652; unit `scripts/fleet/repo-universe/systemd/repo-universe-pull-in.timer` — repo-universe pull-in, daily after the issue check; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `standing-refresh.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=hourly` (`Persistent=true`, `RandomizedDelaySec=120`) | `standing-refresh.service` | laptop (user systemd; code#13983; unit `pm-stack/aggregator/systemd/standing-refresh.timer` — hourly standing decision-set refresh; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+| `yard-reaper.timer` (repo-shipped, not yet installed, #17365) | `OnCalendar=hourly` (`Persistent=true`, `RandomizedDelaySec=10m`) | `yard-reaper.service` | laptop (user systemd; code#7093; unit `infra/yard-reaper/systemd/yard-reaper.timer` — hourly fleet yard reaper for `~/git/fleet` scratch; install state not live-verified) | not recorded | not recorded | not recorded | 2026-11-30 |
+
+2026-11-30 #17365 reconciliation: the eight rows above were added by a
+repo-wide cross-check of shipped `*.timer` units against this registry;
+each unit file exists in the repo with `WantedBy=timers.target` but had
+no row. Cadence and scope are taken from the unit files; laptop install
+state is not live-verified for any of them.
 
 2026-11-18 Turso cutover: `fleet-feed-collector.timer`,
 `pm-dashboard-backup.timer`, `pm-digest-daily.timer` and
