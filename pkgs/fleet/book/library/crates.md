@@ -128,8 +128,13 @@ chapters riding the same crate.
 Owns the `laptop-agent` domain (`health`, `jobs`, `kill`, `exec`,
 `run`, `poll`, `fetch`): the client for the laptop-agent daemon on port
 4799, with a four-leg transport ladder — broker, Cloudflare, Tailscale,
-and an SSH leg that exists in the ordering as a stub and never carries
-traffic in this build.
+and an SSH leg that is fully implemented (#10796): it launches the
+seat's `laptop-ssh-real.sh`, does not tunnel HTTP, and instead owns the
+`sshfb-` job namespace — jobs spooled under the laptop's
+`~/.local/state/laptop-agent/sshfb-jobs/` — serving health and the
+`/jobs` surface (including poll/kill/list) for those jobs, which the
+ladder routes to it exclusively. The leg is absent from the ladder
+only when the script is missing or the fallback is disabled.
 
 ### `fleet-orgs`
 
