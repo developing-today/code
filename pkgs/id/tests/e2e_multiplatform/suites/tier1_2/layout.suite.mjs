@@ -223,7 +223,7 @@ fn main() {
     let encoded_home = encode(&home);
     assert_eq!(decode(&encoded_home).expect("round-trip decode"), home);
 
-    let rocket_node = decode(r#"{"kind":"leaf","slot_id":"s","title":"Go \uD83D\uDE80"}"#).expect("valid surrogate pair");
+    let rocket_node = decode(r#"{"kind":"leaf","slot_id":"s","title":"Go \\uD83D\\uDE80"}"#).expect("valid surrogate pair");
     match rocket_node {
         LayoutNode::Leaf(lf) => assert!(lf.title.contains('🚀'), "surrogate pair must decode to rocket emoji"),
         _ => panic!("expected Leaf"),
@@ -231,7 +231,7 @@ fn main() {
     assert!(decode(r#"{"kind":"split","dir":"h","weights":[65536],"children":[]}"#).is_err(), "u16 overflow must fail");
     assert!(decode(r#"{"kind":"tabs","active_idx":4294967296,"tabs":[]}"#).is_err(), "u32 overflow must fail");
     assert!(decode(r#"{"kind":"leaf","slot_id":"a",}"#).is_err(), "trailing comma must fail");
-    assert!(decode(r#"{"kind":"leaf","slot_id":"a","title":"\uD800"}"#).is_err(), "lone surrogate must fail");
+    assert!(decode(r#"{"kind":"leaf","slot_id":"a","title":"\\uD800"}"#).is_err(), "lone surrogate must fail");
     assert!(decode(r#"{"kind":"leaf","slot_id":"a","slot_id":"b"}"#).is_err(), "duplicate JSON key must fail (#6520)");
     assert!(decode(r#"{"kind":"bogus_node"}"#).is_err(), "unknown kind must fail");
 
@@ -527,12 +527,11 @@ fn main() {
           slotId: 'left',
           bytes: healthyBytes,
         });
-        const crashingApp = await WebWasmApp.instantiate(trapBytes, 0n);
         await pool.mount({
           sessionId: 'slot-right',
           appId: 'crashing-app',
           slotId: 'right',
-          app: crashingApp,
+          bytes: trapBytes,
         });
 
         let caughtTrap = null;

@@ -1372,8 +1372,14 @@ fn encode_inner(node: &LayoutNode, depth: usize, out: &mut String) {
 /// duplicate-key gate ([`parse_json_without_duplicate_keys`]) with strict
 /// `u16`/`u32` bounds and [`MAX_DEPTH`] recursion limiting.
 pub fn decode(text: &str) -> Result<LayoutNode, LayoutError> {
-    let value = parse_json_without_duplicate_keys(text)
-        .map_err(|err| LayoutError::InvalidJson(err.to_string()))?;
+    let value = parse_json_without_duplicate_keys(text).map_err(|err| {
+        let msg = err.to_string();
+        if msg.contains("recursion limit exceeded") {
+            LayoutError::MaxDepthExceeded
+        } else {
+            LayoutError::InvalidJson(msg)
+        }
+    })?;
     decode_value(&value, 0)
 }
 
