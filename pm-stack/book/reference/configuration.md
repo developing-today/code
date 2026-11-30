@@ -104,9 +104,9 @@ Secret values appear nowhere in this book. The survey records these names and ro
 - The decision-events Worker's shared secret gates its routes; with no secret configured, the Worker fails closed.
 - Stack-token exchange (`POST /api/stack-token/exchange`) accepts exactly three targets: `kaneo`, `pad`, `grist`.
 
-## The full environment census (372 verified names, by component)
+## The full environment census (379 verified names, by component)
 
-The mechanical census (survey top-up, lane CONFIG-CENSUS, 2026-11-23) grepped the laptop clone's source for every env/config read — `process.env` / `Bun.env` / config-helper reads, Python `os.environ`, shell `${NAME:-default}` forms, systemd `Environment=` lines, NixOS `Environment` lists in `nixos/services/pm-stack` and `nixos/services/pm-apps`, wrangler `[vars]` and binding names, compose `environment:` keys, and `pm-stack/projector/.env.example` — excluding `node_modules/` and test files. It found **318 distinct verified names, 373 (component, name) rows**: aggregator 175, console 71, dispatch 23, projector 15, decision-events-worker 3, voice-line-worker 9, notify-relay 3, ready-for-agent 7, platform-scripts 28, nixos-pm 39. A top-up re-census of the aggregator component on 2026-11-30 (#17690) found 18 further aggregator env reads, bringing the aggregator list to 193, the row total to 391, and the distinct-name total to 335 (17 of the 18 are new distinct names; `CLOUDFLARE_ACCOUNT_ID` was already counted under console). A second top-up the same day (#17695) re-ran dispatch and projector: projector was clean, and dispatch gained four reads (`HOME` and three `PM_DISPATCH_*` names), bringing the dispatch list to 27, the row total to 395, and the distinct-name total to 338. A third top-up the same day (#17703) re-ran console: the pm-console-edge Worker's environment had grown by 36 names since the census (its service-binding fan-out, ledger bindings and vars, edge secrets, and two console script reads), bringing the console list to 107, the row total to 431, and the distinct-name total to 372 (34 of the 36 are new distinct names; `PM_NOTIFY` and `QUEUE_BROKER_URL` were already counted under notify-relay and dispatch). The remaining components were not re-run; their 2026-11-23 counts stand. The three names the earlier survey verified in detail above (`PM_AGG_PAD_URL`, `PM_AGG_RFA_URL`, `PM_AGG_NOTIFY_RELAY_URL`) are all present in the aggregator list. The full name lists follow, by component; the census's per-name evidence (file and line, read kind, default) is in the survey record.
+The mechanical census (survey top-up, lane CONFIG-CENSUS, 2026-11-23) grepped the laptop clone's source for every env/config read — `process.env` / `Bun.env` / config-helper reads, Python `os.environ`, shell `${NAME:-default}` forms, systemd `Environment=` lines, NixOS `Environment` lists in `nixos/services/pm-stack` and `nixos/services/pm-apps`, wrangler `[vars]` and binding names, compose `environment:` keys, and `pm-stack/projector/.env.example` — excluding `node_modules/` and test files. It found **318 distinct verified names, 373 (component, name) rows**: aggregator 175, console 71, dispatch 23, projector 15, decision-events-worker 3, voice-line-worker 9, notify-relay 3, ready-for-agent 7, platform-scripts 28, nixos-pm 39. A top-up re-census of the aggregator component on 2026-11-30 (#17690) found 18 further aggregator env reads, bringing the aggregator list to 193, the row total to 391, and the distinct-name total to 335 (17 of the 18 are new distinct names; `CLOUDFLARE_ACCOUNT_ID` was already counted under console). A second top-up the same day (#17695) re-ran dispatch and projector: projector was clean, and dispatch gained four reads (`HOME` and three `PM_DISPATCH_*` names), bringing the dispatch list to 27, the row total to 395, and the distinct-name total to 338. A third top-up the same day (#17703) re-ran console: the pm-console-edge Worker's environment had grown by 36 names since the census (its service-binding fan-out, ledger bindings and vars, edge secrets, and two console script reads), bringing the console list to 107, the row total to 431, and the distinct-name total to 372 (34 of the 36 are new distinct names; `PM_NOTIFY` and `QUEUE_BROKER_URL` were already counted under notify-relay and dispatch). A fourth top-up the same day (#17710) re-ran the three small workers: decision-events-worker gained three names (`VERSION` and the deploy script's two `CLOUDFLARE_*` reads), voice-line-worker gained twelve (its `VERSION` var, the `GITHUB_SHA` its deploy stamps from, and the upload/promote scripts' run, candidate and receipt names), and notify-relay gained its `VERSION` deploy-stamp var, bringing those lists to 6, 21 and 4, the row total to 447, and the distinct-name total to 379 (7 of the 16 are new distinct names; the other 9 were already counted under console). The remaining components (ready-for-agent, platform-scripts, nixos-pm) were not re-run; their 2026-11-23 counts stand. The three names the earlier survey verified in detail above (`PM_AGG_PAD_URL`, `PM_AGG_RFA_URL`, `PM_AGG_NOTIFY_RELAY_URL`) are all present in the aggregator list. The full name lists follow, by component; the census's per-name evidence (file and line, read kind, default) is in the survey record.
 
 ### aggregator (193)
 
@@ -124,17 +124,17 @@ The mechanical census (survey top-up, lane CONFIG-CENSUS, 2026-11-23) grepped th
 
 `DATABASE_URL`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALL_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `HOSTNAME`, `LIBXML_SRC`, `PM_AGGREGATOR_URL`, `PM_AGG_FRESHNESS_URL`, `PM_PROJECTOR_API_TOKEN`, `PM_PROJECTOR_URL`, `PM_REPOS`, `PORT`, `TURSO_AUTH_TOKEN`
 
-### decision-events-worker (3)
+### decision-events-worker (6)
 
-`DB`, `SET_EVENTS`, `WEBHOOK_SECRET`
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `DB`, `SET_EVENTS`, `VERSION`, `WEBHOOK_SECRET`
 
-### voice-line-worker (9)
+### voice-line-worker (21)
 
-`AI`, `GH_TOKEN`, `GITHUB_EVENT_NAME`, `GITHUB_REF`, `GITHUB_REPOSITORY`, `STATUS_INGEST_TOKEN`, `TURSO_TOKEN`, `TURSO_URL`, `VOICE_SESSIONS`
+`AI`, `CANDIDATE_SOURCE_SHA`, `CANDIDATE_UPLOAD_RUN_ATTEMPT`, `CANDIDATE_UPLOAD_RUN_ID`, `CANDIDATE_VERSION_ID`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `EXPECTED_CURRENT_VERSION_ID`, `GH_TOKEN`, `GITHUB_EVENT_NAME`, `GITHUB_REF`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ATTEMPT`, `GITHUB_RUN_ID`, `GITHUB_SHA`, `STATUS_INGEST_TOKEN`, `TURSO_TOKEN`, `TURSO_URL`, `VERSION`, `VOICE_LINE_UPLOAD_RECEIPT`, `VOICE_SESSIONS`
 
-### notify-relay (3)
+### notify-relay (4)
 
-`PM_NOTIFY`, `RELAY_SHARED_SECRET`, `VAPID_PRIVATE_KEY`
+`PM_NOTIFY`, `RELAY_SHARED_SECRET`, `VAPID_PRIVATE_KEY`, `VERSION`
 
 ### ready-for-agent (7)
 
