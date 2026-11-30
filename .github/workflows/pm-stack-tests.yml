@@ -124,6 +124,14 @@ jobs:
           bash pm-stack/scripts/seed-smoke.test.sh
           bash pm-stack/scripts/deploy-install-smoke.test.sh
 
+      # The cold-restore rehearsal driver (restore-rehearsal.sh): the
+      # suite is hermetic (fake commands on PATH, no Docker or network);
+      # injected failure must exit nonzero with cleanup, healthy must
+      # exit zero, invalid argv is a usage exit 2. Run by no workflow
+      # before #17751.
+      - name: Test the restore rehearsal driver
+        run: bash pm-stack/scripts/restore-rehearsal.test.sh
+
       # pm-git-sync's clone hygiene (2026-11-20): untracked files in
       # ~/git/code are moved aside with content kept, tracked edits and
       # a non-main branch still refuse.
