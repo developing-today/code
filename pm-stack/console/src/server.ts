@@ -748,6 +748,19 @@ if (import.meta.main) {
   const check = process.argv.includes("--check");
   const cfg = readConfig();
   const ops = new Ops(cfg);
+  // The edge's rounds of Worker checks (#13494 step 3) are read from
+  // its health answer, which is public and names no secret: the last
+  // round rides on it as `workerChecks`. No edge in front of this
+  // machine leaves the source unwired, and the screen and the
+  // notifier then simply have no round to show or tell of.
+  if (cfg.edgeUrl) {
+    ops.workerChecksSource = async () => {
+      const res = await fetch(`${cfg.edgeUrl}/console/health`);
+      if (!res.ok) return null;
+      const health = (await res.json()) as { workerChecks?: unknown };
+      return health.workerChecks ?? null;
+    };
+  }
   mkdirSync(dirname(cfg.auditFile), { recursive: true, mode: 0o700 });
   const work = new Work(ops);
   const docs = new Docs(loaders(ops, work, await morePages()));
@@ -759,6 +772,10 @@ if (import.meta.main) {
     fileStore(join(state, "notified.json")),
     Date.now,
     async () => (await ops.tokenExpiries()).tokens,
+    async () => {
+      const set = await ops.workerChecks();
+      return set ? set.checks.map((c) => ({ name: c.name, answering: c.answering })) : null;
+    },
   );
   const devices = new Devices(fileStore(cfg.devicesFile));
   const deps: Deps = {
