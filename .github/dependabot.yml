@@ -24,7 +24,6 @@ updates:
       - "/nixos/services/id-mail/worker"
       - "/.opencode"
       - "/.opencode/plugin/shell-strategy"
-      - "/pkgs/atlas-search/worker"
       - "/pkgs/bedside-and-away"
       - "/pkgs/cf-container-hello"
       - "/pkgs/cold-store-reaper/worker"
@@ -94,6 +93,21 @@ updates:
       - "pm-stack/voice-line-worker/**"
     groups:
       npm:
+        patterns: ["*"]
+  # atlas-search/worker is split out of the shared npm entry: its test
+  # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
+  # requires vitest ^4.1.0, and the grouped bump has twice proposed
+  # vitest 5 there, silently breaking the worker suite (#16880).
+  # vitest in this directory moves deliberately, with the pool.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/atlas-search/worker"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "vitest"
+        versions: ["5.x"]
+    groups:
+      npm-atlas-search-worker:
         patterns: ["*"]
   - package-ecosystem: "bun"
     directories:
