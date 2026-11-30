@@ -1201,6 +1201,20 @@
       "notes": "Wired by #8026: pm-stack-tests.yml gains a guarded step running the watchdog-state suite (the only verification of the quota watchdog decision layer, pm-stack/exporters/src/watchdog-state.ts) from pm-stack/aggregator per the exporters README invocation; the workflow runs nightly and on workflow_dispatch per .github/ci-policy.md, so no path filters remain to extend."
     },
     {
+      "id": "pm-stack.watchdog-siblings",
+      "paths": ["pm-stack/exporters/test/watchdog.test.ts", "pm-stack/exporters/test/watchdog-escalation.test.ts", "pm-stack/exporters/test/watchdog-wedge.test.ts"],
+      "invocation": "bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts (working-directory pm-stack/aggregator)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test watchdog sibling suites (exporters)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17803, 6032, 6033, 10630],
+      "notes": "Wired by #17803: the three exporters watchdog suites beside watchdog-state (oneshot entry #6032, rung-4 escalation hand-off #6033, CDP wedge probe #10630; 42 tests) were run by no workflow and unregistered; pm-stack-tests.yml gains a guarded step running all three from pm-stack/aggregator per the exporters README invocation, each file asserted to exist first."
+    },
+    {
       "id": "github-backup.python",
       "paths": ["infra/github-backup/tests/test_*.py"],
       "invocation": "Run each matched Python file; fail if the glob is empty",

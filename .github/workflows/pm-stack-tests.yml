@@ -574,6 +574,26 @@ jobs:
           fi
           bun test ../exporters/test/watchdog-state.test.ts
 
+      # watchdog siblings (#17803): the other three exporters suites —
+      # watchdog.test.ts (oneshot entry, #6032), watchdog-escalation
+      # .test.ts (rung-4 hand-off, #6033) and watchdog-wedge.test.ts
+      # (CDP wedge probe, #10630), 42 tests — were run by no workflow;
+      # only the decision-layer suite above was wired (#8026). Same
+      # invocation shape as watchdog-state: run from pm-stack/aggregator
+      # per the exporters README. Each file is asserted to exist first,
+      # so a green run cannot be a silently skipped suite; any failure
+      # fails the job.
+      - name: Test watchdog sibling suites (exporters)
+        working-directory: pm-stack/aggregator
+        run: |
+          for f in watchdog.test.ts watchdog-escalation.test.ts watchdog-wedge.test.ts; do
+            if [ ! -f "../exporters/test/$f" ]; then
+              echo "::error::Missing suite file pm-stack/exporters/test/$f - the watchdog sibling suites were not run."
+              exit 1
+            fi
+          done
+          bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts
+
       # Bun suite for #9860: pm-stack/decision-events-worker/test/
       # (14 tests: events.test.ts + pagination.test.ts, the #9335
       # decision-set event pipeline) was run by no venue. The
