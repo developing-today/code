@@ -514,7 +514,7 @@
    * running in the app itself, and is not said to. Null where this
    * browser has no WebCrypto: the entries are then kept as they were,
    * never lost for want of a key. */
-  async function deviceKey(name) {
+  async function deviceKey(name = "pm-console") {
     const subtle = root.crypto?.subtle;
     if (!subtle) return null;
     const db = await openDb(name);
@@ -543,15 +543,30 @@
     }
   }
 
+  /** Bytes sealed under the key: a fresh nonce and the ciphertext.
+   * What the kept screen copies in the worker's cache are sealed with
+   * (#13501), as the entries are. */
+  async function sealBytes(bytes, key) {
+    const iv = root.crypto.getRandomValues(new Uint8Array(12));
+    const data = await root.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+    return { iv, data };
+  }
+
+  /** Bytes opened with the key. What will not open (a key changed, a
+   * copy tampered with) is nothing: null, never misread. */
+  async function unsealBytes(sealed, key) {
+    if (!sealed || !key) return null;
+    try {
+      return await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.iv }, key, sealed.data);
+    } catch {
+      return null;
+    }
+  }
+
   /** An entry sealed under the key: its name stays out, so the store
    * can still be keyed by it; everything else is ciphertext. */
   async function seal(entry, key) {
-    const iv = root.crypto.getRandomValues(new Uint8Array(12));
-    const data = await root.crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      key,
-      new TextEncoder().encode(JSON.stringify(entry)),
-    );
+    const { iv, data } = await sealBytes(new TextEncoder().encode(JSON.stringify(entry)), key);
     return { id: entry.id, sealed: 1, iv, data };
   }
 
@@ -562,9 +577,9 @@
   async function unseal(record, key) {
     if (!record || typeof record !== "object") return null;
     if (record.sealed !== 1) return typeof record.id === "string" && typeof record.kind === "string" ? record : null;
-    if (!key) return null;
+    const plain = await unsealBytes(record, key);
+    if (!plain) return null;
     try {
-      const plain = await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv }, key, record.data);
       const entry = JSON.parse(new TextDecoder().decode(plain));
       return entry && entry.id === record.id ? entry : null;
     } catch {
@@ -661,6 +676,9 @@
     httpSend,
     seal,
     unseal,
+    sealBytes,
+    unsealBytes,
+    deviceKey,
     sealedStore,
     idbStore,
     memoryStore,

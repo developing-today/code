@@ -3788,7 +3788,7 @@ async function viewDevice() {
       h(
         "p",
         { class: "meta" },
-        "What you did that has not been sent is sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The copies of what you saw are kept as the browser keeps them, behind the device's own lock; sealing them is the next step.",
+        "What you did that has not been sent, and the copies of what you saw, are sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The app's own files are kept as they are — they are the app itself, the same for everyone. Sealing does not hold against code running in the app itself.",
       ),
       h(
         "div",
