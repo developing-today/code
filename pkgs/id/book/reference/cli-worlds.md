@@ -385,6 +385,85 @@ $ id world fork ./toy-world-dir ./toy-world-copy --name toy-world-copy
 
 Failures: a destination that exists and is not empty fails the command, exit `1`. A source directory without a `journal.jsonl` fails the command, exit `1`.
 
+## `template-export`
+
+Exports a durable world on disk as a template bundle (#8282). Local only; no host is contacted. This is a different mechanism from `fork --template`, which only marks a fork reusable in its provenance: a template bundle is a file other worlds are created from with `template-create` below.
+
+```
+id world template-export <DIR> <OUT> [OPTIONS]
+```
+
+| Flag           | Argument       | Default  | Meaning                                                                 |
+| -------------- | -------------- | -------- | ----------------------------------------------------------------------- |
+| `<DIR>`        | directory path | required | Directory of the world to export (the one holding `journal.jsonl`).     |
+| `<OUT>`        | file path      | required | File to write the template to. It must not exist yet.                   |
+| `--keep-state` | `kv` key       | none     | A `kv` key to carry as template state. Repeatable.                      |
+| `--json`       | switch         | off      | Print one JSON object instead of text lines.                            |
+
+Behaviour: writes the template as JSON: the active program as a bundle reference and the `kv` entries named with `--keep-state`. Capabilities, author keys and grants are stripped and only counted.
+
+Example:
+
+```
+$ id world template-export ./toy-world-dir ./toy-template.json --keep-state settings
+```
+
+Failures: a program that was not installed from a bundle is refused, exit `1`. An `<OUT>` file that already exists fails the command, exit `1`.
+
+## `template-create`
+
+Creates a new durable world on disk from a template (#8282). Local only; no host or network is contacted.
+
+```
+id world template-create <TEMPLATE> <DIR> [OPTIONS]
+```
+
+| Flag          | Argument                        | Default                      | Meaning                                                                                              |
+| ------------- | ------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `<TEMPLATE>`  | file path                       | required                     | Template file written by `id world template-export`.                                                 |
+| `<DIR>`       | directory path                  | required                     | Directory to create the world in. It must be absent or empty.                                        |
+| `--name`      | string (`a-z`, `0-9`, `-`, `_`) | directory's name             | The new world's ID.                                                                                  |
+| `--bundle`    | file path                       | none                         | A program bundle file the template may name. Repeatable.                                             |
+| `--trust-key` | hex (64 characters)             | none                         | An author key whose bundles the new world trusts. Repeatable. With none, the world keeps no trust list. |
+| `--seed`      | integer                         | `1`                          | Deterministic seed supplied to the program's initializer.                                            |
+| `--json`      | switch                          | off                          | Print one JSON object instead of text lines.                                                         |
+
+Behaviour: the world gets a fresh id and starts with the template's state. Each program the template names installs from a bundle file given with `--bundle`, through the same verification as a sideloaded bundle. A program with no matching bundle is recorded in the world's `template-gaps.json` instead; `template-resume` below fills those gaps later.
+
+Example:
+
+```
+$ id world template-create ./toy-template.json ./toy-world-2 --bundle ./toy-program.bundle
+```
+
+Failures: a directory that exists and is not empty fails the command, exit `1`.
+
+## `template-resume`
+
+Installs the programs a template-created world is still missing (#8282). Local only; no host or network is contacted.
+
+```
+id world template-resume <DIR> [OPTIONS]
+```
+
+| Flag          | Argument            | Default  | Meaning                                                                                              |
+| ------------- | ------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| `<DIR>`       | directory path      | required | Directory of the template-created world.                                                             |
+| `--bundle`    | file path           | none     | A program bundle file that may fill a gap. Repeatable.                                               |
+| `--trust-key` | hex (64 characters) | none     | An author key whose bundles the world trusts. Repeatable. With none, the world keeps no trust list.  |
+| `--seed`      | integer             | `1`      | Deterministic seed supplied to the program's initializer.                                            |
+| `--json`      | switch              | off      | Print one JSON object instead of text lines.                                                         |
+
+Behaviour: reads the world's `template-gaps.json` and installs each recorded program whose exact bundle is given with `--bundle`, through the same verification as a sideloaded bundle. Programs still missing stay recorded.
+
+Example:
+
+```
+$ id world template-resume ./toy-world-2 --bundle ./toy-program.bundle
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour.
+
 ## `provenance`
 
 Prints a durable world's provenance from its journal. Local only; no host is contacted.
