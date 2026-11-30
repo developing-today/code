@@ -872,7 +872,7 @@ Shows or changes this identity's keyset: its admin key and the device keys allow
 
 First use: the first keyset use migrates a single-key account by writing a genesis record signed by the existing key. The identity ID does not change.
 
-Every keyset subcommand takes `--client` except `keyset recovery status`, which has no `--client` flag at all.
+Every keyset subcommand takes `--client` except `keyset enrol-accept`, which runs on the joining device and has no `--client` flag at all, and `keyset recovery status`, which has none either.
 
 ### `keyset show`
 
@@ -896,7 +896,7 @@ Failures: none specific to this subcommand beyond the common exit behaviour, apa
 
 ### `keyset enrol`
 
-Enrols another device key. The device's 32-byte key file is read to countersign the enrolment, proving the device holds the key.
+Enrols another device key. The device's 32-byte key file is read to countersign the enrolment, proving the device holds the key. Prefer the `enrol-offer` / `enrol-accept` / `enrol-complete` pairing flow below when the secret must not travel: same record, but the new device only reveals a countersignature over a scanned offer.
 
 ```
 id keyset enrol <DEVICE_KEY_FILE> --label <NAME> [--client]
@@ -916,9 +916,92 @@ $ id keyset enrol ./toy-device.iroh-key --label toy-laptop
 
 Failures: a device key file that is not 32 bytes is refused with `<path> is not a 32-byte key file`, exit `1`. A signing key that is not an active admin key of the keyset is refused, exit `1`.
 
+### `keyset enrol-offer`
+
+Mints an enrolment offer for a new device to scan (#2380 packet 2). Prints the `id:keyset-enrol?…` payload: show it as a QR code or paste it to the new device. It names the exact head the enrolment will extend, so a captured offer cannot enrol twice across a moved head. The device answers with `id keyset enrol-accept`; file its answer with `id keyset enrol-complete`.
+
+```
+id keyset enrol-offer --label <NAME> [--client]
+```
+
+| Flag       | Argument | Default  | Meaning                                                                                  |
+| ---------- | -------- | -------- | ---------------------------------------------------------------------------------------- |
+| `--label`  | string   | required | A name for the device, shown by `id keyset show`. Omitting it is a clap error, exit `2`. |
+| `--client` | switch   | off      | Change the client identity's keyset instead of the server's.                             |
+
+Example:
+
+```
+$ id keyset enrol-offer --label toy-laptop
+```
+
+Failures: a signing key that is not an active admin key of the keyset is refused, exit `1`.
+
+### `keyset enrol-accept`
+
+Answers an enrolment offer on the joining device. Countersigns the scanned offer with this device's key and prints the accept for the admin to file with `id keyset enrol-complete`. The secret never leaves this device: only the public key and its proof-of-possession signature travel. This subcommand takes no `--client`: it runs on the joining device, whose own key countersigns.
+
+```
+id keyset enrol-accept <OFFER> <DEVICE_KEY_FILE>
+```
+
+| Flag                | Argument  | Default             | Meaning                                                                 |
+| ------------------- | --------- | ------------------- | ----------------------------------------------------------------------- |
+| `<OFFER>`           | string    | required positional | The offer string, as printed by `id keyset enrol-offer` or scanned from its QR code. |
+| `<DEVICE_KEY_FILE>` | file path | required positional | This device's key file (the `.iroh-key` it was created with).           |
+
+Example:
+
+```
+$ id keyset enrol-accept 'id:keyset-enrol?…' ./toy-device.iroh-key
+```
+
+Failures: a device key file that is not 32 bytes is refused with `<path> is not a 32-byte key file`, exit `1`.
+
+### `keyset enrol-complete`
+
+Files a scanned enrolment accept, printed by `id keyset enrol-accept` on the new device, as a `DeviceEnrolled` record.
+
+```
+id keyset enrol-complete <ACCEPT> [--client]
+```
+
+| Flag       | Argument | Default             | Meaning                                                      |
+| ---------- | -------- | ------------------- | ------------------------------------------------------------ |
+| `<ACCEPT>` | string   | required positional | The accept string, as printed or scanned.                    |
+| `--client` | switch   | off                 | Change the client identity's keyset instead of the server's. |
+
+Example:
+
+```
+$ id keyset enrol-complete 'id:keyset-enrol-accept?…'
+```
+
+Failures: stale accepts (the head moved on), accepts for another admin, and bad countersignatures are refused and change nothing, exit `1`. A signing key that is not an active admin key of the keyset is refused, exit `1`.
+
+### `keyset device-qr`
+
+Prints this identity's device payload for an admin to scan before `id keyset revoke`: the revocation half of pairing, so no hex is typed. The payload names only the public key.
+
+```
+id keyset device-qr [--client]
+```
+
+| Flag       | Argument | Default | Meaning                                                         |
+| ---------- | -------- | ------- | --------------------------------------------------------------- |
+| `--client` | switch   | off     | Show the client identity's payload instead of the server's.     |
+
+Example:
+
+```
+$ id keyset device-qr
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour.
+
 ### `keyset revoke`
 
-Revokes a device key, given as its hex public key. Records it signed before the revocation stay valid history.
+Revokes a device key, given as its hex public key or its scanned `id:keyset-device?…` payload (as printed by `id keyset device-qr`). Records it signed before the revocation stay valid history.
 
 ```
 id keyset revoke <DEVICE_KEY> [--reason <TEXT>] [--client]
@@ -926,7 +1009,7 @@ id keyset revoke <DEVICE_KEY> [--reason <TEXT>] [--client]
 
 | Flag           | Argument       | Default             | Meaning                                                      |
 | -------------- | -------------- | ------------------- | ------------------------------------------------------------ |
-| `<DEVICE_KEY>` | hex public key | required positional | The device's hex public key, as `id keyset show` prints it.  |
+| `<DEVICE_KEY>` | hex public key or scanned payload | required positional | The device's hex public key, as `id keyset show` prints it, or its scanned `id:keyset-device?…` payload.  |
 | `--reason`     | text           | `revoked`           | Why it was revoked, kept in the record.                      |
 | `--client`     | switch         | off                 | Change the client identity's keyset instead of the server's. |
 
