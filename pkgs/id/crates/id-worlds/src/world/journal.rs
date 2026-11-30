@@ -630,6 +630,36 @@ pub enum JournalEntry {
         #[serde(default)]
         position: u64,
     },
+    /// The append funnel's stamp for the mutation entries that follow
+    /// it (#13938 item 1): the authenticated writer, lease epoch and
+    /// operation ID under which the covered appends were admitted.
+    /// Emitted by the world actor's persist funnel from the write
+    /// lease in force, so every mutation path carries the metadata
+    /// without each entry kind growing its own copy. Replay validates
+    /// that a stamp names the holder at its epoch and that the
+    /// mutation entries after it are covered by it (see
+    /// `WorldCore::restore`). Audit-only: applying a stamp changes no
+    /// restored state beyond the stamp accounting itself. Requires
+    /// [`JOURNAL_VERSION_APPEND_STAMP`]: a version-18 binary cannot
+    /// parse the entry kind and would fail mid-replay, so a journal
+    /// containing one must be refused at the header check instead.
+    AppendStamp {
+        /// The authenticated writer identity: the write-lease holder
+        /// in force for the covered appends, or the DO authority
+        /// ([`super::DO_WRITE_LEASE_HOLDER`]) when no holder stands —
+        /// e.g. the stamp covering a lease grant itself.
+        writer: String,
+        /// The write-lease epoch in force for the covered appends.
+        epoch: u64,
+        /// The operation ID of the covered append operation, sourced
+        /// at the lease boundary: `{writer}:{epoch}:{seq}`, where
+        /// `seq` counts the journal's stamps in append order from 1.
+        /// Client operation IDs reach the journal only through the
+        /// lease rejection audit until the native-transport item of
+        /// #13938 lands; the funnel's own sequence is the operation
+        /// identity available at this boundary.
+        operation_id: String,
+    },
     /// One UTF-8-safe part of a compacted program snapshot. The complete set
     /// immediately precedes its checkpoint and is keyed by that checkpoint's
     /// sequence.
@@ -921,10 +951,16 @@ pub const JOURNAL_VERSION_PRESENTATION_POLICY: u32 = 17;
 /// Older readers cannot parse the entry kind and must refuse such journals.
 pub const JOURNAL_VERSION_TEMPLATE_ROLES: u32 = 18;
 
+/// Journal version 19 (#13938 item 1): an
+/// [`JournalEntry::AppendStamp`] entry. A version-18 binary cannot
+/// parse the entry kind and would fail mid-replay, so a journal
+/// containing one must be refused at the header check instead.
+pub const JOURNAL_VERSION_APPEND_STAMP: u32 = 19;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_TEMPLATE_ROLES;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_APPEND_STAMP;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -935,7 +971,8 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_TEMPLATE_ROLES;
 /// stamped journal position requires version 16, as does a checkpoint whose
 /// lease history carries one; unstamped lease entries keep version 7.
 /// A presentation-policy entry requires version 17. A template-roles
-/// entry requires version 18.
+/// entry requires version 18. An append-stamp entry requires
+/// version 19.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1046,6 +1083,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::PortalGrantSet { .. } => JOURNAL_VERSION_PORTALS,
         JournalEntry::PresentationPolicy { .. } => JOURNAL_VERSION_PRESENTATION_POLICY,
         JournalEntry::TemplateRolesSet { .. } => JOURNAL_VERSION_TEMPLATE_ROLES,
+        JournalEntry::AppendStamp { .. } => JOURNAL_VERSION_APPEND_STAMP,
         JournalEntry::Checkpoint {
             transfers,
             lease,

@@ -521,6 +521,39 @@ impl WorldCore {
         self.write_lease.last_position().saturating_add(1)
     }
 
+    /// The append stamp the persist funnel journals ahead of a
+    /// mutation append (#13938 item 1): it names the write-lease
+    /// holder in force — the DO authority when no holder stands — at
+    /// the current epoch, with the operation ID the lease boundary
+    /// can source today (`{writer}:{epoch}:{seq}`; see
+    /// [`JournalEntry::AppendStamp`]). Peeking only: the funnel
+    /// advances the sequence with
+    /// [`WorldCore::note_append_stamp`] once the stamp is durable,
+    /// so a failed append never burns a sequence number and a retry
+    /// reuses the same operation ID.
+    #[must_use]
+    pub(crate) fn append_stamp(&self) -> JournalEntry {
+        let lease = self.write_lease();
+        let writer = lease
+            .holder
+            .clone()
+            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+        JournalEntry::AppendStamp {
+            operation_id: format!("{writer}:{}:{}", lease.epoch, self.append_stamp_seq + 1),
+            writer,
+            epoch: lease.epoch,
+        }
+    }
+
+    /// Record that a stamp built by [`WorldCore::append_stamp`] is
+    /// durable: advance the stamp sequence past it. A non-stamp entry
+    /// is ignored, so the funnel can call this unconditionally.
+    pub(crate) fn note_append_stamp(&mut self, stamp: &JournalEntry) {
+        if matches!(stamp, JournalEntry::AppendStamp { .. }) {
+            self.append_stamp_seq = self.append_stamp_seq.saturating_add(1);
+        }
+    }
+
     /// The per-world resource requests, independent of current server ceilings.
     /// The world's total-memory budget ledger (#557): the effective
     /// limit, the logical charge measured at restore, its high-water
