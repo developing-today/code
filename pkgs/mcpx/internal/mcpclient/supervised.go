@@ -1162,8 +1162,38 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 	sock := SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 
 	tr, err := attachSupervisor(sock, opts, "")
-	if err == nil {
+	if err == nil && !tr.exited {
 		return tr, nil
+	}
+	if err == nil {
+		// The supervisor is live but its child is already gone: an
+		// ordinary attach only *reports* that exit (#9962), so the
+		// transport is born dead — every Send on it fails with "child
+		// already exited". A spawn-intent dial needs a live child.
+		// This is the seam the era probe's recovery falls into: the
+		// probe's discover kills a legacy server that exits on any
+		// first message but initialize, the pool closes the probe
+		// transport and re-dials for the ForceLegacy retry, and when
+		// that re-dial lands before the supervisor finishes its exit
+		// report the retry's initialize is refused by the dead
+		// transport itself, failing the start (and earning the pool
+		// a restart cooldown the call then trips over) — #17226.
+		// Revive the child through the restart action instead
+		// (#9963: an exited child is simply revived), retrying
+		// briefly while our own reporting detach is processed; if
+		// the supervisor is gone or stays refused, fall through to
+		// the spawn path below.
+		_ = tr.Close()
+		for i := 0; i < 40; i++ {
+			rt, rerr := attachSupervisor(sock, opts, "restart")
+			if rerr == nil {
+				return rt, nil
+			}
+			if !IsSupervisorRefusal(rerr) {
+				break // supervisor finished in the meantime
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	var refusal *supervisorRefusal
 	if errors.As(err, &refusal) {
