@@ -189,10 +189,7 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                 kind: LiveEventKind::Commit,
                 did,
                 seq: None,
-                rev: commit
-                    .get("rev")
-                    .and_then(Json::as_str)
-                    .map(str::to_string),
+                rev: commit.get("rev").and_then(Json::as_str).map(str::to_string),
                 commit: None,
                 ops: vec![RepoOp {
                     action,
@@ -232,9 +229,11 @@ fn jetstream_record_to_value(json: &Json) -> Result<Value> {
                 return Ok(Value::Link(Cid::parse(link)?));
             }
             if let Some(bytes) = map.get("$bytes").and_then(Json::as_str) {
-                let decoded = data_encoding::BASE64.decode(bytes.as_bytes()).map_err(|e| {
-                    Error::Live(format!("jetstream record has invalid $bytes base64: {e}"))
-                })?;
+                let decoded = data_encoding::BASE64
+                    .decode(bytes.as_bytes())
+                    .map_err(|e| {
+                        Error::Live(format!("jetstream record has invalid $bytes base64: {e}"))
+                    })?;
                 return Ok(Value::Bytes(decoded));
             }
         }
@@ -732,7 +731,12 @@ mod tests {
         ))
         .unwrap();
         assert!(follow.apply_event(&mut store, &foreign).unwrap().filtered);
-        assert!(store.list_records("did:plc:someoneelse").unwrap().is_empty());
+        assert!(
+            store
+                .list_records("did:plc:someoneelse")
+                .unwrap()
+                .is_empty()
+        );
 
         // Identity event: filtered.
         let identity = parse_jetstream_event(
@@ -765,8 +769,8 @@ mod tests {
                 .unwrap(),
             "v2"
         );
-        let delete = parse_jetstream_event(&jetstream_commit(DID, REV2, "delete", "rec1", None))
-            .unwrap();
+        let delete =
+            parse_jetstream_event(&jetstream_commit(DID, REV2, "delete", "rec1", None)).unwrap();
         // Same rev as the last applied event is a regression.
         assert!(matches!(
             follow.apply_event(&mut store, &delete),
@@ -789,9 +793,14 @@ mod tests {
     /// CID it names is rejected and never stored.
     #[test]
     fn jetstream_forged_cid_is_rejected() {
-        let mut message: Json =
-            serde_json::from_slice(&jetstream_commit(DID, REV1, "create", "rec1", Some(&record_value("real"))))
-                .unwrap();
+        let mut message: Json = serde_json::from_slice(&jetstream_commit(
+            DID,
+            REV1,
+            "create",
+            "rec1",
+            Some(&record_value("real")),
+        ))
+        .unwrap();
         message["commit"]["cid"] =
             Json::String(Cid::for_bytes(b"some other record").to_string());
         let event = parse_jetstream_event(&serde_json::to_vec(&message).unwrap()).unwrap();
@@ -915,7 +924,14 @@ mod tests {
     /// filtered non-commit event.
     #[test]
     fn firehose_too_big_is_refused_and_identity_is_filtered() {
-        let frame = firehose_commit_frame_too_big(REV1, 7, "create", "rec1", Some(&record_value("x")), true);
+        let frame = firehose_commit_frame_too_big(
+            REV1,
+            7,
+            "create",
+            "rec1",
+            Some(&record_value("x")),
+            true,
+        );
         let event = parse_firehose_frame(&frame).unwrap();
         assert!(event.too_big);
         let mut follow = LiveFollow::new(DID, None, None);

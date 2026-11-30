@@ -43,8 +43,8 @@ use std::process::ExitCode;
 
 use id_import_atproto::apply::{RecordStore, value_to_json};
 use id_import_atproto::blobs::blob_references;
-use id_import_atproto::live::{LiveFollow, parse_firehose_frame, parse_jetstream_event};
 use id_import_atproto::did::{AtprotoKey, DidDocument};
+use id_import_atproto::live::{LiveFollow, parse_firehose_frame, parse_jetstream_event};
 use id_import_atproto::resolve::ResolvedIdentity;
 use id_import_atproto::{FileRecordStore, plc};
 
@@ -271,9 +271,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
     let mut store = FileRecordStore::open(flags.require("store")?)?;
     // Resume rev state from the store's last full ingest, when one
     // exists: live events must strictly follow the applied snapshot.
-    let last_rev = store
-        .load_manifest(did)?
-        .map(|manifest| manifest.rev);
+    let last_rev = store.load_manifest(did)?.map(|manifest| manifest.rev);
     let mut follow = LiveFollow::new(did, last_rev, None);
     let mut events = 0usize;
     let mut filtered = 0usize;
@@ -309,8 +307,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
             let mut offset = 0usize;
             while offset < frames.len() {
                 let event = parse_firehose_frame(&frames[offset..])?;
-                let (_, header_len) =
-                    id_import_atproto::cbor::Value::decode(&frames[offset..])?;
+                let (_, header_len) = id_import_atproto::cbor::Value::decode(&frames[offset..])?;
                 let (_, body_len) =
                     id_import_atproto::cbor::Value::decode(&frames[offset + header_len..])?;
                 offset += header_len + body_len;
