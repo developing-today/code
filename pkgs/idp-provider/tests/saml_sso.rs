@@ -1,0 +1,248 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use flate2::{write::DeflateEncoder, Compression};
+use idp_provider::{
+    audit::AuditLog,
+    build_app_with_saml_metadata,
+    flow::FlowState,
+    identities::IdentityStore,
+    registry::{Account, Client, Identity, ProviderConfig, SamlSp},
+    saml::MetadataSigner,
+    signing::TokenSigner,
+    Config, Jwk, Jwks,
+};
+use rand_core::OsRng;
+use rsa::{pkcs1::DecodeRsaPrivateKey, traits::PublicKeyParts, RsaPrivateKey, RsaPublicKey};
+use samael::{
+    idp::{IdentityProvider, KeyType, Rsa as SamaelRsa},
+    metadata::EntityDescriptor,
+    service_provider::ServiceProviderBuilder,
+    traits::ToXml,
+};
+use std::{io::Write, path::PathBuf, sync::Arc};
+use tower::ServiceExt;
+
+const ISSUER: &str = "https://idp.example";
+const SP_ENTITY: &str = "https://sp.example/entity";
+const ACS: &str = "http://127.0.0.1:8914/saml/acs";
+const LOGIN_ID: &str = "owner";
+const CREDENTIAL: &str = "correct horse battery staple";
+
+fn b64url(data: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer.extend_pairs(pairs.iter().copied());
+    serializer.finish()
+}
+
+fn hidden_value(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = html.find(&marker).expect("hidden field is rendered") + marker.len();
+    let end = html[start..].find('"').expect("hidden value closes") + start;
+    html[start..end].to_string()
+}
+
+#[tokio::test]
+async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
+    // Oracle: the local samael SP accepts only the signed response correlated
+    // to its request and validates the registered audience, ACS and attributes.
+    let idp = IdentityProvider::generate_new(KeyType::Rsa(SamaelRsa::Rsa2048)).unwrap();
+    let cert = idp
+        .create_certificate(&samael::idp::CertificateParams {
+            common_name: "test-idp",
+            issuer_name: "test-idp",
+            days_until_expiration: 1,
+        })
+        .unwrap();
+    let saml_key = RsaPrivateKey::from_pkcs1_der(&idp.export_private_key_der().unwrap()).unwrap();
+    let signer =
+        Arc::new(MetadataSigner::new(ISSUER, &saml_key, cert.der_data().to_vec()).unwrap());
+    let cert_pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        B64.encode(cert.der_data())
+    );
+    let jwk = idp_provider::jwk_from_cert_pem(&cert_pem).unwrap();
+
+    let salt = b"0123456789abcdef";
+    let hash = idp_provider::registry::pbkdf2_sha256(CREDENTIAL.as_bytes(), salt, 1000);
+    let credential_hash = format!("pbkdf2-sha256$1000${}${}", b64url(salt), b64url(&hash));
+    let registry = ProviderConfig {
+        account: Account {
+            account_id: "account-123".into(),
+            display_name: "Example User".into(),
+            email: None,
+            roles: vec!["owner".into(), "orchestrator".into()],
+            identities: vec![Identity {
+                provider: "devtoday-local".into(),
+                subject: LOGIN_ID.into(),
+            }],
+            local_credential_hash: credential_hash,
+        },
+        saml_sps: vec![SamlSp {
+            entity_id: SP_ENTITY.into(),
+            acs_urls: vec![ACS.into()],
+            request_signing_certificate: None,
+            released_attributes: vec!["roles".into(), "displayName".into()],
+            require_signed_requests: false,
+        }],
+        allowlist: vec![format!("devtoday-local:{LOGIN_ID}")],
+        clients: vec![Client {
+            client_id: "test-client".into(),
+            name: "test client".into(),
+            redirect_uris: vec!["https://client.example/callback".into()],
+        }],
+        doors: vec![],
+        audit_db_path: None,
+        identity_db_path: None,
+    };
+    let audit = Arc::new(AuditLog::open(None).unwrap());
+    let identities = Arc::new(IdentityStore::open(None).unwrap());
+    let oidc_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+    let oidc_public = RsaPublicKey::from(&oidc_key);
+    let flow = Arc::new(FlowState::new(
+        registry,
+        TokenSigner::new(oidc_key, "test-kid".into()),
+        audit.clone(),
+        identities,
+        vec![],
+        ISSUER.into(),
+    ));
+    let config = Config {
+        issuer: ISSUER.into(),
+        bind: "127.0.0.1:0".into(),
+        oidc_cert_path: PathBuf::new(),
+        provider_config_path: None,
+        signing_key_path: None,
+        oidc_cert_paths: vec![],
+        signing_key_paths: vec![],
+        oidc_active_kid: None,
+        audit_db_path: None,
+        identity_db_path: None,
+    };
+    let app = build_app_with_saml_metadata(
+        config,
+        Jwks {
+            keys: vec![Jwk {
+                kty: "RSA".into(),
+                use_: "sig".into(),
+                alg: "RS256".into(),
+                kid: "test-kid".into(),
+                x5t_s256: "test-kid".into(),
+                n: b64url(&oidc_public.n().to_bytes_be()),
+                e: b64url(&oidc_public.e().to_bytes_be()),
+            }],
+        },
+        Some(flow),
+        Some(signer.clone()),
+    );
+    let metadata: EntityDescriptor = signer.metadata_xml().unwrap().parse().unwrap();
+    let sp = ServiceProviderBuilder::default()
+        .entity_id(Some(SP_ENTITY.into()))
+        .acs_url(Some(ACS.into()))
+        .idp_metadata(metadata)
+        .build()
+        .unwrap();
+    let request = sp
+        .make_authentication_request(&format!("{ISSUER}/saml/sso"))
+        .unwrap();
+    let request_id = request.id.clone();
+    let request_xml = request.to_string().unwrap();
+    let mut deflater = DeflateEncoder::new(Vec::new(), Compression::default());
+    deflater.write_all(request_xml.as_bytes()).unwrap();
+    let encoded = B64.encode(deflater.finish().unwrap());
+    let query = form(&[("SAMLRequest", &encoded), ("RelayState", "opaque-state")]);
+
+    let challenge = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/saml/sso?{query}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(challenge.status(), axum::http::StatusCode::OK);
+    let challenge_html = String::from_utf8(
+        axum::body::to_bytes(challenge.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let handle = hidden_value(&challenge_html, "handle");
+
+    let login_body = form(&[
+        ("handle", &handle),
+        ("login_id", LOGIN_ID),
+        ("credential", CREDENTIAL),
+    ]);
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/saml/sso")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(axum::body::Body::from(login_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let response_html = String::from_utf8(
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(response_html.contains(&format!("action=\"{ACS}\"")));
+    assert!(response_html.contains("name=\"RelayState\" value=\"opaque-state\""));
+    let encoded_response = hidden_value(&response_html, "SAMLResponse");
+    let accepted = sp
+        .parse_base64_response(&encoded_response, Some(&[&request_id]))
+        .expect("local SP accepts the signed SAML response");
+    let assertion_id = accepted.id.clone();
+    let mut seen_assertions = std::collections::HashSet::new();
+    assert!(seen_assertions.insert(assertion_id.clone()));
+    let replay = sp
+        .parse_base64_response(&encoded_response, Some(&[&request_id]))
+        .expect("samael verifies the replayed signed assertion before SP replay policy");
+    assert_eq!(replay.id, assertion_id);
+    assert!(
+        !seen_assertions.insert(replay.id),
+        "the local SP replay cache rejects a second acceptance"
+    );
+    assert_eq!(
+        accepted.subject.unwrap().name_id.unwrap().value,
+        "account-123"
+    );
+    let attributes = accepted.attribute_statements.unwrap().remove(0).attributes;
+    let roles = attributes
+        .iter()
+        .find(|a| a.name.as_deref() == Some("roles"))
+        .unwrap();
+    assert_eq!(
+        roles
+            .values
+            .iter()
+            .filter_map(|v| v.value.as_deref())
+            .collect::<Vec<_>>(),
+        ["owner", "orchestrator"]
+    );
+    let display_name = attributes
+        .iter()
+        .find(|a| a.name.as_deref() == Some("displayName"))
+        .unwrap();
+    assert_eq!(
+        display_name.values[0].value.as_deref(),
+        Some("Example User")
+    );
+    let events = audit.entries().unwrap();
+    assert!(events
+        .iter()
+        .any(|entry| entry.endpoint == "saml" && entry.reason == "assertion_issued"));
+}

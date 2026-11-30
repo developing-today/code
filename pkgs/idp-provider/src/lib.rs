@@ -257,6 +257,8 @@ pub struct AppState {
     pub flow: Option<Arc<FlowState>>,
     /// SAML metadata signing state; absent when the SAML key is not configured.
     pub saml_metadata: Option<Arc<saml::MetadataSigner>>,
+    /// Process-local pending and replay state for SAML SSO.
+    pub saml_runtime: Arc<saml::sso::SamlRuntime>,
 }
 
 #[derive(Serialize)]
@@ -293,6 +295,7 @@ pub fn build_app_with_saml_metadata(
         jwks,
         flow,
         saml_metadata,
+        saml_runtime: Arc::new(saml::sso::SamlRuntime::default()),
     };
     Router::new()
         .route(
@@ -335,6 +338,10 @@ pub fn build_app_with_saml_metadata(
         .route("/token", axum::routing::post(flow::token))
         .route("/userinfo", get(flow::userinfo))
         .route("/saml/metadata", get(saml::metadata))
+        .route(
+            "/saml/sso",
+            get(saml::sso::get_sso).post(saml::sso::post_sso),
+        )
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
