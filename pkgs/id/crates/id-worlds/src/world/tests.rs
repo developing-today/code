@@ -9779,14 +9779,21 @@ mod tests {
         // grant is durable.
         assert_eq!(w.handle.recover_expired_lease().await.unwrap(), 3);
         let entries = w.journal.entries();
+        // Each recovery transition is its own persist, so the grant's
+        // append stamp sits between the revoke and the grant
+        // (#13938 item 1): the revoke is third from the tail.
         assert!(matches!(
-            &entries[entries.len() - 2],
+            &entries[entries.len() - 3],
             JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
             } if former_holder == "native-1"
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::AppendStamp { .. }
         ));
         assert!(matches!(
             entries.last(),
@@ -9868,16 +9875,24 @@ mod tests {
             .unwrap();
         clock.advance(60_000);
         assert!(handle.recover_expired_lease().await.is_err());
-        // Only the revoke is durable; the grant never landed.
+        // Only the revoke is durable; the grant never landed. The
+        // tail is the failed grant persist's append stamp (#13938
+        // item 1): the stamp is journaled ahead of the entry it
+        // covers, and the grant append behind it is the one that
+        // failed.
         let entries = shared.entries();
         assert!(matches!(
             entries.last(),
-            Some(JournalEntry::LeaseRevoked {
+            Some(JournalEntry::AppendStamp { .. })
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
-            }) if former_holder == "native-1"
+            } if former_holder == "native-1"
         ));
         assert!(
             !entries
@@ -9928,15 +9943,22 @@ mod tests {
 
         // The journal carries the fence before the grant, positions
         // continuing the lease chain (handoff 1, revoke 2, grant 3).
+        // Each transition is its own persist, so the grant's append
+        // stamp sits between the revoke and the grant (#13938 item 1):
+        // the revoke is third from the tail.
         let entries = w.journal.entries();
         assert!(matches!(
-            &entries[entries.len() - 2],
+            &entries[entries.len() - 3],
             JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
             } if former_holder == "native-1"
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::AppendStamp { .. }
         ));
         assert!(matches!(
             entries.last(),
@@ -11695,7 +11717,9 @@ mod schedule_tests {
             .collect();
         assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
         assert_eq!(journal.committed().len(), 5);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![5]);
+        // One batch append, carrying the batch's one append stamp
+        // ahead of the five events (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![6]);
         assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
@@ -11717,7 +11741,9 @@ mod schedule_tests {
         let unavailable = format!("{:#}", results[2].as_ref().unwrap_err());
         assert!(unavailable.contains("unavailable"), "{unavailable}");
         assert_eq!(journal.committed().len(), 1);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![1]);
+        // The staged prefix commits as one batch: its append stamp
+        // plus the one staged event (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
         assert!(!actor.program_healthy);
     }
 
@@ -11765,7 +11791,9 @@ mod schedule_tests {
         assert!(results[2].is_ok(), "{:?}", results[2]);
         assert!(actor.program_healthy);
         assert_eq!(journal.committed().len(), 2);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![1]);
+        // The staged prefix commits as one batch: its append stamp
+        // plus the one staged event (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
     }
 
     /// A program that refuses host (system) events at the account's
@@ -13594,14 +13622,17 @@ mod schedule_tests {
         // The fetch ask adds only the entries every request adds:
         // the input's committed event and the result's system
         // event (the delivery replay feeds the program, as for a
-        // `kv.get`). No entry describes the fetch as state for
+        // `kv.get`), each preceded by its append stamp (#13938
+        // item 1). No entry describes the fetch as state for
         // replay to apply — there is no fetch entry kind at all.
         let after = journal.entries();
         let added = &after[before.len()..];
         assert!(
             added.iter().all(|entry| matches!(
                 entry,
-                JournalEntry::Committed { .. } | JournalEntry::System { .. }
+                JournalEntry::AppendStamp { .. }
+                    | JournalEntry::Committed { .. }
+                    | JournalEntry::System { .. }
             )),
             "a fetch journals no state of its own: {added:?}"
         );
@@ -13847,9 +13878,12 @@ mod schedule_tests {
         assert!(
             added.iter().all(|entry| matches!(
                 entry,
-                JournalEntry::Committed { .. } | JournalEntry::System { .. }
+                JournalEntry::AppendStamp { .. }
+                    | JournalEntry::Committed { .. }
+                    | JournalEntry::System { .. }
             )),
-            "a notify journals no state of its own beyond its event: {added:?}"
+            "a notify journals no state of its own beyond its event \
+             (and the append stamps every persist carries, #13938 item 1): {added:?}"
         );
         // The notification entry is a version-15 entry: a journal
         // carrying one is refused by older binaries at the header

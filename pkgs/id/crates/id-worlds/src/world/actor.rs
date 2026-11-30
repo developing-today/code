@@ -105,6 +105,15 @@ pub(crate) fn compact_journal(
     let entries = core.checkpoint_entries(snapshot)?;
     journal.compact(&entries)?;
     core.since_checkpoint = 0;
+    // The checkpoint stands in for the append stamps it compacted, so
+    // the stamp sequence restarts with the compacted journal
+    // (#13938 item 1; see the `append_stamp_seq` field contract):
+    // without this reset the live funnel keeps the pre-compaction
+    // count, and the first stamp journaled after the trim carries an
+    // operation ID the restore validator — which restarts the
+    // sequence at the checkpoint — refuses, leaving the world
+    // unrestorable (#17600).
+    core.append_stamp_seq = 0;
     tracing::info!(
         "world {}: journal trimmed at sequence {}",
         core.world_id,
@@ -2890,7 +2899,18 @@ mod replication_feed_tests {
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect();
-        assert_eq!(written.last(), Some(&unconfirmed));
+        // #13938 item 1: the funnel journals the append stamp ahead of
+        // the mutation entry, so with a sync-failing journal the stamp
+        // is the last complete line and the mutation entry never lands.
+        assert_eq!(
+            written.last(),
+            Some(&JournalEntry::AppendStamp {
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                epoch: 0,
+                operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:1"),
+            })
+        );
+        assert!(!written.contains(&unconfirmed));
 
         let (reply, response) = oneshot::channel();
         actor.handle(WorldCommand::ReplicationFeed { reply }).await;
@@ -2915,9 +2935,12 @@ mod replication_feed_tests {
         let result = actor.persist(JournalEntry::ExecutionProfile { profile });
 
         assert!(result.is_err());
+        // The header bump now lands on the append-stamp journal
+        // version (#13938 item 1): a journal carrying stamps is
+        // version 19, not the execution-profile version 2.
         assert_eq!(
             actor.journal.as_ref().unwrap().replication_header_version(),
-            Some(2)
+            Some(JOURNAL_VERSION_APPEND_STAMP)
         );
         assert!(matches!(
             updates.try_recv().unwrap(),

@@ -3681,25 +3681,43 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.bytes, durable_bytes);
         assert!(first.bytes.ends_with(b"\n"));
+        // The persist journals its append stamp ahead of the entry
+        // (#13938 item 1), and the stamp raises the journal's header
+        // version to the append-stamp version — a header version
+        // change resets each feed from a snapshot, so both feeds
+        // receive one Reset whose bytes are the whole journal after
+        // the durable appends: header at version 19, the stamp, then
+        // the isolation entry.
+        let durable_after = std::fs::read(dir.path().join("journal.jsonl")).unwrap();
         for update in [
             first_updates.recv().await.unwrap(),
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Append {
-                    header_version,
-                    entry,
-                } => {
-                    assert_eq!(header_version, first.header_version);
-                    assert!(entry.ends_with(b"\n"));
+                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                    assert_eq!(
+                        snapshot.header_version,
+                        crate::world::JOURNAL_VERSION_APPEND_STAMP
+                    );
+                    assert_eq!(snapshot.bytes, durable_after);
+                    let lines: Vec<JournalEntry> = snapshot
+                        .bytes
+                        .split(|byte| *byte == b'\n')
+                        .filter(|line| !line.is_empty())
+                        .map(|line| serde_json::from_slice(line).unwrap())
+                        .collect();
                     assert!(matches!(
-                        serde_json::from_slice::<JournalEntry>(&entry).unwrap(),
-                        JournalEntry::Isolation {
+                        lines[lines.len() - 2],
+                        JournalEntry::AppendStamp { .. }
+                    ));
+                    assert!(matches!(
+                        lines.last(),
+                        Some(JournalEntry::Isolation {
                             isolation: Isolation::Unisolated
-                        }
+                        })
                     ));
                 }
-                other => panic!("expected durable append, got {other:?}"),
+                other => panic!("expected a reset snapshot, got {other:?}"),
             }
         }
         world.shutdown().await.unwrap();

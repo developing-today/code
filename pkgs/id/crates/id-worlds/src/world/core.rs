@@ -1700,6 +1700,12 @@ impl WorldCore {
                         core.validate_restored_event_author(event, true)?;
                     }
                     core.sequence = sequence;
+                    // A checkpoint stands in for the append stamps it
+                    // compacted, so the stamp sequence restarts here:
+                    // stamps after the checkpoint are validated from
+                    // operation seq 1 (#13938 item 1; see the
+                    // `append_stamp_seq` field contract).
+                    core.append_stamp_seq = 0;
                     core.events = events.into();
                     while core.events.len() > core.limits.retained_events {
                         core.events.pop_front();
