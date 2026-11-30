@@ -7,6 +7,7 @@
   rustPlatform,
   pkg-config,
   libclang,
+  openssl,
   xmlsec,
 }:
 
@@ -19,7 +20,10 @@ rustPlatform.buildRustPackage {
     pkg-config
     libclang
   ];
-  buildInputs = [ xmlsec ];
+  buildInputs = [
+    openssl
+    xmlsec
+  ];
   LIBCLANG_PATH = "${libclang.lib}/lib";
 
   meta = {
