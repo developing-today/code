@@ -1,0 +1,28 @@
+{
+  "agent": "oc-code-01",
+  "rung": "none",
+  "task": null,
+  "then": [],
+  "tried": [
+    {
+      "rung": "push",
+      "result": "empty",
+      "why": "no command waiting"
+    },
+    {
+      "rung": "queue",
+      "result": "empty",
+      "why": "no task claimable"
+    },
+    {
+      "rung": "shortlist",
+      "result": "empty",
+      "why": "nothing is listed, and it was filled or claimed for filling recently"
+    },
+    {
+      "rung": "priority",
+      "result": "empty",
+      "why": "no open issue with a priority label is free"
+    }
+  ]
+}

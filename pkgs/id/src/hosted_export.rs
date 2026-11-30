@@ -1059,6 +1059,60 @@ mod tests {
     }
 
     #[test]
+    fn manifest_cse_choice_mismatching_the_binding_is_refused() {
+        // §7: the flag can only change by re-encrypting via
+        // export/import, so a manifest stating a different choice
+        // than the binding record it travels with does not name
+        // that binding (§6.2 step 1). Stating encryption under a
+        // binding that stored plaintext would decrypt wrong;
+        // stating plaintext under an encrypted binding downgrades
+        // opaque payloads — the import refuses, and ingests
+        // nothing.
+        let (_svc, mut export) = sample_export(Some(false));
+        assert!(!export.binding.client_side_encryption);
+        export.manifest.client_side_encryption = true;
+        // Re-sign so only the choice rule can fail: this is the
+        // misassembled pair (or the re-signed forgery), not a
+        // tampered manifest.
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::CseChoiceMismatch)
+        );
+        // The other direction — CSE binding claimed as plaintext —
+        // is refused the same way.
+        let (_svc, mut cse_export) = sample_export(None);
+        assert!(cse_export.binding.client_side_encryption);
+        cse_export.manifest.client_side_encryption = false;
+        cse_export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&cse_export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&cse_export, false),
+            Err(ExportError::CseChoiceMismatch)
+        );
+    }
+
+    #[test]
+    fn flipping_the_manifest_cse_flag_without_resigning_is_refused() {
+        // The CSE choice is inside the manifest's canonical bytes,
+        // so a flag flip without the key fails the signature first
+        // — the choice is authenticated, not decorative.
+        let (_svc, mut export) = sample_export(None);
+        export.manifest.client_side_encryption = false;
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::ManifestSignatureInvalid)
+        );
+    }
+
+    #[test]
     fn tampered_manifest_is_refused() {
         let (_svc, mut export) = sample_export(None);
         export.manifest.created_at = "2026-01-01T00:00:00Z".to_string();

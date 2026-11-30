@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8b3f3610592a90f1e9d79a887c2012eb0aad3268faa3247c438d33493f823d1b # shrinks to caps = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 3], ops = [Reserve { id: 3, vector: [(1, 1)], scopes: [6], expires: 1 }, Tick(1), Reserve { id: 0, vector: [(0, 1)], scopes: [6], expires: 2 }]

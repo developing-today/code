@@ -116,3 +116,45 @@ The isolation unit is the **instance**: a fresh Wasmtime instance per function v
 - Implemented: per-function instances for the publish/swap state (§3.1 fresh instantiation and init at publish, §3.3 host-owned `plaza_snapshot`/`plaza_restore` handoff at the tick boundary with a failed restore rejecting the swap, §4 one Wasmtime store and fuel budget per function instance), as `FunctionHost` in `pkgs/id/crates/id-worlds/src/world_function_host.rs` driving `FunctionRegistry`; the call path, crash recovery from the last good snapshot, and the world's per-tick ceiling over per-function budgets remain.
 
 Implementation of the mechanism is explicitly out of this doc's scope, per the task packet.
+
+## 7. Sufficient-design upgrade (2026-11-24): goals, alternatives, slices, rollout, verification, deciders
+
+This section upgrades the 2026-11-16 record to the 9-point sufficient-design standard (design-gaps audit #13873) without re-opening settled mechanism (§§1–5).
+
+### 7.1 Goals and explicit non-goals
+
+**Goals:** (a) let players publish per-user functions into a live world with no world recompile and no world downtime; (b) keep the server the sole compiler (source-only intake); (c) preserve determinism/replay from recorded coordinates. **Non-goals:** authoring-loop hot-swap (`id world dev`) changes; in-process native DLL swap (foreclosed by #5995, not deferred); component-model dynamic instantiation (v2 candidate); per-function native processes (native-worker tier only).
+
+### 7.2 Alternatives considered (with honest tradeoffs, including do-nothing)
+
+- **Do nothing (world recompile per user-code change):** Pro: no new machinery. Con: defeats S36–S38/S45 — every player edit recompiles the world. Rejected.
+- **Trust pre-compiled user DLLs:** Pro: no server compile load. Con: breaks the trust root (§5.1) — server cannot vouch for what it did not build. Rejected outright.
+- **In-process native DLL swap:** Pro: zero-marshal speed. Con: foreclosed — tracked Roc has no library output; legacy `libapp.so` is startup linking, not runtime swap (#5995 evidence). Rejected on evidence, not preference.
+- **Chosen: server-compiled per-function Wasm, instance-per-function restart (#5996).** Pro: works with the tracked compiler's actual outputs; isolation unit = instance; host owns swap/state. Con: cold-instantiate cost per swap + snapshot/restore complexity — accepted, bounded at tick boundaries.
+
+### 7.3 Dependency-ordered build slices (each with acceptance)
+
+- **S1: function-platform compile scope** (narrow `world_compile.rs` to per-function builds against the declared platform). Acceptance: a fixture user source compiles to a per-function module; import check rejects an ungranted capability at install.
+- **S2: persistent content-addressed compile cache** (key: provenance triple + target + interface descriptor). Acceptance: identical republish hits cache (no recompile); digest-mismatch entry recompiles, never trusted.
+- **S3: per-function instances + publish/swap bookkeeping** (pending-activation state, tick-boundary rebind per #5967). Acceptance: publish → fresh instantiate + init; only success becomes active at next tick; in-flight calls finish on old instance; mismatch/failure keeps the previously published version running.
+- **S4: interface-descriptor canonicalization + hash gating.** Acceptance: same source+platform+grants → same hash; changed grants → different hash and activation refusal without a prior mapping change.
+- **S5: snapshot/restore handoff hardening.** Acceptance: failed restore rejects the swap with old version + state intact; replay from (module hash, snapshot, tick inputs) reproduces the tick.
+- Order: S1 → S2 → S4 → S3 → S5 (S4's hash must exist before S3's gating; S5 needs S3's instances).
+
+### 7.4 Rollout + rollback
+
+Rollout in slice order behind per-function scope (whole-world path untouched until S3's session wiring, itself additive). Rollback per slice: S2 cache off → recompute (slow, safe); S3/S5 revert → mapping resolves to pre-function versions (world keeps running published code — the universal default). No migration: versions are immutable, additive records.
+
+### 7.5 Verification plan
+
+Unit: interface-hash stability/change tests (S4); cache hit/miss/digest-fail tests (S2); import-check rejection tests (S1). Integration: publish-good → activates at tick boundary; publish-bad (compile/trap/mismatch/restore-fail) → old version serves uninterrupted. Live proof: two consecutive publishes to one live world — v1 serves, v2 activates at boundary with state carried, forced-bad v3 rejected with v2 still serving; replay artefact (module hash, snapshot, tick inputs) re-derives the boundary tick.
+
+### 7.6 Open questions (each with a named decider)
+
+1. Per-function intake limits (tighten the inherited ≤8 files / 128 KiB / 256 KiB / 120 s ceiling?) — **Decider: Drew** on implementation measurements.
+2. Component-model v2: at what WASI-dynamic-linking maturity do we revisit? — **Decider: Drew** (with toolchain owner input).
+3. Fuel-budget numbers per function vs world tick ceiling (#5962/#5966 interplay) — **Decider: Drew**.
+
+### 7.7 Record
+
+Base record 2026-11-16 + this 2026-11-24 upgrade, both in `doc/2026-11-16T13-00-00Z_design_id5964_dynamic_user_functions/`; source issue #5964 (link back from the issue); queue task 21682 (complete on link + 9-point confirmation).

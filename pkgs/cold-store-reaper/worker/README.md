@@ -6,6 +6,26 @@ decompress it, verify the hash, and return the original bytes. This is the
 v1 slice — it serves the object on the same request; filling R2 first and
 flipping the manifest state back to `hot` belong to the caller's layer.
 
+## Deployment and promotion sequence
+
+Promotion is fail-closed. The immutable bundle is uploaded first by
+`.github/workflows/cold-store-rehydrator-upload.yml` (which publishes the
+built bundle as the `cold-store-rehydrator-bundle` artifact). The upload
+run is then dispatched through `.github/workflows/cold-store-rehydrator-private-staging.yml`,
+which downloads the exact uploaded version record and bundle, runs isolated
+staging smoke checks against a staging-only script, and produces the
+`cold-store-rehydrator-private-staging-evidence` artifact bound to
+`upload_run_id` / `version_id` / `worker_sha`. The promote workflow only
+deploys when that evidence matches. The sequence is:
+
+```
+cold-store-rehydrator-upload
+  → cold-store-rehydrator-private-staging
+  → cold-store-rehydrator-promote
+  → staging evidence binds upload run + version id + source sha
+  → promote re-checks the serving baseline before deploying at 100%
+```
+
 ## Endpoints
 
 | Route                 | Auth                                         | Result                                                                                                 |

@@ -24,6 +24,8 @@ export const VEC_TABLE = "vec_snowflake_m_v2_768_f32";
 /** The one ceiling this surface may ever search under. */
 export const CEILING = "personal";
 
+/** The disclosure contexts a cached answer may be bound for (PR #12627 type layer). */
+export type DisclosureContext = "fleet-internal" | "hosted-per-user" | "public-surface" | "local-owner";
 /**
  * The sensitivity vocabulary (#8625 slice: ceilings), least to most
  * sensitive. The service clamps every request to the calling

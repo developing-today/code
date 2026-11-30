@@ -1,0 +1,61 @@
+{
+ "queues": {
+  "repo-health-code-pilot": {
+   "claimed": 0,
+   "handed_off": 0,
+   "candidates": [],
+   "stuck_bound": [],
+   "stale_binding": [],
+   "read_ok": false,
+   "read_errors": {
+    "claimed": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.",
+    "handed_off": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."
+   }
+  },
+  "repo-health-opencode-pilot": {
+   "claimed": 0,
+   "handed_off": 0,
+   "candidates": [],
+   "stuck_bound": [],
+   "stale_binding": [],
+   "read_ok": false,
+   "read_errors": {
+    "claimed": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.",
+    "handed_off": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."
+   }
+  },
+  "repo-health-openchamber-pilot": {
+   "claimed": 0,
+   "handed_off": 0,
+   "candidates": [],
+   "stuck_bound": [],
+   "stale_binding": [],
+   "read_ok": false,
+   "read_errors": {
+    "claimed": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.",
+    "handed_off": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."
+   }
+  },
+  "repo-health-nix-pilot": {
+   "claimed": 0,
+   "handed_off": 0,
+   "candidates": [],
+   "stuck_bound": [],
+   "stale_binding": [],
+   "read_ok": false,
+   "read_errors": {
+    "handed_off": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.",
+    "claimed": "broker /list failed: turso statement 1 failed: D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."
+   }
+  }
+ },
+ "candidates": [],
+ "stuck_bound": [],
+ "stale_binding": [],
+ "ledger_readable": true,
+ "live_root_sessions": 34943,
+ "active_root_sessions": 0,
+ "cap": 36,
+ "concurrency_cap": 36,
+ "cap_room": 36
+}

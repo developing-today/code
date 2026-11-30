@@ -1,0 +1,30 @@
+# Slice 2: Move 1 - Aggregator JSON stores → agg_* + shared entities (Move 1)
+
+## Goal
+Move aggregator JSON stores to shared tables and enable shared entities, starting with append-only/audit stores (actions.json → agg_actions + shared_events).
+
+## Scope
+- Move `actions.json` → `agg_actions` + `shared_events` outcomes
+- Move `comments.json` → `shared_comments`
+- Move `roadmap-annotations.json` → `agg_` 
+- Move `views.json` → `agg_`
+- Move `alerts.*` → `agg_` + `shared_events`
+- Keep files as fallback until stability
+
+## Files to modify
+- `pm-stack/aggregator/src/actions.ts` - add agg_actions handling
+- `pm-stack/aggregator/src/events.ts` - add shared_events handling
+- `pm-stack/aggregator/src/storage.ts` - add storage paths for agg_* tables
+- `pm-stack/aggregator/src/schema.sql` - add agg_actions, shared_events tables
+
+## Tasks
+1. Write failing test for actions.json → agg_actions + shared_events
+2. Implement migration for actions.json
+3. Verify with tests and rebuild
+4. Open PR with evidence
+
+## Success criteria
+- Test fails on origin/main and passes after change
+- All related aggregator services can read from agg_* tables
+- No data loss; files remain fallback
+- CI passes

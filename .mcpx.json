@@ -46,6 +46,13 @@
       "command": "npx",
       "args": ["-y", "@wonderwhy-er/desktop-commander"]
     },
+    "desktop-commander-self-hosted": {
+      "url": "https://commander.security.cab/mcp",
+      "auth": {
+        "type": "bearer",
+        "token": "${DESKTOP_COMMANDER_MACHINE_BEARER}"
+      }
+    },
     "sequential-thinking": {
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"]

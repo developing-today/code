@@ -1,0 +1,65 @@
+{
+  "title": "Follow-on #13506: Rename sensitivity ladder identifiers in code to canonical public/internal/private/sensitive (aliases/migration, not a blind swap)",
+  "priority": 30,
+  "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:13506",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "small_fix",
+    "repo": "developing-today/code",
+    "queue": "repo-health-code-pilot",
+    "issue": {
+      "number": 13506,
+      "title": "Rename sensitivity ladder identifiers in code to canonical public/internal/private/sensitive (aliases/migration, not a blind swap)",
+      "url": "https://github.com/developing-today/code/issues/13506",
+      "state_checked_at": "2026-11-29T16:30:00Z"
+    },
+    "problem": "Issue #13506 (OPEN, effort/l, priority/normal) identifies sensitivity ladder identifiers in code that must be renamed to canonical forms: public < internal < private < sensitive. Retired label mappings: shareable→public, personal→internal, local-only→private, secret-bearing→sensitive. This is NOT a blind swap — it requires serde aliases, stored/CLI/wire value migration, and must preserve the frozen census: 100,060 personal, 6,941 local-only, 638 secret-bearing chunk labels. Code surfaces affected: atlas-search (~33 files), id (~19), fleet (~13), mcpx (~6), plus elsewhere. Companion prose sweep owned separately by Lane OA11. The open question of one-ladder-vs-two must not be decided inside the rename.",
+    "evidence": [
+      "Code changes migrated with serde aliases and wire-value mappings recorded; frozen census counts verified before and after.",
+      "All stored values, CLI outputs, and wire payloads updated to use canonical public/internal/private/sensitive forms.",
+      "No blind label swap — every identifier transformation documented and verified against the frozen census."
+    ],
+    "acceptance": [
+      "All sensitivity ladder identifiers across code surfaces renamed to canonical public/internal/private/sensitive forms.",
+      "Frozen census verified: personal=100,060, local-only=6,941, secret-bearing=638 after migration.",
+      "serde aliases, stored values, CLI outputs, and wire payloads all use canonical forms.",
+      "No identifier remains in retired form (shareable, personal, local-only, secret-bearing).",
+      "Companion prose sweep (Lane OA11) documented separately; no design question 'one ladder or two' decided inside this rename."
+    ],
+    "tests": [
+      "Census re-run matches frozen counts: personal=100,060, local-only=6,941, secret-bearing=638.",
+      "Search across all code surfaces for retired labels (shareable, personal, local-only, secret-bearing) returns zero results.",
+      "serde round-trip test: canonical form serializes/deserializes correctly.",
+      "CLI display of sensitivity ladder values shows only canonical forms.",
+      "Wire payload compatibility verified against existing API consumers."
+    ],
+"risk": {
+      "level": "medium",
+      "flags": ["mass-rename", "census-preservation", "serde-alias-migration"]
+    },
+    "priority_reason": "Follow-on routed by safety-net triage task 26426 (lane oc-code-07, 2026-11-29). Issue #13506 OPEN with queue/queued and triage labels synced to status/triaged; no live task holds the fix work. This small_fix packet records the compatibility design and enacts the rename across all code surfaces.",
+    "timebox_minutes": 45,
+    "scope": {
+      "include": [
+        "Rename sensitivity ladder identifiers in code to canonical public/internal/private/sensitive across code surfaces (atlas-search, id, fleet, mcpx, plus elsewhere).",
+        "Implement serde aliases and stored/CLI/wire value migration instead of a blind swap.",
+        "Verify frozen census: 100,060 personal, 6,941 local-only, 638 secret-bearing chunk labels.",
+        "Document the one-ladder-vs-two design as out of scope and record the compatibility design."
+      ],
+      "exclude": [
+        "No decision on the open one-ladder-vs-two design question.",
+        "No companion prose sweep (owned separately by Lane OA11).",
+        "No identifier changes outside the sensitivity ladder rename."
+      ]
+    },
+    "max_attempts": 1000,
+    "context_refs": [
+      "https://github.com/developing-today/code/issues/13506",
+      "doc/2026-11-27T04-40-00Z_report_lane-census-24h/parts/part-2.md"
+    ],
+    "dedupe": {
+      "basis": "Follow-on fix-enactment for #13506; the triage-class key repo-health:v1:triage:developing-today/code:issue:13506:dispatch:c0585f46 is completed by task 26426 (this run) and is distinct; no live task holds issue 13506 at filing except the triage row which is terminal-absorbed.",
+      "checked_at": "2026-11-29T16:30:00Z"
+    }
+  }
+}
