@@ -1,0 +1,21 @@
+[app]
+id = "qotd"
+name = "Quote of the Day"
+version = "0.1.0"
+description = "Deterministic daily quote viewer with curated systems corpus, empty-corpus fallback, custom submissions, and 120-character banner truncation."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/qotd"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/qotd-web.wasm"
+purity = "pure"
+permissions = []

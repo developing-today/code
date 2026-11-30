@@ -1,0 +1,27 @@
+# HTML Viewer App (`html-viewer`)
+
+Multi-platform Lynx/w3m-style semantic TUI and sanitized HTML viewer.
+
+## Capabilities & Invariants
+- **HTML Sanitizer**: Strips `<script>...</script>`, `<style>...</style>`, and inline `on*=` event handlers; neutralizes `javascript:`, `vbscript:`, `data:text/html`, protocol-relative `//`, and backslash `/\` URLs while preserving safe text and numbered links `[1]..[9]`.
+- **WASM Embed Containment**: Parses `<embed-slot kind="wasm">` (rendered via `Ui.embed_slot`) together with `<noscript>` fallback text.
+- **Semantic Markup Validator**: Rejects `!important` (`CSS_IMPORTANT_FORBIDDEN`), unnamed interactive controls (`UNNAMED_INTERACTIVE_CONTROL`), banned presentation attributes `class=`/`style=` (`BANNED_PRESENTATION_ATTR`), and dangerous URL schemes (`DANGEROUS_URL_SCHEME`), and clamps contrast assertions below `4.5` to `4.5`.
+- **Zero-ESC Stdio**: Escape-free plain text output via `Line.format_lines`.
+
+## Commands
+- `open <path>` — Open sample or app route (`/sample`, `/clean`, `/xss`, `/embed`, `/apps/docs-viewer`, etc.).
+- `follow <1..9>` — Navigate to numbered link `[N]` (`NAVIGATED: <target>`).
+- `back` — Pop navigation history.
+- `links` — Display numbered link directory.
+- `embed` — Load `<embed-slot kind="wasm">` page with `<noscript>` fallback.
+- `sanitize <html>` — Sanitize untrusted HTML input directly.
+- `validate <css_or_markup>` — Validate semantic markup/CSS and contrast assertions.
+- `quit` — End session.
+
+## Build & Test
+```bash
+roc test pkgs/id/apps/html-viewer/core/main.roc
+bash pkgs/id/apps/html-viewer/program/build.sh
+bash pkgs/id/apps/html-viewer/web/build.sh
+bash pkgs/id/apps/html-viewer/stdio/build.sh
+```
