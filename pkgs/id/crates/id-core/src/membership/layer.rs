@@ -19,10 +19,11 @@
 //! and the refreshed outcomes returned by that [`Membership::receive`] call supersede the
 //! ones returned earlier for the same events.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use p2panda_auth::Access;
-use p2panda_auth::group::{GroupAction, GroupMember};
+use p2panda_auth::group::{GroupAction, GroupMember, GroupMembersState};
 use p2panda_auth::traits::AuthorizationActor;
 use p2panda_core::Hash;
 use thiserror::Error;
@@ -115,6 +116,72 @@ pub enum MembershipError {
     Internal(String),
 }
 
+/// The merged group states at one causal position: what `state_at` computes for a set of
+/// dependency heads. The name mirrors p2panda-auth's crate-private `GroupStates` alias.
+type PositionStates = HashMap<AuthId, GroupMembersState<GroupMember<AuthId>, ()>>;
+
+/// A one-position memo of [`PositionStates`], keyed by the dependency set it was merged for.
+///
+/// Judging one event asks the same position several times back to back (the groups fold's
+/// `effective_author` asks `is_active_for` and `access_for` for the same key at the same
+/// position), and each unmemoised ask re-merges the per-operation states — a fold of an
+/// n-event log paid that merge per query (#15142). The memo holds only the most recent
+/// position: positions are asked in bursts, and a wider cache would mostly hold states no
+/// one asks for again. The merged states at a position are *not* stable across operations —
+/// a later operation can make the resolver filter an earlier one and change the answer at
+/// an old position — so the layer clears the memo on every state mutation (see
+/// [`Membership::process`]); the memo never outlives the state it was merged from.
+#[derive(Default)]
+struct PositionMemo {
+    entry: RefCell<Option<(HashSet<Hash>, PositionStates)>>,
+}
+
+impl std::fmt::Debug for PositionMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PositionMemo")
+            .field("cached_positions", &usize::from(self.entry.borrow().is_some()))
+            .finish()
+    }
+}
+
+impl PositionMemo {
+    /// The access `member` holds in `group` at `dependencies` — the outer `None` when the
+    /// memo holds a different position (a miss), the inner one the position's answer.
+    fn access(
+        &self,
+        dependencies: &HashSet<Hash>,
+        group: AuthId,
+        member: AuthId,
+    ) -> Option<Option<Access<()>>> {
+        let entry = self.entry.borrow();
+        let (deps, states) = entry.as_ref()?;
+        if deps != dependencies {
+            return None;
+        }
+        Some(access_in(states, group, member))
+    }
+
+    /// Replaces the memoised position with the states merged for `dependencies`.
+    fn store(&self, dependencies: &HashSet<Hash>, states: PositionStates) {
+        *self.entry.borrow_mut() = Some((dependencies.clone(), states));
+    }
+
+    /// Drops the memoised position. Called on every state mutation.
+    fn clear(&self) {
+        *self.entry.borrow_mut() = None;
+    }
+}
+
+/// The access `member` holds in `group` in the merged states at one position, or `None`
+/// when it holds none there.
+fn access_in(states: &PositionStates, group: AuthId, member: AuthId) -> Option<Access<()>> {
+    let members = states.get(&group)?;
+    members
+        .access_levels()
+        .into_iter()
+        .find_map(|(who, access)| (who == GroupMember::Individual(member)).then_some(access))
+}
+
 /// The membership state of one store: the causal index, the held events, and the auth graph.
 #[derive(Debug, Default)]
 pub struct Membership {
@@ -125,6 +192,9 @@ pub struct Membership {
     /// The auth frontier each membership operation was decided with.
     dependencies: HashMap<Hash, Vec<Hash>>,
     state: GroupState,
+    /// The most recent position's merged states, memoised for back-to-back position
+    /// queries. Cleared whenever `state` mutates.
+    position_memo: PositionMemo,
     /// Every operation accepted into the auth graph, in order. A rebuild replays these.
     accepted: Vec<AuthOperation>,
     /// Membership operations the layer refused. A refused operation takes no effect.
@@ -369,6 +439,10 @@ impl Membership {
     /// so when the crate refuses the operation the state is rebuilt from the accepted operations.
     /// The inner result is the crate's refusal message.
     fn process(&mut self, op: &AuthOperation) -> Result<Result<(), String>, MembershipError> {
+        // Every state mutation flows through here (a canonical rebuild replaces the whole
+        // layer, memo included), and a mutation can change the merged states at an old
+        // position, so the position memo never survives one.
+        self.position_memo.clear();
         let state = std::mem::take(&mut self.state);
         match Graph::process(state, op) {
             Ok(next) => {
@@ -564,12 +638,13 @@ impl Membership {
         group: AuthId,
         member: AuthId,
     ) -> Option<Access<()>> {
+        if let Some(access) = self.position_memo.access(dependencies, group, member) {
+            return access;
+        }
         let groups = self.state.inner.state_at(dependencies).ok()?;
-        let members = groups.get(&group)?;
-        members
-            .access_levels()
-            .into_iter()
-            .find_map(|(who, access)| (who == GroupMember::Individual(member)).then_some(access))
+        let access = access_in(&groups, group, member);
+        self.position_memo.store(dependencies, groups);
+        access
     }
 
     /// Whether the event is held, waiting for an `after` hash.
@@ -767,6 +842,36 @@ mod tests {
             vec![AuthId::Key(key(1)), AuthId::Key(key(2))]
         );
         assert_eq!(layer.dependencies(&id(10)), Some(&[][..]));
+    }
+
+    #[test]
+    fn test_a_position_query_is_memoised_and_the_memo_dies_with_the_next_operation() {
+        // The fold asks the same position several times back to back (#15142): the first
+        // `access_at_position` merges the position's states, the repeats are served from
+        // the memo. A later operation can change the merged states at an old position (the
+        // resolver's filter is shaped by the final state), so processing one must clear
+        // the memo — the query after it re-merges and still answers for the position.
+        let mut layer = Membership::new();
+        layer.receive(create(10, 1, &[1])).unwrap();
+        layer
+            .receive(auth(11, 1, Some(10), &[10], add(2, Access::read())))
+            .unwrap();
+
+        let first = layer.access_at_position(&[id(11)], id(10), key(2)).unwrap();
+        assert_eq!(first, Some(Access::read()));
+        assert!(layer.position_memo.entry.borrow().is_some());
+        let second = layer.access_at_position(&[id(11)], id(10), key(2)).unwrap();
+        assert_eq!(second, first);
+
+        layer
+            .receive(auth(12, 1, Some(10), &[11], add(3, Access::read())))
+            .unwrap();
+        assert!(layer.position_memo.entry.borrow().is_none());
+        let after = layer.access_at_position(&[id(11)], id(10), key(2)).unwrap();
+        assert_eq!(after, first);
+        // The position is the position: the member added later is not there yet.
+        let not_yet = layer.access_at_position(&[id(11)], id(10), key(3)).unwrap();
+        assert_eq!(not_yet, None);
     }
 
     #[test]
