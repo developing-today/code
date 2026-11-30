@@ -40,6 +40,15 @@ Usage:
     drain_events.py [--run] [--kind KIND ...] [--all-kinds]
                     [--turso-url URL] [--token-file PATH]
                     [--fleet PATH] [--fixture JSON] [--now ISO8601]
+                    [--quota-file PATH]
+
+`--quota-file` (env `EVENT_DRAIN_QUOTA_FILE`) points at a JSON
+record `{"current": ..., "projected": ...}` written by the quota
+gatherer + C4's prediction records; it sources the report's quota
+lines in live mode (in fixture mode it overrides the fixture's
+embedded `quota` when given). A malformed or unreadable quota file
+is a configuration error (exit 2), never a silent fall back to the
+unavailable lines.
 
 Default is observe-only: the run reports what it *would* ensure and
 writes nothing (no enqueue, no cursor move, no signal clear). Pass
@@ -609,6 +618,30 @@ def due_kinds(store, kinds: list[str]) -> list[str]:
     return [k for k in kinds if store.get_watermark(f"drain-due:{k}") is not None]
 
 
+class QuotaError(Exception):
+    pass
+
+
+def load_quota_record(path: str) -> dict:
+    """Load a quota record file ({"current": ..., "projected": ...})
+    written by the quota gatherer + C4's prediction records. Either
+    key may be absent — quota_lines says so plainly for that leg —
+    but an unreadable or malformed file is a QuotaError: a drain
+    whose operator named a record must not silently report the
+    unavailable lines instead."""
+    try:
+        raw = Path(path).read_text()
+    except OSError as exc:
+        raise QuotaError(f"quota file unreadable: {exc}") from exc
+    try:
+        record = json.loads(raw)
+    except ValueError as exc:
+        raise QuotaError(f"quota file malformed: {exc}") from exc
+    if not isinstance(record, dict):
+        raise QuotaError("quota file malformed: top level is not a JSON object")
+    return record
+
+
 def quota_lines(quota: dict | None) -> list[str]:
     """The report's quota lines (D5). Current comes from the quota
     gatherer's latest record when one is supplied; projected comes
@@ -676,11 +709,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--broker-url", default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
     ap.add_argument("--queue-token-file", default=os.environ.get("REPO_QUEUE_TOKEN_FILE", ""))
     ap.add_argument("--fixture", help="JSON fixture replacing the store and enqueue path (offline/tests)")
+    ap.add_argument("--quota-file", default=os.environ.get("EVENT_DRAIN_QUOTA_FILE", ""), help="JSON quota record ({\"current\": ..., \"projected\": ...}) sourcing the report's quota lines; env EVENT_DRAIN_QUOTA_FILE")
     ap.add_argument("--now", help="ISO8601 timestamp to stamp the drain with (default: now, UTC)")
     args = ap.parse_args(argv)
 
     now_iso = args.now or queue_now()
     quota = None
+    if args.quota_file:
+        try:
+            quota = load_quota_record(args.quota_file)
+        except QuotaError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if args.fixture:
         try:
             fixture = json.loads(Path(args.fixture).read_text())
@@ -689,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         store = FixtureStore(fixture.get("events", []), fixture.get("watermarks", {}))
         enqueuer = RecordingEnqueuer()
-        quota = fixture.get("quota")
+        if quota is None:
+            quota = fixture.get("quota")
     else:
         token = ""
         if args.token_file:
