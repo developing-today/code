@@ -173,6 +173,8 @@ test.describe("Offline drafts", () => {
     try {
       await server.start();
       const baseHash = await createFile(page, filename);
+      const apiFiles = await page.request.get(`${OWN_ORIGIN}/api/files`);
+      console.log("[probe] /api/files status=", apiFiles.status(), "body=", (await apiFiles.text()).slice(0, 500));
       const tagsResp = await page.request.get(`${OWN_ORIGIN}/api/tags`);
       console.log("[probe] /api/tags status=", tagsResp.status(), "body=", (await tagsResp.text()).slice(0, 400));
       const filesResp = await page.request.get(`${OWN_ORIGIN}/files`);
