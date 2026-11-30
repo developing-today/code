@@ -607,12 +607,15 @@ mod tests {
     const REV2: &str = "3jzfcijpj2z2b";
 
     fn record_value(text: &str) -> Value {
+        // Keys in canonical DAG-CBOR order (encoded-key sort: "text"
+        // before "$type"), so the value decoded back from the stored
+        // canonical bytes compares equal.
         Value::Map(vec![
+            ("text".to_string(), Value::Text(text.to_string())),
             (
                 "$type".to_string(),
                 Value::Text("app.bsky.feed.post".to_string()),
             ),
-            ("text".to_string(), Value::Text(text.to_string())),
         ])
     }
 
@@ -678,12 +681,13 @@ mod tests {
     #[test]
     fn jetstream_record_with_a_link_roundtrips_its_cid() {
         let target = Cid::for_bytes(b"parent post");
+        // Canonical key order: "text", "$type", "reply".
         let record = Value::Map(vec![
+            ("text".to_string(), Value::Text("a reply".to_string())),
             (
                 "$type".to_string(),
                 Value::Text("app.bsky.feed.post".to_string()),
             ),
-            ("text".to_string(), Value::Text("a reply".to_string())),
             (
                 "reply".to_string(),
                 Value::Map(vec![("parent".to_string(), Value::Link(target))]),
