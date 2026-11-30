@@ -1875,7 +1875,10 @@ let
         deploy-release-tests =
           pkgs.runCommandLocal "check-deploy-release-tests"
             {
-              nativeBuildInputs = [ pkgs.python3 ];
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
             }
             ''
               python3 ${../pkgs/deploy/test_deploy_release.py} ${../pkgs/deploy/deploy.py}
