@@ -44,7 +44,7 @@ Kaneo, its Postgres, Pad, and Grist are containers, defined in `pm-stack/compose
 Three parts of the stack do not deploy by the laptop rebuild:
 
 1. **The console edge Worker** (`pm-console-edge`) is deployed from GitHub Actions, per `pm-stack/platform/workers.json`. It serves the same console at `pm.security.cab` when the laptop is unreachable, and holds actions until the host returns.
-2. **The decision-events Worker** is in service in `workers.json` and is recorded there as deployed by hand.
+2. **The decision-events Worker** is in service in `workers.json` and is recorded there as deployed from GitHub Actions (`decision-events-worker-deploy.yml`).
 3. **The Android app** is a trusted web activity wrapper around the console. The `pm-console-android-release` service and timer build and release it; the APK is served by the console itself to a signed-in owner.
 
 The notify relay Worker, `pm-notify`, is recorded in `workers.json` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). The relay's edge answer routes are routed in its code, but the path is not live end-to-end in a working installation until the laptop-side relay wiring (`PM_AGG_NOTIFY_RELAY_URL`) lands.
