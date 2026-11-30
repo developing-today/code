@@ -247,6 +247,21 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+- **Secrets door** (#17180, `src/secrets-door.ts`,
+  `src/routes/secrets.ts`): the `secrets` domain's hosted front
+  door — `GET /v1/secrets/lookup?name=<name>` answers a by-name
+  lookup from the Cloudflare-side store and names its route
+  (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
+  is the sync path's write side, keeping that store current from
+  the vaults. Its own door id: a service token scoped to `secrets`
+  only, recorded through the tenancy plane's additive source
+  (#17074); a token scoped to any other door is refused here, and
+  a secrets-scoped token is refused at every other door. Sync
+  answers name entries only — never a value. Store: the
+  `SECRETS_KV` namespace binding when declared (see wrangler.toml;
+  assigned by the deployment slice), else the fixture store
+  (local/dev semantics); no store wired → 503. Wiring the native
+  fleet-secrets chain through this door is #17181.
 
 ## What is a stub
 

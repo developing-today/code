@@ -165,10 +165,13 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 
 ## `secrets`
 
-| Verb       | Purpose                                                    |
-| ---------- | ---------------------------------------------------------- |
-| `get NAME` | Resolve one secret by name.                                |
-| `list`     | List available secret names without exposing their values. |
+| Verb       | Purpose                                                                                                               |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| `get NAME` | Resolve one secret by name.                                                                                           |
+| `list`     | List available secret names without exposing their values.                                                            |
+| `set NAME` | Store a secret in one store (Bitwarden by default, 1Password with `--store 1password`); value on stdin.               |
+| `put NAME` | Dual-write a secret to both stores (Bitwarden primary, 1Password mirror) with write-time sync stamps; value on stdin. |
+| `refresh`  | Force the local broker to refresh now and report the serving leg.                                                     |
 
 The resolver uses the configured Fleet secrets broker and supported fallback stores. Request a secret by name; do not put its value into command arguments or build artifacts.
 

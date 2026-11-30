@@ -4,7 +4,7 @@
 
 The platform rule is that secrets are resolved by name through the fleet-secrets chain only; no domain shells out to `bws` or reads a token file on its own.
 
-Writes exist at the same library level, for one flow: fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`. Its only caller is [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange), putting a freshly minted per-agent credential under its name during bootstrap enrolment. There is still no `fleet secrets` write verb, and the broker remains a read-through cache.
+Writes exist at two levels. At the library level, fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`; [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange) calls it to put a freshly minted per-agent credential under its name during bootstrap enrolment. At the verb level, `fleet secrets set` writes one store and `fleet secrets put` writes both stores (their sections are below). The broker remains a read-through cache.
 
 ## The resolution chain (shared context)
 
@@ -14,7 +14,7 @@ Writes exist at the same library level, for one flow: fleet-secrets' `BwsStore` 
 2. **`bws` CLI fallback** — `bws secret list` to find the id for the name, then `bws secret get` for that one name. (That list+get shape is now the client's alone: the broker's own refresh fills its cache with the single list call — see [Secrets and the secrets broker](../concepts/secrets.md).) Every one of these subprocess waits is bounded at **10 s** per invocation, and the `bws --version` probe at **5 s**, so a wedged child fails the leg instead of hanging it. The fallback carries its own credential: the `BWS_ACCESS_TOKEN` env var when non-empty, else the on-disk machine-account token file, handed to the `bws` child via its environment.
 3. (Library-level, not in this domain's headline chain) a 1Password source for seats that keep secrets there — the same names resolve without a broker or a Bitwarden token.
 
-Retry semantics: a broker leg that cannot answer is retried before the chain moves on — the budget is sized to real restart windows (a full switch restarts broker + tunnel together; the broker is back in ~16 s) without making a genuinely dead broker a hang: the total budget is **120 s**, the first pause is **2 s** and doubles per attempt up to a **15 s** cap, with a per-attempt ceiling of **10 s** on a single exchange. A cold broker's 503 `secrets not loaded yet` fast-fails immediately instead of spending that budget, so the chain falls through to the fallback at once. Exactly one broker leg owns the retry budget; when a direct leg exists, the session-broker leg behind it gets no retries. A broker **404 is definitive** about the name and is not retried. If the session-broker socket file does not exist at all, the leg does not burn the retry budget. Resolved values live in a type whose `Debug` is redacted; chain errors count failed sources without ever carrying a value.
+Retry semantics: a broker leg that cannot answer is retried before the chain moves on — the budget is sized to real restart windows (a full switch restarts broker + tunnel together; the broker is back in ~16 s) without making a genuinely dead broker a hang: the total budget is **120 s**, the first pause is **2 s** and doubles per attempt up to a **15 s** cap, with a per-attempt ceiling of **10 s** on a single exchange. A cold broker's 503 `secrets not loaded yet` fast-fails immediately instead of spending that budget, so the chain falls through to the fallback at once. The session broker's own dead-upstream frame — 502 `{"error": "broker: …"}`, emitted when no secrets broker is listening behind it at all — fast-fails the same way (#17223); an upstream-generated 502 passed through from a live broker carries no `broker:` prefix and stays retryable. Exactly one broker leg owns the retry budget; when a direct leg exists, the session-broker leg behind it gets no retries. A broker **404 is definitive** about the name and is not retried. If the session-broker socket file does not exist at all, the leg does not burn the retry budget. Resolved values live in a type whose `Debug` is redacted; chain errors count failed sources without ever carrying a value.
 
 Known discrepancy: "the laptop secrets-broker" in the domain summary is **location-relative**. On the sandbox the first leg is a _local_ loopback broker spawned by `fleet init`; on the laptop it is a direct Unix-socket leg; only from the sandbox-through-proxy path is it the laptop's broker.
 
@@ -23,12 +23,16 @@ The three broker service tokens are published in Bitwarden Secrets Manager under
 ## fleet secrets get
 
 ```
-fleet secrets get <name>
+fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>
 ```
 
 | Flag                  | Argument    | Default  | Meaning                                                                                                                                                          |
 | --------------------- | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. This verb takes no flags. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call, over the environment, over fleet.toml. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store for this call. A vault with no store, or an unknown store, is a usage error (exit 2). |
+| `--upstream` | — | off | Bypass the local broker cache: drop the local direct leg and resolve through the broker network path and the stores (#13948 S5 §5.4). |
+| `--no-cache` | — | off | Bypass every broker leg and resolve straight from the stores. Mutually exclusive with `--upstream`; both together are a usage error (exit 2). Under a 1Password selection either bypass is a no-op — that chain holds no broker legs. |
 
 ### Behaviour
 
@@ -39,7 +43,7 @@ Broker response shapes this verb consumes: a cache hit answers `{"key", "value",
 ### Exit codes
 
 - `0` — ok, value on stdout (including the broken-pipe case).
-- `2` — usage (missing/extra name, or a name starting with `-`).
+- `2` — usage (missing/extra name, a name starting with `-`, an unknown flag, `--upstream` with `--no-cache`, or a vault/store selection error).
 - `3` — unresolved / broker unavailable and the fallback could not resolve the name either.
 
 ### Example
@@ -54,12 +58,13 @@ resolved
 ## fleet secrets list
 
 ```
-fleet secrets list
+fleet secrets list [--store <store>] [--vault <vault>]
 ```
 
 | Flag | Argument | Default | Meaning                          |
 | ---- | -------- | ------- | -------------------------------- |
-| —    | —        | —       | Takes no arguments and no flags. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store. A vault with no store, or an unknown store, is a usage error (exit 2). |
 
 ### Behaviour
 
@@ -70,7 +75,7 @@ Known discrepancy: `list` has **no `bws` fallback**, contradicting the symmetry 
 ### Exit codes
 
 - `0` — ok, names on stdout.
-- `2` — usage (trailing argument).
+- `2` — usage (a trailing argument, an unknown flag, `--upstream` or `--no-cache` — the cache controls are a `get` surface and are never silently ignored here — or a vault/store selection error).
 - `3` — broker unavailable. There is no fallback for this verb.
 
 ### Example
@@ -121,3 +126,57 @@ mistaken for a refresh.
 - `2` — usage (any argument or flag).
 - `3` — the broker is unreachable, the refresh failed, the broker is
   not serving, or it did not settle within the wait bound.
+
+## fleet secrets set
+
+Store a secret in one store. The value is read from stdin (a single
+trailing newline is stripped) and never taken from argv, printed, or
+logged. The name is mapped through the configured prefix exactly as
+`get` maps it, so a scoped `set` is read back by a scoped `get`.
+
+`--store` is `bitwarden` (the default; `--vault` names the project,
+overriding `[secrets] bws_project_id` / `$FLEET_BWS_PROJECT_ID`) or
+`1password` (`--vault` names the vault, overriding `[secrets]
+op_vault` / `$FLEET_OP_VAULT`). The `$FLEET_SECRETS_STORE` and
+`$FLEET_SECRETS_VAULT` variables are the flag fallbacks. Both stores
+verify the write by reading the name back before reporting success.
+
+### Exit codes
+
+- `0` — stored and verified.
+- `2` — usage (no name, a second positional, an unknown flag or store).
+- `3` — the name was refused, the store is not configured, or the
+  write or its read-back verification failed.
+
+## fleet secrets put
+
+The dual-write put (#13948 S5): one call writes **both** stores —
+the Bitwarden project is the primary (its write is the commit
+point) and the 1Password vault is the mirror. The value is read
+from stdin under the same rules as `set`, and the name is mapped
+through the configured prefix.
+
+Each side is stamped at write time with the sync metadata
+(`fleet-sync/1 counterpart=<other-store>:<name> kind=secret
+hash=<anchor>`, the anchor being a truncated SHA-256 of the value),
+so the periodic reconcile can prove both sides hold the same write
+from the stamps alone and repair drift from the primary.
+
+Partial failures are reported by store name, never claimed as
+both-sided:
+
+- Primary failure: nothing lands; exit 3.
+- Mirror failure after the primary landed: exit 3, the report names
+  the failed store, and a name-only pending record
+  (`fleet-sync.pending.<name>`, carrying the stamp — names and the
+  hash anchor, never the value) is left in the primary for the
+  reconcile to close.
+- Either store unconfigured on the seat: exit 3 naming it. `put`
+  never falls back to a silent single-store write.
+
+### Exit codes
+
+- `0` — both stores landed and verified.
+- `2` — usage (no name, a second positional, any flag).
+- `3` — the name was refused, a store is not configured, the
+  primary failed, or the outcome is one-sided.

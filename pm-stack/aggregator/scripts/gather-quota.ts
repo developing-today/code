@@ -202,6 +202,12 @@ import {
   poolExhaustionSubjectKey,
   type PoolExhaustionCalibration,
 } from "../src/quota-pool-exhaustion.ts";
+import {
+  arrivalSubjectKey,
+  buildArrivalLedgerRows,
+  deriveArrivalRecords,
+} from "../src/quota-arrival.ts";
+import type { AnomalyFinding } from "../src/quota-anomaly.ts";
 import { buildDayTypeShadowRecords, dayTypeShadowSubjectKey } from "../src/quota-daytype-adjustment.ts";
 import { buildShadowPlacement } from "../src/quota-shadow-placement.ts";
 import {
@@ -1686,6 +1692,64 @@ export async function main(): Promise<number> {
   // inside runAnomalyDetectors; the tick's own result never
   // depends on it.
   await runAnomalyDetectors({ entries, fresh, tickAt });
+
+  // C4.4 (#13260, component of #9572; C4 design §1/§7): the
+  // model_plan_arrival prediction records — derived by
+  // src/quota-arrival.ts per watched pool from the S5 plan-change
+  // findings in the anomaly history (this tick's included: the
+  // detectors above run first), appended to the same C4
+  // prediction log and mirrored into the Turso ledger under
+  // source "quota-prediction". No vendor cadence is recorded
+  // anywhere yet, so pools without detector history honestly
+  // publish their no_basis / insufficient_history record — the
+  // expected common state, never a speculative date. Advisory
+  // only; fail-soft like the downtime block. The supersedes
+  // link reads the log's tail for the last arrival record per
+  // pool; a missing or torn log just starts the chain over.
+  try {
+    const previous = new Map<string, string>();
+    const existing = await readFile(predictionsPath, "utf8").catch(() => "");
+    for (const line of existing.split("\n").slice(-500)) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as {
+          kind?: string;
+          id?: string;
+          subject?: { pool?: string; plan_or_model?: string };
+        };
+        if (parsed.kind === "model_plan_arrival" && parsed.id && parsed.subject?.pool) {
+          previous.set(arrivalSubjectKey(parsed.subject.pool, parsed.subject.plan_or_model), parsed.id);
+        }
+      } catch {
+        // A torn last line is not fatal.
+      }
+    }
+    const findings: AnomalyFinding[] = [];
+    const historyText = await readFile(anomalyHistoryPath, "utf8").catch(() => "");
+    for (const line of historyText.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as AnomalyFinding & { kind?: string };
+        if (parsed.detector && parsed.at) findings.push(parsed);
+      } catch {
+        // A torn line carries no finding.
+      }
+    }
+    const pools = [...new Set(entries.map((e) => e.providerId).filter((p): p is string => Boolean(p)))];
+    const records = deriveArrivalRecords({ pools, detectorFindings: findings, issuedAt: tickAt, previous });
+    if (records.length) {
+      await mkdir(dirname(predictionsPath), { recursive: true });
+      await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      await writeTursoForecastRecords(buildArrivalLedgerRows(records, tickAt), tickAt);
+    }
+    console.log(
+      `quota-gatherer: arrival predictions ${records.map((r) => `${r.subject.pool}:${r.state}`).join(",") || "none"} -> ${predictionsPath}`,
+    );
+  } catch (err) {
+    console.error(
+      `quota-gatherer: arrival failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+    );
+  }
 
   const okCount = runs.filter((r) => r.state === "ok").length;
   console.log(

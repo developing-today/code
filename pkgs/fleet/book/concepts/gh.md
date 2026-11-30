@@ -129,10 +129,14 @@ The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon
 that does not know a request's version answers `{ok:false, …}` rather than
 guessing. Bind: `--bind` beats `FLEET_GH_CACHE_BIND` beats the default
 **`127.0.0.1:4802`**; a bind without a port gets 4802. Every normal
-`fleet gh` call resolves through the localhost daemon first, then the
-laptop daemon (the proxy's reach target at the same port); with no daemon
-answering it resolves in-process over the _same_ cache implementation and
-says so on stderr ("resolving in-process").
+`fleet gh` call resolves through the cache chain in Drew's stated order
+(2026-11-30; #17141 item 3, landed by PR #17177): **localhost daemon →
+Cloudflare tier → laptop daemon → in-process**. The Cloudflare tier is
+the fleet-hosted Worker's gh door, configured by `[gh] cache_cf_url`; it
+sits ahead of the laptop daemon (the proxy's reach target at the same
+port) so a dark laptop no longer takes the chain straight to in-process.
+With no tier answering it resolves in-process over the _same_ cache
+implementation and says so on stderr ("resolving in-process").
 
 `fleet gh cache-status` probes the configured cache daemons and prints each
 one's snapshot — entry counts by kind, hit/miss counters, soonest expiry.

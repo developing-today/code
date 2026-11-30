@@ -36,8 +36,13 @@
 //! The passkey store + WebAuthn ceremony core (#16731, slice 1
 //! of #13973) lives in `passkeys`: credentials stored against the
 //! account with their binding (sign-in path or standalone) and an
-//! append-only event history, verified by webauthn-rs. Its HTTP
-//! surface arrives with slice 2 of #13973.
+//! append-only event history, verified by webauthn-rs. Its
+//! account-session surface (#17188, slice 2 of #13973) hangs off
+//! `/account/passkeys`: registration (bound to the session's
+//! sign-in path by default, standalone on the holder's explicit
+//! choice) and list / rename / revoke / attach / detach /
+//! rebind, under the same session + rate-limit discipline as the
+//! pending-claim surface.
 //!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
@@ -257,6 +262,8 @@ pub struct AppState {
     pub flow: Option<Arc<FlowState>>,
     /// SAML metadata signing state; absent when the SAML key is not configured.
     pub saml_metadata: Option<Arc<saml::MetadataSigner>>,
+    /// Process-local pending and replay state for SAML SSO.
+    pub saml_runtime: Arc<saml::sso::SamlRuntime>,
 }
 
 #[derive(Serialize)]
@@ -293,6 +300,7 @@ pub fn build_app_with_saml_metadata(
         jwks,
         flow,
         saml_metadata,
+        saml_runtime: Arc::new(saml::sso::SamlRuntime::default()),
     };
     Router::new()
         .route(
@@ -335,6 +343,10 @@ pub fn build_app_with_saml_metadata(
         .route("/token", axum::routing::post(flow::token))
         .route("/userinfo", get(flow::userinfo))
         .route("/saml/metadata", get(saml::metadata))
+        .route(
+            "/saml/sso",
+            get(saml::sso::get_sso).post(saml::sso::post_sso),
+        )
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
@@ -345,6 +357,35 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/pending/reject",
             axum::routing::post(account::pending_reject),
+        )
+        .route("/account/passkeys", get(account::passkeys_list))
+        .route(
+            "/account/passkeys/register/begin",
+            axum::routing::post(account::passkeys_register_begin),
+        )
+        .route(
+            "/account/passkeys/register/finish",
+            axum::routing::post(account::passkeys_register_finish),
+        )
+        .route(
+            "/account/passkeys/attach",
+            axum::routing::post(account::passkeys_attach),
+        )
+        .route(
+            "/account/passkeys/detach",
+            axum::routing::post(account::passkeys_detach),
+        )
+        .route(
+            "/account/passkeys/rename",
+            axum::routing::post(account::passkeys_rename),
+        )
+        .route(
+            "/account/passkeys/rebind",
+            axum::routing::post(account::passkeys_rebind),
+        )
+        .route(
+            "/account/passkeys/revoke",
+            axum::routing::post(account::passkeys_revoke),
         )
         .with_state(state)
 }
@@ -460,13 +501,28 @@ pub fn app_from_config(config: Config) -> Result<Router, String> {
                     rt
                 })
                 .collect();
-            Some(Arc::new(FlowState::new(
+            // The passkey store lives alongside the identity
+            // store (#13973 §4: credentials stored against the
+            // account in the runtime store, alongside
+            // `identities`), unless IDP_PROVIDER_PASSKEY_DB names
+            // its own path.
+            let passkey_path = std::env::var("IDP_PROVIDER_PASSKEY_DB")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    identity_path
+                        .as_ref()
+                        .map(|p| p.with_file_name("passkeys.sqlite3"))
+                });
+            Some(Arc::new(FlowState::new_with_passkey_store(
                 registry,
                 signer,
                 audit,
                 identities,
                 doors,
                 config.issuer.clone(),
+                passkey_path,
             )))
         }
     };

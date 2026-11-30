@@ -58,12 +58,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, MAX_CONTEXT_BYTES,
 };
-use id_core::signed_envelope::{Envelope, EnvelopeId};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Envelope, EnvelopeId, PayloadId};
 
 /// Maximum annotations one prepare hook may return per operation.
 pub const MAX_ANNOTATIONS_PER_HOOK: usize = 8;
@@ -1018,6 +1022,980 @@ impl AdmissionPipeline {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Durable policy-epoch source (issue #17179, slice 1)
+// ---------------------------------------------------------------------------
+
+/// The value [`DurableEpochReauthorizer::policy_epoch`] reports
+/// when the durable epoch record cannot be read. The
+/// [`Reauthorizer::policy_epoch`] accessor is infallible and
+/// audit-only: the pipeline reads it only *after*
+/// [`Reauthorizer::reauthorize`] has succeeded, and reauthorization
+/// refuses whenever the epoch source is unreadable — so this
+/// sentinel can never be recorded as the epoch of a committed
+/// outcome. It exists so a broken epoch store is visible in any
+/// direct call instead of silently reporting a plausible epoch.
+pub const POLICY_EPOCH_UNREADABLE: u64 = u64::MAX;
+
+/// Why a durable policy-epoch read or advance failed. Every
+/// variant is fail-closed: a caller judging admission against the
+/// epoch must refuse, never fall back to a guessed epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyEpochError {
+    /// No epoch record exists yet. Policy that has never been
+    /// stamped is not policy a commit may rely on.
+    Missing,
+    /// The epoch record exists but is not one canonical decimal
+    /// `u64` (empty, non-numeric, negative, or overflowing).
+    Corrupt {
+        /// What was wrong with the record.
+        problem: String,
+    },
+    /// An advance tried to move the epoch backwards or sideways.
+    /// Epochs are monotone: a policy revision, once current, is
+    /// never un-currented by replaying an older stamp.
+    Regression {
+        /// The epoch currently recorded.
+        current: u64,
+        /// The epoch the caller tried to move to.
+        attempted: u64,
+    },
+    /// The record could not be read or written at the OS level.
+    Io {
+        /// The OS error, rendered for the operator.
+        problem: String,
+    },
+}
+
+impl fmt::Display for PolicyEpochError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "no policy epoch record exists"),
+            Self::Corrupt { problem } => write!(f, "policy epoch record is corrupt: {problem}"),
+            Self::Regression { current, attempted } => {
+                write!(
+                    f,
+                    "policy epoch regression refused: current {current}, attempted {attempted}"
+                )
+            }
+            Self::Io { problem } => write!(f, "policy epoch record I/O failed: {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for PolicyEpochError {}
+
+/// A durable source of the current policy epoch (issue #17179):
+/// the production counterpart of the fixed epochs test
+/// reauthorizers hard-code. Commit-time reauthorization reads the
+/// epoch through this seam, so a policy revision — a revocation —
+/// stamped by another process or a previous run is what the next
+/// commit is judged against, across process restarts.
+pub trait PolicyEpochSource: Send + Sync {
+    /// The currently recorded epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyEpochError`] when no trustworthy epoch exists
+    /// (missing, corrupt, or unreadable). Callers must treat every
+    /// error as fail-closed.
+    fn current_epoch(&self) -> Result<u64, PolicyEpochError>;
+
+    /// Records `epoch` as the current epoch and returns it. The
+    /// advance is monotone: it refuses any value at or below the
+    /// recorded epoch, and it never overwrites a corrupt record
+    /// (a corrupt record is an operator incident, not a stamp to
+    /// paper over).
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyEpochError::Regression`] for a non-advancing value,
+    /// or the read/write failure that made the advance unsafe.
+    fn advance_to(&self, epoch: u64) -> Result<u64, PolicyEpochError>;
+}
+
+/// A [`PolicyEpochSource`] backed by one small file holding the
+/// epoch as canonical decimal text. Writes are atomic (a sibling
+/// temporary file, fsynced and renamed over the record), so a
+/// crash mid-advance leaves either the old epoch or the new one —
+/// never a torn record — and a reader in another process sees the
+/// same. This is the durable adapter behind the admission gate's
+/// commit-time reauthorization (issue #17179, slice 1); the ledger
+/// adapter is slice 2 and the outbox journal adapter is slice 3.
+#[derive(Debug)]
+pub struct FilePolicyEpochSource {
+    path: PathBuf,
+    advance_lock: Mutex<()>,
+}
+
+static EPOCH_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl FilePolicyEpochSource {
+    /// A source over the epoch record at `path`. The record is
+    /// neither created nor read until first use: a missing record
+    /// is the fail-closed [`PolicyEpochError::Missing`], not an
+    /// implicit epoch 0.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            advance_lock: Mutex::new(()),
+        }
+    }
+
+    /// The path of the epoch record.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read_epoch(&self) -> Result<u64, PolicyEpochError> {
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(PolicyEpochError::Missing);
+            }
+            Err(error) => {
+                return Err(PolicyEpochError::Io {
+                    problem: error.to_string(),
+                });
+            }
+        };
+        parse_epoch_record(&content)
+    }
+
+    fn write_epoch(&self, epoch: u64) -> Result<(), PolicyEpochError> {
+        let io_error = |error: std::io::Error| PolicyEpochError::Io {
+            problem: error.to_string(),
+        };
+        let counter = EPOCH_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = self.path.with_extension(format!(
+            "tmp-{}-{counter}",
+            std::process::id()
+        ));
+        let write_result = (|| {
+            let mut tmp = fs::File::create(&tmp_path).map_err(io_error)?;
+            std::io::Write::write_all(&mut tmp, format!("{epoch}\n").as_bytes())
+                .map_err(io_error)?;
+            tmp.sync_all().map_err(io_error)?;
+            drop(tmp);
+            fs::rename(&tmp_path, &self.path).map_err(io_error)?;
+            // Best-effort directory fsync so the rename itself is
+            // durable; some filesystems refuse it, and the record
+            // fsync above already ordered the contents.
+            if let Some(parent) = self.path.parent() {
+                if let Ok(dir) = fs::File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        write_result
+    }
+}
+
+/// Parses one epoch record: canonical decimal `u64` text with at
+/// most one trailing newline. Anything else is
+/// [`PolicyEpochError::Corrupt`] — never a best-effort number.
+fn parse_epoch_record(content: &str) -> Result<u64, PolicyEpochError> {
+    let corrupt = |problem: &str| PolicyEpochError::Corrupt {
+        problem: problem.to_owned(),
+    };
+    let digits = content.strip_suffix('\n').unwrap_or(content);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(corrupt("record is not canonical decimal u64 text"));
+    }
+    digits
+        .parse::<u64>()
+        .map_err(|_| corrupt("record overflows u64"))
+}
+
+impl PolicyEpochSource for FilePolicyEpochSource {
+    fn current_epoch(&self) -> Result<u64, PolicyEpochError> {
+        self.read_epoch()
+    }
+
+    fn advance_to(&self, epoch: u64) -> Result<u64, PolicyEpochError> {
+        let _guard = self
+            .advance_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match self.read_epoch() {
+            Ok(current) if epoch <= current => {
+                return Err(PolicyEpochError::Regression {
+                    current,
+                    attempted: epoch,
+                });
+            }
+            Ok(_) | Err(PolicyEpochError::Missing) => {}
+            Err(error) => return Err(error),
+        }
+        self.write_epoch(epoch)?;
+        // Read back what the rename landed: the advance reports
+        // success only for the epoch a fresh reader would see.
+        match self.read_epoch() {
+            Ok(read_back) if read_back == epoch => Ok(epoch),
+            Ok(read_back) => Err(PolicyEpochError::Io {
+                problem: format!("epoch read-back mismatch: wrote {epoch}, read {read_back}"),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// A [`Reauthorizer`] that binds commit-time reauthorization to a
+/// durable [`PolicyEpochSource`] (issue #17179, slice 1). The
+/// inner reauthorizer still renders the policy judgment; this
+/// wrapper guarantees the judgment is made against policy state
+/// that survives restarts:
+///
+/// - [`Self::reauthorize`] reads the durable epoch first. A
+///   missing, corrupt, or unreadable record refuses the commit
+///   with [`AdmissionRejection::Policy`] — fail-closed, exactly as
+///   the issue's oracle requires ("commit-time reauthorization
+///   reads it, fail-closed on absence/corruption").
+/// - [`Self::policy_epoch`] reports the durable epoch, or
+///   [`POLICY_EPOCH_UNREADABLE`] when it cannot be read (see that
+///   constant for why the sentinel can never reach a committed
+///   outcome).
+pub struct DurableEpochReauthorizer<S, R> {
+    source: S,
+    inner: R,
+}
+
+impl<S, R> DurableEpochReauthorizer<S, R> {
+    /// Wraps `inner` so its judgments are gated on the durable
+    /// epoch held by `source`.
+    pub fn new(source: S, inner: R) -> Self {
+        Self { source, inner }
+    }
+
+    /// The durable epoch source.
+    #[must_use]
+    pub fn source(&self) -> &S {
+        &self.source
+    }
+
+    /// The reauthorizer rendering the policy judgment.
+    #[must_use]
+    pub fn inner(&self) -> &R {
+        &self.inner
+    }
+}
+
+impl<S, R> Reauthorizer for DurableEpochReauthorizer<S, R>
+where
+    S: PolicyEpochSource,
+    R: Reauthorizer,
+{
+    fn policy_epoch(&self) -> u64 {
+        self.source
+            .current_epoch()
+            .unwrap_or(POLICY_EPOCH_UNREADABLE)
+    }
+
+    fn reauthorize(
+        &self,
+        receipt: &AdmissionReceipt,
+        context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        self.source
+            .current_epoch()
+            .map_err(|error| AdmissionRejection::Policy {
+                problem: format!(
+                    "durable policy epoch unavailable ({error}); refusing commit fail-closed"
+                ),
+            })?;
+        self.inner.reauthorize(receipt, context)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Durable operation ledger (issue #17179, slice 2)
+// ---------------------------------------------------------------------------
+
+/// Fail-closed halt for the durable ledger. The
+/// [`OperationLedger`] trait has no error channel — `entry`
+/// returns an `Option`, `record` returns nothing — so a ledger
+/// whose durable record cannot be trusted has exactly one safe
+/// behaviour left: stop the process rather than improvise state.
+/// Returning `None` for a committed operation would let a replay
+/// re-run its commit step (the double-apply the #10192 oracle
+/// forbids), and appending to a corrupt log would bury the
+/// incident under new records. A corrupt or unreadable ledger
+/// file is an operator incident: restore or repair the record,
+/// then restart.
+#[allow(clippy::panic)]
+fn ledger_fail_closed(problem: String) -> ! {
+    panic!("durable admission ledger (issue #17179) is unusable: {problem}")
+}
+
+fn ledger_hex_encode(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex
+}
+
+fn ledger_hex_decode(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+fn ledger_content_id_text(id: &ContentId) -> String {
+    format!(
+        "{}:{}",
+        id.profile().token(),
+        ledger_hex_encode(id.digest())
+    )
+}
+
+fn ledger_parse_content_id(text: &str) -> Result<ContentId, String> {
+    let (token, digest_hex) = text
+        .split_once(':')
+        .ok_or_else(|| format!("content ID {text:?} has no profile separator"))?;
+    let profile = HashProfile::from_token(token)
+        .ok_or_else(|| format!("content ID profile {token:?} is not an admitted profile"))?;
+    let digest = ledger_hex_decode(digest_hex)
+        .ok_or_else(|| format!("content ID digest {digest_hex:?} is not hex"))?;
+    let digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| "content ID digest is not 32 bytes".to_owned())?;
+    Ok(ContentId::new(profile, digest))
+}
+
+fn ledger_state_text(state: OpState) -> &'static str {
+    match state {
+        OpState::Admitted => "admitted",
+        OpState::Committed => "committed",
+        OpState::Rejected => "rejected",
+    }
+}
+
+fn ledger_parse_state(text: &str) -> Result<OpState, String> {
+    match text {
+        "admitted" => Ok(OpState::Admitted),
+        "committed" => Ok(OpState::Committed),
+        "rejected" => Ok(OpState::Rejected),
+        other => Err(format!("unknown operation state {other:?}")),
+    }
+}
+
+/// Encodes one ledger entry as one record line. The format is
+/// `adm-ledger-v1` followed by space-separated `key=value`
+/// tokens; every free-form string and byte string is hex, so no
+/// value can break the line structure. Follow-up envelopes ride
+/// as their canonical bytes — the same bytes their envelope ID
+/// hashes — so a decoded follow-up is the identical signed
+/// object, never a reconstruction.
+fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> String {
+    let receipt = &entry.receipt;
+    let mut line = String::from("adm-ledger-v1");
+    line.push_str(&format!(
+        " op={}",
+        ledger_hex_encode(operation_id.as_str().as_bytes())
+    ));
+    line.push_str(&format!(" state={}", ledger_state_text(entry.state)));
+    line.push_str(&format!(" cursor={}", entry.prepare_cursor));
+    line.push_str(&format!(
+        " env={}",
+        ledger_content_id_text(entry.envelope_id.content_id())
+    ));
+    line.push_str(&format!(
+        " pay={}",
+        ledger_content_id_text(receipt.payload_id().content_id())
+    ));
+    line.push_str(&format!(
+        " signer={}",
+        ledger_hex_encode(receipt.signer_id().as_bytes())
+    ));
+    line.push_str(&format!(
+        " tenant={}",
+        ledger_hex_encode(receipt.tenant_scope().as_bytes())
+    ));
+    line.push_str(&format!(" plen={}", receipt.payload_length()));
+    line.push_str(&format!(" ann={}", entry.annotations.len()));
+    for annotation in &entry.annotations {
+        line.push_str(&format!(
+            " ans={}",
+            ledger_hex_encode(annotation.namespace().as_bytes())
+        ));
+        line.push_str(&format!(
+            " akey={}",
+            ledger_hex_encode(annotation.key().as_bytes())
+        ));
+        line.push_str(&format!(
+            " aval={}",
+            ledger_hex_encode(annotation.value())
+        ));
+    }
+    line.push_str(&format!(" fu={}", entry.follow_ups.len()));
+    for follow_up in &entry.follow_ups {
+        let canonical = follow_up.envelope.canonical_bytes().unwrap_or_else(|error| {
+            ledger_fail_closed(format!(
+                "follow-up envelope for operation {} does not encode: {error:?}",
+                follow_up.operation_id
+            ))
+        });
+        line.push_str(&format!(
+            " fop={}",
+            ledger_hex_encode(follow_up.operation_id.as_str().as_bytes())
+        ));
+        line.push_str(&format!(" fenv={}", ledger_hex_encode(&canonical)));
+    }
+    line
+}
+
+fn ledger_next<'a>(
+    tokens: &[&'a str],
+    pos: &mut usize,
+    key: &str,
+) -> Result<&'a str, String> {
+    let token = tokens
+        .get(*pos)
+        .ok_or_else(|| format!("record ends before the {key} token"))?;
+    *pos += 1;
+    let prefix = format!("{key}=");
+    token
+        .strip_prefix(prefix.as_str())
+        .ok_or_else(|| format!("expected a {key}= token, found {token:?}"))
+}
+
+fn ledger_text_field(tokens: &[&str], pos: &mut usize, key: &str) -> Result<String, String> {
+    let hex = ledger_next(tokens, pos, key)?;
+    let bytes =
+        ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{key} value is not UTF-8"))
+}
+
+fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String> {
+    let tokens: Vec<&str> = line.split(' ').collect();
+    if tokens.first() != Some(&"adm-ledger-v1") {
+        return Err(format!("record does not start with adm-ledger-v1: {line:?}"));
+    }
+    let mut pos = 1;
+    let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
+        .map_err(|error| format!("recorded operation ID is invalid: {error}"))?;
+    let state = ledger_parse_state(ledger_next(&tokens, &mut pos, "state")?)?;
+    let cursor: usize = ledger_next(&tokens, &mut pos, "cursor")?
+        .parse()
+        .map_err(|_| "recorded prepare cursor is not a number".to_owned())?;
+    let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
+        &tokens,
+        &mut pos,
+        "env",
+    )?)?);
+    let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
+        &tokens,
+        &mut pos,
+        "pay",
+    )?)?);
+    let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
+    let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
+    let payload_length: u64 = ledger_next(&tokens, &mut pos, "plen")?
+        .parse()
+        .map_err(|_| "recorded payload length is not a number".to_owned())?;
+    let receipt = AdmissionReceipt::from_recorded(
+        envelope_id.clone(),
+        payload_id,
+        signer_id,
+        tenant_scope,
+        payload_length,
+    );
+    let annotation_count: usize = ledger_next(&tokens, &mut pos, "ann")?
+        .parse()
+        .map_err(|_| "recorded annotation count is not a number".to_owned())?;
+    let mut annotations = Vec::with_capacity(annotation_count);
+    for _ in 0..annotation_count {
+        let namespace = ledger_text_field(&tokens, &mut pos, "ans")?;
+        let key = ledger_text_field(&tokens, &mut pos, "akey")?;
+        let value_hex = ledger_next(&tokens, &mut pos, "aval")?;
+        let value = ledger_hex_decode(value_hex)
+            .ok_or_else(|| format!("annotation value {value_hex:?} is not hex"))?;
+        annotations.push(
+            Annotation::new(namespace, key, value)
+                .map_err(|error| format!("recorded annotation is invalid: {error}"))?,
+        );
+    }
+    let follow_up_count: usize = ledger_next(&tokens, &mut pos, "fu")?
+        .parse()
+        .map_err(|_| "recorded follow-up count is not a number".to_owned())?;
+    let mut follow_ups = Vec::with_capacity(follow_up_count);
+    for _ in 0..follow_up_count {
+        let follow_up_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "fop")?)
+            .map_err(|error| format!("recorded follow-up ID is invalid: {error}"))?;
+        let envelope_hex = ledger_next(&tokens, &mut pos, "fenv")?;
+        let envelope_bytes = ledger_hex_decode(envelope_hex)
+            .ok_or_else(|| format!("follow-up envelope {envelope_hex:?} is not hex"))?;
+        let envelope = Envelope::decode(&envelope_bytes)
+            .map_err(|error| format!("recorded follow-up envelope does not decode: {error}"))?;
+        follow_ups.push(QueuedOperation {
+            operation_id: follow_up_id,
+            envelope,
+        });
+    }
+    if pos != tokens.len() {
+        return Err(format!(
+            "record has {} unexpected trailing tokens",
+            tokens.len() - pos
+        ));
+    }
+    Ok((
+        operation_id,
+        LedgerEntry {
+            envelope_id,
+            receipt,
+            annotations,
+            prepare_cursor: cursor,
+            follow_ups,
+            state,
+        },
+    ))
+}
+
+/// A durable [`OperationLedger`] backed by one append-only log
+/// file (issue #17179, slice 2): the production counterpart of
+/// [`MemoryOperationLedger`], and the ledger half of this issue
+/// (the policy-epoch source is slice 1; the outbox journal
+/// adapter is slice 3).
+///
+/// Every [`OperationLedger::record`] appends one full entry
+/// snapshot as a single line and fsyncs before returning, so a
+/// record the pipeline acted on is a record a restarted process
+/// reads back. [`OperationLedger::entry`] folds the log
+/// last-record-wins per operation. Records are never edited or
+/// deleted — a state transition is a new line, exactly the
+/// append-only shape the issue names — so the log is also the
+/// audit trail of admission decisions: which envelope each
+/// operation bound, what the gate receipt recorded, how far
+/// prepare progressed, and where the operation rests.
+///
+/// Fail-closed, per the parent oracle: a missing file is an
+/// empty ledger (nothing was ever recorded), but a file that
+/// exists and cannot be read or parsed in full halts the process
+/// via [`ledger_fail_closed`] rather than guessing at state —
+/// see that function for why the trait leaves no safer option.
+///
+/// One ledger object serializes its own reads and writes; the
+/// format assumes a single writing process at a time (the same
+/// assumption slice 1's epoch advance lock makes), with readers
+/// in other processes seeing every fsynced record.
+#[derive(Debug)]
+pub struct FileOperationLedger {
+    path: PathBuf,
+    access_lock: Mutex<()>,
+}
+
+impl FileOperationLedger {
+    /// A ledger over the log at `path`. The file is neither
+    /// created nor read until first use: a missing file is the
+    /// empty ledger, not an implicit state.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            access_lock: Mutex::new(()),
+        }
+    }
+
+    /// The path of the ledger log.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn load(&self) -> BTreeMap<OperationId, LedgerEntry> {
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return BTreeMap::new();
+            }
+            Err(error) => {
+                ledger_fail_closed(format!(
+                    "cannot read ledger record at {}: {error}",
+                    self.path.display()
+                ));
+            }
+        };
+        let mut entries = BTreeMap::new();
+        for (index, line) in content.lines().enumerate() {
+            match ledger_parse_record(line) {
+                Ok((operation_id, entry)) => {
+                    entries.insert(operation_id, entry);
+                }
+                Err(problem) => {
+                    ledger_fail_closed(format!(
+                        "ledger record at {} line {} is corrupt: {problem}",
+                        self.path.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+        entries
+    }
+}
+
+impl OperationLedger for FileOperationLedger {
+    fn entry(&self, operation_id: &OperationId) -> Option<LedgerEntry> {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.load().remove(operation_id)
+    }
+
+    fn record(&self, operation_id: OperationId, entry: LedgerEntry) {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Never append to a log that does not parse in full: the
+        // fold must stay trustworthy for every later reader.
+        let _ = self.load();
+        let mut line = ledger_encode_record(&operation_id, &entry);
+        line.push('\n');
+        let appended = (|| -> Result<(), std::io::Error> {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            std::io::Write::write_all(&mut file, line.as_bytes())?;
+            file.sync_all()
+        })();
+        if let Err(error) = appended {
+            ledger_fail_closed(format!(
+                "cannot append ledger record at {}: {error}",
+                self.path.display()
+            ));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Durable outbox journal (issue #17179, slice 3)
+// ---------------------------------------------------------------------------
+
+/// Halts on a durable outbox record that cannot be trusted,
+/// mirroring [`ledger_fail_closed`]: the [`OutboxJournal`] trait
+/// has no error channel, and the alternatives are all worse than
+/// stopping — dropping a pending record silently breaks
+/// at-least-once delivery (a committed side-effect would never be
+/// retried), and inventing one risks duplicate delivery the
+/// receiver did not dedupe against a real stable ID. An operator
+/// repairs or removes the record and restarts.
+#[allow(clippy::panic)]
+fn outbox_fail_closed(problem: String) -> ! {
+    panic!("durable admission outbox (issue #17179) is unusable: {problem}")
+}
+
+fn outbox_encode_pending(pending: &PendingDelivery) -> String {
+    let receipt = &pending.event.receipt;
+    let mut line = String::from("adm-outbox-v1 kind=pending");
+    line.push_str(&format!(
+        " evid={}",
+        ledger_hex_encode(pending.event_id.as_bytes())
+    ));
+    line.push_str(&format!(
+        " hook={}",
+        ledger_hex_encode(pending.hook_id.as_str().as_bytes())
+    ));
+    line.push_str(&format!(
+        " op={}",
+        ledger_hex_encode(pending.event.operation_id.as_str().as_bytes())
+    ));
+    line.push_str(&format!(
+        " env={}",
+        ledger_content_id_text(pending.event.envelope_id.content_id())
+    ));
+    line.push_str(&format!(
+        " pay={}",
+        ledger_content_id_text(receipt.payload_id().content_id())
+    ));
+    line.push_str(&format!(
+        " signer={}",
+        ledger_hex_encode(receipt.signer_id().as_bytes())
+    ));
+    line.push_str(&format!(
+        " tenant={}",
+        ledger_hex_encode(receipt.tenant_scope().as_bytes())
+    ));
+    line.push_str(&format!(" plen={}", receipt.payload_length()));
+    line.push_str(&format!(" attempts={}", pending.attempts));
+    line.push_str(&format!(
+        " err={}",
+        ledger_hex_encode(pending.last_error.as_bytes())
+    ));
+    line.push_str(&format!(" ann={}", pending.event.annotations.len()));
+    for annotation in &pending.event.annotations {
+        line.push_str(&format!(
+            " ans={}",
+            ledger_hex_encode(annotation.namespace().as_bytes())
+        ));
+        line.push_str(&format!(
+            " akey={}",
+            ledger_hex_encode(annotation.key().as_bytes())
+        ));
+        line.push_str(&format!(
+            " aval={}",
+            ledger_hex_encode(annotation.value())
+        ));
+    }
+    line
+}
+
+fn outbox_encode_cleared(event_id: &str, hook_id: &HookId) -> String {
+    format!(
+        "adm-outbox-v1 kind=cleared evid={} hook={}",
+        ledger_hex_encode(event_id.as_bytes()),
+        ledger_hex_encode(hook_id.as_str().as_bytes())
+    )
+}
+
+fn outbox_parse_record(
+    line: &str,
+) -> Result<(bool, (String, HookId), Option<PendingDelivery>), String> {
+    let tokens: Vec<&str> = line.split(' ').collect();
+    if tokens.first() != Some(&"adm-outbox-v1") {
+        return Err(format!("record does not start with adm-outbox-v1: {line:?}"));
+    }
+    let mut pos = 1;
+    let kind = ledger_next(&tokens, &mut pos, "kind")?;
+    let event_id = ledger_text_field(&tokens, &mut pos, "evid")?;
+    let hook_id = HookId::new(ledger_text_field(&tokens, &mut pos, "hook")?)
+        .map_err(|error| format!("recorded hook ID is invalid: {error}"))?;
+    let key = (event_id.clone(), hook_id);
+    match kind {
+        "cleared" => {
+            if pos != tokens.len() {
+                return Err(format!(
+                    "record has {} unexpected trailing tokens",
+                    tokens.len() - pos
+                ));
+            }
+            Ok((false, key, None))
+        }
+        "pending" => {
+            let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
+                .map_err(|error| format!("recorded operation ID is invalid: {error}"))?;
+            let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(
+                ledger_next(&tokens, &mut pos, "env")?,
+            )?);
+            let payload_id = PayloadId::from_content_id(ledger_parse_content_id(
+                ledger_next(&tokens, &mut pos, "pay")?,
+            )?);
+            let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
+            let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
+            let payload_length: u64 = ledger_next(&tokens, &mut pos, "plen")?
+                .parse()
+                .map_err(|_| "recorded payload length is not a number".to_owned())?;
+            let receipt = AdmissionReceipt::from_recorded(
+                envelope_id.clone(),
+                payload_id,
+                signer_id,
+                tenant_scope,
+                payload_length,
+            );
+            let attempts: u32 = ledger_next(&tokens, &mut pos, "attempts")?
+                .parse()
+                .map_err(|_| "recorded attempts count is not a number".to_owned())?;
+            let last_error = ledger_text_field(&tokens, &mut pos, "err")?;
+            let annotation_count: usize = ledger_next(&tokens, &mut pos, "ann")?
+                .parse()
+                .map_err(|_| "recorded annotation count is not a number".to_owned())?;
+            let mut annotations = Vec::with_capacity(annotation_count);
+            for _ in 0..annotation_count {
+                let namespace = ledger_text_field(&tokens, &mut pos, "ans")?;
+                let key = ledger_text_field(&tokens, &mut pos, "akey")?;
+                let value_hex = ledger_next(&tokens, &mut pos, "aval")?;
+                let value = ledger_hex_decode(value_hex)
+                    .ok_or_else(|| format!("annotation value {value_hex:?} is not hex"))?;
+                annotations.push(
+                    Annotation::new(namespace, key, value)
+                        .map_err(|error| format!("recorded annotation is invalid: {error}"))?,
+                );
+            }
+            if pos != tokens.len() {
+                return Err(format!(
+                    "record has {} unexpected trailing tokens",
+                    tokens.len() - pos
+                ));
+            }
+            let pending = PendingDelivery {
+                event_id: event_id.clone(),
+                hook_id: key.1.clone(),
+                event: OutboxEvent {
+                    event_id,
+                    operation_id,
+                    envelope_id,
+                    receipt,
+                    annotations,
+                },
+                last_error,
+                attempts,
+            };
+            Ok((true, key, Some(pending)))
+        }
+        other => Err(format!("unknown outbox record kind {other:?}")),
+    }
+}
+
+/// A durable [`OutboxJournal`] backed by one append-only log
+/// file (issue #17179, slice 3): the production counterpart of
+/// [`MemoryOutboxJournal`], completing this issue's adapter set
+/// (the policy-epoch source is slice 1; the operation ledger is
+/// slice 2).
+///
+/// Every mutation appends one line and fsyncs before returning:
+/// [`OutboxJournal::record_pending`] appends a full pending
+/// snapshot, [`OutboxJournal::clear`] appends a tombstone.
+/// [`OutboxJournal::pending`] folds the log in order —
+/// last-record-wins per (event ID, hook ID), tombstones remove —
+/// so a delivery that failed before a restart is still pending
+/// after it (at-least-once survives the process), a retry's
+/// updated attempt count replaces the earlier snapshot instead
+/// of duplicating the delivery (dedupe on replay, by the same
+/// stable ID the receiver dedupes on), and a cleared delivery
+/// never resurrects. Records are never edited or deleted, so
+/// the log is also the audit trail of delivery attempts.
+///
+/// Fail-closed, per the parent oracle: a missing file is an
+/// empty journal (nothing was ever recorded pending), but a
+/// file that exists and cannot be read or parsed in full halts
+/// the process via [`outbox_fail_closed`] rather than guessing
+/// at delivery state — see that function for why the trait
+/// leaves no safer option.
+///
+/// One journal object serializes its own reads and writes; the
+/// format assumes a single writing process at a time (the same
+/// assumption the ledger adapter makes), with readers in other
+/// processes seeing every fsynced record.
+#[derive(Debug)]
+pub struct FileOutboxJournal {
+    path: PathBuf,
+    access_lock: Mutex<()>,
+}
+
+impl FileOutboxJournal {
+    /// A journal over the log at `path`. The file is neither
+    /// created nor read until first use: a missing file is the
+    /// empty journal, not an implicit state.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            access_lock: Mutex::new(()),
+        }
+    }
+
+    /// The path of the outbox log.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn load(&self) -> BTreeMap<(String, HookId), PendingDelivery> {
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return BTreeMap::new();
+            }
+            Err(error) => {
+                outbox_fail_closed(format!(
+                    "cannot read outbox record at {}: {error}",
+                    self.path.display()
+                ));
+            }
+        };
+        let mut pending = BTreeMap::new();
+        for (index, line) in content.lines().enumerate() {
+            match outbox_parse_record(line) {
+                Ok((true, key, Some(delivery))) => {
+                    pending.insert(key, delivery);
+                }
+                Ok((false, key, None)) => {
+                    pending.remove(&key);
+                }
+                Ok(_) => {
+                    outbox_fail_closed(format!(
+                        "outbox record at {} line {} is inconsistent",
+                        self.path.display(),
+                        index + 1
+                    ));
+                }
+                Err(problem) => {
+                    outbox_fail_closed(format!(
+                        "outbox record at {} line {} is corrupt: {problem}",
+                        self.path.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+        pending
+    }
+
+    fn append(&self, line: &str) {
+        // Never append to a log that does not parse in full: the
+        // fold must stay trustworthy for every later reader.
+        let _ = self.load();
+        let mut line = line.to_owned();
+        line.push('\n');
+        let appended = (|| -> Result<(), std::io::Error> {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            std::io::Write::write_all(&mut file, line.as_bytes())?;
+            file.sync_all()
+        })();
+        if let Err(error) = appended {
+            outbox_fail_closed(format!(
+                "cannot append outbox record at {}: {error}",
+                self.path.display()
+            ));
+        }
+    }
+}
+
+impl OutboxJournal for FileOutboxJournal {
+    fn record_pending(&self, pending: PendingDelivery) {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.append(&outbox_encode_pending(&pending));
+    }
+
+    fn pending(&self) -> Vec<PendingDelivery> {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.load().into_values().collect()
+    }
+
+    fn clear(&self, event_id: &str, hook_id: &HookId) {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self
+            .load()
+            .contains_key(&(event_id.to_owned(), hook_id.clone()))
+        {
+            self.append(&outbox_encode_cleared(event_id, hook_id));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -1493,5 +2471,284 @@ mod tests {
             rig.ledger.entry(&op("op-child")).is_none(),
             "a follow-up is a request for a new run, never an inline execution"
         );
+    }
+}
+
+#[cfg(test)]
+mod epoch_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use id_core::admission_gate::{GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory};
+    use id_core::id_shape::HashProfile;
+    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+
+    const RAW: HashProfile = HashProfile::RawBlake3_256;
+
+    fn temp_epoch_path(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "id-admission-epoch-{}-{tag}-{n}",
+            std::process::id()
+        ))
+    }
+
+    fn receipt_and_context() -> (AdmissionReceipt, AdmissionContext) {
+        let key = SigningKey::from_bytes(&[11u8; 32]);
+        let payload = vec![1u8; 8];
+        let body = Body {
+            domain: "id/atlas".to_string(),
+            context: "tenant-a".to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "alice".to_string(),
+            key: key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_string(),
+            payload_id: PayloadId::of(RAW, &payload).unwrap(),
+            payload_length: payload.len() as u64,
+        };
+        let envelope = Envelope::sign(body, payload, &key).unwrap();
+        let context = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("alice", key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting(["id/atlas".to_string()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+        (gate.admit(&envelope, &context).unwrap(), context)
+    }
+
+    struct AlwaysOk;
+
+    impl Reauthorizer for AlwaysOk {
+        fn policy_epoch(&self) -> u64 {
+            0
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn missing_record_is_fail_closed() {
+        let path = temp_epoch_path("missing");
+        let source = FilePolicyEpochSource::new(&path);
+        assert_eq!(source.current_epoch(), Err(PolicyEpochError::Missing));
+
+        let (receipt, context) = receipt_and_context();
+        let reauthorizer = DurableEpochReauthorizer::new(
+            FilePolicyEpochSource::new(&path),
+            AlwaysOk,
+        );
+        assert_eq!(reauthorizer.policy_epoch(), POLICY_EPOCH_UNREADABLE);
+        match reauthorizer.reauthorize(&receipt, &context) {
+            Err(AdmissionRejection::Policy { problem }) => {
+                assert!(problem.contains("fail-closed"), "{problem}");
+            }
+            other => panic!("expected fail-closed Policy rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn advance_survives_reopen_and_is_monotone() {
+        let path = temp_epoch_path("monotone");
+        {
+            let source = FilePolicyEpochSource::new(&path);
+            assert_eq!(source.advance_to(7), Ok(7));
+            assert_eq!(source.current_epoch(), Ok(7));
+            assert_eq!(
+                source.advance_to(7),
+                Err(PolicyEpochError::Regression {
+                    current: 7,
+                    attempted: 7
+                })
+            );
+            assert_eq!(
+                source.advance_to(3),
+                Err(PolicyEpochError::Regression {
+                    current: 7,
+                    attempted: 3
+                })
+            );
+        }
+        // A fresh source over the same record — the restart case —
+        // sees the stamped epoch, not a default.
+        let reopened = FilePolicyEpochSource::new(&path);
+        assert_eq!(reopened.current_epoch(), Ok(7));
+        assert_eq!(reopened.advance_to(8), Ok(8));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_record_is_refused_and_never_clobbered() {
+        let path = temp_epoch_path("corrupt");
+        fs::write(&path, "not-an-epoch\n").unwrap();
+        let source = FilePolicyEpochSource::new(&path);
+        assert!(matches!(
+            source.current_epoch(),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        assert!(matches!(
+            source.advance_to(9),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not-an-epoch\n");
+
+        fs::write(&path, "99999999999999999999999999999\n").unwrap();
+        assert!(matches!(
+            source.current_epoch(),
+            Err(PolicyEpochError::Corrupt { .. })
+        ));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wrapper_delegates_when_epoch_is_readable() {
+        let path = temp_epoch_path("delegate");
+        let source = FilePolicyEpochSource::new(&path);
+        assert_eq!(source.advance_to(7), Ok(7));
+        let reauthorizer = DurableEpochReauthorizer::new(source, AlwaysOk);
+        let (receipt, context) = receipt_and_context();
+        assert_eq!(reauthorizer.policy_epoch(), 7);
+        assert!(reauthorizer.reauthorize(&receipt, &context).is_ok());
+        let _ = fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use id_core::admission_gate::{GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory};
+    use id_core::id_shape::HashProfile;
+    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+
+    const RAW: HashProfile = HashProfile::RawBlake3_256;
+
+    fn temp_ledger_path(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "id-admission-ledger-{}-{tag}-{n}",
+            std::process::id()
+        ))
+    }
+
+    fn admitted() -> (AdmissionReceipt, Envelope) {
+        let key = SigningKey::from_bytes(&[11u8; 32]);
+        let payload = vec![1u8; 8];
+        let body = Body {
+            domain: "id/atlas".to_string(),
+            context: "tenant-a".to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "alice".to_string(),
+            key: key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_string(),
+            payload_id: PayloadId::of(RAW, &payload).unwrap(),
+            payload_length: payload.len() as u64,
+        };
+        let envelope = Envelope::sign(body, payload, &key).unwrap();
+        let context = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("alice", key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting(["id/atlas".to_string()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+        (gate.admit(&envelope, &context).unwrap(), envelope)
+    }
+
+    fn sample_entry(receipt: &AdmissionReceipt, envelope: &Envelope) -> LedgerEntry {
+        LedgerEntry {
+            envelope_id: receipt.envelope_id().clone(),
+            receipt: receipt.clone(),
+            annotations: vec![Annotation::new("notes", "k", vec![1, 2, 3]).unwrap()],
+            prepare_cursor: 1,
+            follow_ups: vec![QueuedOperation {
+                operation_id: OperationId::new("op-child").unwrap(),
+                envelope: envelope.clone(),
+            }],
+            state: OpState::Admitted,
+        }
+    }
+
+    #[test]
+    fn round_trip_preserves_the_entry_across_reopen() {
+        let path = temp_ledger_path("round-trip");
+        let (receipt, envelope) = admitted();
+        let entry = sample_entry(&receipt, &envelope);
+        let ledger = FileOperationLedger::new(&path);
+        ledger.record(OperationId::new("op-1").unwrap(), entry);
+        drop(ledger);
+
+        // A fresh ledger over the same log — the restart case —
+        // returns the identical entry, receipt included.
+        let reopened = FileOperationLedger::new(&path);
+        let loaded = reopened
+            .entry(&OperationId::new("op-1").unwrap())
+            .expect("recorded entry survives reopen");
+        assert_eq!(loaded.envelope_id, receipt.envelope_id().clone());
+        assert_eq!(loaded.receipt, receipt);
+        assert_eq!(loaded.annotations.len(), 1);
+        assert_eq!(loaded.annotations[0].namespace(), "notes");
+        assert_eq!(loaded.annotations[0].key(), "k");
+        assert_eq!(loaded.annotations[0].value(), &[1, 2, 3]);
+        assert_eq!(loaded.prepare_cursor, 1);
+        assert_eq!(loaded.follow_ups.len(), 1);
+        assert_eq!(
+            loaded.follow_ups[0].operation_id,
+            OperationId::new("op-child").unwrap()
+        );
+        assert_eq!(loaded.follow_ups[0].envelope, envelope);
+        assert_eq!(loaded.state, OpState::Admitted);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn missing_file_is_an_empty_ledger() {
+        let path = temp_ledger_path("missing");
+        let ledger = FileOperationLedger::new(&path);
+        assert!(ledger.entry(&OperationId::new("op-none").unwrap()).is_none());
+    }
+
+    #[test]
+    fn last_record_wins_for_state_transitions() {
+        let path = temp_ledger_path("transitions");
+        let (receipt, envelope) = admitted();
+        let mut entry = sample_entry(&receipt, &envelope);
+        let ledger = FileOperationLedger::new(&path);
+        let operation_id = OperationId::new("op-1").unwrap();
+        ledger.record(operation_id.clone(), entry.clone());
+        entry.state = OpState::Committed;
+        ledger.record(operation_id.clone(), entry);
+        let loaded = ledger.entry(&operation_id).expect("entry recorded");
+        assert_eq!(loaded.state, OpState::Committed);
+        // The append-only log kept both snapshots.
+        let content = fs::read_to_string(&path).unwrap();
+        assert_eq!(content.lines().count(), 2);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    #[should_panic(expected = "durable admission ledger")]
+    fn corrupt_record_fails_closed() {
+        let path = temp_ledger_path("corrupt");
+        fs::write(&path, "adm-ledger-v1 op=zz state=admitted\n").unwrap();
+        let ledger = FileOperationLedger::new(&path);
+        let _ = ledger.entry(&OperationId::new("op-1").unwrap());
     }
 }

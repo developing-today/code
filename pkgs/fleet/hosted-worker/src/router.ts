@@ -25,6 +25,7 @@ import { routes as ingestionRoutes } from "./routes/ingestion.ts";
 import { routes as kvRoutes } from "./routes/kv.ts";
 import { routes as queryRoutes } from "./routes/query.ts";
 import { routes as queueRoutes } from "./routes/queue.ts";
+import { routes as secretsRoutes } from "./routes/secrets.ts";
 import { routes as sessionRoutes } from "./routes/sessions.ts";
 import { routes as stampingRoutes } from "./routes/stamping.ts";
 import { routes as syncRoutes } from "./routes/sync.ts";
@@ -84,6 +85,7 @@ export const ROUTES: RouteDef[] = [
   ...syncRoutes,
   ...bridgeRoutes,
   ...kvRoutes,
+  ...secretsRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {

@@ -155,10 +155,7 @@ describe("PM worker surface C wiring (H4 #14262)", () => {
     expect(issued.status).toBe(503);
     const whoami = await handlePmServiceFetch(new Request(`${BASE}/api/agent/whoami`), env);
     expect(whoami.status).toBe(503);
-    const token = await handlePmServiceFetch(
-      new Request(`${BASE}/oauth/token`, { method: "POST", body: "{}" }),
-      env,
-    );
+    const token = await handlePmServiceFetch(new Request(`${BASE}/oauth/token`, { method: "POST", body: "{}" }), env);
     expect(token.status).toBe(503);
   });
 

@@ -37,6 +37,7 @@
 - [ESP32](microcontrollers/esp32.md)
 
 - [High-level roadmap](roadmap/high-level-roadmap.md)
+- [Issue map](roadmap/issue-map.md)
 - [Gaps and open questions](plans/gaps-and-open-questions.md)
 
 - [Keeping this book current](development/keeping-this-book-current.md)

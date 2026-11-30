@@ -32,14 +32,14 @@ Three separations govern everything below:
 
 One invocation is one JSON object; the server never parses a shell string.
 
-| Field | Meaning |
-|---|---|
-| `argv` | Full argument vector, element 0 = subcommand name. Exact parity with the local CLI: every flag and positional the CLI accepts is expressible, and nothing is expressible that the CLI would reject. |
-| `env` | Map of environment variables for this invocation only. Server-side defaults apply first; the map overrides per key; a `null` value unsets. Secrets travel here, never in `argv`. |
-| `cwd` | Optional working-directory token (a capability-scoped path ID, not a raw host path; see §6). |
-| `input` | Input-stream declaration (§2.1). |
-| `output` | Requested output mode: `stream` (events as produced), `collect` (plain REST response at exit), or `session` (return a session ID immediately; §3). |
-| `client` | Client announcement (§6): kind, presentation capabilities, transports supported. |
+| Field    | Meaning                                                                                                                                                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `argv`   | Full argument vector, element 0 = subcommand name. Exact parity with the local CLI: every flag and positional the CLI accepts is expressible, and nothing is expressible that the CLI would reject. |
+| `env`    | Map of environment variables for this invocation only. Server-side defaults apply first; the map overrides per key; a `null` value unsets. Secrets travel here, never in `argv`.                    |
+| `cwd`    | Optional working-directory token (a capability-scoped path ID, not a raw host path; see §6).                                                                                                        |
+| `input`  | Input-stream declaration (§2.1).                                                                                                                                                                    |
+| `output` | Requested output mode: `stream` (events as produced), `collect` (plain REST response at exit), or `session` (return a session ID immediately; §3).                                                  |
+| `client` | Client announcement (§6): kind, presentation capabilities, transports supported.                                                                                                                    |
 
 The response to a `collect` invocation is the command's exit code, its
 complete stdout/stderr, and the IDs of any data objects it produced. A
@@ -71,16 +71,16 @@ keeps the command's own TTY detection truthful for its whole life.
 
 States: `starting → running → (detached ⇄ attached) → exited | expired`.
 
-| Operation | Semantics |
-|---|---|
-| `start session` | Creates the session, starts the invocation, returns the session ID immediately — before any output exists. |
-| `attach` | Subscribes a transport (§4) to the session's event stream. Any number of attaches over the session's life; each attach names its transport independently. |
-| `receive since last time` | Replay every retained event after the client's last acknowledged sequence number, then live events. Events are sequence-numbered per session; the ack is the resume token. |
-| `receive after <seq>` | Replay retained events strictly after `<seq>`, then live. |
+| Operation                        | Semantics                                                                                                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start session`                  | Creates the session, starts the invocation, returns the session ID immediately — before any output exists.                                                                                      |
+| `attach`                         | Subscribes a transport (§4) to the session's event stream. Any number of attaches over the session's life; each attach names its transport independently.                                       |
+| `receive since last time`        | Replay every retained event after the client's last acknowledged sequence number, then live events. Events are sequence-numbered per session; the ack is the resume token.                      |
+| `receive after <seq>`            | Replay retained events strictly after `<seq>`, then live.                                                                                                                                       |
 | `receive before and after <seq>` | A window: the retained events immediately before `<seq>` (bounded by the retention cap) plus everything after — for clients that need local context around a point, e.g. re-rendering a screen. |
-| `receive all` | The full retained log from sequence 0, then live. |
-| `detach` | Client goes away; the command keeps running; the event log keeps accruing up to the retention cap. |
-| `close` | Client ends the session: a running command receives SIGTERM, then SIGKILL after a grace period. |
+| `receive all`                    | The full retained log from sequence 0, then live.                                                                                                                                               |
+| `detach`                         | Client goes away; the command keeps running; the event log keeps accruing up to the retention cap.                                                                                              |
+| `close`                          | Client ends the session: a running command receives SIGTERM, then SIGKILL after a grace period.                                                                                                 |
 
 **Retention and timeouts.** Nothing is kept indefinitely. Each session has
 an idle timeout (no attach and no input) after which it is closed and its
@@ -101,12 +101,12 @@ All transports carry the same events: `output.stdout`, `output.stderr`,
 `input.*` (§2.1), `exit` (code + signal), `gap`, `ping`. They differ only
 in directionality and reachability:
 
-| Transport | Direction | Attach style | Use when |
-|---|---|---|---|
-| REST (request/response) | one-shot | `collect` output, or one `receive` call | The app closes immediately; scripts; one-call bundle/page fetches (§5). |
-| SSE | server → client stream | `attach` for output; input via separate REST POSTs to the session | Browsers and simple clients; output-heavy sessions; the default attach. |
-| WebSocket | full duplex | one connection carries output down and `input.*` up | Interactive typing with low latency; terminal presentation (§5). |
-| WebTransport | full duplex, multi-stream | output, input, and per-asset streams on separate stream IDs | Many concurrent sessions or asset-heavy apps; unreliable-datagram side channel for presence/typing indicators. |
+| Transport               | Direction                 | Attach style                                                      | Use when                                                                                                       |
+| ----------------------- | ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| REST (request/response) | one-shot                  | `collect` output, or one `receive` call                           | The app closes immediately; scripts; one-call bundle/page fetches (§5).                                        |
+| SSE                     | server → client stream    | `attach` for output; input via separate REST POSTs to the session | Browsers and simple clients; output-heavy sessions; the default attach.                                        |
+| WebSocket               | full duplex               | one connection carries output down and `input.*` up               | Interactive typing with low latency; terminal presentation (§5).                                               |
+| WebTransport            | full duplex, multi-stream | output, input, and per-asset streams on separate stream IDs       | Many concurrent sessions or asset-heavy apps; unreliable-datagram side channel for presence/typing indicators. |
 
 A session is transport-agnostic: attach over SSE now, re-attach over
 WebSocket later; the sequence numbers, not the connection, define
@@ -118,12 +118,12 @@ Produced by the ID binary; when fleet connects to a remote ID server,
 fleet passes through and the **client-side ID binary** does the
 conversion, so presentation bytes are generated where they are viewed.
 
-| Output | Produced by | Notes |
-|---|---|---|
-| Per-asset hosting (HTML, JS, CSS, images, JS libraries) | ID server's asset host, from assets the app returns | Apps return native DOM/JS/CSS/HTML or reference assets; the server hosts each asset at a stable per-session URL so multi-page apps work asset-by-asset. |
-| Bundle (zip / .tar.gz / .tar.zst) | ID binary's bundler, from the app's asset set | The whole web version in one call — for clients that get only one or two calls. |
-| Single-file HTML | ID binary's inliner | Everything inlined into one HTML file; for multi-page apps the inlined JS switches between pages client-side. Same one-call constraint as bundles, for direct browser opening. |
-| Terminal (ASCII/text) | ID binary's server-side renderer | The same app rendered to text and carried over SSH (ID in REST mode, rendered on their side), WebSocket, WebTransport, or REST+SSE — the web analogue of fleet's SSH mode. Fleet serving a port passes it through to the ID endpoint unchanged. |
+| Output                                                  | Produced by                                         | Notes                                                                                                                                                                                                                                           |
+| ------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-asset hosting (HTML, JS, CSS, images, JS libraries) | ID server's asset host, from assets the app returns | Apps return native DOM/JS/CSS/HTML or reference assets; the server hosts each asset at a stable per-session URL so multi-page apps work asset-by-asset.                                                                                         |
+| Bundle (zip / .tar.gz / .tar.zst)                       | ID binary's bundler, from the app's asset set       | The whole web version in one call — for clients that get only one or two calls.                                                                                                                                                                 |
+| Single-file HTML                                        | ID binary's inliner                                 | Everything inlined into one HTML file; for multi-page apps the inlined JS switches between pages client-side. Same one-call constraint as bundles, for direct browser opening.                                                                  |
+| Terminal (ASCII/text)                                   | ID binary's server-side renderer                    | The same app rendered to text and carried over SSH (ID in REST mode, rendered on their side), WebSocket, WebTransport, or REST+SSE — the web analogue of fleet's SSH mode. Fleet serving a port passes it through to the ID endpoint unchanged. |
 
 Apps declare which outputs they can feed (assets, bundle, terminal); the
 binary derives the rest where it mechanically can (inlining from assets,

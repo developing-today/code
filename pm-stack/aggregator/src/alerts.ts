@@ -1645,7 +1645,10 @@ export function startAlertEngine(
     try {
       const store = await getAlertsStore();
       if (store)
-        await runAlertTick(cfg, store, sendPush, { dashboardSnapshot, costAnomalyEvidence: options.costAnomalyEvidence });
+        await runAlertTick(cfg, store, sendPush, {
+          dashboardSnapshot,
+          costAnomalyEvidence: options.costAnomalyEvidence,
+        });
     } catch (err) {
       console.error(`alerts engine: tick failed (${err instanceof Error ? err.message : "error"})`);
     } finally {

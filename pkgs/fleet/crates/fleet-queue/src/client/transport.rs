@@ -537,11 +537,7 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 /// and route-reporting callers (`fleet queue health`, and through
 /// it `fleet agent doctor`) can name the route instead of a bare
 /// "answers".
-pub(super) fn finish_hosted_response(
-    status: u64,
-    text: &str,
-    base: &str,
-) -> Result<Value, String> {
+pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Result<Value, String> {
     let parsed: Result<Value, _> = serde_json::from_str(text);
     if status == 401 {
         die(3, "hosted queue door rejected the service token (HTTP 401)");
@@ -554,7 +550,10 @@ pub(super) fn finish_hosted_response(
             .and_then(|e| e.as_str())
             .unwrap_or("hosted queue door error")
             .to_string();
-        die(3, &format!("hosted queue door at {base} answered HTTP {status}: {msg}"));
+        die(
+            3,
+            &format!("hosted queue door at {base} answered HTTP {status}: {msg}"),
+        );
     }
     let mut parsed = parsed.map_err(|e| {
         format!("hosted queue door answered HTTP {status} with invalid JSON body: {e}")
@@ -610,9 +609,7 @@ pub(super) fn broker_roundtrip_native(path: &str, body: &Value) -> Result<Value,
                 // shape the hosted door exists for, and
                 // `broker_roundtrip` can only fall through on Err.
                 if status == 401 {
-                    return Err(
-                        "queue-broker rejected the client token (HTTP 401)".to_string()
-                    );
+                    return Err("queue-broker rejected the client token (HTTP 401)".to_string());
                 }
                 if status >= 400 {
                     let msg = body
@@ -1160,7 +1157,10 @@ mod bounded_tests {
         // the fallback, blanks count as unconfigured, and a
         // trailing slash never reaches the request URL.
         assert_eq!(
-            hosted_queue_url_from(Some(" https://door.example/ "), Some("https://file.example")),
+            hosted_queue_url_from(
+                Some(" https://door.example/ "),
+                Some("https://file.example")
+            ),
             Some("https://door.example".to_string())
         );
         assert_eq!(

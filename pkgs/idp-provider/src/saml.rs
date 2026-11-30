@@ -9,12 +9,18 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use chrono::{Duration, Utc};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
 use samael::{
+    attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},
+    idp::response_builder::{ResponseAttribute, build_response_template},
+    schema::{Assertion, AttributeStatement, AudienceRestriction, Conditions},
     signature::{DigestAlgorithm, Signature},
     traits::ToXml,
 };
+
+pub mod sso;
 
 const HTTP_POST: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
 const HTTP_REDIRECT: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
@@ -59,6 +65,80 @@ impl MetadataSigner {
         })
     }
 
+    /// Build a signed POST response for one validated SP-initiated request.
+    /// Both the assertion and response are separately signed with the pinned
+    /// RSA-SHA256/XML-DSig implementation selected by the provider design.
+    pub fn signed_response(
+        &self,
+        account_id: &str,
+        audience: &str,
+        acs_url: &str,
+        request_id: &str,
+        attributes: &[Attribute],
+    ) -> Result<String, String> {
+        let certificate = CertificateDer::from(self.certificate_der.clone());
+        let empty_attributes: [ResponseAttribute<'_>; 0] = [];
+        let mut response = build_response_template(
+            &certificate,
+            account_id,
+            audience,
+            &self.issuer,
+            acs_url,
+            request_id,
+            &empty_attributes,
+        );
+        let mut assertion = response
+            .assertion
+            .take()
+            .ok_or("samael response builder omitted the assertion")?;
+        let now = Utc::now();
+        let expires = now + Duration::minutes(5);
+        if let Some(subject) = assertion.subject.as_mut() {
+            if let Some(name_id) = subject.name_id.as_mut() {
+                name_id.format = Some(PERSISTENT_NAME_ID.to_string());
+            }
+            if let Some(confirmations) = subject.subject_confirmations.as_mut() {
+                for confirmation in confirmations {
+                    if let Some(data) = confirmation.subject_confirmation_data.as_mut() {
+                        data.not_before = Some(now - Duration::seconds(60));
+                        data.not_on_or_after = Some(expires);
+                        data.recipient = Some(acs_url.to_string());
+                        data.in_response_to = Some(request_id.to_string());
+                    }
+                }
+            }
+        }
+        assertion.conditions = Some(Conditions {
+            not_before: Some(now - Duration::seconds(60)),
+            not_on_or_after: Some(expires),
+            audience_restrictions: Some(vec![AudienceRestriction {
+                audience: vec![audience.to_string()],
+            }]),
+            one_time_use: None,
+            proxy_restriction: None,
+        });
+        assertion.attribute_statements = Some(vec![AttributeStatement {
+            attributes: attributes.to_vec(),
+        }]);
+        assertion.signature = Some(Signature::template(&assertion.id, &certificate));
+        set_sha256_digest(&mut assertion.signature);
+        let assertion_xml = assertion
+            .to_string()
+            .map_err(|e| format!("SAML assertion serialization failed: {e}"))?;
+        let signed_assertion_xml = Crypto::sign_xml(assertion_xml, &self.private_key_der)
+            .map_err(|e| format!("SAML assertion signing failed: {e}"))?;
+        let signed_assertion = signed_assertion_xml
+            .parse::<Assertion>()
+            .map_err(|e| format!("signed SAML assertion parse failed: {e}"))?;
+        response.assertion = Some(signed_assertion);
+        set_sha256_digest(&mut response.signature);
+        let response_xml = response
+            .to_string()
+            .map_err(|e| format!("SAML response serialization failed: {e}"))?;
+        Crypto::sign_xml(response_xml, &self.private_key_der)
+            .map_err(|e| format!("SAML response signing failed: {e}"))
+    }
+
     /// Build an IdP metadata document advertising the profile selected in
     /// the SAML design record and sign the root EntityDescriptor with XML-DSig.
     pub fn metadata_xml(&self) -> Result<String, String> {
@@ -87,6 +167,14 @@ impl MetadataSigner {
         );
         Crypto::sign_xml(unsigned.as_bytes(), &self.private_key_der)
             .map_err(|e| format!("SAML metadata signing failed: {e}"))
+    }
+}
+
+fn set_sha256_digest(signature: &mut Option<Signature>) {
+    if let Some(signature) = signature {
+        for reference in &mut signature.signed_info.reference {
+            reference.digest_method.algorithm = DigestAlgorithm::Sha256;
+        }
     }
 }
 

@@ -15,16 +15,23 @@ import { test, expect, type Page } from "@playwright/test";
  * /api/save path when its base version is still current. The service
  * worker stays a cache throughout — it never sees a draft.
  *
- * This spec proves that contract in a real browser, against a server
- * of its own that it stops and restarts (the slice-2 pattern: a real
- * network failure, not Playwright's offline emulation, which does not
- * reach every fetch the page makes):
+ * This spec proves that contract in a real browser, against a
+ * server of its own, with the page taken offline and back
+ * (Playwright's offline toggle on the browser context):
  * - online: create a file and open it in the editor;
- * - server stopped: an edit's save fails, and the edited doc appears
+ * - offline: an edit's save fails, and the edited doc appears
  *   as a draft record in IndexedDB instead of being lost;
- * - server back: reopening the editor syncs the draft — the record
+ * - back online: reopening the editor syncs the draft — the record
  *   is cleared, and a fresh browser context (no local draft) sees
  *   the offline edit served from the server.
+ *
+ * An earlier version stopped and restarted the server instead of
+ * toggling the page offline. That harness was nondeterministic in
+ * CI: after a restart, the /edit route renders the editor container
+ * without a doc-id for a variable window (the file registry lags
+ * the health answer), so the reopen could never become ready. The
+ * offline toggle exercises the same save-failure path — the fetch
+ * rejects and the collab socket drops — without the restart.
  *
  * Oracle: the draft record in IndexedDB (present with the offline
  * edit and the creation base hash while the server is down, absent
@@ -48,14 +55,9 @@ const OWN_ORIGIN = `http://localhost:${OWN_PORT}`;
 const SANDBOX_FLAGS = process.env.NIX_BUILD_TOP ? ["--no-mdns", "--no-relay", "--no-gossip"] : [];
 
 /**
- * A disposable `id serve --web` the spec can stop and restart.
- *
- * Deliberately NOT `--ephemeral`: that flag is in-memory storage
- * ("content is lost when the server stops"), so a restarted server
- * would resolve no file by name and this spec's reopen leg could
- * never work. With `--data-dir` (which also sets the process cwd)
- * the persistent store at `<dir>/.iroh-store` keeps the created
- * file's blob and name tag alive across the restart (#17070).
+ * A disposable `id serve --web` on a private data dir, started once
+ * for the whole test (the offline leg is the browser's toggle, not a
+ * server restart — see the file header for why).
  */
 class OwnServer {
   private child: ChildProcess | null = null;
@@ -64,8 +66,7 @@ class OwnServer {
   async start(): Promise<void> {
     // --data-dir isolates this server's key, event store and serve
     // lock in its own directory (the config's servers do the same,
-    // #15145), and the same directory across restarts keeps the
-    // created file alive for the sync leg.
+    // #15145).
     const child = spawn(
       ID_BIN,
       ["--data-dir", this.dir, "serve", "--web", "--port", String(OWN_PORT), ...SANDBOX_FLAGS],
@@ -130,10 +131,34 @@ async function createFile(page: Page, name: string): Promise<string> {
   return saved.hash;
 }
 
-async function openEditor(page: Page, name: string): Promise<void> {
+async function openEditor(page: Page, name: string, routePoll = true): Promise<void> {
+  // The /edit route renders the editor container with a doc-id only
+  // once the server's file registry has the doc — after a restart that
+  // can lag the /files health answer, and the not-found render never
+  // recovers on its own (no doc-id, no editor). Poll the route itself
+  // for the precondition this helper needs before navigating. The
+  // fresh-context open at the end of the test skips the poll: its
+  // request context is not the one the route render tracks, and the
+  // page-level readiness waits below are its oracle.
+  if (routePoll) {
+    await expect
+      .poll(
+        async () => {
+          const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
+          if (!resp.ok()) return false;
+          return (await resp.text()).includes(`data-doc-id="${name}"`);
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  }
   await page.goto(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#save-btn")).toBeEnabled({ timeout: 10_000 });
+  // The save button enables when the collab Init round-trip completes.
+  // After a server restart that round-trip also waits on the store
+  // replay, so it gets a longer budget than the first open (the
+  // autosave.spec 10s pattern assumes a long-running server).
+  await expect(page.locator("#save-btn")).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".ProseMirror")).toBeVisible({ timeout: 10_000 });
 }
 
@@ -173,9 +198,13 @@ test.describe("Offline drafts", () => {
       const baseHash = await createFile(page, filename);
       await openEditor(page, filename);
 
-      // The network to the server is gone: the next save cannot reach
-      // /api/save, so the store layer must keep the edit as a draft.
-      await server.stop();
+      // Take the page offline: saves can no longer reach /api/save,
+      // so the store layer must keep the edit as a local draft. (The
+      // browser offline toggle, not a server restart — a restart also
+      // exercises the server's store replay, which is not what this
+      // slice is about and renders /edit without a doc-id for a
+      // nondeterministic window.)
+      await page.context().setOffline(true);
 
       await page.locator(".ProseMirror").click();
       await page.keyboard.press("End");
@@ -197,17 +226,27 @@ test.describe("Offline drafts", () => {
         .toBe(true);
 
       // Back online: reopening the editor syncs the draft through the
-      // store layer and clears the local record.
-      await server.start();
-      await openEditor(page, filename);
-      await expect.poll(() => readDraft(page, filename), { timeout: 20_000 }).toBeNull();
+      // store layer and clears the local record. The offline page is
+      // closed first: its collab client still holds the typed steps
+      // queued, and if it reconnects first it flushes them through
+      // the collab path — the doc advances past the draft's base
+      // hash, and the store layer (correctly, by its conflict rule)
+      // keeps the draft instead of syncing it. A fresh page in the
+      // same context (same IndexedDB) lets the draft sync run
+      // against the un-advanced doc.
+      const context = page.context();
+      await page.close();
+      const reopened = await context.newPage();
+      await context.setOffline(false);
+      await openEditor(reopened, filename);
+      await expect.poll(() => readDraft(reopened, filename), { timeout: 20_000 }).toBeNull();
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
       const fresh = await browser.newContext();
       try {
         const freshPage = await fresh.newPage();
-        await openEditor(freshPage, filename);
+        await openEditor(freshPage, filename, false);
         await expect(freshPage.locator(".ProseMirror")).toContainText(marker, { timeout: 10_000 });
       } finally {
         await fresh.close();

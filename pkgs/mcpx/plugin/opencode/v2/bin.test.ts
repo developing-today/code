@@ -89,6 +89,11 @@ const discoverWithEnv = async (env: Record<string, string | undefined>) => {
 };
 
 describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
+  // Every case spawns the real executable through runBin; the first
+  // spawn in the file pays the cold start, which bun's 5s default does
+  // not cover under the nightly stress suite's parallel load — the
+  // sibling bin-args.test.ts timed out at 5000.01ms in run 46433738642
+  // (#17221, fixed in #17229). Same remedy: an explicit 30s.
   test("cli runs the configured executable: alpha answers when MCPX_PLUGIN_BIN names alpha", async () => {
     const content = await discoverWithEnv({
       MCPX_PLUGIN_BACKEND: "cli",
@@ -96,7 +101,7 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
     });
     expect(content).toContain("stub-alpha answering:");
     expect(content).not.toContain("stub-beta");
-  });
+  }, 30_000);
 
   test("pointing the same setting at beta makes beta answer instead — the setting alone decides", async () => {
     const content = await discoverWithEnv({
@@ -105,12 +110,12 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
     });
     expect(content).toContain("stub-beta answering:");
     expect(content).not.toContain("stub-alpha");
-  });
+  }, 30_000);
 
   test("auto with no daemon reachable falls back through the same configured executable", async () => {
     const content = await discoverWithEnv({ MCPX_PLUGIN_BIN: alpha });
     expect(content).toContain("stub-alpha answering:");
-  });
+  }, 30_000);
 
   test("a configured path that names nothing runnable yields the no-binary refusal, not a silent substitute", async () => {
     const content = await discoverWithEnv({
@@ -119,5 +124,5 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
     });
     expect(content).toContain("no mcpx binary could be run");
     expect(content).not.toContain("answering:");
-  });
+  }, 30_000);
 });

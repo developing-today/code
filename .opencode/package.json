@@ -4,5 +4,8 @@
     "@opencode-ai/plugin": "1.19.6",
     "opencode-mem": "2.44.0",
     "true-mem": "^1.4.1"
+  },
+  "overrides": {
+    "glob@^13.0.0": "13.0.7"
   }
 }

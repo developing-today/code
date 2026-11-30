@@ -453,6 +453,39 @@ impl Document {
         }
         new_count
     }
+
+    /// Replace the document wholesale with content saved outside the
+    /// step history (#17186): an `/api/save` (or any other writer)
+    /// moved the file's binding while this session was live, so the
+    /// in-memory document no longer describes the file. The base doc,
+    /// the step model, and the content size are rebuilt from the saved
+    /// bytes, the step history is cleared, and the version restarts
+    /// at 0, so a client joining after the reset inits from the saved
+    /// content instead of replaying the pre-save document. The steps
+    /// write lock is held across the whole replacement, serializing
+    /// against [`Self::try_apply_steps`]: a batch built on the
+    /// pre-reset version observes the reset version afterwards and is
+    /// refused as a version mismatch rather than applying onto a
+    /// document it never saw. The stored hash is set to `new_hash`,
+    /// the binding the saved content was read under.
+    pub async fn reset_to_saved_content(
+        &self,
+        content: &[u8],
+        filename: Option<&str>,
+        new_hash: &str,
+    ) {
+        use std::sync::atomic::Ordering;
+        let (new_doc, _detected_mode) = content_to_document(Some(content), filename);
+        let mut steps = self.steps.write().await;
+        *self.doc_model.write().await = (new_doc.clone(), DocModel::from_doc(&new_doc, self.mode));
+        self.content_size
+            .store(document_content_size(&new_doc, self.mode), Ordering::SeqCst);
+        *self.doc.write().await = new_doc;
+        steps.clear();
+        self.version.store(0, Ordering::SeqCst);
+        drop(steps);
+        new_hash.clone_into(&mut *self.hash.write().await);
+    }
 }
 
 impl Default for Document {
@@ -808,7 +841,32 @@ impl CollabState {
     ) -> Arc<Document> {
         let read = self.documents.read().await;
         if let Some(doc) = read.get(key) {
-            return Arc::clone(doc);
+            let doc = Arc::clone(doc);
+            drop(read);
+            // #17186: the caller resolved the file's *current* binding
+            // and loaded its bytes before calling here. When that hash
+            // differs from the live session's stored hash, the binding
+            // moved under the session — an out-of-session save the
+            // session document never saw — so returning the session
+            // untouched would hand the joiner the pre-save content.
+            // Reset the session to the saved content instead. An empty
+            // hash on either side names no binding (note sessions and
+            // unbound files) and never resets, and neither does a
+            // caller that loaded no content.
+            if !hash.is_empty() {
+                let stored = doc.hash.read().await.clone();
+                if !stored.is_empty()
+                    && stored != hash
+                    && let Some(content) = initial_content
+                {
+                    tracing::info!(
+                        "[collab] Session '{key}' is stale: binding moved {stored} -> {hash} outside the session; resetting to the saved content"
+                    );
+                    doc.reset_to_saved_content(content, mode_filename, hash)
+                        .await;
+                }
+            }
+            return doc;
         }
         drop(read);
 
@@ -3448,7 +3506,11 @@ mod tests {
             .await;
         assert_eq!(*doc1.hash.read().await, "hash_aaa");
 
-        // Same filename, different hash → returns same document (session persists)
+        // Same filename, different hash → returns same document (session
+        // persists), but #17186: a different hash means the file's
+        // binding moved outside the session, so the session is reset
+        // to the content the caller loaded under the new binding
+        // instead of keeping the pre-save document.
         let doc2 = collab
             .get_or_create("test.txt", "hash_bbb", Some(b"world"))
             .await;
@@ -3456,8 +3518,11 @@ mod tests {
             Arc::ptr_eq(&doc1, &doc2),
             "Same filename must return the same Document Arc"
         );
-        // Hash should remain from the first creation (not overwritten)
-        assert_eq!(*doc2.hash.read().await, "hash_aaa");
+        assert_eq!(*doc2.hash.read().await, "hash_bbb");
+        assert!(
+            doc2.doc.read().await.to_string().contains("world"),
+            "A binding move must reset the session to the saved content"
+        );
 
         // Different filename → different document
         let doc3 = collab
@@ -3543,6 +3608,33 @@ mod tests {
         // Verify no documents were created as a side effect
         let read = collab.documents.read().await;
         assert!(read.is_empty());
+    }
+
+    // #17186: a joiner who resolved a newer binding than the live
+    // session's resets the session; a joiner at the same binding, or
+    // one who loaded no content, leaves the session untouched.
+    #[allow(clippy::unwrap_used)]
+    #[tokio::test]
+    async fn test_get_or_create_same_hash_keeps_session_untouched() {
+        let collab = CollabState::default();
+        let doc1 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        let doc2 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        assert!(Arc::ptr_eq(&doc1, &doc2));
+        assert_eq!(*doc2.hash.read().await, "hash_same");
+        assert!(
+            doc2.doc.read().await.to_string().contains("original"),
+            "Same binding must not reset the session"
+        );
+
+        // A moved binding with no loaded content cannot reset either:
+        // there is nothing truthful to reset to.
+        let doc3 = collab.get_or_create("keep.txt", "hash_other", None).await;
+        assert!(Arc::ptr_eq(&doc1, &doc3));
+        assert_eq!(*doc3.hash.read().await, "hash_same");
     }
 
     #[allow(clippy::unwrap_used)]

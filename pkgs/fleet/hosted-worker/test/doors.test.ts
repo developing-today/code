@@ -19,7 +19,9 @@
 // stands as the invariant's guard for any future skeleton door;
 // the sync door's behaviour is covered by test/sync.test.ts. The
 // bridge door (#14373) joined DOOR_ROUTES live, never a stub; its
-// behaviour is covered by test/bridge.test.ts.
+// behaviour is covered by test/bridge.test.ts. The secrets door
+// (#17180) joined DOOR_ROUTES live, never a stub; its behaviour is
+// covered by test/secrets-door.test.ts.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -40,6 +42,8 @@ const DOOR_ROUTES: { method: string; path: string; fillingIssue: string }[] = [
   { method: "POST", path: "/v1/bridge/send", fillingIssue: "#14373" },
   { method: "GET", path: "/v1/bridge/agents", fillingIssue: "#14373" },
   { method: "GET", path: "/v1/bridge/messages", fillingIssue: "#14373" },
+  { method: "GET", path: "/v1/secrets/lookup", fillingIssue: "#17180" },
+  { method: "POST", path: "/v1/secrets/sync", fillingIssue: "#17180" },
 ];
 
 const STUB_ROUTES = DOOR_ROUTES.filter(
@@ -52,7 +56,9 @@ const STUB_ROUTES = DOOR_ROUTES.filter(
     r.path !== "/v1/sync/queue-github" &&
     r.path !== "/v1/bridge/send" &&
     r.path !== "/v1/bridge/agents" &&
-    r.path !== "/v1/bridge/messages",
+    r.path !== "/v1/bridge/messages" &&
+    r.path !== "/v1/secrets/lookup" &&
+    r.path !== "/v1/secrets/sync",
 );
 
 test("every door route refuses an unauthenticated request", async () => {

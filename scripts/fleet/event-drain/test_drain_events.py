@@ -85,7 +85,12 @@ def issue_event(event_id: int, number: int) -> dict:
     return {
         "id": event_id,
         "kind": "issue_new",
-        "detail": {"repo": REPO, "number": number, "title": f"issue {number}", "delivery_id": f"d-{event_id}"},
+        "detail": {
+            "repo": REPO,
+            "number": number,
+            "title": f"issue {number}",
+            "delivery_id": f"d-{event_id}",
+        },
         "created_at": NOW,
     }
 
@@ -119,7 +124,9 @@ class TestHighWater(unittest.TestCase):
 
 class TestFailureMidDrain(unittest.TestCase):
     def test_failure_mid_drain_keeps_signal_and_cursor(self):
-        store = base_store([issue_event(1, 101), issue_event(2, 102), issue_event(3, 103)])
+        store = base_store(
+            [issue_event(1, 101), issue_event(2, 102), issue_event(3, 103)]
+        )
         failing_key = dedupe_key_for("issue_new", {"repo": REPO, "number": 102})
         enqueuer = RecordingEnqueuer(fail_on_key=failing_key)
         entry = drain_kind(store, enqueuer, "issue_new", NOW, run=True)
@@ -162,7 +169,9 @@ class TestSignalClearing(unittest.TestCase):
 
     def test_due_kinds_reads_signals(self):
         store = base_store([], {"drain-due:mention": NOW})
-        self.assertEqual(sorted(due_kinds(store, QUEUED_KINDS)), ["issue_new", "mention"])
+        self.assertEqual(
+            sorted(due_kinds(store, QUEUED_KINDS)), ["issue_new", "mention"]
+        )
 
 
 class TestKeysAndKinds(unittest.TestCase):
@@ -215,7 +224,9 @@ class TestObserveAndReport(unittest.TestCase):
     def test_quota_line_says_so_without_prediction(self):
         lines = quota_lines(None)
         self.assertTrue(any("no C4 prediction" in line for line in lines))
-        lines = quota_lines({"current": "41% of weekly pool", "projected": "C4 record 2026-11-30: 63%"})
+        lines = quota_lines(
+            {"current": "41% of weekly pool", "projected": "C4 record 2026-11-30: 63%"}
+        )
         self.assertTrue(any("41%" in line for line in lines))
         self.assertTrue(any("63%" in line for line in lines))
 
@@ -250,9 +261,30 @@ class TestOtherKindsDrain(unittest.TestCase):
             kind_event(2, "pr_open", action="reopened", number=7, title="pr seven"),
             kind_event(3, "pr_open", action="opened", number=8, title="pr eight"),
             # Two events for run 99, one for run 100.
-            kind_event(4, "ci_failure", action="completed", run_id=99, workflow="id", branch="main"),
-            kind_event(5, "ci_failure", action="completed", run_id=99, workflow="id", branch="main"),
-            kind_event(6, "ci_failure", action="completed", run_id=100, workflow="id", branch="main"),
+            kind_event(
+                4,
+                "ci_failure",
+                action="completed",
+                run_id=99,
+                workflow="id",
+                branch="main",
+            ),
+            kind_event(
+                5,
+                "ci_failure",
+                action="completed",
+                run_id=99,
+                workflow="id",
+                branch="main",
+            ),
+            kind_event(
+                6,
+                "ci_failure",
+                action="completed",
+                run_id=100,
+                workflow="id",
+                branch="main",
+            ),
             # The same comment named twice (two deliveries), plus a second comment.
             kind_event(7, "mention", action="created", number=7, comment_id=555),
             kind_event(8, "mention", action="created", number=7, comment_id=555),
@@ -293,26 +325,42 @@ class TestOtherKindsDrain(unittest.TestCase):
         self.assertEqual(len(enqueuer.tasks), 1)
         self.assertIn(f"repo-health:v1:pr:{REPO}:pr:7", enqueuer.tasks)
         # The pr_review packet names the review it ensures for.
-        packet = packet_for("pr_review", {"repo": REPO, "number": 7, "review_id": 777}, NOW)
+        packet = packet_for(
+            "pr_review", {"repo": REPO, "number": 7, "review_id": 777}, NOW
+        )
         self.assertIsNotNone(packet)
         self.assertTrue(any("777" in line for line in packet["payload"]["evidence"]))
         self.assertIn("changes requested", packet["payload"]["problem"])
 
     def test_multi_kind_report_carries_quota_lines(self):
-        events = [kind_event(1, "ci_failure", action="completed", run_id=99, workflow="id", branch="main")]
+        events = [
+            kind_event(
+                1,
+                "ci_failure",
+                action="completed",
+                run_id=99,
+                workflow="id",
+                branch="main",
+            )
+        ]
         store = multi_kind_store(events)
         report = run_drain(
             store,
             RecordingEnqueuer(),
             NOW,
             run=True,
-            quota={"current": "41% of weekly pool", "projected": "C4 record 2026-11-30: 63%"},
+            quota={
+                "current": "41% of weekly pool",
+                "projected": "C4 record 2026-11-30: 63%",
+            },
         )
         text = format_report(report)
         self.assertIn("quota current: 41% of weekly pool", text)
         self.assertIn("quota projected: C4 record 2026-11-30: 63%", text)
         # And with no C4 prediction supplied, the line says so.
-        report2 = run_drain(multi_kind_store(events), RecordingEnqueuer(), NOW, run=True)
+        report2 = run_drain(
+            multi_kind_store(events), RecordingEnqueuer(), NOW, run=True
+        )
         self.assertIn("no C4 prediction available yet", format_report(report2))
 
 
@@ -328,18 +376,31 @@ class TestQuotaFile(unittest.TestCase):
         return tmp.name
 
     def test_quota_file_record_reaches_the_report(self):
-        fixture_path = self._write(json.dumps({
-            "events": [],
-            "watermarks": {},
-            "quota": {"current": "fixture current", "projected": "fixture projected"},
-        }))
-        quota_path = self._write(json.dumps({
-            "current": "41% of weekly pool",
-            "projected": "C4 record 2026-11-30: 63%",
-        }))
+        fixture_path = self._write(
+            json.dumps(
+                {
+                    "events": [],
+                    "watermarks": {},
+                    "quota": {
+                        "current": "fixture current",
+                        "projected": "fixture projected",
+                    },
+                }
+            )
+        )
+        quota_path = self._write(
+            json.dumps(
+                {
+                    "current": "41% of weekly pool",
+                    "projected": "C4 record 2026-11-30: 63%",
+                }
+            )
+        )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = main(["--fixture", fixture_path, "--quota-file", quota_path, "--now", NOW])
+            rc = main(
+                ["--fixture", fixture_path, "--quota-file", quota_path, "--now", NOW]
+            )
         self.assertEqual(rc, 0)
         text = out.getvalue()
         # The named record wins over the fixture's embedded quota.
@@ -348,7 +409,9 @@ class TestQuotaFile(unittest.TestCase):
         self.assertNotIn("fixture current", text)
 
     def test_quota_record_missing_key_says_so(self):
-        record = load_quota_record(self._write(json.dumps({"current": "41% of weekly pool"})))
+        record = load_quota_record(
+            self._write(json.dumps({"current": "41% of weekly pool"}))
+        )
         lines = quota_lines(record)
         self.assertTrue(any("41%" in line for line in lines))
         self.assertTrue(any("no C4 prediction" in line for line in lines))
@@ -362,12 +425,23 @@ class TestQuotaFile(unittest.TestCase):
         fixture_path = self._write(json.dumps({"events": [], "watermarks": {}}))
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            rc = main(["--fixture", fixture_path, "--quota-file", bad_path, "--now", NOW])
+            rc = main(
+                ["--fixture", fixture_path, "--quota-file", bad_path, "--now", NOW]
+            )
         self.assertEqual(rc, 2)
         self.assertIn("quota file malformed", err.getvalue())
         # An unreadable (missing) quota file is likewise exit 2.
         with contextlib.redirect_stderr(err):
-            rc = main(["--fixture", fixture_path, "--quota-file", "/nonexistent/quota.json", "--now", NOW])
+            rc = main(
+                [
+                    "--fixture",
+                    fixture_path,
+                    "--quota-file",
+                    "/nonexistent/quota.json",
+                    "--now",
+                    NOW,
+                ]
+            )
         self.assertEqual(rc, 2)
 
 

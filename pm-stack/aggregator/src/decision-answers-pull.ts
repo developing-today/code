@@ -39,12 +39,7 @@ import {
 } from "./decision-events.ts";
 import { validateDecisionEvent, type DecisionSetEvent, type FetchFn } from "./decision-events-sync.ts";
 import { workerBaseFromWebhookUrl } from "./decision-definitions.ts";
-import {
-  recordResolutions,
-  type DecisionSet,
-  type DecisionSubmission,
-  type SubmissionOutcome,
-} from "./decisions.ts";
+import { recordResolutions, type DecisionSet, type DecisionSubmission, type SubmissionOutcome } from "./decisions.ts";
 
 /** The event types an answer travels as (the laptop's own mapping:
  * an answer is the set's "submit" event), and the ruling kind each
@@ -101,7 +96,9 @@ export function submissionForWorkerEvent(
     const index = item.questions.findIndex((q) => q.qid === event.questionRef);
     if (index === -1) continue;
     const p = event.payload;
-    const optionIds = Array.isArray(p.optionIds) ? p.optionIds.filter((x): x is string => typeof x === "string") : undefined;
+    const optionIds = Array.isArray(p.optionIds)
+      ? p.optionIds.filter((x): x is string => typeof x === "string")
+      : undefined;
     return {
       questionIndex: index + 1,
       submission: {
@@ -159,7 +156,11 @@ export async function applyEdgeAnswers(opts: {
     taken.push({
       eventId: event.eventId,
       setId: event.setId,
-      questionRef: { ledgerId: found.submission.ledgerId, qid: found.submission.qid, questionIndex: found.questionIndex },
+      questionRef: {
+        ledgerId: found.submission.ledgerId,
+        qid: found.submission.qid,
+        questionIndex: found.questionIndex,
+      },
       type: event.type as DecisionEventType,
       payload: event.payload,
       ts: event.ts,
@@ -167,7 +168,8 @@ export async function applyEdgeAnswers(opts: {
   }
   if (taken.length === 0) return { setId: opts.set.setId, considered: 0, applied: 0, outcomes: [] };
   const result = await recordResolutions(opts.decisionsFile, opts.set.setId, submissions, "edge-answer");
-  const outcomes = result?.outcomes ?? taken.map((e) => ({ qid: e.questionRef!.qid, applied: false, reason: "unknown-set" }));
+  const outcomes =
+    result?.outcomes ?? taken.map((e) => ({ qid: e.questionRef!.qid, applied: false, reason: "unknown-set" }));
   await appendDecisionEventsVerbatim(opts.eventsFile, taken);
   return {
     setId: opts.set.setId,

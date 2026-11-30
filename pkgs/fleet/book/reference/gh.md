@@ -111,7 +111,7 @@ Runs the credential/token cache daemon in the foreground (port **4802** — the 
 | Installation tokens        | until shortly before `expires_at`, minus the same 60 s skew, floored at 1 s |
 | Per-App installation lists | 300 s                                                                       |
 
-Nothing is written to disk; a restart is a cold cache, never a stale one. The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon that does not know a request's version answers `{ok: false, …}` rather than guessing. Every normal `fleet gh` call resolves through the localhost daemon first, then the laptop daemon (the proxy's reach target at the same port; `[gh] cache_local` / `cache_laptop` in config, `FLEET_GH_CACHE` env beats both); with no daemon answering it resolves in-process over the _same_ cache implementation and says so on stderr ("resolving in-process").
+Nothing is written to disk; a restart is a cold cache, never a stale one. The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon that does not know a request's version answers `{ok: false, …}` rather than guessing. Every normal `fleet gh` call resolves through the cache chain in Drew's stated order (2026-11-30; #17141 item 3, landed by PR #17177): **localhost daemon → Cloudflare tier → laptop daemon → in-process** (the laptop leg is the proxy's reach target at the same port; `[gh] cache_local` / `cache_laptop` in config, `FLEET_GH_CACHE` env beats both; the Cloudflare tier is the fleet-hosted Worker's gh door, configured by `[gh] cache_cf_url`, inserted ahead of the laptop leg); with no tier answering it resolves in-process over the _same_ cache implementation and says so on stderr ("resolving in-process").
 
 ### Exit codes
 

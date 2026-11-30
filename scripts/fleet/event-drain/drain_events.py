@@ -119,7 +119,11 @@ def _targ(value):
 
 
 def _iarg(value):
-    return {"type": "null"} if value is None else {"type": "integer", "value": str(int(value))}
+    return (
+        {"type": "null"}
+        if value is None
+        else {"type": "integer", "value": str(int(value))}
+    )
 
 
 class TursoStore:
@@ -159,7 +163,9 @@ class TursoStore:
             raise StoreError(f"turso pipeline failed: {exc}") from exc
         results = out.get("results") if isinstance(out, dict) else None
         if not isinstance(results, list):
-            raise StoreError("turso pipeline failed: malformed response (missing results)")
+            raise StoreError(
+                "turso pipeline failed: malformed response (missing results)"
+            )
         for r in results:
             if isinstance(r, dict) and r.get("type") == "error":
                 msg = (r.get("error") or {}).get("message", "pipeline error")
@@ -169,7 +175,7 @@ class TursoStore:
     def _rows(self, sql: str, args: list) -> list[list]:
         results = self._pipeline([{"sql": sql, "args": args}])
         first = results[0] if results else {}
-        result = ((first.get("response") or {}).get("result") or {})
+        result = (first.get("response") or {}).get("result") or {}
         return result.get("rows") or []
 
     @staticmethod
@@ -189,7 +195,9 @@ class TursoStore:
             return None
 
     def get_watermark(self, key: str) -> str | None:
-        rows = self._rows("SELECT value FROM agent_watermarks WHERE key = ?", [_targ(key)])
+        rows = self._rows(
+            "SELECT value FROM agent_watermarks WHERE key = ?", [_targ(key)]
+        )
         return self._cell_text(rows[0][0]) if rows else None
 
     def set_watermark(self, key: str, value: str, now_iso: str) -> None:
@@ -207,7 +215,14 @@ class TursoStore:
         )
 
     def delete_watermark(self, key: str) -> None:
-        self._pipeline([{"sql": "DELETE FROM agent_watermarks WHERE key = ?", "args": [_targ(key)]}])
+        self._pipeline(
+            [
+                {
+                    "sql": "DELETE FROM agent_watermarks WHERE key = ?",
+                    "args": [_targ(key)],
+                }
+            ]
+        )
 
     def high_water(self, kind: str) -> int:
         rows = self._rows("SELECT MAX(id) FROM events WHERE kind = ?", [_targ(kind)])
@@ -287,7 +302,9 @@ def dedupe_key_for(kind: str, detail: dict) -> str | None:
     repo = detail.get("repo")
     if kind == "issue_new":
         number = detail.get("number")
-        return f"repo-health:v1:triage:{repo}:issue:{number}" if repo and number else None
+        return (
+            f"repo-health:v1:triage:{repo}:issue:{number}" if repo and number else None
+        )
     if kind in ("pr_open", "pr_review"):
         number = detail.get("number")
         return f"repo-health:v1:pr:{repo}:pr:{number}" if repo and number else None
@@ -310,7 +327,11 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
     if not repo or not key:
         return None
     number = detail.get("number")
-    url = f"https://github.com/{repo}/issues/{number}" if number else f"https://github.com/{repo}"
+    url = (
+        f"https://github.com/{repo}/issues/{number}"
+        if number
+        else f"https://github.com/{repo}"
+    )
     if kind == "issue_new":
         title = detail.get("title") or f"issue {number}"
         return {
@@ -326,22 +347,38 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "kind": "triage",
                 "repo": repo,
                 "queue": queue,
-                "issue": {"number": number, "url": url, "title": title, "state_checked_at": checked_at},
+                "issue": {
+                    "number": number,
+                    "url": url,
+                    "title": title,
+                    "state_checked_at": checked_at,
+                },
                 "problem": "A new issue needs triage: labels and priority per the standing triage rules.",
-                "evidence": [f"Event drain {checked_at}: issue_new event for {url}", url],
+                "evidence": [
+                    f"Event drain {checked_at}: issue_new event for {url}",
+                    url,
+                ],
                 "acceptance": [
                     "Issue triaged per the standing triage doctrine: annotate, validate, and "
                     "either fix it in a small edit (merge with a closing keyword) or return it "
                     "to the queue for real work"
                 ],
                 "tests": ["Triage verdict recorded on the issue"],
-                "scope": {"include": [f"Triage of {repo}#{number}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
+                "scope": {
+                    "include": [f"Triage of {repo}#{number}"],
+                    "exclude": [
+                        "Secrets, credentials, purchases, or Drew-only decisions"
+                    ],
+                },
                 "risk": {"level": "low", "flags": ["event-drain"]},
                 "priority_reason": "Normal (30): ensured by the event drain on the issue_new threshold.",
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
                 "context_refs": [url],
-                "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: issue_new event past the drain cursor."},
+                "dedupe": {
+                    "checked_at": checked_at,
+                    "basis": "C2 event drain: issue_new event past the drain cursor.",
+                },
             },
         }
     if kind in ("pr_open", "pr_review"):
@@ -358,8 +395,13 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 f"PR {trigger} and its event crossed the drain threshold; "
                 "ensure a task reviews/shepherds it."
             )
-            evidence = [f"Event drain {checked_at}: pr_open ({trigger}) event for {pr_url}", pr_url]
-            acceptance = ["PR reviewed or shepherded to a recorded disposition (merge, changes, or park with a wake)"]
+            evidence = [
+                f"Event drain {checked_at}: pr_open ({trigger}) event for {pr_url}",
+                pr_url,
+            ]
+            acceptance = [
+                "PR reviewed or shepherded to a recorded disposition (merge, changes, or park with a wake)"
+            ]
         else:
             review_id = detail.get("review_id")
             review_ref = f"review {review_id}" if review_id else "a review"
@@ -368,8 +410,13 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 f"A pull_request_review submitted with changes requested ({review_ref}) crossed "
                 "the drain threshold; the PR's task must see the review and mind the requested changes."
             )
-            evidence = [f"Event drain {checked_at}: pr_review event for {pr_url} ({review_ref}, state: changes_requested)", pr_url]
-            acceptance = ["Requested changes addressed or dispositioned on the PR (new commits, a reply to the review, or a park with a wake)"]
+            evidence = [
+                f"Event drain {checked_at}: pr_review event for {pr_url} ({review_ref}, state: changes_requested)",
+                pr_url,
+            ]
+            acceptance = [
+                "Requested changes addressed or dispositioned on the PR (new commits, a reply to the review, or a park with a wake)"
+            ]
         return {
             "title": f"Shepherd {repo}#{number}: PR {action_text} (event drain)"[:180],
             "body": (
@@ -383,25 +430,40 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "kind": "pr_shepherd",
                 "repo": repo,
                 "queue": queue,
-                "issue": {"number": number, "url": pr_url, "title": detail.get("title"), "state_checked_at": checked_at},
+                "issue": {
+                    "number": number,
+                    "url": pr_url,
+                    "title": detail.get("title"),
+                    "state_checked_at": checked_at,
+                },
                 "problem": problem,
                 "evidence": evidence,
                 "acceptance": acceptance,
                 "tests": ["Disposition recorded on the PR"],
-                "scope": {"include": [f"Review/shepherd of PR {repo}#{number}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
+                "scope": {
+                    "include": [f"Review/shepherd of PR {repo}#{number}"],
+                    "exclude": [
+                        "Secrets, credentials, purchases, or Drew-only decisions"
+                    ],
+                },
                 "risk": {"level": "low", "flags": ["event-drain"]},
                 "priority_reason": "Normal (40): ensured by the event drain on the pr threshold.",
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
                 "context_refs": [pr_url],
-                "dedupe": {"checked_at": checked_at, "basis": f"C2 event drain: {kind} event past the drain cursor."},
+                "dedupe": {
+                    "checked_at": checked_at,
+                    "basis": f"C2 event drain: {kind} event past the drain cursor.",
+                },
             },
         }
     if kind == "ci_failure":
         run_id = detail.get("run_id")
         run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
         return {
-            "title": f"CI failure {repo}: run {run_id} ({detail.get('workflow') or 'workflow'})"[:180],
+            "title": f"CI failure {repo}: run {run_id} ({detail.get('workflow') or 'workflow'})"[
+                :180
+            ],
             "body": (
                 f"Ensured by the C2 event drain (#9570, slices C2-S2/C2-S3): workflow run {run_id} "
                 f"completed with failure on the default branch of {repo}"
@@ -415,24 +477,47 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "kind": "ci_failure",
                 "repo": repo,
                 "queue": queue,
-                "issue": {"number": number, "url": run_url, "title": detail.get("workflow"), "state_checked_at": checked_at},
+                "issue": {
+                    "number": number,
+                    "url": run_url,
+                    "title": detail.get("workflow"),
+                    "state_checked_at": checked_at,
+                },
                 "problem": "A default-branch workflow run failed; a task must mind the failing run.",
-                "evidence": [f"Event drain {checked_at}: ci_failure event for run {run_id}" + (f" on branch {detail['branch']}" if detail.get("branch") else ""), run_url],
-                "acceptance": ["Failing run dispositioned: fixed forward, or filed as an issue with the failure evidence"],
+                "evidence": [
+                    f"Event drain {checked_at}: ci_failure event for run {run_id}"
+                    + (
+                        f" on branch {detail['branch']}" if detail.get("branch") else ""
+                    ),
+                    run_url,
+                ],
+                "acceptance": [
+                    "Failing run dispositioned: fixed forward, or filed as an issue with the failure evidence"
+                ],
                 "tests": ["Disposition recorded on the run's issue or the queue task"],
-                "scope": {"include": [f"CI failure run {run_id} in {repo}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
+                "scope": {
+                    "include": [f"CI failure run {run_id} in {repo}"],
+                    "exclude": [
+                        "Secrets, credentials, purchases, or Drew-only decisions"
+                    ],
+                },
                 "risk": {"level": "low", "flags": ["event-drain"]},
                 "priority_reason": "Normal (40): ensured by the event drain on the ci_failure threshold (drains on first item).",
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
                 "context_refs": [run_url],
-                "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: ci_failure event past the drain cursor."},
+                "dedupe": {
+                    "checked_at": checked_at,
+                    "basis": "C2 event drain: ci_failure event past the drain cursor.",
+                },
             },
         }
     if kind == "mention":
         comment_id = detail.get("comment_id")
         return {
-            "title": f"Mention in {repo}#{number}: comment {comment_id} names a fleet identity"[:180],
+            "title": f"Mention in {repo}#{number}: comment {comment_id} names a fleet identity"[
+                :180
+            ],
             "body": (
                 f"Ensured by the C2 event drain (#9570, slice C2-S2): comment {comment_id} on "
                 f"{url} names a configured fleet identity; a task must answer the mention."
@@ -444,18 +529,36 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "kind": "mention",
                 "repo": repo,
                 "queue": queue,
-                "issue": {"number": number, "url": url, "title": detail.get("title"), "state_checked_at": checked_at},
+                "issue": {
+                    "number": number,
+                    "url": url,
+                    "title": detail.get("title"),
+                    "state_checked_at": checked_at,
+                },
                 "problem": "A comment or review names a fleet identity and waits on a reply.",
-                "evidence": [f"Event drain {checked_at}: mention event for comment {comment_id} on {url}", url],
-                "acceptance": ["Mention answered or dispositioned on the thread it arrived on"],
+                "evidence": [
+                    f"Event drain {checked_at}: mention event for comment {comment_id} on {url}",
+                    url,
+                ],
+                "acceptance": [
+                    "Mention answered or dispositioned on the thread it arrived on"
+                ],
                 "tests": ["Reply or disposition recorded on the thread"],
-                "scope": {"include": [f"Mention {comment_id} on {repo}#{number}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
+                "scope": {
+                    "include": [f"Mention {comment_id} on {repo}#{number}"],
+                    "exclude": [
+                        "Secrets, credentials, purchases, or Drew-only decisions"
+                    ],
+                },
                 "risk": {"level": "low", "flags": ["event-drain"]},
                 "priority_reason": "Normal (40): ensured by the event drain on the mention threshold (drains on first item).",
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
                 "context_refs": [url],
-                "dedupe": {"checked_at": checked_at, "basis": "C2 event drain: mention event past the drain cursor."},
+                "dedupe": {
+                    "checked_at": checked_at,
+                    "basis": "C2 event drain: mention event past the drain cursor.",
+                },
             },
         }
     return None
@@ -466,7 +569,12 @@ class FleetEnqueuer:
     the coverage-reconcile importer makes. A dedupe hit on a live
     task is `existing`, not an error: ensuring is idempotent."""
 
-    def __init__(self, fleet: str = "fleet", broker_url: str | None = None, token_file: str | None = None):
+    def __init__(
+        self,
+        fleet: str = "fleet",
+        broker_url: str | None = None,
+        token_file: str | None = None,
+    ):
         self.fleet = fleet
         self.broker_url = broker_url
         self.token_file = token_file
@@ -474,7 +582,9 @@ class FleetEnqueuer:
     def ensure(self, packet: dict) -> tuple[str, str]:
         queue = (packet.get("payload") or {}).get("queue")
         if not queue:
-            raise EnqueueError(f"no pilot queue for repo {(packet.get('payload') or {}).get('repo')}")
+            raise EnqueueError(
+                f"no pilot queue for repo {(packet.get('payload') or {}).get('repo')}"
+            )
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
             json.dump(packet, tmp)
             tmp_path = tmp.name
@@ -490,11 +600,21 @@ class FleetEnqueuer:
         finally:
             Path(tmp_path).unlink(missing_ok=True)
         if out.returncode != 0:
-            raise EnqueueError(f"enqueue failed (rc={out.returncode}): {(out.stderr or out.stdout)[:300]}")
+            raise EnqueueError(
+                f"enqueue failed (rc={out.returncode}): {(out.stderr or out.stdout)[:300]}"
+            )
         response = _enqueue_response(out.stdout)
-        if response.get("dedupe") or response.get("existing") or response.get("status") in ("existing", "duplicate"):
-            return "existing", str(response.get("task_id") or response.get("id") or packet["dedupe_key"])
-        return "created", str(response.get("task_id") or response.get("id") or packet["dedupe_key"])
+        if (
+            response.get("dedupe")
+            or response.get("existing")
+            or response.get("status") in ("existing", "duplicate")
+        ):
+            return "existing", str(
+                response.get("task_id") or response.get("id") or packet["dedupe_key"]
+            )
+        return "created", str(
+            response.get("task_id") or response.get("id") or packet["dedupe_key"]
+        )
 
 
 def _enqueue_response(stdout: str) -> dict:
@@ -589,7 +709,13 @@ def drain_kind(store, enqueuer, kind: str, now_iso: str, run: bool) -> dict:
                 store.set_watermark(f"drain:{kind}", str(handled_to), now_iso)
             continue
         if not run:
-            entry["tasks"].append({"dedupe_key": packet["dedupe_key"], "outcome": "would-ensure", "event_id": int(row["id"])})
+            entry["tasks"].append(
+                {
+                    "dedupe_key": packet["dedupe_key"],
+                    "outcome": "would-ensure",
+                    "event_id": int(row["id"]),
+                }
+            )
             handled_to = int(row["id"])
             continue
         try:
@@ -599,7 +725,14 @@ def drain_kind(store, enqueuer, kind: str, now_iso: str, run: bool) -> dict:
             entry["error"] = str(exc)
             break
         entry["created" if outcome == "created" else "found"] += 1
-        entry["tasks"].append({"dedupe_key": packet["dedupe_key"], "outcome": outcome, "task": task_ref, "event_id": int(row["id"])})
+        entry["tasks"].append(
+            {
+                "dedupe_key": packet["dedupe_key"],
+                "outcome": outcome,
+                "task": task_ref,
+                "event_id": int(row["id"]),
+            }
+        )
         handled_to = int(row["id"])
         store.set_watermark(f"drain:{kind}", str(handled_to), now_iso)
     entry["cursor_after"] = handled_to if run else cursor
@@ -651,13 +784,24 @@ def quota_lines(quota: dict | None) -> list[str]:
     current = quota.get("current")
     projected = quota.get("projected")
     lines = [
-        f"quota current: {current}" if current else "quota current: unavailable (no gatherer record supplied)",
-        f"quota projected: {projected}" if projected else "quota projected: no C4 prediction available yet",
+        f"quota current: {current}"
+        if current
+        else "quota current: unavailable (no gatherer record supplied)",
+        f"quota projected: {projected}"
+        if projected
+        else "quota projected: no C4 prediction available yet",
     ]
     return lines
 
 
-def run_drain(store, enqueuer, now_iso: str, run: bool, kinds: list[str] | None = None, quota: dict | None = None) -> dict:
+def run_drain(
+    store,
+    enqueuer,
+    now_iso: str,
+    run: bool,
+    kinds: list[str] | None = None,
+    quota: dict | None = None,
+) -> dict:
     selected = kinds if kinds is not None else due_kinds(store, QUEUED_KINDS)
     entries = [drain_kind(store, enqueuer, kind, now_iso, run) for kind in selected]
     return {
@@ -684,11 +828,15 @@ def format_report(report: dict) -> str:
             f"unrouted {e['unrouted']}, signal cleared: {'yes' if e['signal_cleared'] else 'no'}"
         )
         if e["failed_at"] is not None:
-            lines.append(f"  FAILED at event {e['failed_at']}: {e['error']} — signal left set, cursor at last handled row")
+            lines.append(
+                f"  FAILED at event {e['failed_at']}: {e['error']} — signal left set, cursor at last handled row"
+            )
         for task in e["tasks"]:
             lines.append(f"  task {task['outcome']}: {task['dedupe_key']}")
     t = report["totals"]
-    lines.append(f"totals: read {t['read']}, created {t['created']}, found {t['found']}, unrouted {t['unrouted']}, failed kinds {t['failed']}")
+    lines.append(
+        f"totals: read {t['read']}, created {t['created']}, found {t['found']}, unrouted {t['unrouted']}, failed kinds {t['failed']}"
+    )
     lines.extend(report["quota"])
     return "\n".join(lines)
 
@@ -699,18 +847,44 @@ def format_report(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="C2 event drain runner (#9570 slice C2-S2)")
-    ap.add_argument("--run", action="store_true", help="actually drain (default: observe-only)")
-    ap.add_argument("--kind", action="append", dest="kinds", help="drain only this kind (repeatable); default: kinds whose drain-due signal is set")
-    ap.add_argument("--all-kinds", action="store_true", help="drain every queued kind, signal or not")
+    ap = argparse.ArgumentParser(
+        description="C2 event drain runner (#9570 slice C2-S2)"
+    )
+    ap.add_argument(
+        "--run", action="store_true", help="actually drain (default: observe-only)"
+    )
+    ap.add_argument(
+        "--kind",
+        action="append",
+        dest="kinds",
+        help="drain only this kind (repeatable); default: kinds whose drain-due signal is set",
+    )
+    ap.add_argument(
+        "--all-kinds",
+        action="store_true",
+        help="drain every queued kind, signal or not",
+    )
     ap.add_argument("--turso-url", default=os.environ.get("TURSO_QUEUE_URL", ""))
-    ap.add_argument("--token-file", default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", ""))
+    ap.add_argument(
+        "--token-file", default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", "")
+    )
     ap.add_argument("--fleet", default=os.environ.get("FLEET_BIN", "fleet"))
     ap.add_argument("--broker-url", default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
-    ap.add_argument("--queue-token-file", default=os.environ.get("REPO_QUEUE_TOKEN_FILE", ""))
-    ap.add_argument("--fixture", help="JSON fixture replacing the store and enqueue path (offline/tests)")
-    ap.add_argument("--quota-file", default=os.environ.get("EVENT_DRAIN_QUOTA_FILE", ""), help="JSON quota record ({\"current\": ..., \"projected\": ...}) sourcing the report's quota lines; env EVENT_DRAIN_QUOTA_FILE")
-    ap.add_argument("--now", help="ISO8601 timestamp to stamp the drain with (default: now, UTC)")
+    ap.add_argument(
+        "--queue-token-file", default=os.environ.get("REPO_QUEUE_TOKEN_FILE", "")
+    )
+    ap.add_argument(
+        "--fixture",
+        help="JSON fixture replacing the store and enqueue path (offline/tests)",
+    )
+    ap.add_argument(
+        "--quota-file",
+        default=os.environ.get("EVENT_DRAIN_QUOTA_FILE", ""),
+        help='JSON quota record ({"current": ..., "projected": ...}) sourcing the report\'s quota lines; env EVENT_DRAIN_QUOTA_FILE',
+    )
+    ap.add_argument(
+        "--now", help="ISO8601 timestamp to stamp the drain with (default: now, UTC)"
+    )
     args = ap.parse_args(argv)
 
     now_iso = args.now or queue_now()
@@ -745,16 +919,23 @@ def main(argv: list[str] | None = None) -> int:
         except StoreError as exc:
             print(f"store configuration error: {exc}", file=sys.stderr)
             return 2
-        enqueuer = FleetEnqueuer(args.fleet, args.broker_url or None, args.queue_token_file or None)
+        enqueuer = FleetEnqueuer(
+            args.fleet, args.broker_url or None, args.queue_token_file or None
+        )
 
     kinds = QUEUED_KINDS if args.all_kinds else args.kinds
     if kinds is not None:
         unknown = [k for k in kinds if k not in QUEUED_KINDS]
         if unknown:
-            print(f"unknown kind(s): {', '.join(unknown)} (queued kinds: {', '.join(QUEUED_KINDS)})", file=sys.stderr)
+            print(
+                f"unknown kind(s): {', '.join(unknown)} (queued kinds: {', '.join(QUEUED_KINDS)})",
+                file=sys.stderr,
+            )
             return 2
     try:
-        report = run_drain(store, enqueuer, now_iso, run=args.run, kinds=kinds, quota=quota)
+        report = run_drain(
+            store, enqueuer, now_iso, run=args.run, kinds=kinds, quota=quota
+        )
     except StoreError as exc:
         print(f"store read failed: {exc}", file=sys.stderr)
         return 3

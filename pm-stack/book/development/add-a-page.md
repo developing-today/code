@@ -21,7 +21,7 @@ Three manifest facts bound the recipe:
 
 ### The console is a separate surface
 
-A console view is not a manifest entry. Console views are the `VIEWS` map in `pm-stack/console/public/app.js`, served by `pm-stack/console/src/server.ts` under `/console`, with server-side data in `pm-stack/console/src/` (`work.ts`, `ops.ts`, `plan.ts`). The surveyed console has 21 hash views. Adding one is a console change — view function in `app.js`, data and actions on the server side, tests in `pm-stack/console/test/` — and it updates [The console, view by view](../reference/console-views.md) in the same change. Do not register a console view in `pages.ts`, and do not register an aggregator page in `VIEWS`.
+A console view is not a manifest entry. Console views are the `VIEWS` map in `pm-stack/console/public/app.js`, served by `pm-stack/console/src/server.ts` under `/console`, with server-side data in `pm-stack/console/src/` (`work.ts`, `ops.ts`, `plan.ts`). The surveyed console has 27 hash views. Adding one is a console change — view function in `app.js`, data and actions on the server side, tests in `pm-stack/console/test/` — and it updates [The console, view by view](../reference/console-views.md) in the same change. Do not register a console view in `pages.ts`, and do not register an aggregator page in `VIEWS`.
 
 ## Add a projection
 

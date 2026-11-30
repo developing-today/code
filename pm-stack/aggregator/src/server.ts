@@ -2340,56 +2340,60 @@ if (cfg.source === "live") {
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation
 // tick (live mode only, fail-soft — see src/alerts.ts).
-startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
-  const [
-    attention,
-    quota,
-    health,
-    actions,
-    comments,
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-    opencodeConfigText,
-  ] = await Promise.all([
-    attentionContext(),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(false),
-    actionsStore.all().catch(() => []),
-    commentsStore.all().catch(() => []),
-    listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
-    listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
-    listStackHealthDown(cfg.stackHealthFile).catch(() => []),
-    readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
-    // #8882: the section-risk join reads the deployed config's route
-    // leaf sets; a missing/unreadable config yields no membership.
-    readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
-  ]);
-  const drewActivity = [
-    ...actions
-      .filter((action) => action.author.kind === "drew")
-      .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
-    ...comments
-      .filter((comment) => comment.author.kind === "drew")
-      .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
-  ];
-  return {
-    attention: attention.view,
-    quota,
-    health,
-    drewActivity,
-    soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
-    sectionPools: sectionPoolIdsFromConfig(
+startAlertEngine(
+  cfg,
+  async (): Promise<NotificationSnapshot> => {
+    const [
+      attention,
+      quota,
+      health,
+      actions,
+      comments,
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
       opencodeConfigText,
-      quota.pools.map((pool) => pool.id),
-    ),
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-  };
-}, { costAnomalyEvidence });
+    ] = await Promise.all([
+      attentionContext(),
+      source.quota().catch(() => emptyQuotaView()),
+      healthContext(false),
+      actionsStore.all().catch(() => []),
+      commentsStore.all().catch(() => []),
+      listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
+      listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
+      listStackHealthDown(cfg.stackHealthFile).catch(() => []),
+      readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
+      // #8882: the section-risk join reads the deployed config's route
+      // leaf sets; a missing/unreadable config yields no membership.
+      readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+    ]);
+    const drewActivity = [
+      ...actions
+        .filter((action) => action.author.kind === "drew")
+        .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
+      ...comments
+        .filter((comment) => comment.author.kind === "drew")
+        .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
+    ];
+    return {
+      attention: attention.view,
+      quota,
+      health,
+      drewActivity,
+      soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
+      sectionPools: sectionPoolIdsFromConfig(
+        opencodeConfigText,
+        quota.pools.map((pool) => pool.id),
+      ),
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
+    };
+  },
+  { costAnomalyEvidence },
+);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

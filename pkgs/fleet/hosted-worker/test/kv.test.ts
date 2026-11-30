@@ -402,7 +402,12 @@ async function seededGroup(grant: boolean) {
 
 test("a granted group pipeline lands in the group database, not the shared primary", async () => {
   const { primary, deps } = await seededGroup(true);
-  const write = await groupCall(deps, userA, "code-build", cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A));
+  const write = await groupCall(
+    deps,
+    userA,
+    "code-build",
+    cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A),
+  );
   assert.equal(write.status, 200, JSON.stringify(write.body));
   assert.deepEqual(stepRows(write.body, 5)[0][2], { type: "text", value: "committed" });
   const read = await groupCall(deps, userA, "code-build", headRead("fleet-shared", "fleet", "build"));
@@ -427,7 +432,12 @@ test("a group database the deployment does not provision refuses group_db_unprov
   const res = await groupCall(deps, userA, "other-db", cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A));
   assert.equal(res.status, 503);
   assert.equal(res.body.error, "group_db_unprovisioned");
-  const noGroups = await groupCall(await depsWith(new SqlitePrimary()), userA, "code-build", headRead("s", "fleet", "k"));
+  const noGroups = await groupCall(
+    await depsWith(new SqlitePrimary()),
+    userA,
+    "code-build",
+    headRead("s", "fleet", "k"),
+  );
   assert.equal(noGroups.status, 503);
   assert.equal(noGroups.body.error, "group_db_unprovisioned");
 });

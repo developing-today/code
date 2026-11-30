@@ -61,12 +61,12 @@ from.
 
 ## Options considered
 
-| Option     | What it means | Assessment |
-| ---------- | ------------- | ---------- |
+| Option     | What it means                                                                                                                           | Assessment                                                                                                                                                              |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A          | One event log (the fleet-queue `events` table) with the github-ci Worker as intake of record; a per-kind queue is a cursor over the log | Chosen (D1/D2). The Worker is always on and already receives every fleet repo's webhook; one copy of every event, "gathered into a queue" is a read, not a second write |
-| B          | A queue table per kind, written beside the log | Rejected: a second write to keep consistent with the log; replay and resume semantics would have to be rebuilt per table |
-| C          | Keep polling reconcilers as the trigger layer | Rejected: 15–60 min latency, repeated full scans, and no home for kinds no receiver handled (`mention`, `pr_review`) |
-| Do nothing | Leave the directive's drain rule as a program note | Not a real option: the directive was already given; the gap was implementation, not intent |
+| B          | A queue table per kind, written beside the log                                                                                          | Rejected: a second write to keep consistent with the log; replay and resume semantics would have to be rebuilt per table                                                |
+| C          | Keep polling reconcilers as the trigger layer                                                                                           | Rejected: 15–60 min latency, repeated full scans, and no home for kinds no receiver handled (`mention`, `pr_review`)                                                    |
+| Do nothing | Leave the directive's drain rule as a program note                                                                                      | Not a real option: the directive was already given; the gap was implementation, not intent                                                                              |
 
 ## Decision
 

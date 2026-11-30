@@ -360,8 +360,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
 
 /// Proof of admission. Minted only by [`AdmissionGate::admit`] /
 /// [`AdmissionGate::admit_canonical`] after every check passed;
-/// the fields are private and there is no other constructor, so a
-/// receipt cannot be forged by a route that skipped the gate.
+/// the fields are private, so a receipt cannot be forged by a
+/// route that skipped the gate. The one other constructor,
+/// [`AdmissionReceipt::from_recorded`], reconstitutes a receipt
+/// from a durable ledger record of a minted receipt — it records
+/// a past admission, it does not mint a new one (see its docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmissionReceipt {
     envelope_id: EnvelopeId,
@@ -401,6 +404,37 @@ impl AdmissionReceipt {
     #[must_use]
     pub const fn payload_length(&self) -> u64 {
         self.payload_length
+    }
+
+    /// Reconstitutes a receipt from a durable ledger record
+    /// (issue #17179, slice 2): the field values a gate-minted
+    /// receipt carried, written to durable storage by the
+    /// operation ledger at admission time and read back after a
+    /// restart.
+    ///
+    /// This is a *record* of a past admission, not a minting
+    /// path: callers must pass only values read from a record a
+    /// minted receipt produced, and must not present a
+    /// reconstituted receipt as fresh proof that the gate just
+    /// ran. The admission pipeline upholds that split — it runs
+    /// the gate first on every run and surfaces a ledger receipt
+    /// only as the `AlreadyCommitted` readback of an operation
+    /// the gate has just re-judged in the same call.
+    #[must_use]
+    pub fn from_recorded(
+        envelope_id: EnvelopeId,
+        payload_id: PayloadId,
+        signer_id: String,
+        tenant_scope: String,
+        payload_length: u64,
+    ) -> Self {
+        Self {
+            envelope_id,
+            payload_id,
+            signer_id,
+            tenant_scope,
+            payload_length,
+        }
     }
 }
 

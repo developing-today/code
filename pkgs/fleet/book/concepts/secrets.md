@@ -38,6 +38,17 @@ Auth failures are 401. Startup exit codes: 2 for a bad home or a refused
 TTL, 3 for a token-file or bind failure. The broker's own token file is
 `~/.config/secrets-broker/token` (`SECRETS_BROKER_TOKEN_FILE`).
 
+**TLS and trust health.** The TCP leg can present TLS: `SECRETS_BROKER_TLS_CERT_FILE`
+and `SECRETS_BROKER_TLS_KEY_FILE` name a PEM leaf chain and its on-host key;
+configured, the port dual-accepts TLS and Phase 0 plaintext, and unset it
+serves plaintext as before (the serve reference carries the pair's startup
+rules). An authenticated `GET /health` additionally carries
+`trust_bundle_clients` — each known client's peer IP, presented version,
+last-seen time and age — so an operator can see which seats have picked up
+the current trust bundle. The public (unauthenticated) health answer keeps
+its historical payload. "Presented" is client-reported, not a
+server-verified validation claim.
+
 ## The serving gate: 503 until loaded
 
 `serving` is true only once at least one refresh has _succeeded_. Before
