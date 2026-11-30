@@ -1861,10 +1861,15 @@
     {
       "id": "nixos.services.keyring-auto-unlock",
       "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
-      "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "notes": "Wiring attempted by #17799 (split from #17747): with dbus/keyutils/gnome-keyring installed the suite starts and its addressing leg passes, but leg 1's locked-fresh-default-collection state does not reproduce under Ubuntu's gnome-keyring (run 46531762776). Split to #17824 (locked-login fixture or deployed-package venue); do not wire it red.",
+      "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.ci.sh",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "host-eval / Test the keyring auto-unlock mechanism (#17824)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17824 (split from #17799 / #17747): the CI runner provides the nixpkgs gnome-keyring/dbus/keyutils/systemd via nix shell in nix-ci's nix-provided host-eval job, because Ubuntu's packaged gnome-keyring does not present a fresh default collection as locked (run 46531762776) while the deployed package family does. The runner also shims dbus-run-session with the nix store session.conf and materialises the shebang-less packaged stash/unlock scripts for the suite's STASH_BIN/UNLOCK_BIN knobs.",
       "related_issues": [17824, 17799, 17747, 10724]
     },
     {
