@@ -190,6 +190,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      # The nix dbus-daemon reads its session config from the
+      # compiled-in /etc/dbus-1/session.conf, which the runner's /etc
+      # does not carry; install the pinned package's own config there
+      # (its servicedir entries are absolute store paths, and the
+      # suite starts gnome-keyring-daemon directly rather than via
+      # bus activation, so no other host dbus state is needed).
+      - name: Install the pinned session bus config (#17824)
+        run: |
+          dbus_out=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dbus)
+          sudo mkdir -p /etc/dbus-1
+          sudo cp "$dbus_out/share/dbus-1/session.conf" /etc/dbus-1/session.conf
       - name: Run keyring auto-unlock acceptance tests (#17824)
         env:
           STASH_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-password-stash.sh
