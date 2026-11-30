@@ -171,6 +171,11 @@ export interface QueueStore {
   /** Bounded lease-expiry scan (#14987 CF-2b): claimed rows whose
    *  lease lapsed before nowIso, id ASC. */
   claimedExpired(nowIso: string): Promise<TaskRow[]>;
+  /** Bounded quarantine scan (#17074): ids of queued/parked/
+   *  handed_off rows whose payload is missing or an empty object —
+   *  the claim path's #5444 sweep set, computed in SQL so a claim
+   *  never loads the full table (D1 50 MB cap, #14987). */
+  missingPayloadTaskIds(queue: string | null): Promise<number[]>;
   /** Bounded health aggregates (#14987 CF-2b): GROUP BY counts and
    *  joins only — never full task/event loads, never per-task
    *  getTask. queueFilter null means all queues. */
@@ -303,6 +308,21 @@ export class FixtureQueueStore implements QueueStore {
       .filter((t) => t.status === "claimed" && t.lease_until !== null && t.lease_until < nowIso)
       .sort((a, b) => a.id - b.id)
       .map((t) => clone(t));
+  }
+
+  async missingPayloadTaskIds(queue: string | null): Promise<number[]> {
+    // Via allTasks() like liveIdentityCandidates: subclasses that
+    // stage a snapshot by overriding allTasks() must be seen here.
+    return (await this.allTasks())
+      .filter((t) => queue === null || t.queue === queue)
+      .filter((t) => ["queued", "parked", "handed_off"].includes(t.status))
+      .filter(
+        (t) =>
+          t.payload === null ||
+          t.payload === undefined ||
+          (isObj(t.payload) && Object.keys(t.payload as Record<string, unknown>).length === 0),
+      )
+      .map((t) => t.id);
   }
 
   async healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot> {

@@ -370,6 +370,18 @@ export class LibSQLQueueStore implements QueueStore {
       .map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async missingPayloadTaskIds(queue: string | null): Promise<number[]> {
+    const qf = queue !== null ? " AND queue = ?" : "";
+    const args: SqlParam[] = queue !== null ? [queue] : [];
+    return this.db
+      .exec(
+        `SELECT id FROM tasks WHERE status IN ('queued', 'parked', 'handed_off') AND (payload IS NULL OR TRIM(payload) IN ('', 'null', '{}'))${qf} ORDER BY id ASC`,
+        ...args,
+      )
+      .toArray()
+      .map((r) => Number((r as Record<string, unknown>).id));
+  }
+
   async healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot> {
     const qf = queueFilter !== null ? " AND queue = ?" : "";
     const qArgs = queueFilter !== null ? [queueFilter] : [];
