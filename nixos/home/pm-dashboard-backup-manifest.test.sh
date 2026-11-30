@@ -369,9 +369,16 @@ assert_member turso-backend-off turso/agg_actions.json optional missing
 
 # --- Turso exporter stages every required table, no credentials in fixtures ---
 setup_home turso-export
+# The exporter stub is executed directly by the backup script, so its
+# shebang must be the resolved $BASH like every other stub in this
+# suite: a literal #!/usr/bin/env bash cannot exec in the
+# laptop-backups flake-check sandbox, which has no /usr/bin/env
+# (#17789 — the export step died with "bad interpreter" there while
+# passing on hosts that have one).
 EXPORTER="$TMP_ROOT/turso-fixture-exporter"
-cat >"$EXPORTER" <<'STUBEOF'
-#!/usr/bin/env bash
+{
+  printf '#!%s\n' "$BASH"
+  cat <<'STUBEOF'
 set -eu
 [[ "$1" == --output-dir && $# == 2 ]]
 mkdir -p "$2"
@@ -379,6 +386,7 @@ for table in agg_actions agg_activity_ingestion agg_activity_gaps agg_usage_snap
   printf '[]' >"$2/$table.json"
 done
 STUBEOF
+} >"$EXPORTER"
 chmod +x "$EXPORTER"
 PATH="$BIN:$PATH" HOME="$RUN_HOME" BWS_ACCESS_TOKEN=fake-token \
   RCLONE_STUB_DIR="$TMP_ROOT/turso-export/rclone-store" \
