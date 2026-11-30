@@ -43,9 +43,10 @@ Phase 1, then `id-caps`, `id-store`, `id-events`, `id-sync`, `id-groups`,
 
 ## The surfaces
 
-Two binaries exist in the workspace, both by Cargo's implicit
-`src/main.rs` rule; no `[[bin]]` section exists in any workspace
-`Cargo.toml`.
+Five binaries exist in the workspace: three by Cargo's implicit
+`src/main.rs` rule (`id`, `id-native-shell`, `id-tui-shell`) and two
+declared by explicit `[[bin]]` sections in their `Cargo.toml`
+(`id-bevy-presenter`, `id-import-atproto`).
 
 - **The CLI** (`id`, from the root package). 38 top-level commands and
   156 leaf commands with 213 distinct long flags (recounted 2026-11-30).

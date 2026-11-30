@@ -16,7 +16,7 @@ ID lives in the `developing-today/code` monorepo, in the directory `pkgs/id/`. T
 | `build.rs`             | The root package's build script. It handles the web asset directory `web/dist`: a release build with the `web` feature fails when that directory is missing or empty. See [Building and testing](building.md).                                                                              |
 | `build.sh`, `scripts/` | The build and maintenance scripts the justfile recipes call, including `scripts/build.sh`, the Roc test and example rebuild scripts, and the test-sharding script.                                                                                                                          |
 
-There is no `src/bin/` directory and no `[[bin]]` section in any workspace `Cargo.toml`. The two binaries exist by Cargo's implicit `src/main.rs` rule: `id` from the root package, and `id-native-shell` from `crates/id-native-shell/src/main.rs`.
+There is no `src/bin/` directory anywhere in the workspace. Five binaries exist: three by Cargo's implicit `src/main.rs` rule — `id` from the root package, `id-native-shell` from `crates/id-native-shell/src/main.rs`, and `id-tui-shell` from `crates/id-tui-shell/src/main.rs` — and two declared by explicit `[[bin]]` sections in their `Cargo.toml`: `id-bevy-presenter` and `id-import-atproto`.
 
 ## The 24 crates
 
