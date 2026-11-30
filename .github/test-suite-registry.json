@@ -2590,6 +2590,42 @@
         17772
       ],
       "notes": "Hermetic script-style suite (stub gh on PATH, no network); exits non-zero on failure. Wired by #17772 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.reports-index",
+      "paths": [
+        "pkgs/reports-index/tests/test_reports_index.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/reports-index/tests -v",
+      "venue": {
+        "workflow": ".github/workflows/reports-index-lane-overlap-tests.yml",
+        "job_step": "python-tests / Run the reports-index suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17773
+      ],
+      "notes": "Hermetic unittest suite; oracle is the #15020 acceptance criteria. Wired by #17773 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.lane-overlap-check",
+      "paths": [
+        "pkgs/lane-overlap-check/test_lane_overlap_check.py"
+      ],
+      "invocation": "python3 -I pkgs/lane-overlap-check/test_lane_overlap_check.py",
+      "venue": {
+        "workflow": ".github/workflows/reports-index-lane-overlap-tests.yml",
+        "job_step": "python-tests / Run the lane-overlap-check suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17773
+      ],
+      "notes": "Hermetic unittest suite. Wired by #17773 (orphan census, lane 0900-GS)."
     }
   ],
   "waivers": []
