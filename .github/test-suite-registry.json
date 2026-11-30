@@ -1690,28 +1690,33 @@
       "id": "nixos.home.shell-checks",
       "paths": [
         "nixos/home/atlas-backup.test.sh",
-        "nixos/home/laptop-backups-watchdog.test.sh",
-        "nixos/home/pm-dashboard-backup*.test.sh",
+        "nixos/home/laptop-autocommit-deletion-guard.test.sh",
         "nixos/home/laptop-autocommit-in-progress.test.sh",
+        "nixos/home/laptop-autocommit-marker-guard.test.sh",
         "nixos/home/laptop-autocommit-merge-abort.test.sh",
         "nixos/home/laptop-autocommit-oversized.test.sh",
+        "nixos/home/laptop-backups-watchdog.test.sh",
         "nixos/home/laptop-repo-keeper.test.sh",
+        "nixos/home/laptop-scratch-sweep.test.sh",
+        "nixos/home/laptop-state-backup.test.sh",
         "nixos/home/laptop-untracked-review.test.sh",
-        "nixos/home/openclaw-backup.test.sh",
         "nixos/home/oc-password-sync.test.sh",
+        "nixos/home/openclaw-backup.test.sh",
+        "nixos/home/opencode-db-backup.test.sh",
+        "nixos/home/pm-dashboard-backup*.test.sh",
         "nixos/home/stable-entrypoints.test.sh"
       ],
-      "invocation": "nix flake check (make-laptop-backups-checks)",
+      "invocation": "bash nixos/home/<suite>.test.sh (one step per suite in the basic proxy-port-fallbacks job)",
       "venue": {
-        "kind": "flake-check",
-        "check": "root flake checks from lib/default.nix",
-        "state": "not_run_by_active_workflow",
-        "dispatchable": false
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "proxy-port-fallbacks / Test nixos/home <suite>.test.sh (mirrored in .github/workflows/proxy-port-fallbacks.yml)",
+        "state": "active",
+        "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [6034],
-      "reason": "Root flake check is not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
+      "related_issues": [6034, 17761],
+      "reason": "Was uncovered-in-fact: the make-laptop-backups-checks flake check is not invoked by any active workflow. Wired directly as basic-tier steps by #17761 (all 23 suites). pm-dashboard-backup-copy.test.sh's unreadable-* cases skip with a notice under a root executor (root bypasses their chmod 000 fixtures) and run in full on the non-root basic tier."
     },
     {
       "id": "atlas-search.rust",
