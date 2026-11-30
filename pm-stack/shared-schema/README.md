@@ -190,6 +190,13 @@ adds, after those:
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `public.agg_feed_snapshots` | fleet feed snapshots, one row per published fleet-feed.json document under its (generated_at, hash) snapshot identity |
 
+`migrations/20261129_0008_agg_identity_registry.up.sql` (#1744, Move 1 step 2)
+adds, after those:
+
+| Table                         | Holds                                                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `public.agg_identity_sessions` | session identity registry records, one row per SessionRecord under its (source, id) identity, merged in place, never deleted |
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -205,11 +212,11 @@ database.
 
 This supplies reversible DDL for the #6815 slice plus the
 `shared_comments`, roadmap-annotation, `agg_views`, alerts,
-shared items/links, quota-current, coverage and feed contracts, and
-records the projector's P1 location decision. It does **not**
-finish the remaining `agg_*` contract (identity registry),
-complete P1 / Move 1, or land the Move 2 execution slice;
-#1744 acceptance criterion 3 remains unchecked.
+shared items/links, quota-current, coverage, feed and
+identity-registry contracts, and records the projector's P1
+location decision. It does **not** complete P1 / Move 1, or land
+the Move 2 execution slice; #1744 acceptance criterion 3 remains
+unchecked.
 
 ## Disposable test
 
@@ -222,7 +229,7 @@ bash pm-stack/shared-schema/test-migration.sh
 The script starts its own temporary PostgreSQL 16 container, applies the up
 migrations in order, proves key/foreign-key/check/idempotency behavior
 (including legacy-null compatibility, the #6815 store-table constraints,
-and the #1744 shared_comments, roadmap-annotation, agg_views, alerts, shared items/links, quota-current, coverage and feed constraints),
+and the #1744 shared_comments, roadmap-annotation, agg_views, alerts, shared items/links, quota-current, coverage, feed and identity-registry constraints),
 proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose
