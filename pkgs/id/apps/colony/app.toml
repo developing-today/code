@@ -1,0 +1,21 @@
+[app]
+id = "colony"
+name = "Colony"
+version = "0.1.0"
+description = "A colony ore-hauling simulation with idempotent events and succession snapshots."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/colony"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/colony-web.wasm"
+purity = "pure"
+permissions = []
