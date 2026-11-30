@@ -1064,10 +1064,11 @@ pub(crate) fn landing_from_json(
 }
 
 /// #8568 (PM-stack notifications Phase 1): after a block lands,
-/// if it was an escalated-to-user block carrying a needs_drew
-/// payload, raise the alert into the PM aggregator's throat from
+/// if it was an escalated-to-user block carrying a needs_user
+/// payload (legacy key `needs_drew` still read, #13507 A1),
+/// raise the alert into the PM aggregator's throat from
 /// inside the broker process — the same fixed wire contract the
-/// CLI half posts (crate::needs_drew). The intake token resolves
+/// CLI half posts (crate::needs_user). The intake token resolves
 /// by name through the in-process secrets source this broker
 /// already uses for every other credential (DirectSecrets: the
 /// colocated secrets broker). Fire-and-forget on a spawned

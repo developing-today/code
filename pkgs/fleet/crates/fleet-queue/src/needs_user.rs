@@ -395,14 +395,20 @@ pub fn build_extension_alert_body(info: &ExtensionAlert) -> Value {
     }
 }
 
-/// Parse the snake_case `needs_drew` object the /block body
+/// Parse the snake_case needs-user object the /block body
 /// carries (the shape cmd_block sends and the broker receives):
 /// {ledger_id, question, context?, options?, links?}, with
-/// `blocker` taken from the block itself. Returns None when the
-/// object is absent or lacks a usable ledger_id / question — a
-/// malformed payload must never fail or fake a block.
+/// `blocker` taken from the block itself. #13507 A1: the payload
+/// key is `needs_user`; the legacy `needs_drew` key is still
+/// read (older CLIs send only it) and the new key wins when a
+/// body carries both. Returns None when the object is absent or
+/// lacks a usable ledger_id / question — a malformed payload
+/// must never fail or fake a block.
 pub fn from_block_request(req: &Value, blocker: &str) -> Option<BlockNeedsUser> {
-    let nd = req.get("needs_drew").filter(|v| v.is_object())?;
+    let nd = req
+        .get("needs_user")
+        .filter(|v| v.is_object())
+        .or_else(|| req.get("needs_drew").filter(|v| v.is_object()))?;
     let ledger_id = match nd.get("ledger_id") {
         Some(Value::String(s)) if !s.trim().is_empty() => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -576,6 +582,30 @@ mod tests {
         let req = json!({"needs_drew": {"ledger_id": 123, "question": "Q?"}});
         let nd = from_block_request(&req, "b").unwrap();
         assert_eq!(nd.ledger_id, "123");
+    }
+
+    #[test]
+    fn from_block_request_accepts_the_needs_user_key() {
+        // #13507 A1: the renamed payload key parses exactly like
+        // the legacy one. Oracle: the inventory rule for A1 —
+        // write `needs_user`, read both keys.
+        let req = json!({"needs_user": {"ledger_id": "ledger-9", "question": "Q?"}});
+        let nd = from_block_request(&req, "b").unwrap();
+        assert_eq!(nd.ledger_id, "ledger-9");
+        assert_eq!(nd.question, "Q?");
+    }
+
+    #[test]
+    fn from_block_request_prefers_needs_user_over_needs_drew() {
+        // #13507 A1: when a body carries both keys (dual-written
+        // by a migrating CLI), the new key wins.
+        let req = json!({
+            "needs_user": {"ledger_id": "new", "question": "New?"},
+            "needs_drew": {"ledger_id": "old", "question": "Old?"},
+        });
+        let nd = from_block_request(&req, "b").unwrap();
+        assert_eq!(nd.ledger_id, "new");
+        assert_eq!(nd.question, "New?");
     }
 
     fn sample_alert(tier: i64) -> ExtensionAlert {
