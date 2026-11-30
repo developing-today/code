@@ -374,9 +374,9 @@ standalone artifact).
 
 | Group        | Verbs                           | Purpose                                                                                                                                                      |
 | ------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                                              |
-| `issuer`     | create, inspect, list           | Issuer sets under a named root.                                                                                                                              |
-| `leaf`       | issue, inspect, list            | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
+| `root`       | create, renew, rotate, replace, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                              |
+| `issuer`     | create, renew, rotate, replace, inspect, list | Issuer sets under a named root.                                                                                                                              |
+| `leaf`       | issue, renew, rotate, inspect, list | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
 | `ocsp`       | sign, inspect, test             | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                                                       |
 | `revoke`     | leaf, issuer, root              | Revoke a leaf, an issuer, or a root.                                                                                                                         |
 | `crl`        | generate, inspect, verify       | Certificate revocation lists.                                                                                                                                |
@@ -385,12 +385,12 @@ standalone artifact).
 | `format`     | convert, verify                 | Convert and verify certificate and key formats (PEM/DER, PKCS#12 identity archives, public JWK).                                                             |
 | `inventory`  | list, show, search, audit       | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
 | `key`        | generate, inspect               | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                                        |
-| `publish`    | plan, verify                    | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
+| `publish`    | plan, apply, verify             | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
 | `dns`        | plan, render, verify            | Offline CAA + TLSA/DANE change-sets.                                                                                                                         |
 | `batch`      | validate, plan, apply, status   | Reviewed, all-or-nothing batch operations.                                                                                                                   |
 | `trust`      | export, stage, ack, activate, retire, status, inspect, pin, verify, install-plan | Trust over a root set (documentation/output only; nothing installs trust).                                                               |
-| `profile`    | list, show                      | The built-in profiles.                                                                                                                                       |
-| `algorithms` | list, describe                  | Supported signature algorithms.                                                                                                                              |
+| `profile`    | list, show, validate, scaffold  | The built-in profiles.                                                                                                                                       |
+| `algorithms` | list, describe, benchmark, doctor | Supported signature algorithms.                                                                                                                            |
 | `explain`    | [topic]                         | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                                                   |
 | `doctor`     | —                               | Distinguish implemented capabilities from deferred ones.                                                                                                     |
 
