@@ -63,7 +63,7 @@ async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
         B64.encode(cert.der_data())
     );
-    let jwk = idp_provider::jwk_from_cert_pem(&cert_pem).unwrap();
+    let _jwk = idp_provider::jwk_from_cert_pem(&cert_pem).unwrap();
 
     let salt = b"0123456789abcdef";
     let hash = idp_provider::registry::pbkdf2_sha256(CREDENTIAL.as_bytes(), salt, 1000);
@@ -278,7 +278,7 @@ fn fixture() -> Fixture {
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
         B64.encode(cert.der_data())
     );
-    let jwk = idp_provider::jwk_from_cert_pem(&cert_pem).unwrap();
+    let _jwk = idp_provider::jwk_from_cert_pem(&cert_pem).unwrap();
 
     let salt = b"0123456789abcdef";
     let hash = idp_provider::registry::pbkdf2_sha256(CREDENTIAL.as_bytes(), salt, 1000);

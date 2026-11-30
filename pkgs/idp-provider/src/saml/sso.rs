@@ -512,7 +512,7 @@ fn response_attributes(
 mod tests {
     use super::*;
     use crate::saml::MetadataSigner;
-    use rsa::pkcs1::DecodeRsaPrivateKey;
+    use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
     use samael::{
         idp::{IdentityProvider, KeyType, Rsa},
         metadata::EntityDescriptor,
