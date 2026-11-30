@@ -6,7 +6,7 @@ The four shells differ in what they can present. The rule that keeps them one sy
 
 ## The terminal shell: CLI and REPL
 
-The terminal shell is the `id` binary itself: 2 binaries in the workspace produce the command surface (the `id` binary and the `id-native-shell` binary below), with 32 top-level commands and 113 leaf commands in the surveyed CLI. The command chapters of the reference section cover that surface; the concept is that the terminal is a full shell, not a debug tool — it joins worlds, administers them, and speaks the same session protocol as every other shell.
+The terminal shell is the `id` binary itself: 2 binaries in the workspace produce the command surface (the `id` binary and the `id-native-shell` binary below), with 38 top-level commands and 156 leaf commands in the CLI (recounted 2026-11-30). The command chapters of the reference section cover that surface; the concept is that the terminal is a full shell, not a debug tool — it joins worlds, administers them, and speaks the same session protocol as every other shell.
 
 Running `id` with no subcommand starts the REPL (in `src/main.rs`, the no-command case calls `run_repl`). The REPL is also reachable as `id repl [NODE]`, with the hidden alias `id shell`. It has its own parser, in `crates/id-cli/src/repl/` — dispatch in `runner.rs`, line preprocessing in `input.rs`, context in `crates/id-cli/src/commands/repl.rs` — and 20 command groups in the surveyed surface. Its modes are auto-detected and printed in the banner as `id repl (<mode>)`: a local mode against the node's own store, and `RemoteNode` mode when started as `id repl <NODE_ID>` against a running serve.
 

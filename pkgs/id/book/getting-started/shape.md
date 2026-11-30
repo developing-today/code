@@ -47,8 +47,8 @@ Two binaries exist in the workspace, both by Cargo's implicit
 `src/main.rs` rule; no `[[bin]]` section exists in any workspace
 `Cargo.toml`.
 
-- **The CLI** (`id`, from the root package). 32 top-level commands and
-  113 leaf commands with 188 distinct long flags (surveyed 2026-11-23).
+- **The CLI** (`id`, from the root package). 38 top-level commands and
+  156 leaf commands with 213 distinct long flags (recounted 2026-11-30).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.

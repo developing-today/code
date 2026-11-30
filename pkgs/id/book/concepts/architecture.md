@@ -50,7 +50,7 @@ Feature gates cut across the map. The facade default is `default = ["sandbox", "
 
 ## The surfaces
 
-The CLI is the primary surface. Two binaries ship: `id` (root package, `pkgs/id/src/main.rs`, parser in `id-cli`) and `id-native-shell` (its own crate, hand-rolled argument parser, no clap). The `id` parser defines 32 top-level commands and 113 leaf commands. Running `id` with no subcommand starts the REPL. Full detail is in [The id command line](../reference/cli.md).
+The CLI is the primary surface. Two binaries ship: `id` (root package, `pkgs/id/src/main.rs`, parser in `id-cli`) and `id-native-shell` (its own crate, hand-rolled argument parser, no clap). The `id` parser defines 38 top-level commands and 156 leaf commands. Running `id` with no subcommand starts the REPL. Full detail is in [The id command line](../reference/cli.md).
 
 The REPL is a second parser, not a skin over clap. A line is whitespace-split and matched against literal patterns in `crates/id-cli/src/repl/runner.rs`. It has commands the CLI does not have (`delete`, `rename`, `copy`, `gethash` as one word) and it lacks `serve`, `world`, `group`, `doc`, `claim`, `key` and `keyset`. Its input language adds heredocs, here-strings, the `|>` pipe-in operator and `$(…)` command substitution. See [The interactive REPL](../reference/repl.md).
 
