@@ -132,6 +132,8 @@ retire the incumbent by removing its pair — no SP flag day.
 
 ## Endpoints
 
+The router (`src/lib.rs`) serves 21 paths / 23 method routes:
+
 - `GET /healthz` — `{"status":"ok"}`.
 - `GET /.well-known/openid-configuration` — OIDC discovery document
   (code flow, PKCE S256, RS256).
@@ -147,6 +149,20 @@ retire the incumbent by removing its pair — no SP flag day.
 - `GET /userinfo` — Bearer access token in, account claims out.
 - `GET /door/{name}/start` — federated door entry: re-validates the authorize request, parks it, redirects upstream.
 - `GET /door/{name}/callback` — upstream return: verifies the upstream identity, enforces the allowlist and link state, mints our code, redirects to the relying party.
+- `GET /saml/metadata` — SAML IdP metadata, signed when the SAML signing key is configured (see the SAML paragraphs above).
+- `GET /saml/sso` — SAML SSO entry (redirect binding): validates the AuthnRequest, parks it, and serves the login form; the signed response is issued after authentication.
+- `POST /saml/sso` — SAML SSO entry (POST binding); same flow as the GET.
+- `GET /account/pending` — account surface: list the identity claims awaiting an operator decision.
+- `POST /account/pending/approve` — approve a pending claim (`provider` + `subject` form fields).
+- `POST /account/pending/reject` — reject a pending claim; same form fields.
+- `GET /account/passkeys` — account surface: list the signed-in account's passkeys.
+- `POST /account/passkeys/register/begin` — begin registering a new passkey (ceremony options).
+- `POST /account/passkeys/register/finish` — finish passkey registration.
+- `POST /account/passkeys/attach` — attach a provider identity to a passkey.
+- `POST /account/passkeys/detach` — detach a provider identity from a passkey.
+- `POST /account/passkeys/rename` — rename a passkey.
+- `POST /account/passkeys/rebind` — rebind a passkey to another account.
+- `POST /account/passkeys/revoke` — revoke a passkey.
 
 ## Federated doors (#13411 / #13412 / #13414)
 
