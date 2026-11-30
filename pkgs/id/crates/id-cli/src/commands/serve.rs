@@ -2735,6 +2735,25 @@ mod tests {
     }
 
     #[test]
+    fn bench_fold_128_temp() {
+        // TEMP bench for #15142 (removed before landing): build a 128-member
+        // log (each add folds the whole log), then time one more add on the
+        // full log. Mirrors lane 0900-CL's component bench.
+        use id_events::groups::Role;
+        let dir = serve_test_dir("bench128");
+        let path = dir.join(GROUPS_FILE_NAME);
+        let started = std::time::Instant::now();
+        let group = group_log_with_members_at(&path, 128);
+        let build_ms = started.elapsed().as_millis();
+        let mut log = GroupLog::open(&path).unwrap();
+        let started = std::time::Instant::now();
+        log.add([1; 32], group, [200; 32], Role::Read).unwrap();
+        let add_ms = started.elapsed().as_millis();
+        println!("BENCH128 build_ms={build_ms} add_on_full_ms={add_ms}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn serve_group_warnings_fire_once_at_each_size_threshold() {
         let dir = serve_test_dir("size");
         let path = dir.join(GROUPS_FILE_NAME);
