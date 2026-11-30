@@ -1,0 +1,48 @@
+name: reports-index-lane-overlap-tests
+
+# Test verification for pkgs/reports-index and pkgs/lane-overlap-check
+# (#17773).
+#
+# reports-index's suite pins the #15020 acceptance criteria for the
+# reports index; lane-overlap-check's suite pins the lane-overlap
+# guard. Both are hermetic stdlib unittest suites that were run by no
+# workflow before this one — the reports-index suite header even names
+# its own discovery command, but nothing executed it.
+
+on:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "53 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: "python: reports-index + lane-overlap-check suites"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run the reports-index suite
+        run: |
+          test -f pkgs/reports-index/tests/test_reports_index.py
+          python3 -m unittest discover -s pkgs/reports-index/tests -v
+
+      - name: Run the lane-overlap-check suite
+        run: |
+          test -f pkgs/lane-overlap-check/test_lane_overlap_check.py
+          python3 -I pkgs/lane-overlap-check/test_lane_overlap_check.py

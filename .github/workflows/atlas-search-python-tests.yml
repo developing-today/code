@@ -23,8 +23,9 @@ name: atlas-search python tests
 #
 # Deliberately not here: tests/test_github_comments_checkpoint.py
 # is an oracle script that takes the built collector CLI's path as
-# argv[1]; it cannot run bare and is tracked for wiring where the
-# CLI is built in #17794.
+# argv[1]; it cannot run bare. It is wired where the CLI is built:
+# atlas-search-pr.yml builds the atlas-github-comments collector
+# and runs the oracle against it (#17794).
 
 on:
   workflow_dispatch:
