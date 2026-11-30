@@ -4,7 +4,7 @@ Questions a new operator asks, answered from the surveys. Each answer names its 
 
 ## Is the notify relay live?
 
-The Worker is deployed, but the full relay path is not live (D5, resolved as to deployment). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are not routed in its code; they arrive with steps 2 and 3 of the relay build. Phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
+The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are routed in its code — the source header lists them in the closed route list. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
 
 ## Is Kaneo our fork?
 
