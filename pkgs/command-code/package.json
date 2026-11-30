@@ -62,5 +62,10 @@
   },
   "optionalDependencies": {
     "@vscode/ripgrep": "^1.18.0"
+  },
+  "overrides": {
+    "glob": {
+      "minimatch": "^11.0.1"
+    }
   }
 }
