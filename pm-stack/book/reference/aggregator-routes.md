@@ -83,7 +83,7 @@ From `pm-stack/console/src/server.ts`, base path `/console`:
 ## Other first-party HTTP surfaces
 
 - **Projector** (port 7801): webhook intake `POST /github/webhook` (HMAC, delivery-GUID dedupe), link registry `GET`, `POST`, and `DELETE /links`, reads `GET /items`, `GET /comments`, `GET /subjects/&lt;subject&gt;`, and an HTML queue view (`src/queue-view.ts`, `src/queue-view-html.ts`). UNVERIFIED: the queue view's route path — the survey records file names only.
-- **Dispatch** (port 4879, public as `dispatch.security.cab`): `GET /health`, `POST /v1/sessions`, and the enqueue endpoint. Dispatch is API-only by its README; no web UI exists in `dispatch/src/`.
+- **Dispatch** (port 4879, public as `dispatch.security.cab`): `GET /health` (alias `GET /api/health`), `POST /v1/sessions` (launch now), `POST /v1/tasks` (the enqueue endpoint), `POST /v1/agent-wake`, and the status reads `GET /v1/sessions/<id>` and `GET /v1/tasks/<id>`. Dispatch is API-only by its README; no web UI exists in `dispatch/src/`.
 - **OpenCode claimant page**: `pm-stack/opencode-claimant/index.html` is a single static page in the claimant directory. UNVERIFIED: what it displays — the survey records its existence only.
 - **Decision-events Worker**: `POST /events` (alias `/webhook`), `GET /sets/&lt;setId&gt;/events`, `GET /sets/&lt;setId&gt;/state`, `GET /sets/&lt;setId&gt;/stream`, `GET /health` — shared-secret authentication, fail-closed with no secret. See [The workers](workers.md).
 
