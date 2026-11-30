@@ -191,9 +191,15 @@ pub(super) fn decode_chunked_body(mut rest: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// The response handling both direct legs share: status line,
-/// transfer framing, JSON body, 401 and >=400 die with exit 3 exactly
-/// as before. A malformed successful JSON body is never converted to
-/// `Value::Null`: callers must not mistake it for an empty result.
+/// transfer framing, JSON body. A 401 or >=400 is an Err carrying
+/// the broker's message, never a die: `broker_roundtrip` must be
+/// able to fall through to the hosted door (#17074) when a native
+/// leg answers with an error — the laptop-down shape, where the
+/// local route answers but the broker behind it does not. Callers
+/// without a configured door still surface the same message at
+/// exit 3 via `call_result`. A malformed successful JSON body is
+/// never converted to `Value::Null`: callers must not mistake it
+/// for an empty result.
 pub(super) fn finish_direct_response(raw: &[u8]) -> Result<Value, String> {
     let split = raw
         .windows(4)
@@ -261,7 +267,7 @@ pub(super) fn finish_direct_response(raw: &[u8]) -> Result<Value, String> {
     };
     let parsed_body: Result<Value, _> = serde_json::from_slice(&decoded_body);
     if status == 401 {
-        die(3, "queue-broker rejected the client token (HTTP 401)");
+        return Err("queue-broker rejected the client token (HTTP 401)".to_string());
     }
     if status >= 400 {
         let resp_body: Value = parsed_body.unwrap_or(Value::Null);
@@ -270,7 +276,7 @@ pub(super) fn finish_direct_response(raw: &[u8]) -> Result<Value, String> {
             .and_then(|e| e.as_str())
             .unwrap_or("queue-broker error")
             .to_string();
-        die(3, &msg);
+        return Err(msg);
     }
     parsed_body.map_err(|error| {
         format!("queue-broker answered HTTP {status} with invalid JSON body: {error}")
@@ -587,8 +593,15 @@ pub(super) fn broker_roundtrip_native(path: &str, body: &Value) -> Result<Value,
             Ok(resp) => {
                 let status = resp.get("status").and_then(|s| s.as_u64()).unwrap_or(0);
                 let body = resp.get("body").cloned().unwrap_or(Value::Null);
+                // #17074: an HTTP error from the proxy is an Err,
+                // not a die — the proxy answering while the broker
+                // behind it is unreachable is exactly the outage
+                // shape the hosted door exists for, and
+                // `broker_roundtrip` can only fall through on Err.
                 if status == 401 {
-                    die(3, "queue-broker rejected the client token (HTTP 401)");
+                    return Err(
+                        "queue-broker rejected the client token (HTTP 401)".to_string()
+                    );
                 }
                 if status >= 400 {
                     let msg = body
@@ -596,7 +609,7 @@ pub(super) fn broker_roundtrip_native(path: &str, body: &Value) -> Result<Value,
                         .and_then(|e| e.as_str())
                         .unwrap_or("session proxy error")
                         .to_string();
-                    die(3, &msg);
+                    return Err(msg);
                 }
                 return Ok(body);
             }
@@ -691,8 +704,9 @@ fn bounded_direct_exchange<S: Read + Write>(
 }
 
 /// Status handling for the bounded legs: an HTTP error status is
-/// an Err here, never a die — [`finish_direct_response`] (which
-/// dies on >= 400) only ever sees success statuses.
+/// an Err here, never a die — the bounded legs keep their own
+/// status pre-check so their error text stays status-only, and
+/// [`finish_direct_response`] only ever sees success statuses.
 fn finish_bounded_response(raw: &[u8]) -> Result<Value, String> {
     let split = raw
         .windows(4)
