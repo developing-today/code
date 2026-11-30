@@ -28,6 +28,14 @@
 // Idempotent like the event legs: the projected document is
 // content-derived, and the Worker no-ops an unchanged document.
 //
+// Edge answers (#17084): on a webhook run, before that publish, the
+// sync pulls each set's events back from the Worker and applies the
+// answers recorded at the edge (src/decision-answers-pull.ts) to the
+// local store through the laptop's own recording rules — so the
+// publish that follows projects the edge rulings instead of
+// reverting them. Pulled events join the local event log verbatim,
+// which is what makes the pull idempotent.
+//
 // Credentials are resolved BY NAME from Bitwarden Secrets Manager
 // (src/secrets.ts) — `turso.fleet-platform-rw-token` and
 // `cloudflare.decision-events.webhook-secret` — or taken from the
@@ -61,6 +69,8 @@ import {
   type SyncLeg,
 } from "../src/decision-events-sync.ts";
 import { resolveBwsSecret } from "../src/secrets.ts";
+import { applyEdgeAnswers, fetchWorkerSetEvents } from "../src/decision-answers-pull.ts";
+import { defaultDecisionEventsFile } from "../src/decision-events.ts";
 import {
   definitionsPublishedAt,
   pushSetDefinitions,
@@ -229,6 +239,34 @@ async function main(): Promise<number> {
       );
     }
   }
+  // Edge answers pull (#17084): answers recorded at the edge while
+  // this machine was away, applied to the local store BEFORE the
+  // definitions publish below — the publish projects from the local
+  // file, so applying first is what keeps it from reverting an edge
+  // ruling's summary. A pull failure is a failed run with the set
+  // named, and the publish still runs (it can only republish what
+  // the local file already holds).
+  if (legs.includes("webhook") && webhookUrl && webhookSecret) {
+    const decisionsFile = opts.decisionsFile ?? defaultDecisionsFile();
+    const eventsFile = defaultDecisionEventsFile(decisionsFile);
+    for (const set of await loadStoredSets(opts.decisionsFile)) {
+      try {
+        const workerEvents = await fetchWorkerSetEvents(webhookUrl, webhookSecret, set.setId);
+        const report = await applyEdgeAnswers({ decisionsFile, eventsFile, set, workerEvents });
+        if (report.considered > 0) {
+          console.log(
+            `sync-decision-events: edge-answers set=${report.setId} considered=${report.considered} applied=${report.applied}`,
+          );
+        }
+      } catch (err) {
+        failed = true;
+        console.log(
+          `sync-decision-events: edge-answers set=${set.setId} FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
   // Definitions publish (#13491): every stored set's questions to
   // the Worker, on the webhook leg. Runs after the event legs and
   // independently of their outcome — a Turso failure must not leave
