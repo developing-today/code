@@ -64,11 +64,11 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent → the webhook
    * receiver fails closed (503), like unconfigured auth. */
   GITHUB_WEBHOOK_SECRET?: string;
-  /** Ingestion scope (#12590): the repos the scheduled sweeper
-   * re-scans, comma-separated owner/name — "in-scope repos" in
-   * #9060 §16's terms (all repos the fleet works in). The sweep
-   * route may name repos per request instead; this is the
-   * scheduled run's standing scope. */
+  /** Ingestion scope (#12590): the repos the sweeper re-scans,
+   * comma-separated owner/name — "in-scope repos" in #9060 §16's
+   * terms (all repos the fleet works in). The sweep route may
+   * name repos per request instead; this is the standing scope
+   * a scope-less sweep call falls back to. */
   INGESTION_REPOS?: string;
   /** Metadata DB id (#12592): the one database a direct-read token
    * may be bound to. A plain identifier, not a secret. */
@@ -217,8 +217,8 @@ export interface HostedConfig {
   webhookSecret: string | null;
   /** The sweeper's standing repo scope (#12590), parsed from
    * INGESTION_REPOS: owner/name entries only, in listed order.
-   * Empty when unconfigured — the scheduled sweep then has
-   * nothing to scan and the sweep route must be given repos. */
+   * Empty when unconfigured — a scope-less sweep call then
+   * fails closed and the sweep route must be given repos. */
   ingestionRepos: string[];
   /** Direct-Turso read-path configuration (#12592), or null when no
    * (valid) DB ids / mint material are set. Independent of auth,
