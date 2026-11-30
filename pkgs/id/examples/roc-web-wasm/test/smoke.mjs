@@ -77,6 +77,11 @@ assert(encodeKeyEvent({ key: "d" }) === "d", "printable encoding");
     opening.kind === "screen" && opening.width === 40 && opening.height === 22,
     "space-invaders opening view should be 40x22 Screen JSON",
   );
+  const siSpans = opening.styles.flat();
+  assert(
+    siSpans.length > 0 && siSpans.every((s) => typeof s.length === "number" && s.length > 0),
+    `space-invaders expected non-empty Screen style spans with canonical length, got ${siSpans.length}`,
+  );
 
   // Scripted playthrough: step right, fire, 5 ticks -> kills 1 alien (score 10)
   app.update(1, "d");
@@ -103,6 +108,11 @@ assert(encodeKeyEvent({ key: "d" }) === "d", "printable encoding");
   assert(wantsPlayers(app.wants()), "checkers should subscribe to players");
   const opening = parseView(app.view());
   assert(opening.kind === "screen", "checkers should render Screen JSON");
+  const ckSpans = opening.styles.flat();
+  assert(
+    ckSpans.length > 0 && ckSpans.every((s) => typeof s.length === "number" && s.length > 0),
+    `checkers expected non-empty Screen style spans with canonical length, got ${ckSpans.length}`,
+  );
 
   app.sendHostEvent({
     cap: "players",
@@ -131,6 +141,11 @@ assert(encodeKeyEvent({ key: "d" }) === "d", "printable encoding");
   assert(wantsPlayers(app.wants()), "chess should subscribe to players");
   const opening = parseView(app.view());
   assert(opening.kind === "screen", "chess should render Screen JSON");
+  const chSpans = opening.styles.flat();
+  assert(
+    chSpans.length > 0 && chSpans.every((s) => typeof s.length === "number" && s.length > 0),
+    `chess expected non-empty Screen style spans with canonical length, got ${chSpans.length}`,
+  );
 
   app.sendHostEvent({
     cap: "players",
