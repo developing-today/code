@@ -348,3 +348,4 @@ jobs:
           test -f pkgs/mcpx/scripts/tests/test_affected_embeds.py
           command -v git >/dev/null
           python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_affected_embeds.py' -v
+

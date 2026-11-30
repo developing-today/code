@@ -1,0 +1,61 @@
+name: gh-fleet-tests
+
+# Test verification for pkgs/gh-fleet (#17772).
+#
+# The gh-fleet content ledger and throttle guard the fleet's
+# verify-by-read filing path: the ledger suite pins the
+# reserve-before-API-call contract and the create-outcome taxonomy
+# (created / verified_existing / empty / error / badurl) against a stub
+# `gh` on PATH, including the 2026-10-28 silent-failure mode where
+# `gh issue create` exits 0 with empty output and creates nothing.
+# All four suites are hermetic (stub gh, no network, no credentials)
+# and were run by no workflow before this one.
+
+on:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "47 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: "python: gh-fleet suites"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # The suites are script-style: each runs a fixed test list, prints
+      # a PASS line and exits non-zero on any failure. Each file is
+      # asserted to exist first, so a green run cannot be a silently
+      # skipped suite.
+      - name: Run the gh-fleet suites
+        run: |
+          fail=0
+          for t in pkgs/gh-fleet/content-ledger/test_content_ledger.py pkgs/gh-fleet/content-throttle/test_content_throttle.py pkgs/gh-fleet/test-gh-post-app-leg.py pkgs/gh-fleet/test-gh-post-runtime.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the gh-fleet suites were not run in full."
+              fail=1
+              continue
+            fi
+            python3 -I "$t" || fail=1
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::gh-fleet suites: at least one suite failed (see above)."
+            exit 1
+          fi
+          echo "gh-fleet suites passed."
