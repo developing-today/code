@@ -199,6 +199,10 @@ jobs:
         run: |
           test -f infra/github-backup/systemd/test-rehost-arguments.sh
           bash infra/github-backup/systemd/test-rehost-arguments.sh
+      - name: Run fleet book backup-inventory drift guard tests (#17786)
+        run: |
+          test -f pkgs/fleet/book/operations/backup-inventory.test.sh
+          bash pkgs/fleet/book/operations/backup-inventory.test.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh
