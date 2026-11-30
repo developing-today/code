@@ -8,6 +8,8 @@ import * as answer from "../src/needs-drew-answer.ts";
 import { validateNeedsUserChoice } from "../src/needs-drew-answer.ts";
 import * as decisionRoutes from "../src/server-decision-routes.ts";
 import { afterNeedsUserAnswered } from "../src/server-decision-routes.ts";
+import * as renderAttention from "../src/render-attention.ts";
+import { needsUserCensusHtml } from "../src/render-attention.ts";
 import {
   NEEDS_USER_ANSWER_TYPES,
   NEEDS_USER_LABELS,
@@ -96,5 +98,16 @@ describe("needs-drew-answer module: needsUser aliases", () => {
 describe("server-decision-routes module: needsUser aliases", () => {
   test("afterNeedsUserAnswered is afterNeedsDrewAnswered by identity", () => {
     expect(afterNeedsUserAnswered).toBe(decisionRoutes.afterNeedsDrewAnswered);
+  });
+});
+
+describe("render-attention module: needsUser aliases", () => {
+  test("needsUserCensusHtml is needsDrewCensusHtml by identity", () => {
+    expect(needsUserCensusHtml).toBe(renderAttention.needsDrewCensusHtml);
+  });
+
+  test("the alias renders the same unavailable answer as the original", () => {
+    expect(needsUserCensusHtml(undefined)).toBe("");
+    expect(needsUserCensusHtml(null)).toContain("Unavailable");
   });
 });

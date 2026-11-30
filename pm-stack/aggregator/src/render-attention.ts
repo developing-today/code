@@ -6,7 +6,7 @@ import type { DashAction } from "./actions.ts";
 import { cardState, type CardState } from "./card-state.ts";
 import { DELEGATION_DEFAULT_OBJECT_REF, NEEDS_ORDER_OBJECT_REF, type NeedsOrder } from "./tier-items.ts";
 import type { CommentKindCounts } from "./comments.ts";
-import { needsDrewWait, type NeedsDrewCensus, type NeedsDrewItem } from "./needs-drew.ts";
+import { needsUserWait, type NeedsUserCensus, type NeedsUserItem } from "./needs-drew.ts";
 import { feedAgeText } from "./feed.ts";
 import type { DashComment, Provenance, ProvenanceDetail, RefKey, SourceCoverage, TierItem } from "./model.ts";
 import type { ItemBrief } from "./brief.ts";
@@ -489,7 +489,7 @@ export function renderAttention(
   detail?: ProvenanceDetail,
   act?: AttentionAct,
   briefs?: Map<RefKey, ItemBrief>,
-  census?: NeedsDrewCensus | null,
+  census?: NeedsUserCensus | null,
   questionsHtml = "",
 ): string {
   const sections = attentionSections(view, coverage, counts, act, briefs, census);
@@ -513,7 +513,7 @@ ${sections.header}${sections.queues}${sections.sessions}${questionsHtml}`,
  * census === undefined means the caller predates the census (tests,
  * fragments) and the section is omitted entirely.
  */
-export function needsDrewCensusHtml(census: NeedsDrewCensus | null | undefined): string {
+export function needsDrewCensusHtml(census: NeedsUserCensus | null | undefined): string {
   if (census === undefined) return "";
   if (census === null) {
     return `<h2 id="needs-user-census">Needs User — GitHub label census</h2><a id="needs-drew-census"></a><p class="muted">Unavailable — this source cannot census the user/review and user/escalated labels, so this queue cannot be reported here.</p>`;
@@ -535,14 +535,14 @@ export function needsDrewCensusHtml(census: NeedsDrewCensus | null | undefined):
   // FDR-0013: only hands items and review requests are the owner's.
   // A choice an agent parked on the owner is fleet work, listed apart
   // so the page never presents it as waiting on him.
-  const hands = census.items.filter((i) => needsDrewWait(i) === "hands");
-  const review = census.items.filter((i) => needsDrewWait(i) === "review");
-  const parked = census.items.filter((i) => needsDrewWait(i) === "agent-decides");
-  const line = (i: NeedsDrewItem, note: string): string =>
+  const hands = census.items.filter((i) => needsUserWait(i) === "hands");
+  const review = census.items.filter((i) => needsUserWait(i) === "review");
+  const parked = census.items.filter((i) => needsUserWait(i) === "agent-decides");
+  const line = (i: NeedsUserItem, note: string): string =>
     `<li><a href="${esc(i.url)}">${esc(i.ref)}</a> ${i.kind === "pr" ? "(PR) " : ""}${esc(i.title)} — ${i.needsLabels
       .map((l) => `<code>${esc(l)}</code>`)
       .join(" ")} — ${note} <span class="muted">(updated ${esc(i.updatedAt)})</span></li>`;
-  const reasonOf = (i: NeedsDrewItem): string =>
+  const reasonOf = (i: NeedsUserItem): string =>
     i.reason ? esc(i.reason) : "no reason recorded on the item — open it for context";
   const answered = census.complete ? "" : " in the sources that answered";
   const handsRows = hands.length
@@ -569,6 +569,10 @@ export function needsDrewCensusHtml(census: NeedsDrewCensus | null | undefined):
   return `<h2 id="needs-user-census">Needs User — GitHub label census (${hands.length + review.length})</h2><a id="needs-drew-census"></a><p class="muted">Every open issue and PR carrying <code>user/review</code> or <code>user/escalated</code> across the four repos (#1226), split by how it waits. The count in the heading is hands items and review requests only. The labels are the system of record; this view reads them and never writes them. Census taken ${esc(census.fetchedAt)}${census.complete ? "" : " — incomplete, see below"}. Machine form: <a href="/api/needs-user.json">/api/needs-user.json</a> (legacy: <a href="/api/needs-drew.json">/api/needs-drew.json</a>).</p>${failureNote}${rows}`;
 }
 
+/** The canonical #13507 spelling of {@link needsDrewCensusHtml}: an
+ * identity alias, so consumers can migrate during the alias window. */
+export const needsUserCensusHtml = needsDrewCensusHtml;
+
 /**
  * The attention page in three independently loadable sections
  * (#1444): header (banner / chips / coverage / standing default),
@@ -582,7 +586,7 @@ export function attentionSections(
   counts?: Map<string, number | CommentKindCounts>,
   act?: AttentionAct,
   briefs?: Map<RefKey, ItemBrief>,
-  census?: NeedsDrewCensus | null,
+  census?: NeedsUserCensus | null,
 ): { header: string; queues: string; sessions: string } {
   const children = sessionChildren(view.all);
   const roots = sessionRoots(view.all);
@@ -769,7 +773,7 @@ ${delegationDefault}`;
     ? `<details class="hiddenstrip"><summary><strong>Dismissed / done by you (${hiddenList.length})</strong> — hidden from the queues; restore any of them to re-review or add a note</summary>${hiddenList.map((e) => stripCardHtml(e, act?.identities)).join("")}</details>`
     : "";
   const queues = `${bulkBarHtml(act)}${needsOrderHtml(act)}<h2 id="drew">Needs User (${drewCount})${sectionStamp}</h2>${drewCards}
-${snoozedStrip}${hiddenStrip}<h2 id="orchestrator">Needs Orchestrator (${orchCount})${sectionStamp}</h2><p class="muted">The orchestration job (#899) reviews this queue and pushes work back into motion; it escalates to the user queue only what truly needs the user.</p>${orchCards}${needsDrewCensusHtml(census)}`;
+${snoozedStrip}${hiddenStrip}<h2 id="orchestrator">Needs Orchestrator (${orchCount})${sectionStamp}</h2><p class="muted">The orchestration job (#899) reviews this queue and pushes work back into motion; it escalates to the user queue only what truly needs the user.</p>${orchCards}${needsUserCensusHtml(census)}`;
   const sessionCards = roots.length
     ? roots.map((e) => sessionCard(e, children, 0, counts, sessionAct)).join("")
     : `<p class="muted">No current sessions.</p>`;
