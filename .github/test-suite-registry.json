@@ -352,9 +352,13 @@
         "pkgs/id/hosted-worker/test/reference-index.test.ts",
         "pkgs/id/hosted-worker/test/gc-sweep.test.ts",
         "pkgs/id/hosted-worker/test/publication.test.ts",
-        "pkgs/id/hosted-worker/test/gc-revocation-conformance.test.ts"
+        "pkgs/id/hosted-worker/test/gc-revocation-conformance.test.ts",
+        "pkgs/id/hosted-worker/test/front-door-auth.test.ts",
+        "pkgs/id/hosted-worker/test/publication-entry.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index.test.ts",
+        "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenant-ops.test.ts test/tenancy-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenant-ops.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -363,7 +367,7 @@
       },
       "status": "mapped",
       "related_issues": [6095],
-      "notes": "The registry paths match every file in npm test, including canonical-cbor and currency; path coverage trued up 2026-11-17 while restoring the #6188 ratchet (#10329). Trued up again 2026-11-23 (#12230): the bridge suites and provisioning had joined npm test without registry rows, and admission-gate was added to the npm test script in the same change (it ran nowhere; verified 8/8 standalone before wiring). Trued up again 2026-11-28 (#12808 slice 6): nine suites had joined npm test without registry rows (storage-contract, sync-peer-auth, sync-coord, migration-fence, migration-snapshot, migration-coordinator, gc-sweep, publication, gc-revocation-conformance); full npm test verified 427/427 green on origin/main and the invocation re-synced to the package.json file list."
+      "notes": "The registry paths match every file in npm test, including canonical-cbor and currency; path coverage trued up 2026-11-17 while restoring the #6188 ratchet (#10329). Trued up again 2026-11-23 (#12230): the bridge suites and provisioning had joined npm test without registry rows, and admission-gate was added to the npm test script in the same change (it ran nowhere; verified 8/8 standalone before wiring). Trued up again 2026-11-28 (#12808 slice 6): nine suites had joined npm test without registry rows (storage-contract, sync-peer-auth, sync-coord, migration-fence, migration-snapshot, migration-coordinator, gc-sweep, publication, gc-revocation-conformance); full npm test verified 427/427 green on origin/main and the invocation re-synced to the package.json file list. Trued up again 2026-11-30 (#17791): four suites that had joined npm test without registry paths (front-door-auth, publication-entry, publish-index, tenancy-services-entry); paths and invocation re-synced to the package.json file list."
     },
     {
       "id": "id.hosted-worker.smoke",
@@ -633,9 +637,11 @@
         "pkgs/mcpx/plugin/opencode/v2/bin.test.ts",
         "pkgs/mcpx/plugin/opencode/v2/discovery-retry.test.ts",
         "pkgs/mcpx/plugin/opencode/v2/plugin-tools.test.ts",
-        "pkgs/mcpx/plugin/opencode/v2/remember.test.ts"
+        "pkgs/mcpx/plugin/opencode/v2/remember.test.ts",
+        "pkgs/mcpx/plugin/opencode/v2/disabled-tools.test.ts",
+        "pkgs/mcpx/plugin/opencode/v2/instructions.test.ts"
       ],
-      "invocation": "bun test plugin/opencode/v2/ (102 tests)",
+      "invocation": "bun test plugin/opencode/v2/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "plugin / bun test (opencode plugin v2)",
@@ -644,7 +650,7 @@
       },
       "status": "mapped",
       "phase2_issue": 6092,
-      "notes": "Wired 2026-11-14 (#6092): the plugin job runs the v2 directory and asserts the six registered files exist. Verified locally at wiring time: 73 pass, 0 fail, 6 files. Extended 2026-11-23 (#12230): the seven #8472 effect-probe suites (annotate, backend, bin-args, bin, discovery-retry, plugin-tools, remember) had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list now names all thirteen files. Verified locally: 102 pass, 0 fail, 13 files."
+      "notes": "Wired 2026-11-14 (#6092): the plugin job runs the v2 directory and asserts the six registered files exist. Verified locally at wiring time: 73 pass, 0 fail, 6 files. Extended 2026-11-23 (#12230): the seven #8472 effect-probe suites (annotate, backend, bin-args, bin, discovery-retry, plugin-tools, remember) had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list now names all thirteen files. Verified locally: 102 pass, 0 fail, 13 files. Extended 2026-11-30 (#17791): disabled-tools and instructions had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list and this row now name all fifteen files."
     },
     {
       "id": "mcpx.conformance.official",
@@ -1994,6 +2000,25 @@
       },
       "status": "mapped",
       "notes": "Registered 2026-11-14 (#6188 ratchet): the mcpx.yml Plugin tests step already runs plugin/core alongside the v1 plugin suite; the registry named only v1/v2 until now."
+    },
+    {
+      "id": "mcpx.worker",
+      "paths": [
+        "pkgs/mcpx/worker/test/filter.test.ts",
+        "pkgs/mcpx/worker/test/oauth.test.ts",
+        "pkgs/mcpx/worker/test/promote.test.ts",
+        "pkgs/mcpx/worker/test/proxy.test.ts",
+        "pkgs/mcpx/worker/test/version.test.ts"
+      ],
+      "invocation": "cd pkgs/mcpx/worker && npm test (vitest run)",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-worker-tests.yml",
+        "job_step": "test / Run Worker tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Registered 2026-11-30 (#17791): mcpx-worker-tests.yml already runs the worker's vitest suite, which discovers the whole test/ directory; the registry named no row for this family until now, so check-suite-registry.sh flagged all five suites unwired."
     },
     {
       "id": "mcpx.scripts.conformance-record",
