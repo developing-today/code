@@ -36,7 +36,7 @@ import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "
 import { OutcomeFactStore } from "./outcome-attribution.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
-import { listOpenNeedsDrew } from "./needs-drew.ts";
+import { listOpenNeedsUser } from "./needs-drew.ts";
 import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
@@ -2370,7 +2370,7 @@ startAlertEngine(
       healthContext(false),
       actionsStore.all().catch(() => []),
       commentsStore.all().catch(() => []),
-      listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
+      listOpenNeedsUser(cfg.needsDrewFile).catch(() => []),
       listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
       listStackHealthDown(cfg.stackHealthFile).catch(() => []),
       readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
