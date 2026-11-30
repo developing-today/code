@@ -51,13 +51,13 @@ Two Fleet topics adjacent to item 2 above are being written as dedicated section
 
 Each entry is one line: the item as this book consumes it, linking to the primary book's high-level roadmap chapter, where the item is given in full.
 
-- **6. Talos cluster booted live, accepting data on Cozystack** — Fleet consumes the in-cluster build and hosting half of item 2. [Lab Book high-level roadmap](https://developing-today.github.io/code/lab/high-level-roadmap.html)
+- **6. Talos cluster booted live, accepting data on Cozystack** — Fleet consumes the in-cluster build and hosting half of item 2. [Lab Book high-level roadmap](https://developing-today.github.io/code/lab/roadmap/high-level-roadmap.html)
 - **7. Backups + storage automated, one coherent complete backup set** — the fleet and queue Turso stores are part of the estate the backup mesh must cover. [Atlas high-level roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html)
 - **9. All repos / all ID objects into Atlas ingestion** — queue and PM data are named sources. [Atlas high-level roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html)
 - **14. Atlas as a multi-client search service** — `fleet search` is the client of record. [Atlas high-level roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html)
 - **17. Tunnels to spin up ID servers dynamically** — the tunnel and transport leg is item 3 above. [ID high-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
 - **19. ID scale and performance hardening** — benchmark placement rides items 1–2 above. [ID high-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
-- **25. mcpx completion** — the fleet MCP via mcpx designs (#10389/#10390/#10393/#10405) are Fleet's stake. [mcpx high-level roadmap](https://developing-today.github.io/code/mcpx/program/high-level-roadmap.html)
+- **25. mcpx completion** — the fleet MCP via mcpx designs (#10389/#10390/#10393/#10405) are Fleet's stake. [mcpx high-level roadmap](https://developing-today.github.io/code/program/high-level-roadmap.html)
 - **26. PM stack completion** — queues and dispatch are shared with Fleet. Primary in the PM book; programme coordination on [#13905](https://github.com/developing-today/code/issues/13905), PM-BOOK tracker [#13900](https://github.com/developing-today/code/issues/13900).
 - **27. OpenCode / OpenChamber forks programme** — routing and quota doctrine is shared with Fleet. Primary in the PM book; programme coordination on [#13905](https://github.com/developing-today/code/issues/13905), PM-BOOK tracker [#13900](https://github.com/developing-today/code/issues/13900).
 - **29. Design-register burn-down (AUDIT-7)** — the fleet families are designed in this book's programme chapters. Primary in the PM book as the cross-project register; audit umbrella [#13871](https://github.com/developing-today/code/issues/13871).
