@@ -186,15 +186,15 @@ adds, after those:
 `migrations/20261129_0007_agg_feed.up.sql` (#1744, Move 1 step 3)
 adds, after those:
 
-| Table                       | Holds                                                                                                              |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Table                       | Holds                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `public.agg_feed_snapshots` | fleet feed snapshots, one row per published fleet-feed.json document under its (generated_at, hash) snapshot identity |
 
 `migrations/20261129_0008_agg_identity_registry.up.sql` (#1744, Move 1 step 2)
 adds, after those:
 
-| Table                         | Holds                                                                                                                   |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Table                          | Holds                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `public.agg_identity_sessions` | session identity registry records, one row per SessionRecord under its (source, id) identity, merged in place, never deleted |
 
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down

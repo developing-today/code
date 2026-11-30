@@ -104,7 +104,8 @@ export class Wake {
     if (await this.clockWanted(cfg)) wakes.push(Math.max(now + 1000, this.clockAt + this.ownClockMs));
     // The app is connected: this side reads by itself what has gone
     // stale, so there is something to say when it changes.
-    if (this.listening() > 0 && this.host.owned(cfg).length > 0) wakes.push(Math.max(now + 1000, this.liveAt + LIVE_MS));
+    if (this.listening() > 0 && this.host.owned(cfg).length > 0)
+      wakes.push(Math.max(now + 1000, this.liveAt + LIVE_MS));
     // Something the owner is told about that this side was turned away
     // for is tried again when its time is up; with nobody looking and
     // no machine reporting, only a wake would notice that it is.
@@ -268,9 +269,9 @@ export class Wake {
     // What is held: the day's limit is kept with no machine reporting,
     // and what this side can now do itself, it does.
     if (await this.host.expireHeld(now)) await this.host.saveHeld();
-    await this.host.drainHeld(cfg).catch((error) =>
-      console.error(`pm-edge: doing what was held: ${(error as Error).message}`),
-    );
+    await this.host
+      .drainHeld(cfg)
+      .catch((error) => console.error(`pm-edge: doing what was held: ${(error as Error).message}`));
     await this.schedule(cfg);
   }
 

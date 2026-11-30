@@ -314,7 +314,14 @@ export class HeldStore {
           status: 502,
           body: { error: RESTARTED },
         } satisfies Acted);
-        await this.host.logAct({ id: was.id, kind: was.kind, at: was.at, by: was.who, status: "failed", note: RESTARTED });
+        await this.host.logAct({
+          id: was.id,
+          kind: was.kind,
+          at: was.at,
+          by: was.who,
+          status: "failed",
+          note: RESTARTED,
+        });
         continue;
       }
       insertHeld(held, was);
@@ -402,7 +409,11 @@ export class HeldStore {
         outcome = "back";
       }
       if (outcome === "back") {
-        await this.host.kv.put(`a:${taken.id}`, { at: this.host.now(), kind: taken.kind, state: "given" } satisfies Acted);
+        await this.host.kv.put(`a:${taken.id}`, {
+          at: this.host.now(),
+          kind: taken.kind,
+          state: "given",
+        } satisfies Acted);
         await this.host.actedIndex(taken.id);
         insertHeld(await this.heldList(), taken);
         await this.saveHeld();

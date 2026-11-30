@@ -517,25 +517,25 @@
     developing-today.com_*.code_CNAME_0_0:
       content: uixie.porkbun.com
       domain: developing-today.com
-      name: '*.code'
+      name: "*.code"
       ttl: 600
       type: CNAME
     developing-today.com_*.git_CNAME_0_0:
       content: uixie.porkbun.com
       domain: developing-today.com
-      name: '*.git'
+      name: "*.git"
       ttl: 600
       type: CNAME
     developing-today.com_*.zk_CNAME_0_0:
       content: uixie.porkbun.com
       domain: developing-today.com
-      name: '*.zk'
+      name: "*.zk"
       ttl: 600
       type: CNAME
     developing-today.com_*.zulip_CNAME_0_0:
       content: uixie.porkbun.com
       domain: developing-today.com
-      name: '*.zulip'
+      name: "*.zulip"
       ttl: 600
       type: CNAME
     developing-today.com_@_MX_10_0:

@@ -4,13 +4,13 @@ Provenance: ordered by Drew 2026-11-29 15:42 CST (relayed in his five-step seat-
 
 ## Scope and verdicts
 
-| Group | Scope | ready | blocked | stale | needs-detail |
-|---|---|---|---|---|---|
-| EXT-G1 | dezren39/fleet — all 10 open | 6 | 3 | 1 | 0 |
-| EXT-G2 | developing-today/nix-cache #7–#12; developing-today/scoop-developing-today #2, #4–#9 (13) | 7 | 0 | 5 | 1 |
-| EXT-G3 | developing-today/MastodonFriendCheck #8–#11; developing-today/chip #1, #2; developing-today/opencode-auto-continue #3, #7; developing-today/cli #1; developing-today/hardware-doc #3 (10) | 3 | 0 | 0 | 7 |
-| EXT-G4 | developing-today-forks/scoop-charmbracelet #1, #2; dezren39/hatch-drawer #1; dezren39/dezren39 #3, #23; dezren39/chunk-text #15, #16 (7) | 2 | 0 | 3 | 2 |
-| **Total** | **40** | **18** | **3** | **9** | **10** |
+| Group     | Scope                                                                                                                                                                                     | ready  | blocked | stale | needs-detail |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------- | ----- | ------------ |
+| EXT-G1    | dezren39/fleet — all 10 open                                                                                                                                                              | 6      | 3       | 1     | 0            |
+| EXT-G2    | developing-today/nix-cache #7–#12; developing-today/scoop-developing-today #2, #4–#9 (13)                                                                                                 | 7      | 0       | 5     | 1            |
+| EXT-G3    | developing-today/MastodonFriendCheck #8–#11; developing-today/chip #1, #2; developing-today/opencode-auto-continue #3, #7; developing-today/cli #1; developing-today/hardware-doc #3 (10) | 3      | 0       | 0     | 7            |
+| EXT-G4    | developing-today-forks/scoop-charmbracelet #1, #2; dezren39/hatch-drawer #1; dezren39/dezren39 #3, #23; dezren39/chunk-text #15, #16 (7)                                                  | 2      | 0       | 3     | 2            |
+| **Total** | **40**                                                                                                                                                                                    | **18** | **3**   | **9** | **10**       |
 
 ## Work applied
 

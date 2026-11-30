@@ -190,9 +190,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       try {
         return parseModel(raw);
       } catch {
-        throw new Error(
-          `Invalid PM_DISPATCH_PLACEMENT_DEFAULT_MODEL "${raw}": expected "provider/model"`,
-        );
+        throw new Error(`Invalid PM_DISPATCH_PLACEMENT_DEFAULT_MODEL "${raw}": expected "provider/model"`);
       }
     })(),
   };

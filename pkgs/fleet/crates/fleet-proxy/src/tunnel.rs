@@ -594,10 +594,10 @@ mod tests {
     #[test]
     fn tunnel_open_error_names_the_leg_for_outage_errnos() {
         let cases = [
-            (11, "not accepted"),     // EAGAIN: listener saturated / leg down
-            (111, "refused"),         // ECONNREFUSED
-            (110, "timed out"),       // ETIMEDOUT
-            (101, "unreachable"),     // ENETUNREACH
+            (11, "not accepted"), // EAGAIN: listener saturated / leg down
+            (111, "refused"),     // ECONNREFUSED
+            (110, "timed out"),   // ETIMEDOUT
+            (101, "unreachable"), // ENETUNREACH
         ];
         for (errno, needle) in cases {
             let rendered = tunnel_open_error(

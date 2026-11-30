@@ -13,6 +13,7 @@ it to a merged PR. Then shortlist ranks 121–166. Bar: 3 real completions;
 a genuinely resolved programme slice disposition verified firsthand counts.
 
 ## Programme scan (all 10 read firsthand this lane; sibling lane 1907-O's
+
 ## same-evening vet read as background and independently spot-confirmed)
 
 - #14261 (SSO H3): code complete (PRs #15091, #15799, #15958 merged; deps

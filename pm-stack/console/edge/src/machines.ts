@@ -104,7 +104,12 @@ export class MachineStore {
     await this.host.kv.delete(`enroll:${code}`);
     // A fresh code is fresh approval, even for a key removed before.
     await this.host.kv.delete(`revoked:${kid}`);
-    await this.host.kv.put(`mkey:${kid}`, { kid, jwk: key, enrolledAt: this.host.now(), by: kept.by } satisfies MachineKey);
+    await this.host.kv.put(`mkey:${kid}`, {
+      kid,
+      jwk: key,
+      enrolledAt: this.host.now(),
+      by: kept.by,
+    } satisfies MachineKey);
     // Enrolling the first machine's key changes nothing: its
     // tunnel-learned copy stays the record of it, and no second entry
     // is listed for it.

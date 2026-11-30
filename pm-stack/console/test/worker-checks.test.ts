@@ -24,7 +24,12 @@ import {
   type WorkerCheckSet,
 } from "../edge/src/worker-checks.ts";
 import { changes, NOTHING_SEEN, type Seen } from "../src/notify.ts";
-import { type WorkerCheckSet as ScreenCheckSet, withWorkerChecks, workerCheckSet, workersList } from "../src/platform.ts";
+import {
+  type WorkerCheckSet as ScreenCheckSet,
+  withWorkerChecks,
+  workerCheckSet,
+  workersList,
+} from "../src/platform.ts";
 
 const AT = 1_800_000_000_000;
 

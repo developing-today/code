@@ -299,7 +299,8 @@ async function launchSession(
   // keys off the same effective model the guard will see.
   const effectiveModel = req.model ?? cfg.placementDefaultModel;
   const needsActiveGoAccount =
-    cfg.placementGuardEnabled && (effectiveModel?.providerID === "opencode-go" || effectiveModel?.providerID === "opencode");
+    cfg.placementGuardEnabled &&
+    (effectiveModel?.providerID === "opencode-go" || effectiveModel?.providerID === "opencode");
   const activeGoAccountLabel = needsActiveGoAccount
     ? await opencode.activeIntegrationCredentialLabel("opencode", directory)
     : undefined;

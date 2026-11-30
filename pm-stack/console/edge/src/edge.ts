@@ -87,9 +87,7 @@ import { Relays } from "./relays.ts";
 import { Wake } from "./wake.ts";
 import { healthRoutes } from "./route-state.ts";
 import { type WorkerCheckSet } from "./worker-checks.ts";
-import {
-  type QueueTransport,
-} from "./queue-transport.ts";
+import { type QueueTransport } from "./queue-transport.ts";
 export { type EdgeOptions, type KV, LIVE_MS, next, SILENT_MS } from "./edge-shared.ts";
 export { ownerSettingsRecord } from "./config-store.ts";
 import { Devices, KeyedLimiter, Limiter } from "../../src/devices.ts";
@@ -421,7 +419,10 @@ export class Edge {
             throw new OpError(400, `name: one of ${OWNER_CHANGEABLE.join(", ")}, or none for all of them`);
           }
           await this.configStore.settingsBase(a.baseRev);
-          const kept = await this.clearOwnerSetting(this.configStore.changedBy(by), a.name as OwnerChangeableName | undefined);
+          const kept = await this.clearOwnerSetting(
+            this.configStore.changedBy(by),
+            a.name as OwnerChangeableName | undefined,
+          );
           return { rev: kept?.rev ?? 0 };
         },
         touch: [],
@@ -472,20 +473,27 @@ export class Edge {
     // The five stores, each fed with what only the Edge has — most of
     // it as closures, so a store asks at the time it acts.
     this.relays = new Relays({
-      kv: this.kv, now: () => this.now(), busy: this.busy,
+      kv: this.kv,
+      now: () => this.now(),
+      busy: this.busy,
       logAct: (act) => this.logAct(act),
       keep: (mark, went, at) => this.heldStore.keep(mark, went, at),
     });
     this.configStore = new ConfigStore({
-      kv: this.kv, now: () => this.now(),
+      kv: this.kv,
+      now: () => this.now(),
       audit: (entry) => this.audit(entry),
       onSettingsKept: () => this.showEdge(),
     });
     this.machines = new MachineStore({
-      kv: this.kv, now: () => this.now(),
-      direct: this.direct, transport: this.transport, fetchImpl: this.fetchImpl,
+      kv: this.kv,
+      now: () => this.now(),
+      direct: this.direct,
+      transport: this.transport,
+      fetchImpl: this.fetchImpl,
       audit: (entry) => this.audit(entry),
-      config: () => this.config(), mine: (cfg) => this.mine(cfg),
+      config: () => this.config(),
+      mine: (cfg) => this.mine(cfg),
       ready: () => this.ready(),
       schedule: (cfg) => this.wake.schedule(cfg),
       onFirstMachineRemoved: () => {
@@ -499,12 +507,19 @@ export class Edge {
     });
     this.heldStore = new HeldStore(
       {
-        kv: this.kv, now: () => this.now(),
-        busy: this.busy, busyIds: this.busyIds, doing: this.doing,
-        ready: () => this.ready(), config: () => this.config(),
-        primary: (cfg) => this.primary(cfg), mine: (cfg) => this.mine(cfg),
-        does: (kind) => this.does(kind), readyAt: (kind) => this.heldReadyAt(kind),
-        logAct: (act) => this.logAct(act), audit: (entry) => this.audit(entry),
+        kv: this.kv,
+        now: () => this.now(),
+        busy: this.busy,
+        busyIds: this.busyIds,
+        doing: this.doing,
+        ready: () => this.ready(),
+        config: () => this.config(),
+        primary: (cfg) => this.primary(cfg),
+        mine: (cfg) => this.mine(cfg),
+        does: (kind) => this.does(kind),
+        readyAt: (kind) => this.heldReadyAt(kind),
+        logAct: (act) => this.logAct(act),
+        audit: (entry) => this.audit(entry),
         actedIndex: (id) => this.actedIndex(id),
         onHeldSaved: () => this.showEdge(),
         once: (id, kind, work) => this.once(id, kind, work),
@@ -522,13 +537,22 @@ export class Edge {
     );
     this.wake = new Wake(
       {
-        kv: this.kv, now: () => this.now(),
-        push: this.push, phones: this.phones, docs: this.docs, sockets: this.sockets,
+        kv: this.kv,
+        now: () => this.now(),
+        push: this.push,
+        phones: this.phones,
+        docs: this.docs,
+        sockets: this.sockets,
         hostSeen: () => this.hostSeen,
-        config: () => this.config(), ready: () => this.ready(),
-        primary: (cfg) => this.primary(cfg), owned: (cfg) => this.owned(cfg),
-        ownedTold: (cfg) => this.ownedTold(cfg), refusedReads: () => this.refusedReads(),
-        unread: this.unread, mine: (cfg) => this.mine(cfg), tell: (cfg) => this.tell(cfg),
+        config: () => this.config(),
+        ready: () => this.ready(),
+        primary: (cfg) => this.primary(cfg),
+        owned: (cfg) => this.owned(cfg),
+        ownedTold: (cfg) => this.ownedTold(cfg),
+        refusedReads: () => this.refusedReads(),
+        unread: this.unread,
+        mine: (cfg) => this.mine(cfg),
+        tell: (cfg) => this.tell(cfg),
         lastQueueTransport: () => this.machines.lastQueueTransport(),
         heldDue: (cfg) => this.heldStore.heldDue(cfg),
         expireHeld: (now) => this.heldStore.expireHeld(now),
@@ -1571,7 +1595,10 @@ export class Edge {
     // waited for in between, so that this side cannot take one of them
     // for itself meanwhile; and written down before the answer goes.
     const mine = new Set(
-      this.heldStore.takenItems().map((t) => subjectOf(t.kind, t.args)).filter((about): about is string => about !== null),
+      this.heldStore
+        .takenItems()
+        .map((t) => subjectOf(t.kind, t.args))
+        .filter((about): about is string => about !== null),
     );
     for (const about of new Set(held.map((h) => subjectOf(h.kind, h.args)).filter((s): s is string => s !== null))) {
       if ((await this.relays.outstandingRelays(about)).length > 0) mine.add(about);
@@ -2285,7 +2312,10 @@ export class Edge {
             // toward one already: it may be there now, and is kept as
             // that machine's. (One already waiting here is kept once,
             // as it is.)
-            return this.heldStore.keep({ id: id ?? crypto.randomUUID(), kind, args, who: by }, given ? "unknown" : "nowhere");
+            return this.heldStore.keep(
+              { id: id ?? crypto.randomUUID(), kind, args, who: by },
+              given ? "unknown" : "nowhere",
+            );
           }
         }
         if (id !== null) {
@@ -2467,5 +2497,4 @@ export class Edge {
       throw error;
     }
   }
-
 }

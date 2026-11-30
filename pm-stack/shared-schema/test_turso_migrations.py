@@ -698,6 +698,7 @@ class ConstraintTests(unittest.TestCase):
         self.refused(insert, (2, HASH, '{"version": 2}'))
         self.refused(insert, (1, "not-a-hash", '{"version": 1}'))
         self.refused(insert, (1, HASH, "[1, 2]"))
+
     def test_identity_session_round_trip_and_defaults(self):
         insert = (
             "INSERT INTO agg_identity_sessions (source, id, label,"
@@ -724,7 +725,9 @@ class ConstraintTests(unittest.TestCase):
             " task_refs) VALUES (?, 'ses_2', 'Session two',"
             " 'opencode:main', 'OpenCode main', 'in-progress', ?, ?, ?)"
         )
-        self.ok(insert, ("cron", "asserted-legacy", 1200, '["developing-today/code#1744"]'))
+        self.ok(
+            insert, ("cron", "asserted-legacy", 1200, '["developing-today/code#1744"]')
+        )
         self.refused(insert, ("carrier-pigeon", "asserted-legacy", 1200, "[]"))
         self.refused(insert, ("cron", "claimed", 1200, "[]"))
         self.refused(insert, ("cron", "verified", -1, "[]"))

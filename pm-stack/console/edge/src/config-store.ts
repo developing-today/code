@@ -15,7 +15,6 @@ import {
 import type { KV } from "./edge-shared.ts";
 import { flipRoute, healthRoutes, type RouteState, routeState } from "./route-state.ts";
 
-
 /** Where the settings the owner changed are kept: beside "cfg", never in it. */
 export const OWNER_SETTINGS_KEY = "ownerSettings";
 

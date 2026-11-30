@@ -13,16 +13,16 @@
 
 From Supabase (`muse-dev2`) to one D1 database — 8 tables, 54 live rows at audit time (2026-11-04):
 
-| Postgres original | Rows | D1 table |
-| --- | --- | --- |
-| `ainventory.sources` | 42 | `sources_ainventory` |
-| `automation.sources` | 2 | `sources_automation` |
-| `engineering.sources` | 2 | `sources_engineering` |
-| `finance.sources` | 1 | `sources_finance` |
-| `home.sources` | 1 | `sources_home` |
-| `research.sources` | 1 | `sources_research` |
-| `ideas.sources` | 3 | `sources_ideas` |
-| `public.muse_notes` | 2 | `muse_notes` |
+| Postgres original     | Rows | D1 table              |
+| --------------------- | ---- | --------------------- |
+| `ainventory.sources`  | 42   | `sources_ainventory`  |
+| `automation.sources`  | 2    | `sources_automation`  |
+| `engineering.sources` | 2    | `sources_engineering` |
+| `finance.sources`     | 1    | `sources_finance`     |
+| `home.sources`        | 1    | `sources_home`        |
+| `research.sources`    | 1    | `sources_research`    |
+| `ideas.sources`       | 3    | `sources_ideas`       |
+| `public.muse_notes`   | 2    | `muse_notes`          |
 
 D1 (SQLite) has no schemas, so the per-domain registry tables carry their domain in the table name (`sources_<domain>`), one table per Postgres original — the shape the #5695 sketch specifies ("one D1 database with per-domain registry tables + a notes table"). A single unified `sources` table with a `domain` column was considered and rejected for this move: it would merge seven independent registries whose columns are only known to be similar, not identical, and it would invent a cross-domain key space the originals do not have. Per-domain tables keep the copy a mechanical 1:1 mirror and keep each domain's flip independent.
 
@@ -32,15 +32,15 @@ D1 (SQLite) has no schemas, so the per-domain registry tables carry their domain
 
 Columns mirror the Postgres originals 1:1 — same names, same primary key, same nullability — with types mapped by this table and no other:
 
-| Postgres type | D1 (SQLite) type | Rule |
-| --- | --- | --- |
-| `text`, `varchar`, `char`, `uuid` | `TEXT` | UUIDs stay canonical text form. |
-| `integer`, `smallint`, `bigint`, `serial` | `INTEGER` | |
-| `double precision`, `real`, `numeric` | `REAL` | Config values only; no money semantics ride on these tables. |
-| `boolean` | `INTEGER` | 0 / 1, with a `CHECK (col IN (0,1))` on the column. |
-| `timestamptz`, `timestamp`, `date` | `TEXT` | ISO-8601 UTC, the exact text the export produces; no silent reformatting. |
-| `jsonb`, `json` | `TEXT` | Canonical JSON text; consumers parse as before. |
-| `bytea` | `BLOB` | |
+| Postgres type                             | D1 (SQLite) type | Rule                                                                      |
+| ----------------------------------------- | ---------------- | ------------------------------------------------------------------------- |
+| `text`, `varchar`, `char`, `uuid`         | `TEXT`           | UUIDs stay canonical text form.                                           |
+| `integer`, `smallint`, `bigint`, `serial` | `INTEGER`        |                                                                           |
+| `double precision`, `real`, `numeric`     | `REAL`           | Config values only; no money semantics ride on these tables.              |
+| `boolean`                                 | `INTEGER`        | 0 / 1, with a `CHECK (col IN (0,1))` on the column.                       |
+| `timestamptz`, `timestamp`, `date`        | `TEXT`           | ISO-8601 UTC, the exact text the export produces; no silent reformatting. |
+| `jsonb`, `json`                           | `TEXT`           | Canonical JSON text; consumers parse as before.                           |
+| `bytea`                                   | `BLOB`           |                                                                           |
 
 The load slice's first step is the column inventory (`information_schema.columns` for the 8 originals, recorded on the provisioning issue). **Any column whose Postgres type is not in this mapping table stops the move for an amendment to this record** — the mapping is the contract, and it is deliberately closed so a novel type is a design event, not an improvisation. Indexes on the originals are recreated where they serve the read path (primary key + any index the ingest run-start read uses); Postgres-only index types do not carry over.
 

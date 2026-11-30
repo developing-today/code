@@ -95,7 +95,6 @@ FLEET_HEADER_CONFIG='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_
 //! limit: mirror every change in both copies. Drift guard:
 //! .github/scripts/check-fleet-search-parity.sh.'
 
-
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
