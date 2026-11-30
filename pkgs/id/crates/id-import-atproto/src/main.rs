@@ -311,9 +311,8 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
                 let event = parse_firehose_frame(&frames[offset..])?;
                 let (_, header_len) =
                     id_import_atproto::cbor::Value::decode(&frames[offset..])?;
-                let (_, body_len) = id_import_atproto::cbor::Value::decode(
-                    &frames[offset + header_len..],
-                )?;
+                let (_, body_len) =
+                    id_import_atproto::cbor::Value::decode(&frames[offset + header_len..])?;
                 offset += header_len + body_len;
                 apply(&mut store, &event)?;
             }
