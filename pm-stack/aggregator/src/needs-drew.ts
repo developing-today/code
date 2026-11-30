@@ -717,10 +717,22 @@ export async function getNeedsDrew(file: string, ledgerId: string): Promise<Need
 }
 
 /**
- * The alert-incident key a needs-drew question's incident is posted under:
- * the raiser (fleet-queue's needs_drew poster) posts the incident with key
- * `needs-drew:<ledgerId>`, and the answer path closes the incident by this
- * key (#8605). Pinned here so the convention has exactly one spelling.
+ * The alert-incident key a needs-user question's incident is posted under:
+ * the raiser (fleet-queue's needs_user poster) posts the incident with key
+ * `needs-user:<ledgerId>` since #13507 slice A3, and the answer path
+ * closes the incident by this key (#8605). Pinned here so the convention
+ * has exactly one current spelling.
+ */
+export function needsUserIncidentKey(ledgerId: string): string {
+  return `needs-user:${ledgerId}`;
+}
+
+/**
+ * The legacy incident-key spelling (`needs-drew:<ledgerId>`), used by
+ * the poster before #13507 slice A3. Incidents posted under it are
+ * still open in the store, so the answer path closes under both
+ * spellings during the alias window; this spelling is never posted
+ * anew.
  */
 export function needsDrewIncidentKey(ledgerId: string): string {
   return `needs-drew:${ledgerId}`;
@@ -814,5 +826,4 @@ export const raiseNeedsUser = raiseNeedsDrew;
 export const needsUserAnswerHandle = needsDrewAnswerHandle;
 export type NeedsUserBrokerResolution = NeedsDrewBrokerResolution;
 export const getNeedsUser = getNeedsDrew;
-export const needsUserIncidentKey = needsDrewIncidentKey;
 export const listOpenNeedsUser = listOpenNeedsDrew;
