@@ -253,7 +253,7 @@ mod tests {
         let compressed = sk.verifying_key().to_encoded_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
-        let multibase = crate::did::AtprotoKey::P256(key_bytes)
+        let multibase = AtprotoKey::P256(key_bytes)
             .did_key()
             .strip_prefix("did:key:")
             .unwrap()
