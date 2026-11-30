@@ -15,7 +15,12 @@ The front door (`src/worker.ts`, 360 lines) first diverts `/v1/internal/migratio
 The worker's `wrangler.toml` (compatibility date `2025-06-01`, name `id-hosted-worker`) declares:
 
 - `USERS` — a Durable Object namespace bound to the `UserDO` class, migration tag `v1`, with SQLite-backed classes (`new_sqlite_classes = ["UserDO"]`).
-- `BLOBS` — an R2 bucket named `id-hosted-blobs`, holding content-addressed blob bytes (#3811 slice A, #9954). Local emulation only.
+- `TENANT_OPS` — a Durable Object namespace bound to the `TenantOpsDO` class, migration tag `v2`. The front door routes owner-scoped `/v1/tenant` calls to it (#15481).
+- `PUBLIC_PLANE` — a Durable Object namespace bound to the `PublicPlaneDO` class, migration tag `v3`, one object per jurisdiction (#12807). The front door routes `/v1/publications` calls to it.
+- `TENANCY_DB` — a D1 database (`id-hosted-tenancy`), the central account/binding registry the front door checks every request against.
+- `FRONT_DOOR_CALLERS` — an optional string variable: the caller directory (#15479), a JSON array of `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }` records. Absent means no callers are admitted.
+- `MIGRATION_OPERATOR_TOKEN` — an optional string variable (secret): the dedicated credential for the `/v1/internal/migrations/*` operator routes. Unset keeps migration control disabled.
+- `BLOBS_US`, `BLOBS_EU`, `BLOBS_FEDRAMP` — R2 buckets named `id-hosted-blobs-us`, `id-hosted-blobs-eu` and `id-hosted-blobs-fedramp`, one per supported jurisdiction, holding content-addressed blob bytes (#3811 slice A, #9954). Local emulation only.
 - `USER_CEILING_BYTES` — an optional string variable: the per-user storage ceiling. Absent or empty means no ceiling; a malformed value fails writes closed. The front door also reads it for the body limit; `MAX_BODY_BYTES` caps a request body at 100 MiB.
 - `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS` — optional string variables bounding the bridge waiting pool. Absent means the native defaults in `bridge-store.ts`; malformed values fail bridge writes closed.
 
