@@ -28,7 +28,7 @@ Four applications the stack did not write provide its boards, tables, planning s
 
 ## Edge Workers and the platform registry
 
-`pm-stack/platform/` is not a service. It is the registry: `workers.json` lists 23 Workers, and `workers.test.ts` holds that list to the repository's wrangler files. The platform README now states the same registry figures (twenty-three listed, nineteen in service; its earlier count of eighteen was stale, D6, corrected 2026-11-30). The console's Platform screen is drawn from this file. Four of the 23 belong to this stack's own operation:
+`pm-stack/platform/` is not a service. It is the registry: `workers.json` lists 24 Workers, and `workers.test.ts` holds that list to the repository's wrangler files. The platform README now states the same registry figures (twenty-four listed, nineteen in service; its earlier count of eighteen was stale, D6, corrected 2026-11-30). The console's Platform screen is drawn from this file. Four of the 24 belong to this stack's own operation:
 
 | Worker                     | State in `workers.json`      | Job                                                                                                                                                                             |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

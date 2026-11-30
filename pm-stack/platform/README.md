@@ -1,14 +1,14 @@
 # The Workers, as one platform
 
-This repository holds twenty-three Cloudflare Workers (registry
-re-derived 2026-11-30, #17422 + #17455). The registry records
-nineteen in service and four not deployed. Seventeen are deployed
+This repository holds twenty-four Cloudflare Workers (registry
+re-derived 2026-11-30, #17422 + #17455 + #17664). The registry records
+nineteen in service and five not deployed. Seventeen are deployed
 from GitHub Actions. Two — pm-notify and atlas-search — are deployed
 by hand, by someone running `wrangler deploy` on a machine, and
 nothing in the repository says which commit each of those is
 running.
 
-[`workers.json`](workers.json) lists all twenty-three: where each lives,
+[`workers.json`](workers.json) lists all twenty-four: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the
