@@ -8,17 +8,23 @@ certificates, chains, bundles and read-only inventory. The built surface is:
 fleet cert <group> <verb> [options]
 fleet pki  <group> <verb> [options]
 
-root       create | inspect | list | validate
-issuer     create | inspect | list
-leaf       issue | inspect | list
+root       create | renew | rotate | replace | inspect | list | validate
+issuer     create | renew | rotate | replace | inspect | list
+leaf       issue | renew | rotate | inspect | list
 ocsp       sign | inspect | test
+revoke     leaf | issuer | root
+crl        generate | inspect | verify
 chain      build | test
 bundle     inspect
+format     convert | verify
 inventory  list | show | search | audit
 key        generate | inspect
-publish    plan | verify
-profile    list | show
-algorithms list | describe
+publish    plan | apply | verify
+dns        plan | render | verify
+batch      validate | plan | apply | status
+trust      export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
+profile    list | show | validate | scaffold
+algorithms list | describe | benchmark | doctor
 explain    [topic]
 doctor
 ```
@@ -60,10 +66,24 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
   and upcoming expiries; it exits 1 when expired material or drift is found.
 - **`key`** generates or inspects keys. Import/export, escrow, restore and
   rotation are not part of the currently built surface.
-- **`publish plan|verify`** are read-only publication planning and
-  verification. `apply` and `status` remain production-gated/deferred.
-- **`profile`** and **`algorithms`** list/show profiles and list/describe
-  supported signature algorithms.
+- **`publish plan|apply|verify`** are publication planning, the staging
+  apply (`apply --bundle <dir> --staging-dir <dir>`), and verification.
+  `status` remains deferred, production-gated.
+- **`revoke`** revokes a `leaf`, `issuer` or `root`, recording the
+  revocation the CRL and OCSP surfaces consume.
+- **`crl`** generates, inspects and verifies CRLs, generated from
+  checksum-verified revocation bundles and signed by the issuer.
+- **`format`** converts and verifies material between formats (PEM/DER,
+  PKCS#12 identity archives, and public JWK for Ed25519 and P-256).
+- **`dns`** plans, renders and verifies offline CAA and TLSA/DANE
+  change-sets.
+- **`batch`** validates, plans, applies and reports status for a
+  reviewed, all-or-nothing batch of operations from one batch file.
+- **`trust`** works over a root set — export, stage, ack, activate,
+  retire, status, inspect, pin, verify and install-plan. It is
+  documentation/output only: nothing installs trust.
+- **`profile`** and **`algorithms`** list/show/validate/scaffold profiles
+  and list/describe/benchmark/doctor supported signature algorithms.
 
 Validity uses RFC 3339 instants and Gregorian calendar arithmetic. The crate
 clamps issuer/leaf validity to the signer's validity window and records the
