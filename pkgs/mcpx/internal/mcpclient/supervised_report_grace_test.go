@@ -1,8 +1,11 @@
 package mcpclient
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -112,5 +115,166 @@ func TestSupervisorServesExitedReportForTheWholeGrace(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("supervisor did not exit after the first-attach grace")
+	}
+}
+
+// Regression for #16561 / #3016: RestartSupervised must revive an exited child
+// during its report-grace window, and the superseded generation's
+// finishWhenDone must NOT close the supervisor listener when its grace timer
+// expires.
+func TestSupervisorRestartRevivesExitedChildDuringGrace(t *testing.T) {
+	origGrace := exitReportGrace
+	exitReportGrace = 1 * time.Second
+	t.Cleanup(func() { exitReportGrace = origGrace })
+
+	grace0Started := make(chan struct{})
+	var grace0Once sync.Once
+	origOnGraceStart := onFinishGraceStart
+	onFinishGraceStart = func(gen int) {
+		if gen == 0 {
+			grace0Once.Do(func() { close(grace0Started) })
+		}
+	}
+	t.Cleanup(func() { onFinishGraceStart = origOnGraceStart })
+
+	stateDir, err := os.MkdirTemp("/tmp", "mcpx-revive-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+
+	marker := filepath.Join(stateDir, "revived")
+	sock := SupervisorSocketPathForInstance(stateDir, "revive", "")
+	if len(sock) > 100 {
+		t.Fatalf("socket path %q is %d bytes, over the 100-byte unix socket ceiling", sock, len(sock))
+	}
+
+	var supErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		supErr = RunSupervisor(SupervisorOptions{
+			SocketPath: sock,
+			Command:    "/bin/sh",
+			Args:       []string{"-c", `if [ -f "$MCPX_TEST_MARKER" ]; then exec cat; else : > "$MCPX_TEST_MARKER"; exit 1; fi`},
+			Env:        map[string]string{"MCPX_TEST_MARKER": marker},
+			InheritEnv: true,
+		})
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		_ = TerminateSupervisorSocket(sock)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("supervisor did not exit during cleanup")
+		}
+	})
+
+	// Wait until generation 0 has exited, drained stdout, and entered its
+	// report-grace window. This guarantees s.exited == true (via waitDone)
+	// and that the socket is already listening before the first attach, so we
+	// never race a premature live attach (attachedEver=true, reported=false)
+	// against the first child's exit.
+	select {
+	case <-grace0Started:
+	case <-done:
+		t.Fatalf("supervisor exited before entering report grace: %v", supErr)
+	case <-time.After(15 * time.Second):
+		t.Fatal("first child did not enter report grace")
+	}
+
+	opts := SupervisedOptions{Name: "revive", StateDir: stateDir}
+	tr1, err := AttachSupervised(opts)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	if !tr1.exited {
+		_ = tr1.Close()
+		t.Fatal("first attach should report the child as exited")
+	}
+	firstPID := tr1.PID()
+	_ = tr1.Close()
+
+	// Wait briefly for the async detach to clear, then revive via RestartSupervised
+	// inside the report-grace window.
+	var tr2 *SupervisedTransport
+	restartDeadline := time.Now().Add(2 * time.Second)
+	for {
+		var rerr error
+		tr2, rerr = RestartSupervised(opts)
+		if rerr == nil {
+			break
+		}
+		if !IsSupervisorRefusal(rerr) || !strings.Contains(rerr.Error(), "already attached") || !time.Now().Before(restartDeadline) {
+			t.Fatalf("RestartSupervised during report grace: %v", rerr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if tr2.exited {
+		t.Fatal("revived child reported as exited")
+	}
+	if tr2.PID() == 0 || tr2.PID() == firstPID {
+		t.Fatalf("revived PID = %d, want non-zero and != %d", tr2.PID(), firstPID)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tr2.Send(ctx, []byte(`{"ping":1}`)); err != nil {
+		t.Fatalf("send after revive: %v", err)
+	}
+	got, err := tr2.Recv()
+	if err != nil {
+		t.Fatalf("recv after revive: %v", err)
+	}
+	if string(got) != `{"ping":1}` {
+		t.Fatalf("echo after revive = %q, want %q", got, `{"ping":1}`)
+	}
+
+	// Sleep well past the old generation's exitReportGrace (1s). The old
+	// finishWhenDone must NOT close the supervisor listener or drop tr2.
+	time.Sleep(1300 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatalf("superseded finishWhenDone killed revived supervisor after grace expiry: %v", supErr)
+	default:
+	}
+
+	if err := tr2.Send(ctx, []byte(`{"ping":2}`)); err != nil {
+		t.Fatalf("send after old grace expired: %v", err)
+	}
+	got, err = tr2.Recv()
+	if err != nil {
+		t.Fatalf("recv after old grace expired: %v", err)
+	}
+	if string(got) != `{"ping":2}` {
+		t.Fatalf("echo after old grace expired = %q, want %q", got, `{"ping":2}`)
+	}
+
+	// Detach and cleanly terminate the revived supervisor before t.Cleanup
+	// restores exitReportGrace.
+	_ = tr2.Close()
+	termDeadline := time.Now().Add(2 * time.Second)
+	for {
+		err := TerminateSupervisorSocket(sock)
+		if err == nil {
+			break
+		}
+		if !IsSupervisorRefusal(err) || !time.Now().Before(termDeadline) {
+			t.Fatalf("TerminateSupervisorSocket: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case <-done:
+		if supErr != nil {
+			t.Fatalf("supervisor exit: %v", supErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervisor did not exit after terminate")
 	}
 }
