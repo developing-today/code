@@ -27,6 +27,7 @@ import (
 //	exitchild                                         (one frame, exit 3)
 //	floodchild                                        (flood > any socket buffer, then exit)
 //	burstchild                                        (numbered burst, then echo)
+//	echochild                                         (echo stdin to stdout)
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -43,6 +44,9 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case "burstchild":
 			runBurstChild()
+			os.Exit(0)
+		case "echochild":
+			_, _ = io.Copy(os.Stdout, os.Stdin)
 			os.Exit(0)
 		}
 	}
@@ -332,6 +336,76 @@ func TestSupervisedChildExitSurfaced(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("child pid still alive after exit")
+}
+
+// Regression for #17226: a spawn-intent re-dial that lands while the
+// supervisor is still serving its child's exit report must not come
+// back born dead. The pool's era-probe recovery re-dials exactly
+// then — the probe's discover has just killed a legacy server that
+// exits on any first message but initialize — and a born-exited
+// transport refuses the recovery's initialize itself ("child already
+// exited"), failing the start and earning a restart cooldown the
+// call then trips over. Killing the child while unattached puts the
+// supervisor in its reporting grace (#16797), so the re-dial lands
+// in the window deterministically.
+func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
+	opts := supervisedOpts(t, "redial", selfExe(t), "echochild")
+	tr1, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("first dial: %v", err)
+	}
+	pid1 := tr1.PID()
+	if err := tr1.Send(context.Background(), []byte(`{"ping":1}`)); err != nil {
+		t.Fatalf("send to first child: %v", err)
+	}
+	if line, err := tr1.Recv(); err != nil || string(line) != `{"ping":1}` {
+		t.Fatalf("echo from first child: %q, %v", line, err)
+	}
+	_ = tr1.Close()
+
+	killChild(t, tr1)
+	// Wait until the supervisor has recorded the exit: a probe attach
+	// then reports it, which a short Recv surfaces at once.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		probe, err := mcpclient.AttachSupervised(opts)
+		if err == nil {
+			done := make(chan error, 1)
+			go func() {
+				_, rerr := probe.Recv()
+				done <- rerr
+			}()
+			select {
+			case rerr := <-done:
+				_ = probe.Close()
+				if rerr != nil && strings.Contains(rerr.Error(), "exited") {
+					goto recorded
+				}
+			case <-time.After(200 * time.Millisecond):
+				_ = probe.Close()
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor never recorded the child's exit")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+recorded:
+
+	tr2, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("re-dial: %v", err)
+	}
+	defer func() { _ = tr2.Close() }()
+	if tr2.PID() == pid1 {
+		t.Fatalf("re-dial attached to the dead child (pid %d)", pid1)
+	}
+	if err := tr2.Send(context.Background(), []byte(`{"ping":2}`)); err != nil {
+		t.Fatalf("send to revived child: %v", err)
+	}
+	if line, err := tr2.Recv(); err != nil || string(line) != `{"ping":2}` {
+		t.Fatalf("echo from revived child: %q, %v", line, err)
+	}
 }
 
 // rawAttach dials the supervisor socket and sends the attach
