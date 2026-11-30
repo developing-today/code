@@ -155,9 +155,17 @@ The resolution chain (`Resolver::default_chain`):
    and `op` tiers, plus a 5 s probe bound (`PROGRAM_PROBE_TIMEOUT`) on the
    `bws --version` check that gates program resolution (PR #14362). A
    wedged child therefore fails its tier instead of hanging the client.
-3. At library level, a 1Password source exists for seats that keep secrets
-   there; the same names resolve without a broker or a Bitwarden token. It
-   is not part of the `fleet secrets` command's headline chain.
+3. **1Password (`op`) backup.** The `op` source closes the chain, so the
+   Bitwarden legs stay primary and 1Password is the backup path (#17140).
+   Where a vault is named (`FLEET_OP_VAULT` or `[secrets] op_vault`) that
+   vault is read. Where no vault is named but the seat is
+   1Password-provisioned — a service-account token resolves from the
+   seat-local token file — the vault is discovered: a token that can see
+   exactly one vault names it. Zero or several visible vaults name
+   nothing, and the source stays off rather than guessing; a seat with no
+   token spawns no `op` call at all. A resolution that lands here reports
+   `op` as its source, and every `op` failure is a loud `Unavailable`,
+   never a silent not-found.
 
 Retry semantics: a broker leg that cannot answer is retried before the
 chain moves on — the budget is sized to real restart windows (a full switch
