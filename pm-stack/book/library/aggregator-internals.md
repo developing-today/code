@@ -6,7 +6,7 @@ For the surface the aggregator serves, page by page, the reference chapters carr
 
 ## Module shape
 
-The survey counts ~180 modules in `src/`. The surveys name these families:
+A re-derived census (2026-11-30) counts 281 modules in `src/` (top-level `*.ts` files; 291 including subdirectories), superseding the survey's ~180 count. The surveys name these families:
 
 - **Pages and rendering** — `pages.ts` (the page manifest: 26 pages, their nav groups, and the sub-route parent map), `render.ts` (the renderers), `server.ts` (routing, the HTTP and WebSocket surface, and inline client code for the answer pages).
 - **Health** — `health.ts`, `stack-health.ts`, `host-health.ts`, `build-health.ts`, the `watchdog*.ts` and `slo*.ts` families. One health assembly feeds both `/health` and `/api/health`.
@@ -17,7 +17,7 @@ The survey counts ~180 modules in `src/`. The surveys name these families:
 - **Sources** — the `src/sources/` adapters, one per upstream system (next section).
 - **Domain modules** — `model.ts` (the shared types: tier items, Project pool items, session records), `epics.ts` and `epic-reparent.ts` and `epic-graph.ts`, `weights.ts`, `projects.ts`, `program.ts`, `project-config.ts`, `project-doc.ts`, `roadmap-annotations.ts` and `roadmap-reconcile.ts`, `board-policy.ts`, `status-taxonomy.ts`, `service-links.ts`, `search-view.ts`, `aa.ts` and `aa-batches.ts`, `outage-queue.ts`, `config.ts`, `secrets.ts`, `stack-token.ts` and `break-glass.ts`, `notify-relay.ts` (the relay client), `decision-events.ts` and `decision-events-sync.ts`, `sw-source.ts` (the service worker source).
 
-A module-by-module catalogue beyond these named families is UNVERIFIED from the surveys. The surveys name families and load-bearing files; they do not index all 180 modules.
+A module-by-module catalogue beyond these named families is UNVERIFIED from the surveys. The surveys name families and load-bearing files; they do not index all 281 modules.
 
 Scripts live in `aggregator/scripts/`: quota gather and forecast snapshots, the digest producer, the fleet-feed collector, charge candidates, the decision-set producers (`raise-decision-set.ts`, `submit-decision-set.ts`), the decision-events sync, the stack sentinel, and the epic closure gate and reparent scripts. The Nix package wraps four script binaries beside the server: gather-quota, generate-digest, export-turso-stores, and quota-weekly-review. The package also bundles `kaneo-projects.json` and the Grist seed roadmap, because `fixtures.ts` imports the seed by relative path.
 
