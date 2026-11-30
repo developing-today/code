@@ -25,6 +25,7 @@ import {
   type TenancyDirectory,
 } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
 export const HOSTED_VERSION = "0.1.0";
@@ -155,6 +156,15 @@ export interface HostedEnv {
    * value: present when the deployed shape carries it (wrangler.toml
    * declares it; local dev and tests inject their own or none). */
   BRIDGE?: { fetch(request: Request): Promise<Response> };
+  /** The secrets door's Cloudflare-side store (#17180): a KV
+   * namespace binding holding the by-name secret entries the sync
+   * path keeps current from the vaults. A binding, not a value:
+   * present when the deployed shape carries it (wrangler.toml
+   * declares it in the deployment slice); its presence selects
+   * KvSecretsStore in buildDeps, absent it the fixture store
+   * stands in (local/dev semantics). Entry values are never
+   * logged or reported; health and capabilities name no entry. */
+  SECRETS_KV?: KvNamespaceLike;
   /** The PM stack's bridge credential (#14373): minted on the bridge
    * for service:pm-stack, held as a Worker secret. A secret,
    * referenced by name only; never logged. Absent or short → the
