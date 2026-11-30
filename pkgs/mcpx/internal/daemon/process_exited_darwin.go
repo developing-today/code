@@ -6,9 +6,7 @@ import "golang.org/x/sys/unix"
 // probe alone counts a zombie as alive.
 //
 // Darwin has no /proc. The kernel's own process table is read instead,
-// the way mcpclient's procStat does (and the way internal/e2e's exited
-// does). Same helper as internal/e2e's exited, in this package because
-// the daemon tests are package daemon, not e2e_test.
+// the way mcpclient's procStat does.
 func processExited(pid int) bool {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
