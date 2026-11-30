@@ -67,6 +67,8 @@
 - [Walls, resets and quota doctrine](llm-plans/walls-and-resets.md)
 - [Costs and monthly usage](llm-plans/costs.md)
 - [LLM plans: prioritised list](llm-plans/priorities.md)
+- [C5 routing policy and free inventory](llm-plans/c5-routing-policy-and-free-inventory.md)
+- [C5 empirical context-probe ledger](llm-plans/c5-context-probe-ledger.md)
 
 # Development
 
