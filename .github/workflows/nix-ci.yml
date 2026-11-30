@@ -201,6 +201,10 @@ jobs:
           dbus_out=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dbus.out)
           sudo mkdir -p /etc/dbus-1
           sudo cp "$dbus_out/share/dbus-1/session.conf" /etc/dbus-1/session.conf
+          # The packaged session.conf includes /etc/dbus-1/session.conf
+          # (the host config it normally defers to); installed AT that
+          # path the include is circular, so drop the self-include.
+          sudo sed -i '\|/etc/dbus-1/session\.conf|d' /etc/dbus-1/session.conf
       - name: Run keyring auto-unlock acceptance tests (#17824)
         env:
           STASH_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-password-stash.sh
