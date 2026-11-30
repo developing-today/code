@@ -71,11 +71,17 @@ jobs:
             fi
             attrs+=(".#checks.x86_64-linux.$c")
           done
-          nix build "${attrs[@]}" --print-build-logs
+          # Serial builds (--max-jobs 1): several suites are timing-sensitive
+          # (periodic/drift and push-output scenarios) and flaked under
+          # parallel build load in the first venue runs — run 46529452644
+          # failed laptop-repo-keeper and run 46530283335 failed
+          # oc-password-sync, each passing in the other runs. Serial is the
+          # condition they were written for (run by hand on the laptop).
+          nix build --max-jobs 1 "${attrs[@]}" --print-build-logs
           echo "laptop backups flake checks: all ${#attrs[@]} non-exception checks built."
       - name: Build registered-exception check (#17789, must be reported, not hidden)
         run: |
-          if nix build ".#checks.x86_64-linux.laptop-backups-pm-dashboard-backup-manifest" --print-build-logs; then
+          if nix build --max-jobs 1 ".#checks.x86_64-linux.laptop-backups-pm-dashboard-backup-manifest" --print-build-logs; then
             echo "::notice::Registered exception #17789 now PASSES — remove the exception from this workflow."
           else
             echo "::error::Registered exception #17789: laptop-backups-pm-dashboard-backup-manifest still fails (turso-export scenario). Tracked, not hidden: this step succeeds so the venue stays green for the other checks, but the failure above is the current state of that suite."
