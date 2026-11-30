@@ -76,7 +76,7 @@ Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-wo
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **23 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
+Implementation: `src/user-do.ts`. There are **22 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -158,7 +158,7 @@ The `hosted-worker` README describes the UserDO routes as `GET /v1/state` and `P
 
 ## PublicPlaneDO routes
 
-Implementation: `src/public-plane-do.ts` (component F of #9078, #12807). One object per jurisdiction, bound as the `PUBLIC_PLANE` Durable Object namespace (migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`), hosting that jurisdiction's public partition: the public DB's `ReferenceStore`, the derived `ReferenceIndex`, the `GcSweeper` and the `PublicationService`, all over the object's own SQLite storage. The front door routes `/v1/publications/*` to it behind the same authenticated registry edge as the tenancy routes (#15481). There are **6 paths and 7 method routes**.
+Implementation: `src/public-plane-do.ts` (component F of #9078, #12807). One object per jurisdiction, bound as the `PUBLIC_PLANE` Durable Object namespace (migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`), hosting that jurisdiction's public partition: the public DB's `ReferenceStore`, the derived `ReferenceIndex`, the `GcSweeper` and the `PublicationService`, all over the object's own SQLite storage. The front door routes `/v1/publications/*` to it behind the same authenticated registry edge as the tenancy routes (#15481). There are **7 paths and 7 method routes**.
 
 Header discipline:
 
