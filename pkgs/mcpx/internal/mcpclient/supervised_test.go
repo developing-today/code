@@ -51,10 +51,10 @@ func TestMain(m *testing.M) {
 			_, _ = io.Copy(os.Stdout, os.Stdin)
 			os.Exit(0)
 		case "shortlivedchild":
-			go func() {
+			if os.Getenv("MCPX_SHORTLIVED_CHILD") != "" {
 				time.Sleep(2 * time.Second)
 				os.Exit(3)
-			}()
+			}
 			_, _ = io.Copy(os.Stdout, os.Stdin)
 			os.Exit(0)
 		}
@@ -369,6 +369,7 @@ func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
 		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "shortlivedchild")
 		sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "shortlivedchild")
+		sup.Env = append(os.Environ(), "MCPX_SHORTLIVED_CHILD=1")
 		var supOut strings.Builder
 		sup.Stdout = &supOut
 		sup.Stderr = &supOut
