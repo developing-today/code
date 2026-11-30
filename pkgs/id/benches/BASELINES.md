@@ -886,3 +886,40 @@ profile fuel_spin_persistent calm_wake_p99_ms=4.148 calm_input_ack_p99_ms=2.208 
 bench fuel_spin_persistent unit=ms_per_command median=13.080 min=0.645 reps=1 victim_p99_ms_calm=8.392 victim_p99_ms_spinning=323.569 ratio=38.556 target_ratio=1.10 target_met=false calm_samples=300 spinning_samples=300 persistent_updates=8168 spinner_worlds=15 phase_ms=3000 commands_per_second=100 spin_fuel=20000000 calm_elapsed_secs=3.042 spinning_elapsed_secs=3.130
 profile fuel_spin_persistent calm_wake_p99_ms=5.046 calm_input_ack_p99_ms=4.172 spinning_wake_p99_ms=313.571 spinning_input_ack_p99_ms=61.371 calm_journal_appends=0 calm_journal_append_mean_us=0 calm_journal_append_p99_us=0 spinning_journal_appends=0 spinning_journal_append_mean_us=0 spinning_journal_append_p99_us=0 calm_command_mean_us=375 calm_command_p99_us=10000 spinning_command_mean_us=6134 spinning_command_p99_us=250000 victim_queue_depth_max=0 victim_checkpoints=0 guest_burn_max_concurrent=14 guest_burn_in_flight_max=9 victim_burn_admitted=1804 victim_burn_waits=0 spinner_settled_fuel=18949841680
 ```
+
+## #557 many-worlds re-measurement (2026-11-30, fleet runner)
+
+Machine class: `fleet-runner` — a GitHub-hosted fleet-build runner
+container (AWS, kernel 7.0.0-1018-aws, Ubuntu 24.04, 4 vCPUs,
+rustc 1.99.1), at `main` 392cb0616. World roots under `TMPDIR` on the
+container's disk-backed `/tmp`. These numbers are this venue's own
+and are not comparable to the reference laptop's: the venue's journal
+appends measured a 229 µs mean against the reference's ~5.2 ms
+fdatasync median, so its storage is far cheaper to sync. What
+transfers is that the full-size configuration now completes at the
+offered rate with no queueing collapse on current main.
+`baseline.txt` / `baseline.jsonl` are unchanged: they carry the
+reference machine class. Producing run: fleet-command
+46471868967 (developing-today-forks/fleet), `cargo bench --bench
+world_bench --no-run` then the bench binary with `--only many_worlds`,
+full configuration — 1,000 idle / 100 active, 20 events/s, 10 s,
+20,000 commands:
+
+```text
+profile many_worlds journal_appends=20200 journal_append_mean_us=229 journal_append_p50_us=500 journal_append_p95_us=500 journal_append_p99_us=500 commands=20300 command_mean_us=262 command_p50_us=500 command_p95_us=500 command_p99_us=500 queue_depth_max=0 checkpoints_during_load=0
+bench many_worlds unit=ms_per_command median=1.170 min=0.335 reps=1 journal_ack_mode=sync p50_ms=1.170 p95_ms=1.903 p99_ms=2.018 wake_p50_ms=0.898 wake_p95_ms=1.621 wake_p99_ms=1.724 input_ack_p50_ms=0.263 input_ack_p95_ms=0.379 input_ack_p99_ms=0.435 target_p99_ms=50 target_met=true idle_worlds=1000 active_worlds=100 events_per_second=20 duration_secs=10 commands=20000 load_elapsed_secs=10.001 completed_events_per_second=1999.9 checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100 max_open_worlds=256 max_sessions=1024
+```
+
+The checkpoint/eviction/reopen assertions passed for all 100 active
+worlds (checkpoints=100, evicted=100, reopened=100), throughput met
+the full offered rate (1,999.9 of 2,000/s, load_elapsed 10.001 s for
+the 10 s schedule — no saturation backlog, against 1,523.1/s in the
+2026-11-02 reference run), and the latency target **passed in this
+venue**: p99 was 2.018 ms versus the 50 ms target, with wake_p99
+1.724 ms — the wake tail that dominated the 2026-11-22 post-fix
+record (wake_p99 376.226 ms, p99 426.224 ms) is absent here. This is
+the first recorded full-size run with `target_met=true`. Whether it
+closes #557's latency criterion or a reference-machine confirmation
+run is still wanted is recorded on the issue; the number itself is
+this venue's, stated with its machine class like every other
+non-reference record in this file.
