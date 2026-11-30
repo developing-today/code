@@ -9,13 +9,15 @@
  * suite in pkgs/id/browser).
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StoreWrite } from "../../browser/src/indexeddb_store";
+import { AutoSaveManager } from "./auto-save";
 import {
   DRAFT_NAMESPACE,
   DraftStore,
   draftSyncDecision,
   parseDraft,
+  restoreOfflineDraftState,
   type RecordStorePort,
 } from "./draft-store";
 
@@ -109,5 +111,112 @@ describe("draftSyncDecision", () => {
     expect(draftSyncDecision(draft, "h1")).toBe("sync");
     expect(draftSyncDecision(draft, "h2")).toBe("conflict");
     expect(draftSyncDecision(draft, undefined)).toBe("conflict");
+  });
+});
+
+function makeEditorMocks(initialHash: string): {
+  saveBtn: HTMLButtonElement;
+  editorContainer: HTMLElement;
+} {
+  if (typeof document !== "undefined") {
+    document.body.innerHTML = `<div id="editor-container" data-hash="${initialHash}"></div><button id="save-btn" disabled>save</button>`;
+    return {
+      saveBtn: document.getElementById("save-btn") as HTMLButtonElement,
+      editorContainer: document.getElementById("editor-container") as HTMLElement,
+    };
+  }
+  const attrs = new Set<string>(["disabled"]);
+  const saveBtn = {
+    disabled: true,
+    textContent: "save",
+    hasAttribute(name: string): boolean {
+      return attrs.has(name);
+    },
+    removeAttribute(name: string): void {
+      attrs.delete(name);
+      if (name === "disabled") this.disabled = false;
+    },
+    setAttribute(name: string, _val: string): void {
+      attrs.add(name);
+      if (name === "disabled") this.disabled = true;
+    },
+  } as unknown as HTMLButtonElement;
+  const editorContainer = {
+    dataset: { hash: initialHash } as DOMStringMap,
+  } as unknown as HTMLElement;
+  return { saveBtn, editorContainer };
+}
+
+describe("restoreOfflineDraftState (#17070)", () => {
+  it("explicitly enables #save-btn and marks dirty state when baseHash matches currentHash", async () => {
+    const { saveBtn, editorContainer } = makeEditorMocks("h1");
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.hasAttribute("disabled")).toBe(true);
+
+    const port = new MemoryPort();
+    const store = new DraftStore(port);
+    await store.saveDraft("note.md", "h1", DOC, 100);
+
+    const saveFn = vi.fn().mockResolvedValue({ ok: true });
+    const autoSave = new AutoSaveManager(saveFn);
+    const onDirty = vi.fn(() => autoSave.markDirty());
+
+    const result = await restoreOfflineDraftState({
+      store,
+      filename: "note.md",
+      currentHash: "h1",
+      saveBtn,
+      editorContainer,
+      onDirty,
+    });
+
+    expect(result.restored).toBe(true);
+    expect(result.decision).toBe("sync");
+    expect(saveBtn.disabled).toBe(false);
+    expect(saveBtn.hasAttribute("disabled")).toBe(false);
+    expect(saveBtn.textContent).toBe("save •");
+    expect(editorContainer.dataset.dirty).toBe("true");
+    expect(editorContainer.dataset.draftRestored).toBe("true");
+    expect(onDirty).toHaveBeenCalledTimes(1);
+    expect(autoSave.state).toBe("unsaved");
+
+    // User can immediately save the restored draft
+    autoSave.saveNow();
+    expect(saveFn).toHaveBeenCalledTimes(1);
+    autoSave.cancel();
+  });
+
+  it("does not enable #save-btn or mark dirty when draft conflicts or is absent", async () => {
+    const { saveBtn, editorContainer } = makeEditorMocks("h-server-new");
+
+    const port = new MemoryPort();
+    const store = new DraftStore(port);
+    await store.saveDraft("note.md", "h-old", DOC, 100);
+
+    const onDirty = vi.fn();
+    const conflict = await restoreOfflineDraftState({
+      store,
+      filename: "note.md",
+      currentHash: "h-server-new",
+      saveBtn,
+      editorContainer,
+      onDirty,
+    });
+    expect(conflict.restored).toBe(false);
+    expect(conflict.decision).toBe("conflict");
+    expect(saveBtn.disabled).toBe(true);
+    expect(onDirty).not.toHaveBeenCalled();
+
+    const none = await restoreOfflineDraftState({
+      store,
+      filename: "missing.md",
+      currentHash: "h-server-new",
+      saveBtn,
+      editorContainer,
+      onDirty,
+    });
+    expect(none.restored).toBe(false);
+    expect(none.decision).toBe("none");
+    expect(saveBtn.disabled).toBe(true);
   });
 });
