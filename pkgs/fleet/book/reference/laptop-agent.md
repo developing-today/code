@@ -36,10 +36,11 @@ usage: fleet laptop-agent <command>
   health
   jobs
   kill JOB
+  exec-batch FILE.json
   exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...
-  run  [--cwd DIR] [--shell] -- CMD...
+  run  [--cwd DIR] [--timeout SECS] [--shell] -- CMD...
   poll JOB [--wait SECS]
-  fetch REMOTE_PATH LOCAL_PATH
+  fetch [--chunk BYTES] REMOTE_PATH LOCAL_PATH
 ```
 
 ## fleet laptop-agent health
@@ -252,17 +253,18 @@ Kills the named job and prints the daemon's reply.
 ## fleet laptop-agent fetch
 
 ```
-fleet laptop-agent fetch REMOTE_PATH LOCAL_PATH
+fleet laptop-agent fetch [--chunk BYTES] REMOTE_PATH LOCAL_PATH
 ```
 
-| Flag                       | Argument | Default  | Meaning                                                  |
-| -------------------------- | -------- | -------- | -------------------------------------------------------- |
-| `REMOTE_PATH` (positional) | path     | required | File path on the laptop.                                 |
-| `LOCAL_PATH` (positional)  | path     | required | Destination path on this host. This verb takes no flags. |
+| Flag                       | Argument | Default  | Meaning                                                                                                              |
+| -------------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--chunk`                  | `BYTES`  | `1048576` (1 MiB) | Range size for the pull, `1..=1048576` (the daemon caps one request at 1 MiB). May appear anywhere among the words, as `--chunk BYTES` or `--chunk=BYTES`. |
+| `REMOTE_PATH` (positional) | path     | required | File path on the laptop.                                                                                             |
+| `LOCAL_PATH` (positional)  | path     | required | Destination path on this host.                                                                                       |
 
 ### Behaviour
 
-Hash-checked copy with resume. First it sizes and hashes the remote file _on the laptop_ (`wc -c` and `shasum -a 256` through `/exec`). An existing destination is resumed from its current size — only the missing tail is pulled, in **1 MiB** raw ranges via `GET /file?path=…&off=…&len=1048576` — and a destination longer than the remote file is refused, never appended to. The SHA-256 of the complete file (existing prefix + downloaded tail) is verified against the remote hash before anything is appended — a mismatch writes nothing and exits 1. On success it prints the legacy receipt: `fetched N bytes from REMOTE -> LOCAL in T round trip(s)`, with `(resumed from offset K)` when a partial destination was continued.
+Hash-checked copy with resume. First it sizes and hashes the remote file _on the laptop_ (`wc -c` and `shasum -a 256` through `/exec`). An existing destination is resumed from its current size — only the missing tail is pulled, in raw ranges of `--chunk` bytes (1 MiB by default) via `GET /file?path=…&off=…&len=<chunk>` — and a destination longer than the remote file is refused, never appended to. The SHA-256 of the complete file (existing prefix + downloaded tail) is verified against the remote hash before anything is appended — a mismatch writes nothing and exits 1. On success it prints the legacy receipt: `fetched N bytes from REMOTE -> LOCAL in T round trip(s)`, with `(resumed from offset K)` when a partial destination was continued.
 
 ### Exit codes
 
