@@ -41,7 +41,7 @@ At startup the REPL prints a one-line command summary:
 commands: list, put, get, cat, gethash, delete, rename, copy, send, find, search, show, peek, tag, tags, peers, migrate-tags, help, quit
 ```
 
-The dispatch in `runner.rs` implements 20 command groups, and the banner now names them all. It once listed only 8 commands, omitting `delete`, `rename`, `copy`, `send`, `find`, `search`, `show`, `peek`, the whole `tag` family, `tags`, and `migrate-tags` (disagreement CLI-12, resolved). The dispatch table in this chapter remains the complete reference.
+The dispatch in `runner.rs` implements 20 command groups, counting the `!` shell escape handled in the `run_repl` loop alongside the 19 word-command groups in `execute_repl_command`. The banner names those 19 word commands; it does not name the shell escape, which the `help` text does list. It once listed only 8 commands, omitting `delete`, `rename`, `copy`, `send`, `find`, `search`, `show`, `peek`, the whole `tag` family, `tags`, and `migrate-tags` (disagreement CLI-12, resolved). The dispatch table in this chapter remains the complete reference.
 
 ## Command list
 
