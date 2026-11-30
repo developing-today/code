@@ -336,6 +336,19 @@ func TestStateDirectoryIsReachableAsASetting(t *testing.T) {
 		t.Fatalf("paths.state should have decided where the daemon lives: %v", err)
 	}
 	// Stop the daemon this test started; the cleanup in newEnv runs without
-	// the override and would look in the wrong directory for it.
-	_, _ = e.try("stop")
+	// the override and would look in the wrong directory for it. `--all`
+	// finds the daemon through the info files recorded in the overridden
+	// state directory. Plain `stop` instead recomputes the socket path from
+	// the environment, misses the socket this daemon actually bound, and
+	// reports "not running" with a nil error — so the old line read as a
+	// successful stop while the daemon and its fake server survived into
+	// the suite-wide leak sweep (#1971). Assert the stop landed, so a
+	// future miss fails here instead of leaking silently.
+	out, err := e.try("stop", "--all")
+	if err != nil {
+		t.Fatalf("stop the daemon this test started: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped daemon for") {
+		t.Fatalf("stop --all should have stopped the daemon this test started:\n%s", out)
+	}
 }
