@@ -525,9 +525,9 @@ rendering is the dot-sourced env: `FLEET_ID_NODE_ID` plus
 stamp JSON (`{"fleet_node_id": …}`, public key only — the secret
 never enters the stamp, a log, or a trip record); `--node-id`
 prints just the NodeId hex. The secret lives in process memory
-only and is zeroized at exit. The `postcard`, `stream`
-and `serve-ws` verbs land as slices 3–5 of the same design
-(#15435, #15436, #15399).
+only and is zeroized at exit. The `postcard` and `stream`
+verbs land as slices 3–4 of the same design (#15435, #15436);
+`serve-ws` (slice 5, #15399) has landed — see below.
 
 `fleet id proxy-mode [--raw] [--raw-endpoint] [--opaque] [--alpn <alpn>] [--mode <1|2|3|name>]`
 
@@ -557,6 +557,20 @@ mode-1 selection are refused, not ignored. Mode 3 through this verb
 is a usage error (the initiator verbs own it). Exit codes: 0 ok ·
 2 usage · 71 relay unreachable · 72 identity mismatch ·
 73 target unreachable.
+
+`fleet id serve-ws [--bind <addr>] [--token <bearer> | --id-secret <hex>]`
+
+Slice 5 (#15399, design §4.5): the conversion + WebSocket serving
+socket. Serves the `{ v, seq, kind, alpn, payload, digest? }`
+envelope over WebSocket in CBOR (`fleet-id-cbor-v1`) or MessagePack
+(`fleet-id-msgpack-v1`), negotiated per connection. Binds localhost
+by default (127.0.0.1:9473); a non-local bind requires a session
+credential (`--token`, or `--id-secret` to derive the NodeId
+session token from a slice-1 session key), which clients then
+present as `Authorization: Bearer <token>`. The built-in bridge is
+the fixture echo bridge; the live iroh dial plugs into the same
+bridge seam. Exit codes: 0 ok · 2 usage · 3 non-local serve
+without credentials · 4 bind/serve failure.
 
 ## `actions` — live exec sessions in Actions runners
 

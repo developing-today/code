@@ -94,7 +94,7 @@ pub enum Capability {
     Kv,
     /// `fleet id …` — the iroh-native ID transport surface (design
     /// #10391 pass 2): session key lifecycle + stamping first
-    /// (code#15430, §4.1); proxy, initiator and serve-ws verbs land
+    /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
     /// as later slices of the same design. Full only.
     Id,
 }
@@ -487,11 +487,11 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "id",
-        summary: "Iroh-native ID transport (design #10391 pass 2): session-key mints this session's NodeId stamp (FLEET_ID_NODE_ID / FLEET_ID_SECRET, §4.1); proxy-mode reports the §4.2 mode rule and proxy moves bytes to an ID peer (modes 1-2; mode 3 is the initiator surface).",
+        summary: "Iroh-native ID transport (design #10391 pass 2): session-key mints this session's NodeId stamp (FLEET_ID_NODE_ID / FLEET_ID_SECRET, §4.1); proxy-mode reports the §4.2 mode rule and proxy moves bytes to an ID peer (modes 1-2; mode 3 is the initiator surface); serve-ws serves the §4.5 conversion envelope over WebSocket.",
         capabilities: &[Capability::Id],
         primary: Capability::Id,
         aliases: &[],
-        subcommands: &["session-key", "proxy-mode", "proxy"],
+        subcommands: &["session-key", "proxy-mode", "proxy", "serve-ws"],
     },
     Domain {
         name: "agent",
