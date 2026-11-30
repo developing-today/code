@@ -28,6 +28,15 @@
 // Idempotent like the event legs: the projected document is
 // content-derived, and the Worker no-ops an unchanged document.
 //
+// Answer pull (#17084): on a webhook run, BEFORE the definitions
+// publish, the sync also pulls each stored set's edge-recorded
+// answers back from the Worker (src/decision-events-pull.ts) and
+// applies them to the local store through the laptop's recording
+// rules — so the definitions this same run then publishes carry
+// the edge rulings instead of reverting them. Kill switch:
+// DECISION_EVENTS_PULL=0. scripts/pull-decision-answers.ts is the
+// standalone form of the same pull.
+//
 // Credentials are resolved BY NAME from Bitwarden Secrets Manager
 // (src/secrets.ts) — `turso.fleet-platform-rw-token` and
 // `cloudflare.decision-events.webhook-secret` — or taken from the
@@ -37,7 +46,10 @@
 // Env: DECISION_EVENTS_OUTBOX_FILE, DECISION_EVENTS_STATE_FILE,
 //   DECISION_EVENTS_TURSO_URL (default the fleet-platform DB),
 //   DECISION_EVENTS_WEBHOOK_URL (the Worker's /events endpoint),
-//   DECISION_EVENTS_SYNC=0 (kill switch: no-op, exit 0).
+//   DECISION_EVENTS_SYNC=0 (kill switch: no-op, exit 0),
+//   DECISION_EVENTS_PULL=0 (kill switch for the #17084 pull phase
+//   only; the outbound legs and definitions publish still run),
+//   DECISION_EVENTS_PULL_STATE_FILE.
 //
 // Idempotent: both sinks dedupe on eventId and the sync state only
 // advances for acked events, so re-running (timer, cron, by hand) is
@@ -68,6 +80,13 @@ import {
   validateSetDefinitions,
 } from "../src/decision-definitions.ts";
 import { defaultDecisionsFile, listDecisionSets, type DecisionSet } from "../src/decisions.ts";
+import {
+  defaultDecisionEventsPullStateFile,
+  loadPullState,
+  pullSetAnswers,
+  savePullState,
+} from "../src/decision-events-pull.ts";
+import { defaultDecisionEventsFile, readDecisionEvents } from "../src/decision-events.ts";
 
 const USAGE =
   "usage: sync-decision-events.ts [--file <path>]... [--outbox-dir <dir>] [--target turso|webhook|both] [--state <path>] [--decisions-file <path>] [--dry-run]";
@@ -193,6 +212,9 @@ async function main(): Promise<number> {
     if (legs.includes("webhook")) {
       const sets = await loadStoredSets(opts.decisionsFile);
       console.log(`sync-decision-events: dry-run definitions sets=${sets.length} would publish to the Worker`);
+      if (process.env.DECISION_EVENTS_PULL !== "0") {
+        console.log(`sync-decision-events: dry-run pull sets=${sets.length} would pull edge answers from the Worker`);
+      }
     }
     console.log(`sync-decision-events: dry-run events=${events.length} badLines=${badLines}`);
     return 0;
@@ -229,6 +251,44 @@ async function main(): Promise<number> {
       );
     }
   }
+  // Answer pull (#17084): every stored set's edge-recorded answers
+  // back from the Worker, on the webhook leg, BEFORE the definitions
+  // publish below — the publish projects from the local file, so the
+  // pull must land first or the publish would revert the edge
+  // rulings' summaries in the Worker's stored document. Runs
+  // independently of the event legs' outcome, like the publish; a
+  // pull failure is a failed run (exit 1) with the set named.
+  if (legs.includes("webhook") && webhookUrl && webhookSecret && process.env.DECISION_EVENTS_PULL !== "0") {
+    const pullSets = await loadStoredSets(opts.decisionsFile);
+    if (pullSets.length > 0) {
+      const decisionsFile = opts.decisionsFile ?? defaultDecisionsFile();
+      const eventsFile = defaultDecisionEventsFile(process.env, decisionsFile);
+      const pullStatePath = defaultDecisionEventsPullStateFile();
+      const pullState = await loadPullState(pullStatePath);
+      for (const set of pullSets) {
+        const own = await readDecisionEvents(eventsFile, set.setId, { limit: 1000 }).catch(() => null);
+        const ownEventIds = new Set((own?.events ?? []).map((e) => e.eventId));
+        const report = await pullSetAnswers({
+          decisionsFile,
+          setId: set.setId,
+          webhookUrl,
+          webhookSecret,
+          state: pullState,
+          ownEventIds,
+        });
+        await savePullState(pullStatePath, pullState);
+        if (report.error) {
+          failed = true;
+          console.log(`sync-decision-events: pull set=${set.setId} FAILED fetched=${report.fetched}: ${report.error}`);
+        } else if (report.fetched > 0 || report.applied > 0) {
+          console.log(
+            `sync-decision-events: pull set=${set.setId} fetched=${report.fetched} judged=${report.judged} applied=${report.applied} skippedOwn=${report.skippedOwn}`,
+          );
+        }
+      }
+    }
+  }
+
   // Definitions publish (#13491): every stored set's questions to
   // the Worker, on the webhook leg. Runs after the event legs and
   // independently of their outcome — a Turso failure must not leave
