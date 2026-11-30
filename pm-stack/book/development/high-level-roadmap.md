@@ -158,6 +158,13 @@ Each entry is one line: the item as this book consumes it, linking to
 the primary book's high-level roadmap chapter, where the item is given
 in full.
 
+- **1. ID as the universal identity, search, index and access layer**
+  — the PM issue-object model was ID-adopted at census; ID's index is
+  the substrate the PM census and register read from. [ID high-level
+  roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
+- **2. The estate on Turso** — Turso is the PM programme's own
+  substrate (the fleet_queue and agent_state databases). [ID high-level
+  roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
 - **7. Backups and storage automated, one coherent complete backup
   set** — the estate the backup mesh must cover includes the PM
   census's Turso databases. [Atlas high-level
@@ -166,6 +173,21 @@ in full.
   queue and PM data are named sources, and the queue/PM corpora had no
   dedicated extractor at census. [Atlas high-level
   roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html)
+- **11. Hosted editions in production** — the PM stack is the
+  Cloudflare-hosted edition's home system. [Fleet high-level
+  roadmap](https://developing-today.github.io/code/fleet/development/high-level-roadmap.html)
+- **15. Multi-agent parallel development capability** — the PM queue
+  is the board the parallel seats work from. [Fleet high-level
+  roadmap](https://developing-today.github.io/code/fleet/development/high-level-roadmap.html)
+- **17. ID product surface — chat, sessions, hosted runtime** — the
+  PM register is a sibling surface on the same object model. [ID
+  high-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
+- **22. Production fleet platform** — the PM stack runs on the fleet's
+  queue and dispatch. [Fleet high-level
+  roadmap](https://developing-today.github.io/code/fleet/development/high-level-roadmap.html)
+- **23. End-state architecture** — the end-state names the PM
+  databases' migration onto ID storage. [ID high-level
+  roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html)
 - **28. Fleet secrets, CA and quota plane** — the PM stack operates the
   quota gatherer and usage hub (register entry P1.8 in this book's
   [program roadmap](program-roadmap.md)); the plane's staged acceptance
