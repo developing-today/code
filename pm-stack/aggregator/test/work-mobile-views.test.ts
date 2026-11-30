@@ -20,7 +20,9 @@ import {
   matchesSavedFilters,
   mobileView,
   workViewLike,
+  type MobileFactKey,
   type MobileViewId,
+  type UndecidedState,
   type ViewContext,
 } from "../src/work-mobile-views.ts";
 import expectedReference from "./fixtures/work-mobile-views/expected.json" with { type: "json" };
@@ -481,7 +483,7 @@ describe("work_mobile_views/v1 reference filter (#16933)", () => {
     ];
     const expected = expectedReference.views as Record<
       string,
-      { refs: string[]; undecided: { work_id: string; deciding_fact: string; state: string }[] }
+      { refs: string[]; undecided: { work_id: string; deciding_fact: MobileFactKey; state: UndecidedState }[] }
     >;
     const ids = Object.keys(expected).sort();
     // The fixture covers the whole D2 catalogue: one entry per view id.
