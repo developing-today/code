@@ -86,6 +86,12 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 
 The delete pair is a web-layer construction: `/api/delete` and `/api/restore` implement soft delete on top of the FileOps hard delete described in [Data stores and schemas](data-stores.md).
 
+## Offline drafts in the editor
+
+A failed save no longer loses the edited document. The frontend's draft store (`pkgs/id/web/src/draft-store.ts`, #14774 slice 4, wired as the production store by #16808) keeps one draft per document name in the browser's IndexedDB — database `id-web`, namespace `drafts` — through the request-batch adapter in `pkgs/id/browser` (port contract v2, #10213/#9082), which was prototype-only until this wiring landed. A draft is a JSON record: the document name, the hash of the server version it was written against, the ProseMirror document, and the last local write time. Every write is a single batch commit under a fresh operation ID, so a retried write dedupes by ID rather than duplicating.
+
+The store layer owns sync: at editor open, a draft may be pushed through the normal `/api/save` path only when the server version it was written against is still the current version; otherwise the draft conflicts — it is kept and logged, never silently overwritten over a newer server document. A push that meets the save path's rate limit (429) is retried (#14774). Drafts are fire-and-forget by contract: a draft failure (the adapter can be unavailable, for example in private mode or when the open is blocked) never fails or blocks a real save. The service worker stays a cache and never sees a draft (#13918 §7).
+
 ## World bridge HTTP routes
 
 These 9 paths are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; see [Configuration and environment](configuration.md).
