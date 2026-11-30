@@ -71,9 +71,9 @@ Two binaries exist in the workspace, both by Cargo's implicit
   what a publication mount serves.
 - **The hosted Worker scaffold** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
-  `UserDO` Durable Object per bound user; the object exposes 15 method
-  routes over key-value data, blob references, usage, export, and the
-  signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
+  `UserDO` Durable Object per bound user; the object exposes 16 method
+  routes over key-value data, blob references, usage, export, the storage
+  contract, and the signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
   authorizes no account-level deployment, and under local `workerd` it
   fails closed with 503 `jurisdiction_unavailable` for every fully valid
   request, by design. A second package, `pkgs/id/worker-poc`, is a proof
