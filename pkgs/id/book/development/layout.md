@@ -51,7 +51,7 @@ There is no `src/bin/` directory and no `[[bin]]` section in any workspace `Carg
 
 Dependency direction runs downward to `id-core`. Nothing in the split family depends on the facade in production code; the two original shells depend on the facade, and `id-store` dev-depends on it for tests. The full per-crate surface is [The crates](../library/crates.md).
 
-Two directories sit outside the workspace: `vendor/p2panda-sync` and `vendor/p2panda-encryption` are listed in the workspace `exclude` array and are consumed as path dependencies only.
+Three directories sit outside the workspace: `vendor/p2panda-sync`, `vendor/p2panda-encryption` and `vendor/kdl` are listed in the workspace `exclude` array; the p2panda pair are consumed as path dependencies only, and `vendor/kdl` is the in-tree KDL fork (see `vendor/README.md`).
 
 ## Apps, examples and the guest surface
 
