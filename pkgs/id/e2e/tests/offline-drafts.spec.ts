@@ -131,6 +131,21 @@ async function createFile(page: Page, name: string): Promise<string> {
 }
 
 async function openEditor(page: Page, name: string): Promise<void> {
+  // The /edit route renders the editor container with a doc-id only
+  // once the server's file registry has the doc — after a restart that
+  // can lag the /files health answer, and the not-found render never
+  // recovers on its own (no doc-id, no editor). Poll the route itself
+  // for the precondition this helper needs before navigating.
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
+        if (!resp.ok()) return false;
+        return (await resp.text()).includes(`data-doc-id="${name}"`);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   await page.goto(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   // The save button enables when the collab Init round-trip completes.
@@ -168,10 +183,6 @@ async function readDraft(page: Page, name: string): Promise<string | null> {
 test.describe("Offline drafts", () => {
   test("a draft written while the server is down syncs on reopen", async ({ page, browser }) => {
     test.setTimeout(180_000);
-    // TEMPORARY (lane 0640-FV diagnosis — remove before merge): forward
-    // the page console so a gate run shows the reopen's collab flow.
-    page.on("console", (msg) => console.log(`PAGE-CONSOLE ${msg.type()}: ${msg.text()}`));
-    page.on("pageerror", (err) => console.log(`PAGE-ERROR: ${err.message}`));
     test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
     const server = new OwnServer();
     const filename = `offline-draft-${Date.now()}.txt`;
