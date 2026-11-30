@@ -723,3 +723,30 @@ mod tests {
         assert_eq!(first.public(), on_disk.public());
     }
 }
+
+#[cfg(test)]
+mod reopen_probe_17070 {
+    use super::*;
+
+    #[tokio::test]
+    async fn tags_survive_reopen_probe() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let hash = {
+            let store = open_store(false).await.unwrap();
+            let s = store.as_store();
+            let out = s.blobs().add_bytes(b"hello".to_vec()).await.unwrap();
+            s.tags()
+                .set(iroh_blobs::api::Tag::from("reopen-probe.txt"), out.hash)
+                .await
+                .unwrap();
+            store.shutdown().await.unwrap();
+            out.hash
+        };
+        let store = open_store(false).await.unwrap();
+        let s = store.as_store();
+        let got = s.tags().get("reopen-probe.txt").await.unwrap();
+        assert_eq!(got, Some(hash), "tag lost across reopen");
+        store.shutdown().await.unwrap();
+    }
+}
