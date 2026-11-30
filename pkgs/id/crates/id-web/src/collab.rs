@@ -395,6 +395,44 @@ impl Document {
         Ok(new_version)
     }
 
+    /// Replace the document's base content wholesale with `content`
+    /// (bytes of the file, converted per this document's mode),
+    /// discarding the step history (#17070).
+    ///
+    /// Used when a save lands outside the step channel (the REST
+    /// `/api/save` path — e.g. an offline draft syncing on reopen):
+    /// without this, the live session kept serving the pre-save
+    /// content to every current and future joiner for the life of
+    /// the process, even though the store already held the new blob.
+    ///
+    /// The mutation runs under the steps write lock, the same lock
+    /// [`Document::try_apply_steps`] holds across an apply, so a step
+    /// batch cannot interleave with the swap. Version resets to 0:
+    /// callers broadcast a fresh `Init`, which clients handle as a
+    /// re-initialization (the reconnect path).
+    ///
+    /// Returns `false` without changing anything when the content's
+    /// detected mode differs from this document's mode — the session
+    /// cannot change mode in place, so the caller drops it and the
+    /// next connect rehydrates with the correct mode.
+    pub async fn replace_content(&self, content: &[u8], filename: &str) -> bool {
+        use std::sync::atomic::Ordering;
+        let (new_doc, mode) = content_to_document(Some(content), Some(filename));
+        if mode != self.mode {
+            return false;
+        }
+        let new_size = document_content_size(&new_doc, mode);
+        let new_model = DocModel::from_doc(&new_doc, mode);
+        let mut doc_steps = self.steps.write().await;
+        doc_steps.clear();
+        *self.doc_model.write().await = (new_doc.clone(), new_model);
+        *self.doc.write().await = new_doc;
+        self.version.store(0, Ordering::SeqCst);
+        self.content_size.store(new_size, Ordering::SeqCst);
+        drop(doc_steps);
+        true
+    }
+
     /// Increment client count when a client connects.
     /// Returns the new count.
     pub fn client_connected(&self) -> usize {
@@ -1205,9 +1243,36 @@ impl CollabState {
     ///
     /// Called by `save_handler` when a file is saved with a new hash.
     /// Broadcasts `NewVersion` to all clients connected to the old hash session.
-    pub async fn notify_new_version(&self, filename: &str, new_hash: &str) {
-        let read = self.documents.read().await;
-        if let Some(doc) = read.get(filename) {
+    ///
+    /// The save arrived outside the step channel, so the live
+    /// session's content is stale the moment the store moves: replace
+    /// it with the saved bytes and broadcast a fresh `Init` (clients
+    /// re-initialize from it, as on reconnect) before the
+    /// `NewVersion` hash update (#17070). When the saved content's
+    /// mode no longer matches the session's, the session is dropped
+    /// instead — the next connect rehydrates from the store with the
+    /// correct mode.
+    pub async fn notify_new_version(&self, filename: &str, new_hash: &str, content: &[u8]) {
+        let doc = {
+            let read = self.documents.read().await;
+            read.get(filename).cloned()
+        };
+        if let Some(doc) = doc {
+            if doc.replace_content(content, filename).await {
+                let init = CollabMessage::Init {
+                    version: 0,
+                    doc: doc.doc.read().await.clone(),
+                    mode: doc.mode.as_str().to_owned(),
+                };
+                let _ = doc.broadcast.send(init);
+            } else {
+                tracing::info!(
+                    "[collab] Saved content for '{filename}' changed mode; \
+                     dropping the live session so the next connect rehydrates"
+                );
+                self.remove_document(filename).await;
+                return;
+            }
             let msg = CollabMessage::NewVersion {
                 hash: new_hash.to_owned(),
                 name: filename.to_owned(),
@@ -3417,13 +3482,21 @@ mod tests {
         let mut rx = doc.broadcast.subscribe();
         assert_eq!(*doc.hash.read().await, "old_hash");
 
-        // Notify new version
-        collab.notify_new_version("readme.md", "new_hash_abc").await;
+        // Notify new version (with the saved bytes, per #17070)
+        collab
+            .notify_new_version("readme.md", "new_hash_abc", b"# Hello v2")
+            .await;
 
         // Hash should be updated
         assert_eq!(*doc.hash.read().await, "new_hash_abc");
 
-        // Should have received the NewVersion broadcast
+        // Should have received an Init (content replacement) followed
+        // by the NewVersion broadcast
+        let msg = rx.try_recv().unwrap();
+        assert!(
+            matches!(msg, CollabMessage::Init { .. }),
+            "Expected Init message first, got {msg:?}"
+        );
         let msg = rx.try_recv().unwrap();
         match msg {
             CollabMessage::NewVersion { hash, name } => {
@@ -3434,13 +3507,37 @@ mod tests {
         }
     }
 
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_notify_new_version_replaces_live_content() {
+        // #17070: a REST save (the offline-draft sync path) must move
+        // the live session's content, not just its hash — otherwise
+        // later joiners keep receiving the pre-save document.
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"base text"))
+            .await;
+        collab
+            .notify_new_version("notes.txt", "hash_saved", b"base text plus offline edit")
+            .await;
+        let served = doc.doc.read().await.clone();
+        assert!(
+            serde_json::to_string(&served)
+                .unwrap()
+                .contains("offline edit"),
+            "live doc must serve the saved content, got {served}"
+        );
+        assert_eq!(doc.version(), 0, "replacement resets the step version");
+        assert!(doc.steps.read().await.is_empty());
+    }
+
     #[tokio::test]
     async fn test_notify_new_version_missing_doc_is_noop() {
         let collab = CollabState::default();
 
         // Notify for a document that doesn't exist — should not panic
         collab
-            .notify_new_version("nonexistent.txt", "some_hash")
+            .notify_new_version("nonexistent.txt", "some_hash", b"content")
             .await;
 
         // Verify no documents were created as a side effect
