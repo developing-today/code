@@ -20,15 +20,17 @@ the operator's view.
 
 | Feature          | Dependencies it adds                                                   | Modules it gates                                |
 | ---------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
-| `client`         | `fleet-config`, `ureq`                                                 | `client`, `fallback`, `needs_drew`, `placement` |
-| `queue-broker`   | `client`, plus `tiny_http`, `ureq`, `fleet-config`, `libc`, `rusqlite` | `queue_broker`, `turso_queue`, `validate`       |
+| `client`         | `fleet-config`, `ureq`                                                 | `client`, `fallback`, `needs_user`, `placement` |
+| `queue-broker`   | `client`, plus `tiny_http`, `ureq`, `fleet-config`, `libc`, `rusqlite` | `queue_broker`, `turso_queue`                   |
 | `secrets-broker` | `tiny_http`, `fleet-config`, `libc`                                    | `secrets_broker`                                |
 
-Either broker also gates `uds_http`; `disposition` is gated on
-`client` **or** `queue-broker` (the completion gate is needed on both
-sides). Unconditional modules include `backoff`, `bin_args`,
-`creation_outbox`, `log`, `merge_intent`, `token_file`, `work` and
-`person_wait`.
+Either broker also gates `uds_http` and `bind_guard`; `broker_tls`
+is gated on any of the three features; `disposition` and `validate`
+are each gated on `client` **or** `queue-broker` (the completion gate
+is needed on both sides, and the validation rules are shared by both
+surfaces). Unconditional modules include `backoff`, `bin_args`,
+`creation_outbox`, `lane_share`, `live_overlay`, `log`,
+`merge_intent`, `token_file`, `work` and `person_wait`.
 
 Two consequences an embedder must internalise:
 
