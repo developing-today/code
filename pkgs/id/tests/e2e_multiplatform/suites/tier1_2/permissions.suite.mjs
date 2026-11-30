@@ -178,8 +178,8 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 fn main() {
-    let parent = CapabilityProfile::from_names(&set(&["LayoutPure", "Ui", "layout.self", "embed.slot"]), &PROVIDER_REGISTRY);
-    let child = CapabilityProfile::from_names(&set(&["exec.python", "net.connect", "layout.inspect.background"]), &PROVIDER_REGISTRY);
+    let parent = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["LayoutPure", "Ui", "layout.self", "embed.slot"]));
+    let child = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["exec.python", "net.connect", "layout.inspect.background"]));
     assert!(parent.is_pure(), "parent must start Pure");
     assert!(!child.is_pure(), "child must be Impure");
 
@@ -302,8 +302,8 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 fn main() {
-    let parent = CapabilityProfile::from_names(&set(&["Screen", "LayoutPure", "layout.self"]), &PROVIDER_REGISTRY);
-    let child = CapabilityProfile::from_names(&set(&["Qr", "http.fetch", "ipc.call"]), &PROVIDER_REGISTRY);
+    let parent = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Screen", "LayoutPure", "layout.self"]));
+    let child = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Qr", "http.fetch", "ipc.call"]));
     assert!(parent.is_pure());
     assert!(!child.is_pure());
 
@@ -318,15 +318,14 @@ fn main() {
     assert!(unified_disc.contains(CLASS_NET_OUT));
     assert!(unified_disc.contains(CLASS_APP_IPC));
 
-    let p_refs: BTreeSet<&str> = outcome.parent_disclosure.iter().map(String::as_str).collect();
-    let u_refs: BTreeSet<&str> = unified_disc.iter().map(String::as_str).collect();
-    let diff = compare(&p_refs, &u_refs);
+    let parent_before = parent.message_set(&PROVIDER_REGISTRY, &BTreeSet::new());
+    let diff = compare(&parent_before, unified_disc);
     assert!(diff.triggers(), "New impure classes must trigger CapDiff");
     assert!(diff.new_classes.contains(&CLASS_NET_OUT.to_owned()));
     assert!(diff.new_classes.contains(&CLASS_APP_IPC.to_owned()));
 
     // Pure + Pure Integrate remains Pure
-    let pure_child = CapabilityProfile::from_names(&set(&["Qr", "Pdf"]), &PROVIDER_REGISTRY);
+    let pure_child = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Qr", "Pdf"]));
     let still_pure = evaluate(CompositionMode::Integrate, &parent, &pure_child, &PROVIDER_REGISTRY);
     assert!(still_pure.parent_effective.is_pure(), "Integrate of two pure profiles remains Pure");
 
@@ -642,7 +641,7 @@ fn main() {
         name: "bad.name",
         version: 1,
         kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::None,
+        argument_schema: ArgumentSchema::NotApplicable,
         bounds: &[],
         required_scope: RequiredScope::Join,
         default_ceiling: DefaultCeiling::Excluded,
@@ -655,7 +654,7 @@ fn main() {
         name: "client.bad",
         version: 1,
         kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::None,
+        argument_schema: ArgumentSchema::NotApplicable,
         bounds: &[],
         required_scope: RequiredScope::Join,
         default_ceiling: DefaultCeiling::Included,
@@ -668,7 +667,7 @@ fn main() {
         name: "client.squatter",
         version: 1,
         kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::None,
+        argument_schema: ArgumentSchema::NotApplicable,
         bounds: &[],
         required_scope: RequiredScope::Join,
         default_ceiling: DefaultCeiling::Excluded,
@@ -759,88 +758,85 @@ fn main() {
     let rec = make_record(&[("net.connect", None), ("http.fetch", None), ("kv.set", None)], false);
     let surface = set(&["layout.self", "kv.get"]);
     let requested = set(&["layout.self"]);
-    let verdict = check_import(&GateInputs {
-        record: &rec,
-        platform_surface: &surface,
-        world_requested: &requested,
-        discovered_used: None,
+    let verdict = check_import(&rec, &PROVIDER_REGISTRY, &GateInputs {
+        platform_surface: surface.clone(),
+        world_requested: requested.clone(),
+        discovered_used: BTreeSet::new(),
         require_checked: true,
     });
-    assert!(!verdict.is_accepted());
+    assert_ne!(verdict.outcome, GateOutcome::Accepted);
     assert_eq!(verdict.diagnostic.as_ref().unwrap().code, IMPORT_REQUIREMENT_UNMET);
     let GateOutcome::Refused(ref failures) = verdict.outcome else {
         panic!("expected GateOutcome::Refused");
     };
-    let not_on_plat = failures.iter().find_map(|f| match f {
-        GateFailure::NotOnPlatform { excess } => Some(excess),
-        _ => None,
+    let not_on_plat = failures.iter().find_map(|f| {
+        (f.subreason == GateSubreason::NotOnPlatform).then_some(&f.excess)
     }).expect("expected NotOnPlatform failure");
-    let not_req = failures.iter().find_map(|f| match f {
-        GateFailure::NotRequested { excess } => Some(excess),
-        _ => None,
+    let not_req = failures.iter().find_map(|f| {
+        (f.subreason == GateSubreason::NotRequested).then_some(&f.excess)
     }).expect("expected NotRequested failure");
     let plat_names: Vec<&str> = not_on_plat.iter().map(|e| e.name.as_str()).collect();
     let req_names: Vec<&str> = not_req.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(plat_names, vec!["http.fetch", "kv.set", "net.connect"]);
     assert_eq!(req_names, vec!["http.fetch", "kv.set", "net.connect"]);
     let diag = verdict.diagnostic.as_ref().unwrap();
-    assert!(diag.subreasons.contains(&GateSubreason::NotOnPlatform));
-    assert!(diag.subreasons.contains(&GateSubreason::NotRequested));
+    assert!(diag.failures.iter().any(|f| f.subreason == GateSubreason::NotOnPlatform));
+    assert!(diag.failures.iter().any(|f| f.subreason == GateSubreason::NotRequested));
 
     // 2. Declaration mismatch & unverified provenance checks
     let rec2 = make_record(&[("layout.self", None)], true);
     let discovered = set(&["kv.get"]);
     let surface2 = set(&["layout.self", "kv.get"]);
     let requested2 = set(&["layout.self", "kv.get"]);
-    let mismatch = check_import(&GateInputs {
-        record: &rec2,
-        platform_surface: &surface2,
-        world_requested: &requested2,
-        discovered_used: Some(&discovered),
+    let mismatch = check_import(&rec2, &PROVIDER_REGISTRY, &GateInputs {
+        platform_surface: surface2,
+        world_requested: requested2,
+        discovered_used: discovered,
         require_checked: true,
     });
-    assert!(!mismatch.is_accepted());
+    assert_ne!(mismatch.outcome, GateOutcome::Accepted);
     let diag2 = mismatch.diagnostic.as_ref().unwrap();
-    assert!(diag2.subreasons.contains(&GateSubreason::DeclarationMismatch));
-    assert!(diag2.subreasons.contains(&GateSubreason::UnverifiedProvenance));
+    assert!(diag2.failures.iter().any(|f| f.subreason == GateSubreason::DeclarationMismatch));
+    assert!(diag2.failures.iter().any(|f| f.subreason == GateSubreason::UnverifiedProvenance));
 
     // 3. Integrated import into a pure-required parent refuses PurityViolation
-    let pure_parent = CapabilityProfile::from_names(&set(&["Screen", "layout.self"]), &PROVIDER_REGISTRY);
+    let pure_parent = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Screen", "layout.self"]));
     let impure_rec = make_record(&[("exec.python", None)], false);
     let surface3 = set(&["Screen", "layout.self", "exec.python"]);
     let requested3 = set(&["Screen", "layout.self", "exec.python"]);
+    let baseline = BTreeSet::from([CLASS_DEVICE_SCREEN]);
     let blocked = check_integrated_import(
+        &impure_rec,
+        &PROVIDER_REGISTRY,
         &GateInputs {
-            record: &impure_rec,
-            platform_surface: &surface3,
-            world_requested: &requested3,
-            discovered_used: None,
+            platform_surface: surface3.clone(),
+            world_requested: requested3.clone(),
+            discovered_used: BTreeSet::new(),
             require_checked: true,
         },
         &pure_parent,
-        &BTreeSet::from([CLASS_DEVICE_SCREEN.to_owned()]),
+        Some(&baseline),
         true,
-        &PROVIDER_REGISTRY,
     );
     assert!(!blocked.accepted, "impure integrated import into pure parent must fail");
     assert!(matches!(blocked.refusal, Some(IntegratedImportRefusal::PurityViolation { .. })));
 
     // 4. Non-pure-required parent accepts and surfaces unified CapDiff
     let allowed = check_integrated_import(
+        &impure_rec,
+        &PROVIDER_REGISTRY,
         &GateInputs {
-            record: &impure_rec,
-            platform_surface: &surface3,
-            world_requested: &requested3,
-            discovered_used: None,
+            platform_surface: surface3,
+            world_requested: requested3,
+            discovered_used: BTreeSet::new(),
             require_checked: true,
         },
         &pure_parent,
-        &BTreeSet::from([CLASS_DEVICE_SCREEN.to_owned()]),
+        Some(&baseline),
         false,
-        &PROVIDER_REGISTRY,
     );
     assert!(allowed.accepted);
-    let diff = allowed.disclosure_diff.expect("unified CapDiff");
+    let diff = allowed.diff.expect("unified CapDiff");
     assert!(diff.triggers());
     assert!(diff.new_classes.contains(&CLASS_EXEC_PYTHON.to_owned()));
 
@@ -848,17 +844,17 @@ fn main() {
     let pure_rec = make_record(&[("Qr", None), ("Pdf", None)], false);
     let pure_surface = set(&["Screen", "layout.self", "Qr", "Pdf"]);
     let pure_ok = check_integrated_import(
+        &pure_rec,
+        &PROVIDER_REGISTRY,
         &GateInputs {
-            record: &pure_rec,
-            platform_surface: &pure_surface,
-            world_requested: &pure_surface,
-            discovered_used: None,
+            platform_surface: pure_surface.clone(),
+            world_requested: pure_surface,
+            discovered_used: BTreeSet::new(),
             require_checked: true,
         },
         &pure_parent,
-        &BTreeSet::from([CLASS_DEVICE_SCREEN.to_owned()]),
+        Some(&baseline),
         true,
-        &PROVIDER_REGISTRY,
     );
     assert!(pure_ok.accepted);
     assert!(pure_ok.outcome.unwrap().parent_effective.is_pure());
@@ -1262,7 +1258,7 @@ fn main() {
     assert_eq!(unk.id, CLASS_UNKNOWN);
     assert_eq!(unk.message, Some("Do something this version of the app cannot describe."));
     assert!(unk.disclosing());
-    assert_eq!(resolve_cap_class("future.unknown.class"), UNKNOWN_CAP_CLASS);
+    assert_eq!(*resolve_cap_class("future.unknown.class"), UNKNOWN_CAP_CLASS);
 
     // Subsumption isolation for CLASS_UNKNOWN (cap.none is lattice bottom; nothing else covers or is covered by unknown)
     assert!(subsumes(CLASS_UNKNOWN, CLASS_UNKNOWN));
