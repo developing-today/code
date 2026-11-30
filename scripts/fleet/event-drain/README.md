@@ -1,4 +1,4 @@
-# Event drain (C2 — #9570, slice C2-S2 #17077)
+# Event drain (C2 — #9570, slices C2-S2 #17077 + C2-S3 #17078)
 
 The drain half of the C2 event pipeline. The github-ci Worker
 (slice C2-S1, #15834) appends raw events and derived per-kind queue
@@ -28,7 +28,11 @@ Design record: `doc/2026-11-26T07-52-58Z_design_c2_event_pipeline/`
 - `test_drain_events.py` — the design §6 drain-runner oracles
   (high-water stop, failure resume, replay dedupe) plus the
   signal-clearing, key-form, log-only-kind, and thresholds drift
-  guards. Run: `python3 -m unittest test_drain_events -v`.
+  guards, and the C2-S3 oracles: each of pr_open / ci_failure /
+  mention / pr_review ensures exactly one task per item against
+  the fake enqueue log, a pr_review ensure finds the task pr_open
+  created, and a multi-kind report carries the quota lines.
+  Run: `python3 -m unittest test_drain_events -v`.
 - `detector/event-drain-detect.sh` — the Muse host detector,
   following the enrolment wake pattern: it polls the
   `drain-due:*` watermark keys and wakes Muse naming the due
@@ -53,6 +57,12 @@ Enqueues go through `fleet queue enqueue` (broker route via
 `--broker-url` / `--queue-token-file` when needed). `--fixture
 JSON` runs the whole decision path offline against a fixture
 (`{"events": [...], "watermarks": {...}, "quota": {...}}`).
+In live mode the report's quota lines come from `--quota-file
+JSON` (or `EVENT_DRAIN_QUOTA_FILE`): a `{"current": ...,
+"projected": ...}` record written from the quota gatherer's
+latest record and C4's prediction records; without one, the
+current line reports unavailable and the projected line says no
+C4 prediction is available yet, rather than guessing (D5).
 
 Exit codes: 0 = drain completed (a kind may report a failure and
 keep its signal), 2 = configuration/usage error, 3 = the store
