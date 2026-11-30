@@ -369,11 +369,15 @@ func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
 		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "shortlivedchild")
 		sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "shortlivedchild")
+		var supOut strings.Builder
+		sup.Stdout = &supOut
+		sup.Stderr = &supOut
 		if err := sup.Start(); err != nil {
 			t.Fatalf("start supervisor: %v", err)
 		}
 		if !waitBornExited(t, opts) {
 			_ = sup.Process.Kill()
+			t.Logf("attempt %d: supervisor output: %s", attempt, supOut.String())
 			continue
 		}
 		tr, err := mcpclient.NewSupervised(opts)
@@ -432,10 +436,12 @@ func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 				return ""
 			}
 			if reply.Error != "" {
+				t.Logf("probe reply error: %s", reply.Error)
 				return "" // e.g. already attached: someone else's probe window
 			}
 			return reply.ChildState
 		}()
+		t.Logf("probe childState=%q", state)
 		if state == "exited" {
 			return true
 		}
