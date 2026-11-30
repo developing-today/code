@@ -404,7 +404,7 @@ mod tests {
 
     fn key_and_signer() -> (AtprotoKey, p256::ecdsa::SigningKey) {
         let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
         (AtprotoKey::P256(key_bytes), sk)
