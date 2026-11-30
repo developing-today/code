@@ -21,6 +21,8 @@ up8="$migrations/20261129_0005_agg_quota_current.up.sql"
 down8="$migrations/20261129_0005_agg_quota_current.down.sql"
 up9="$migrations/20261129_0006_agg_coverage.up.sql"
 down9="$migrations/20261129_0006_agg_coverage.down.sql"
+up10="$migrations/20261129_0007_agg_feed.up.sql"
+down10="$migrations/20261129_0007_agg_feed.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -92,6 +94,9 @@ psql_test <"$up8"
 # earlier table (repo rows reference reports inside the same
 # migration); they apply after the quota-current tables.
 psql_test <"$up9"
+# #1744 Move 1 step 3: agg_feed_snapshots depends on no earlier
+# table; it applies after the coverage tables.
+psql_test <"$up10"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -737,6 +742,49 @@ if [[ $cv_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_coverage_* created and removed by the paired migrations"
+
+# --- #1744 agg_feed_snapshots: shape, grants, and constraints ----------------
+feed_hash="$(printf '%064d' 7)"
+psql_test -c "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T00:00:00Z', 1, '$feed_hash', '{\"version\": 1}');"
+
+fd_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_feed_snapshots'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_feed_snapshots', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_feed_snapshots', 'DELETE')::text)")"
+if [[ $fd_privs != "true:false:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_feed_snapshots: $fd_privs" >&2
+  exit 1
+fi
+echo "ok - agg_feed_snapshots has RLS enabled and service_role grants"
+
+expect_rejected "#1744 feed version other than 1" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 2, '$feed_hash', '{\"version\": 2}')"
+expect_rejected "#1744 malformed feed content hash" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 1, 'not-a-hash', '{\"version\": 1}')"
+expect_rejected "#1744 non-object feed payload" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 1, '$feed_hash', '[1, 2]')"
+expect_rejected "#1744 duplicate feed snapshot instant" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T00:00:00Z', 1, '$feed_hash', '{\"version\": 1}')"
+
+if psql_test <"$down10" >/dev/null 2>&1; then
+  echo "#1744 agg_feed down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_feed down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_feed_snapshots;'
+psql_test <"$down10"
+fd_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_feed_snapshots') IS NULL)::text")"
+if [[ $fd_remaining != true ]]; then
+  echo "#1744 agg_feed down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_feed_snapshots created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
