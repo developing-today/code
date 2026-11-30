@@ -23,6 +23,7 @@ import {
   type MobileViewId,
   type ViewContext,
 } from "../src/work-mobile-views.ts";
+import { renderMobileWorkDetail, renderMobileWorkList, workMobileDisplayKey } from "../src/render.ts";
 import { itemMatchesView } from "../src/views.ts";
 // Type-only import keeps the runtime dependency one-way (views <- projection).
 import type { WorkView } from "../src/work-projection.ts";
@@ -77,6 +78,24 @@ describe("work_mobile_views/v1 pure filter", () => {
     for (const id of Object.keys(expected) as MobileViewId[]) {
       expect(mobileView(views, id, CTX).refs.map((ref) => ref.work_id)).toEqual(expected[id]);
     }
+  });
+
+  test("work_mobile_views_render_list_and_detail_from_the_same_read_model", () => {
+    const view = ready("q1");
+    const display = { title: "Queue item <one>", locator: "org/repo#1" };
+    const labels = { [workMobileDisplayKey(view.work)]: display };
+    const list = renderMobileWorkList([view], "ready", CTX, labels);
+    expect(list).toContain('data-work-key="[&quot;fleet-authority&quot;,&quot;q1&quot;]"');
+    expect(list).toContain("Queue item &lt;one&gt;");
+    expect(list).toContain("org/repo#1");
+    expect(list).toContain('id="work-mobile-view"');
+
+    const detail = renderMobileWorkDetail(view, display, "/work?mv=ready");
+    expect(detail).toContain("Queue item &lt;one&gt;");
+    expect(detail).toContain('id="capability-panel"');
+    expect(detail).toContain("Session details aren't connected yet.");
+    expect(detail).toContain('href="/work?mv=ready"');
+    expect(detail).not.toContain("<form");
   });
 
   test("work_mobile_views_all_returns_refs_in_d5_order", () => {

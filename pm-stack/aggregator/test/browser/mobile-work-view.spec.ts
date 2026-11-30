@@ -26,8 +26,11 @@
 //      (Comment posting is deliberately not used here: its author
 //      authorization resolves through the host secret store, which
 //      would make the harness non-deterministic across machines.)
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-
+import { mobileView, workMobileDisplayKey } from "../../src/work-mobile-views.ts";
+import { renderMobileWorkDetail, renderMobileWorkList } from "../../src/render.ts";
+import { projectWorkView } from "../../src/work-projection.ts";
 const ORIGIN = "http://127.0.0.1:4797";
 
 test.beforeEach(async ({ page }) => {
@@ -112,4 +115,154 @@ test("pmo_mob_03/04_mobile_queue_keyboard_and_viewport_contract", async ({ page,
   await page.keyboard.press("Enter");
   expect((await actionResponse).status()).toBe(201);
   await expect.poll(dismissedCount).toBe(before + 1);
+});
+
+test("pmo_mob_03_work_views_render_reference_refs", async ({ page }) => {
+  const generated = "2026-11-26T12:00:00Z";
+  const views = [
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "ready-1" },
+      generated_at: generated,
+      source_refs: [{ kind: "github_issue", repository_id: "example/repo", resource_id: "1" }],
+      queue: { eligible: true, explicitly_prepared: true },
+    }),
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "blocked-1" },
+      generated_at: generated,
+      source_refs: [{ kind: "github_issue", repository_id: "example/repo", resource_id: "2" }],
+      queue: { blocked: true },
+    }),
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "backlog-1" },
+      generated_at: generated,
+      source_refs: [{ kind: "github_issue", repository_id: "example/repo", resource_id: "3" }],
+    }),
+  ];
+  const displayByKey = Object.fromEntries(views.map((view) => [
+    workMobileDisplayKey(view.work),
+    { title: `Fixture ${view.work.work_id}`, locator: `example/repo#${view.work.work_id}` },
+  ]));
+  const context = {
+    now: generated,
+    recent_window_ms: "86400000",
+    cold_after_ms: "2592000000",
+    viewer: null,
+  } as const;
+  const css = await readFile(new URL("../../src/ui.css", import.meta.url), "utf8");
+  const widths = [360, 768, 1280, 640]; // 640 CSS px is 1280 CSS px at 200% zoom.
+
+  for (const id of ["all", "ready", "blocked_parked"] as const) {
+    const expected = mobileView(views, id, context).refs.map(workMobileDisplayKey);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.setContent(renderMobileWorkList(views, id, context, displayByKey));
+      await page.addStyleTag({ content: css });
+      const rendered = await page.locator(".work-mobile-list [data-work-key]").evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-work-key")),
+      );
+      expect(rendered, `${id} at ${width}px`).toEqual(expected);
+      await expectNoHorizontalOverflow(page);
+    }
+  }
+
+  await page.setViewportSize({ width: 360, height: 900 });
+  await page.setContent(renderMobileWorkList(views, "all", context, displayByKey));
+  await page.addStyleTag({ content: css });
+  await page.keyboard.press("Tab"); // skip link
+  await expect(page.locator(".work-mobile-skip")).toBeFocused();
+  await page.keyboard.press("Tab"); // view filter
+  await expect(page.locator("#work-mobile-view")).toBeFocused();
+  await page.keyboard.press("Tab"); // apply
+  await page.keyboard.press("Tab"); // first result link
+  await expect(page.locator(".work-mobile-list a").first()).toBeFocused();
+
+  const first = views[0];
+  await page.setContent(renderMobileWorkDetail(
+    first,
+    displayByKey[workMobileDisplayKey(first.work)],
+    "/work?mv=all",
+  ));
+  await page.addStyleTag({ content: css });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoHorizontalOverflow(page);
+  }
+  await page.keyboard.press("Tab"); // skip link
+  await page.keyboard.press("Tab"); // back link
+  await expect(page.locator(".work-mobile-back")).toBeFocused();
+  await page.keyboard.press("Tab"); // capability panel heading link
+  await expect(page.locator("#capability-panel-title a")).toBeFocused();
+  await expect(page.locator("#capability-panel")).toContainText("Session details aren't connected yet.");
+});
+
+test("pmo_mob_03_work_views_render_reference_refs", async ({ page }) => {
+  const generatedAt = "2026-11-29T12:00:00Z";
+  const views = [
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "ready-1" },
+      generated_at: generatedAt,
+      source_refs: [{ kind: "github-issue", repository_id: "example/repo", resource_id: "1" }],
+      queue: { eligible: true, explicitly_prepared: true },
+    }),
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "blocked-1" },
+      generated_at: generatedAt,
+      source_refs: [{ kind: "github-issue", repository_id: "example/repo", resource_id: "2" }],
+      queue: { blocked: true },
+    }),
+    projectWorkView({
+      work: { authority_id: "fixture", work_id: "backlog-1" },
+      generated_at: generatedAt,
+      source_refs: [{ kind: "github-issue", repository_id: "example/repo", resource_id: "3" }],
+    }),
+  ];
+  const context = {
+    now: generatedAt,
+    recent_window_ms: "86400000",
+    cold_after_ms: "2592000000",
+    viewer: null,
+  } as const;
+  const displayByKey = Object.fromEntries(views.map((view) => [
+    JSON.stringify([view.work.authority_id, view.work.work_id]),
+    { title: `Fixture ${view.work.work_id}`, locator: `example/repo#${view.source_refs[0]?.resource_id}` },
+  ]));
+  const css = await readFile(new URL("../../src/ui.css", import.meta.url), "utf8");
+  const widths = [360, 768, 1280, 640]; // 640 is the 1280px-at-200%-zoom reflow width.
+
+  for (const id of ["all", "ready", "blocked_parked"] as const) {
+    const expected = mobileView(views, id, context).refs.map((ref) => JSON.stringify([ref.authority_id, ref.work_id]));
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.setContent(renderMobileWorkList(views, id, context, displayByKey));
+      await page.addStyleTag({ content: css });
+      const rendered = await page.locator(".work-mobile-list [data-work-key]").evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-work-key")),
+      );
+      expect(rendered, `${id} refs at ${width}px`).toEqual(expected);
+      await expectNoHorizontalOverflow(page);
+    }
+  }
+
+  await page.setContent(renderMobileWorkList(views, "ready", context, displayByKey));
+  await page.addStyleTag({ content: css });
+  await page.keyboard.press("Tab");
+  await expect(page.locator(":focus")).toHaveClass(/work-mobile-skip/);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#work-mobile-view")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".work-mobile-filter button")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".work-mobile-list a").first()).toBeFocused();
+
+  await page.setContent(renderMobileWorkDetail(views[0]!, displayByKey[JSON.stringify(["fixture", "ready-1"])], "/work?mv=ready"));
+  await page.addStyleTag({ content: css });
+  await page.setViewportSize({ width: 360, height: 900 });
+  await expect(page.locator("#capability-panel")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.keyboard.press("Tab");
+  await expect(page.locator(":focus")).toHaveClass(/work-mobile-skip/);
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".work-mobile-back")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#capability-panel a")).toBeFocused();
 });

@@ -119,3 +119,5 @@ export type { AlertsPageView, NotificationPreferencesView, NotificationsPageView
 export { UNAVAILABLE_COMMENTS_CAUSE, commentsMissingCause, commentsUnavailable } from "./render-board.ts";
 export { renderChat } from "./render-views.ts";
 export { unavailableSinceText } from "./render-core.ts";
+export { renderMobileWorkList, renderMobileWorkDetail, workMobileDisplayKey } from "./work-mobile-views.ts";
+export type { WorkMobileDisplay, WorkMobileDisplayByKey } from "./work-mobile-views.ts";

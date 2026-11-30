@@ -64,6 +64,7 @@
 //   (F5; the saved-view `owner` dimension means the GitHub author);
 //   rows with no author fact form "Unknown author" and never match a filter.
 
+import { esc } from "./render-core.ts";
 import type { BoardColumn, WorkView } from "./work-projection.ts";
 import { itemMatchesView, type ViewFilters, type ViewItemLike } from "./views.ts";
 
@@ -598,4 +599,259 @@ export function workViewLike(view: WorkView): ViewItemLike {
  *  as `itemMatchesView` on its mapped item: one matching rule. */
 export function matchesSavedFilters(view: WorkView, filters: ViewFilters): boolean {
   return itemMatchesView(workViewLike(view), filters);
+}
+
+// --- Read-only HTML renderers for the MOB-03 list and detail seams ---
+
+export interface WorkMobileDisplay {
+  title: string;
+  locator?: string;
+}
+
+export type WorkMobileDisplayByKey = Readonly<Record<string, WorkMobileDisplay>>;
+
+/** Stable key used to join presentation labels to a canonical WorkView. */
+export function workMobileDisplayKey(ref: WorkKey): string {
+  return JSON.stringify([ref.authority_id, ref.work_id]);
+}
+
+const MOBILE_VIEW_LABELS: Record<MobileViewId, string> = {
+  all: "All work",
+  triage: "Triage",
+  needs_triage: "Needs triage",
+  ready: "Ready",
+  high: "High",
+  critical_path: "Critical path",
+  blocking: "Blocking",
+  my_work: "My work",
+  active_agent: "Active agent",
+  review: "Review",
+  blocked_parked: "Blocked / parked",
+  recent: "Recent",
+  cold_backlog: "Cold backlog",
+};
+
+const factStateLabel = (fact: unknown, freshness?: string): string => {
+  if (fact && typeof fact === "object" && "state" in fact) {
+    const state = (fact as { state?: unknown }).state;
+    if (typeof state === "string") return state;
+  }
+  if (freshness === "stale" || freshness === "error" || freshness === "absent") return freshness;
+  return "present";
+};
+
+const factValueLabel = (fact: unknown): string => {
+  if (fact && typeof fact === "object" && "value" in fact) {
+    const value = (fact as { value?: unknown }).value;
+    return typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
+  }
+  return "—";
+};
+
+/** Pure accessible list markup over the same WorkView[] used by mobileView. */
+export function renderMobileWorkList(
+  views: readonly WorkView[],
+  id: MobileViewId,
+  ctx: ViewContext,
+  displayByKey: WorkMobileDisplayByKey = {},
+): string {
+  const result = mobileView(views, id, ctx);
+  const byKey = new Map(views.map((view) => [keyOf(view), view] as const));
+  const matched = result.refs.map((ref) => {
+    const view = byKey.get(ref.authority_id + "|" + ref.work_id);
+    if (!view) return "";
+    const display = displayByKey[workMobileDisplayKey(ref)];
+    const label = display?.title ?? ref.work_id;
+    const locator = display?.locator
+      ? `<span class="work-mobile-locator">${esc(display.locator)}</span>`
+      : "";
+    const column = view.projection.column;
+    const columnMarkup = column === null
+      ? `<span class="work-mobile-unknown">Unknown: ${esc(view.projection.reason_codes.join(", ") || "no deciding fact")}</span>`
+      : `<span class="work-mobile-column">${esc(column)}</span>`;
+    const conflicts = view.projection.conflicts
+      .map((conflict) => `<span class="work-mobile-conflict">${esc(conflict.code)}</span>`)
+      .join("");
+    const href = `/work/${encodeURIComponent(ref.authority_id)}/${encodeURIComponent(ref.work_id)}?mv=${encodeURIComponent(id)}`;
+    return `<li class="work-mobile-row" data-work-key="${esc(workMobileDisplayKey(ref))}"><a href="${esc(href)}">${esc(label)}</a>${locator}${columnMarkup}${conflicts}</li>`;
+  }).join("");
+  const unavailable = result.unavailable
+    ? `<p class="work-mobile-unavailable" role="status">This view is unavailable: ${esc(result.unavailable.fact)} is not sourced.</p>`
+    : "";
+  const undecided = result.undecided.length
+    ? `<section class="work-mobile-undecided" aria-labelledby="work-mobile-undecided-title"><h2 id="work-mobile-undecided-title">Can't place (${result.undecided.length})</h2><ul>${result.undecided.map((row) => {
+        const display = displayByKey[workMobileDisplayKey(row.ref)];
+        return `<li data-work-key="${esc(workMobileDisplayKey(row.ref))}">${esc(display?.title ?? row.ref.work_id)} — ${esc(row.deciding_fact)}: ${esc(row.state)}</li>`;
+      }).join("")}</ul></section>`
+    : "";
+  const options = (Object.keys(MOBILE_VIEW_LABELS) as MobileViewId[])
+    .map((viewId) => `<option value="${viewId}"${viewId === id ? " selected" : ""}>${esc(MOBILE_VIEW_LABELS[viewId])}</option>`)
+    .join("");
+
+  return `<main class="work-mobile-page" id="work-mobile-list"><a class="work-mobile-skip" href="#work-mobile-results">Skip to results</a><h1>${esc(MOBILE_VIEW_LABELS[id])}</h1><form class="work-mobile-filter" action="/work" method="get"><label for="work-mobile-view">View</label><select id="work-mobile-view" name="mv">${options}</select><button type="submit">Apply</button></form><p class="work-mobile-freshness" role="status">Read model freshness: ${esc(result.freshness)}</p>${unavailable}<section id="work-mobile-results" aria-label="${esc(MOBILE_VIEW_LABELS[id])} results"><ul class="work-mobile-list">${matched || (result.refs.length === 0 ? "<li class=\"work-mobile-empty\">No placed work in this view.</li>" : "")}</ul></section>${undecided}</main>`;
+}
+
+/** Pure detail markup; no action controls or remote writes are rendered. */
+export function renderMobileWorkDetail(
+  view: WorkView,
+  display: WorkMobileDisplay,
+  backHref: string,
+): string {
+  const facts = Object.entries(view.facts).map(([name, fact]) => {
+    const facetFreshness = view.freshness.facets[name];
+    const state = factStateLabel(fact, facetFreshness);
+    return `<tr><th scope="row">${esc(name)}</th><td>${esc(factValueLabel(fact))}</td><td>${esc(state)}</td><td>${esc(facetFreshness ?? view.freshness.state)}</td></tr>`;
+  }).join("");
+  const conflicts = view.projection.conflicts.length
+    ? `<ul class="work-mobile-conflicts">${view.projection.conflicts.map((conflict) => `<li><strong>${esc(conflict.code)}</strong>: ${esc(conflict.detail)}</li>`).join("")}</ul>`
+    : "<p>No projection conflicts.</p>";
+  const parents = view.facts.relations.parent_refs.map((ref) => `<li>${esc(ref)}</li>`).join("") || "<li>None read.</li>";
+  const blockers = view.facts.relations.hard_blocker_refs.map((ref) => `<li>${esc(ref)}</li>`).join("") || "<li>None read.</li>";
+  const href = esc(backHref);
+  return `<main class="work-mobile-page work-mobile-detail" id="work-mobile-detail"><a class="work-mobile-skip" href="#work-mobile-detail-content">Skip to details</a><a class="work-mobile-back" href="${href}">← Back to work list</a><article id="work-mobile-detail-content"><h1>${esc(display.title)}</h1>${display.locator ? `<p class="work-mobile-locator">${esc(display.locator)}</p>` : ""}<p class="work-mobile-column">${view.projection.column === null ? `Unknown: ${esc(view.projection.reason_codes.join(", ") || "no deciding fact")}` : esc(view.projection.column)}</p><section aria-labelledby="work-mobile-genealogy-title"><h2 id="work-mobile-genealogy-title">Genealogy</h2><h3>Parents</h3><ul>${parents}</ul><h3>Hard blockers</h3><ul>${blockers}</ul></section><section aria-labelledby="work-mobile-facts-title"><h2 id="work-mobile-facts-title">Facts and freshness</h2><div class="work-mobile-table-wrap"><table class="work-mobile-facts"><thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">State</th><th scope="col">Freshness</th></tr></thead><tbody>${facts}</tbody></table></div></section><section aria-labelledby="work-mobile-conflicts-title"><h2 id="work-mobile-conflicts-title">Conflicts</h2>${conflicts}</section><section id="capability-panel" tabindex="-1" aria-labelledby="capability-panel-title"><h2 id="capability-panel-title"><a href="#capability-panel">Session capabilities</a></h2><p>Session details aren't connected yet.</p></section></article></main>`;
+}
+
+// --- MOB-03 render surfaces ---
+// These pure renderers consume the same WorkView set as the reference
+// filter. The app adapter supplies human titles/locators from its existing
+// work-item projection; absent display metadata falls back to the stable key.
+
+export interface WorkMobileDisplay {
+  title?: string;
+  locator?: string;
+}
+
+export type WorkMobileDisplayByKey = Readonly<Record<string, WorkMobileDisplay>>;
+
+export function workMobileDisplayKey(ref: WorkKey): string {
+  return JSON.stringify([ref.authority_id, ref.work_id]);
+}
+
+const MOBILE_VIEW_LABELS: Record<MobileViewId, string> = {
+  all: "All",
+  triage: "Triage",
+  needs_triage: "Needs triage",
+  ready: "Ready",
+  high: "High",
+  critical_path: "Critical path",
+  blocking: "Blocking",
+  my_work: "My work",
+  active_agent: "Active agent",
+  review: "Review",
+  blocked_parked: "Blocked / parked",
+  recent: "Recent",
+  cold_backlog: "Cold backlog",
+};
+
+const factText = (value: unknown): string => {
+  if (value && typeof value === "object" && "value" in value) {
+    return JSON.stringify((value as { value: unknown }).value);
+  }
+  if (value && typeof value === "object" && "state" in value) {
+    return String((value as { state: unknown }).state);
+  }
+  return JSON.stringify(value);
+};
+
+function mobileWorkHref(ref: WorkKey, view: MobileViewId): string {
+  return `/work/${encodeURIComponent(ref.authority_id)}/${encodeURIComponent(ref.work_id)}?mv=${encodeURIComponent(view)}`;
+}
+
+/** Render the pure-filter result as a responsive, read-only queue page. */
+export function renderMobileWorkList(
+  views: readonly WorkView[],
+  id: MobileViewId,
+  ctx: ViewContext,
+  displayByKey: WorkMobileDisplayByKey = {},
+): string {
+  const result = mobileView(views, id, ctx);
+  const byKey = new Map(views.map((view) => [keyOf(view), view] as const));
+  const options = (Object.keys(MOBILE_VIEW_LABELS) as MobileViewId[])
+    .map((viewId) => `<option value="${viewId}"${viewId === id ? " selected" : ""}>${MOBILE_VIEW_LABELS[viewId]}</option>`)
+    .join("");
+  const rows = result.refs.map((ref) => {
+    const view = byKey.get(ref.authority_id + "|" + ref.work_id);
+    if (!view) return "";
+    const display = displayByKey[workMobileDisplayKey(ref)] ?? {};
+    const title = display.title ?? ref.work_id;
+    const locator = display.locator ?? view.source_refs[0]?.repository_id + "#" + view.source_refs[0]?.resource_id;
+    const column = view.projection.column
+      ? esc(view.projection.column)
+      : `Unknown${view.projection.reason_codes.length ? ` — ${esc(view.projection.reason_codes.join(", "))}` : ""}`;
+    const conflicts = view.projection.conflicts
+      .map((conflict) => `<span class="work-mobile-chip" data-conflict="${esc(conflict.code)}">${esc(conflict.code)}</span>`)
+      .join("");
+    return `<li class="work-mobile-row" data-work-key="${esc(JSON.stringify([ref.authority_id, ref.work_id]))}">
+      <a class="work-mobile-row__title" href="${esc(mobileWorkHref(ref, id))}">${esc(title)}</a>
+      ${locator ? `<span class="work-mobile-row__locator">${esc(locator)}</span>` : ""}
+      <span class="work-mobile-row__column">${column}</span>${conflicts ? `<span class="work-mobile-row__conflicts">${conflicts}</span>` : ""}
+    </li>`;
+  }).join("");
+  const undecided = result.undecided.length
+    ? `<section class="work-mobile-undecided" aria-labelledby="work-mobile-undecided-title">
+        <h2 id="work-mobile-undecided-title">Can't place (${result.undecided.length})</h2>
+        <ul>${result.undecided.map((row) => `<li data-work-key="${esc(JSON.stringify([row.ref.authority_id, row.ref.work_id]))}">${esc(row.ref.work_id)} — ${esc(row.deciding_fact)}: ${esc(row.state)}</li>`).join("")}</ul>
+      </section>`
+    : "";
+  const unavailable = result.unavailable
+    ? `<p class="work-mobile-unavailable" role="status">This view is unavailable: ${esc(result.unavailable.fact)} is not sourced.</p>`
+    : "";
+
+  return `<main class="work-mobile-page" id="work-mobile-list">
+    <a class="work-mobile-skip" href="#work-mobile-results">Skip to results</a>
+    <h1>Work · ${MOBILE_VIEW_LABELS[id]}</h1>
+    <form class="work-mobile-filter" action="/work" method="get">
+      <label for="work-mobile-view">View</label>
+      <select id="work-mobile-view" name="mv">${options}</select>
+      <button type="submit">Apply</button>
+    </form>
+    <p class="work-mobile-freshness" role="status">Data freshness: ${esc(result.freshness)}</p>
+    ${unavailable}
+    <section id="work-mobile-results" aria-label="${MOBILE_VIEW_LABELS[id]} work">
+      <ul class="work-mobile-list">${rows || (unavailable ? "" : `<li class="work-mobile-empty">No work in this view.</li>`)}</ul>
+    </section>
+    ${undecided}
+  </main>`;
+}
+
+/** Render read-only detail from the same canonical work projection. */
+export function renderMobileWorkDetail(
+  view: WorkView,
+  display: WorkMobileDisplay = {},
+  backHref = "/work",
+): string {
+  const title = display.title ?? view.work.work_id;
+  const locator = display.locator ?? view.source_refs[0]?.repository_id + "#" + view.source_refs[0]?.resource_id;
+  const factRows = Object.entries(view.facts).map(([name, value]) => {
+    const freshness = value && typeof value === "object" && "freshness" in value
+      ? String((value as { freshness: unknown }).freshness)
+      : "live";
+    return `<tr><th scope="row">${esc(name)}</th><td>${esc(factText(value))}</td><td>${esc(freshness)}</td></tr>`;
+  }).join("");
+  const conflicts = view.projection.conflicts.length
+    ? `<ul>${view.projection.conflicts.map((conflict) => `<li><strong>${esc(conflict.code)}</strong> — ${esc(conflict.detail)}</li>`).join("")}</ul>`
+    : "<p>None reported.</p>";
+  const relations = [
+    ...view.facts.relations.parent_refs.map((ref) => `Parent: ${ref}`),
+    ...view.facts.relations.hard_blocker_refs.map((ref) => `Blocked by: ${ref}`),
+    ...view.facts.relations.advisory_refs.map((ref) => `Related: ${ref}`),
+  ];
+  return `<main class="work-mobile-page work-mobile-detail" id="work-mobile-detail">
+    <a class="work-mobile-skip" href="#work-mobile-detail-title">Skip to detail</a>
+    <a class="work-mobile-back" href="${esc(backHref)}">← Back to work</a>
+    <h1 id="work-mobile-detail-title">${esc(title)}</h1>
+    ${locator ? `<p class="work-mobile-row__locator">${esc(locator)}</p>` : ""}
+    <p>Column: ${view.projection.column ? esc(view.projection.column) : `Unknown — ${esc(view.projection.reason_codes.join(", "))}`}</p>
+    <section aria-labelledby="work-mobile-genealogy-title"><h2 id="work-mobile-genealogy-title">Work relationships</h2>
+      ${relations.length ? `<ul>${relations.map((relation) => `<li>${esc(relation)}</li>`).join("")}</ul>` : "<p>No relationships reported.</p>"}
+    </section>
+    <section aria-labelledby="work-mobile-facts-title"><h2 id="work-mobile-facts-title">Facts and freshness</h2>
+      <div class="work-mobile-table-wrap"><table><thead><tr><th>Fact</th><th>Value / state</th><th>Freshness</th></tr></thead><tbody>${factRows}</tbody></table></div>
+    </section>
+    <section aria-labelledby="work-mobile-conflicts-title"><h2 id="work-mobile-conflicts-title">Conflicts</h2>${conflicts}</section>
+    <section id="capability-panel" aria-labelledby="work-mobile-capability-title">
+      <h2 id="work-mobile-capability-title"><a href="#capability-panel">Session capabilities</a></h2>
+      <p>Session details aren't connected yet.</p>
+    </section>
+  </main>`;
 }
