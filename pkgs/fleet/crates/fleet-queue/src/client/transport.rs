@@ -385,7 +385,172 @@ pub(super) fn direct_uds_roundtrip(
     finish_direct_response(&raw)
 }
 
+// ---------------------------------------------------------------------------
+// Hosted-door transport (#17074): the fleet-hosted Worker is a peer
+// front door onto the same queue (POST /v1/queue/<verb>, Bearer
+// service token), for seats with no tailnet route to the laptop
+// broker. Selected only when explicitly configured —
+// REPO_QUEUE_HOSTED_URL or ~/.config/repo-queue/hosted-url — and
+// only as the last leg: the direct and session-proxy transports
+// keep priority where they answer. The door token is resolved by
+// name from the secrets plane (fleet.hosted-queue-token), like
+// every other fleet credential; REPO_QUEUE_HOSTED_TOKEN is the
+// env override, mirroring the env-first convention elsewhere.
+// ---------------------------------------------------------------------------
+
+pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
+
+/// The verbs the hosted door serves: a mirror of QUEUE_VERBS in
+/// pkgs/fleet/hosted-worker/src/queue.ts. Anything else the native
+/// broker serves (the /claim-flow composite, the sweep and
+/// merge-intent stacks) has no hosted counterpart and is refused
+/// here by name rather than sent to a door 404.
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 25] = [
+    "validate",
+    "enqueue",
+    "claim",
+    "lane",
+    "bind",
+    "heartbeat",
+    "checkpoint",
+    "park",
+    "release",
+    "wake",
+    "block",
+    "unblock",
+    "dep-recheck",
+    "cancel",
+    "fail",
+    "complete",
+    "list",
+    "show",
+    "timeline",
+    "health",
+    "revive",
+    "events-append",
+    "events-seen",
+    "events-count",
+    "events-prune",
+];
+
+/// Hosted-door selection, pure over the two configured values so
+/// it is testable: the env value wins over the file value; either
+/// empty means unconfigured.
+pub(super) fn hosted_queue_url_from(env: Option<&str>, file: Option<&str>) -> Option<String> {
+    for candidate in [env, file] {
+        if let Some(u) = candidate {
+            let u = u.trim().trim_end_matches('/');
+            if !u.is_empty() {
+                return Some(u.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn hosted_queue_url() -> Option<String> {
+    let env = std::env::var("REPO_QUEUE_HOSTED_URL").ok();
+    let file = std::fs::read_to_string(format!("{}/.config/repo-queue/hosted-url", home())).ok();
+    hosted_queue_url_from(env.as_deref(), file.as_deref())
+}
+
+fn hosted_token() -> Result<String, String> {
+    if let Ok(t) = std::env::var("REPO_QUEUE_HOSTED_TOKEN") {
+        let t = t.trim().to_string();
+        if !t.is_empty() {
+            return Ok(t);
+        }
+    }
+    let cfg = fleet_config::Config::load().unwrap_or_default();
+    fleet_secrets::Resolver::default_chain(&cfg)
+        .resolve(HOSTED_QUEUE_TOKEN_SECRET)
+        .map(|v| v.expose().trim().to_string())
+        .map_err(|e| {
+            format!(
+                "hosted queue door token ({HOSTED_QUEUE_TOKEN_SECRET}) could not be resolved \
+                 from the secrets plane: {e}"
+            )
+        })
+}
+
+pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let verb = path.trim_start_matches('/');
+    if !HOSTED_QUEUE_VERBS.contains(&verb) {
+        return Err(format!(
+            "the hosted queue door has no /{verb} verb (a native-broker-only route); \
+             the hosted route cannot serve this call"
+        ));
+    }
+    let token = hosted_token()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(300)))
+        .build()
+        .into();
+    let url = format!("{base}/v1/queue/{verb}");
+    let mut req = agent
+        .post(&url)
+        .header("Authorization", &format!("Bearer <redacted> {token}"))
+        .header("Content-Type", "application/json");
+    for (name, value) in fleet_config::ctx::Ctx::from_env().header_pairs() {
+        req = req.header(name, value);
+    }
+    let mut resp = req
+        .send_json(body)
+        .map_err(|e| format!("cannot reach the hosted queue door at {base}: {e}"))?;
+    let status = resp.status().as_u16() as u64;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("hosted queue door read failed: {e}"))?;
+    finish_hosted_response(status, &text, base)
+}
+
+/// The hosted door answers every verb outcome at HTTP 200 with the
+/// broker envelope as the body (hosted-worker routes/queue.ts), so
+/// a 200 is returned as-is — {ok:false} envelopes included; the
+/// caller branches on the envelope, not the transport status.
+/// Plumbing refusals keep the Worker's idiom: a 401 is a rejected
+/// token and other >= 400 statuses name their error — both die
+/// with exit 3, exactly as the direct legs treat them.
+pub(super) fn finish_hosted_response(
+    status: u64,
+    text: &str,
+    base: &str,
+) -> Result<Value, String> {
+    let parsed: Result<Value, _> = serde_json::from_str(text);
+    if status == 401 {
+        die(3, "hosted queue door rejected the service token (HTTP 401)");
+    }
+    if status >= 400 {
+        let msg = parsed
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get("error"))
+            .and_then(|e| e.as_str())
+            .unwrap_or("hosted queue door error")
+            .to_string();
+        die(3, &format!("hosted queue door at {base} answered HTTP {status}: {msg}"));
+    }
+    parsed.map_err(|e| {
+        format!("hosted queue door answered HTTP {status} with invalid JSON body: {e}")
+    })
+}
+
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
+    match broker_roundtrip_native(path, body) {
+        Ok(v) => Ok(v),
+        Err(e) => match hosted_queue_url() {
+            // #17074: the hosted door is the last leg — consulted
+            // only when the native routes did not answer and a
+            // door is configured.
+            Some(base) => hosted_roundtrip(&base, path, body),
+            None => Err(e),
+        },
+    }
+}
+
+pub(super) fn broker_roundtrip_native(path: &str, body: &Value) -> Result<Value, String> {
     match direct_route() {
         Some(DirectRoute::Tcp(url)) => return direct_tcp_roundtrip(&url, path, body),
         Some(DirectRoute::Unix(socket)) => match direct_uds_roundtrip(&socket, path, body) {
@@ -951,6 +1116,58 @@ mod bounded_tests {
                     Content-Length: 7\r\n\r\n{\"a\":1}";
         let out = finish_bounded_response(raw).unwrap();
         assert_eq!(out, json!({"a": 1}));
+    }
+
+    #[test]
+    fn hosted_url_selection_prefers_env_then_file() {
+        // Oracle (#17074): the env value wins, the file value is
+        // the fallback, blanks count as unconfigured, and a
+        // trailing slash never reaches the request URL.
+        assert_eq!(
+            hosted_queue_url_from(Some(" https://door.example/ "), Some("https://file.example")),
+            Some("https://door.example".to_string())
+        );
+        assert_eq!(
+            hosted_queue_url_from(None, Some("https://file.example")),
+            Some("https://file.example".to_string())
+        );
+        assert_eq!(hosted_queue_url_from(Some("  "), Some("")), None);
+        assert_eq!(hosted_queue_url_from(None, None), None);
+    }
+
+    #[test]
+    fn hosted_route_refuses_native_only_verbs_by_name() {
+        // Oracle (#17074): /claim-flow is a native-broker
+        // composite with no hosted counterpart; the hosted route
+        // refuses it by name instead of sending it to a door 404.
+        // The refusal precedes token resolution, so no secrets
+        // plane is touched here.
+        let out = hosted_roundtrip("https://door.example", "/claim-flow", &json!({}));
+        assert!(
+            matches!(&out, Err(e) if e.contains("/claim-flow") && e.contains("hosted")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn hosted_response_passes_the_envelope_through_at_200() {
+        // Oracle (#17074): the door answers every verb outcome at
+        // HTTP 200 with the broker envelope as the body — success
+        // and {ok:false} alike pass through untouched, because
+        // callers branch on the envelope, not the status.
+        let out = finish_hosted_response(200, "{\"ok\":true,\"row\":{}}", "https://door.example")
+            .unwrap();
+        assert_eq!(out, json!({"ok": true, "row": {}}));
+        let out = finish_hosted_response(
+            200,
+            "{\"ok\":false,\"exit\":4,\"error\":\"no eligible task\"}",
+            "https://door.example",
+        )
+        .unwrap();
+        assert_eq!(out.get("ok"), Some(&json!(false)));
+        // A malformed successful body is an Err, never a Null the
+        // caller could mistake for an empty result.
+        assert!(finish_hosted_response(200, "not json", "https://door.example").is_err());
     }
 
     #[test]
