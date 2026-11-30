@@ -1,0 +1,21 @@
+[app]
+id = "layout"
+name = "Layout"
+version = "0.1.0"
+description = "Pure recursive embed-only workspace layout meta-app with 12 presets, responsive XL/LG/MD/SM page splitting, and persistent background sessions."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/layout"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/layout-web.wasm"
+purity = "pure"
+permissions = ["layout.self"]
