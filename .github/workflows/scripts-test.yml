@@ -123,9 +123,11 @@ jobs:
           test -f scripts/test_validate_fleet_machine_registry.py
           python3 -I -m unittest discover -s scripts -p 'test_validate_fleet_machine_registry.py' -v
       - name: Run world bench profile tests (#17748)
+        # Script-style check (main() + SystemExit), not a unittest suite:
+        # unittest discover finds 0 tests in it, so invoke it directly.
         run: |
           test -f scripts/test_world_bench_profile.py
-          python3 -I -m unittest discover -s scripts -p 'test_world_bench_profile.py' -v
+          python3 -I scripts/test_world_bench_profile.py
       - name: Run graph encoding bake-off report check (#10219)
         run: |
           test -f doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/test_validate_real_encoding_bakeoff.py
