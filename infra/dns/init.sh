@@ -27,6 +27,23 @@ fi
 touch "$dir/.lock"
 function cleanup() {
   echo "cleaning up"
+  # State-guard restore (code#17057): the post-init check below only runs
+  # on the success path — with `set -e`, a FAILED `tofu init` (lock
+  # mismatch, registry timeout) exits before it, leaving terraform.tfstate
+  # at 0 bytes with the real state stranded in the guard snapshot /
+  # .backup. The EXIT trap is the one place that runs on every path, so
+  # the restore lives here too. On the success path the guard snapshot is
+  # already removed and this is a no-op; the trap never changes the
+  # script's exit status.
+  if [ -n "${state_guard:-}" ] && [ -n "${state_file:-}" ] && [ -n "${state_sha_before:-}" ] && [ -f "$state_guard" ]; then
+    if [ ! -s "$state_file" ] || [ "$(sha256sum "$state_file" | awk '{print $1}')" != "$state_sha_before" ]; then
+      echo "WARNING: tfstate was replaced during init; restoring the decrypted state of record from the guard snapshot" >&2
+      cp "$state_guard" "$state_file"
+      if [ "$(sha256sum "$state_file" | awk '{print $1}')" != "$state_sha_before" ]; then
+        echo "Error: guard restore did not reproduce the decrypted state of record (sha256 mismatch)" >&2
+      fi
+    fi
+  fi
   echo "deleting lock file"
   rm -f "$dir/.lock"
   # echo "saving tfstate"
@@ -47,7 +64,9 @@ trap cleanup EXIT
 # backend with an EMPTY state, so the next plan runs against a void
 # (observed: "151 to add, 0 to destroy" instead of the real diff).
 # Snapshot the decrypted state before init; afterwards restore it if init
-# replaced it, and fail loudly if it is not intact byte-for-byte.
+# replaced it, and fail loudly if it is not intact byte-for-byte. The same
+# restore also runs from the EXIT trap (see cleanup above) so a FAILED
+# init cannot strand the state either (code#17057).
 state_file="$dir/terraform.tfstate"
 state_guard="$dir/terraform.tfstate.loaded"
 if [ ! -s "$state_file" ]; then
