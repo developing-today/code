@@ -801,8 +801,7 @@ mod tests {
             Some(&record_value("real")),
         ))
         .unwrap();
-        message["commit"]["cid"] =
-            Json::String(Cid::for_bytes(b"some other record").to_string());
+        message["commit"]["cid"] = Json::String(Cid::for_bytes(b"some other record").to_string());
         let event = parse_jetstream_event(&serde_json::to_vec(&message).unwrap()).unwrap();
         let mut follow = LiveFollow::new(DID, None, None);
         let mut store = MemoryRecordStore::new();
