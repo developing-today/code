@@ -30,6 +30,7 @@ export XDG_DATA_DIRS="${GK_SHARE}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export PATH="${SHIM_DIR}:${PATH}"
 T="\$(mktemp -d)"
 mkdir -p "\${T}/home" "\${T}/run"
+chmod 700 "\${T}/run" "\${T}/home"
 cat > "\${T}/inner.sh" <<'INNER'
 set -uo pipefail
 echo "inner uid=\$(id -u) home=\${HOME}"
@@ -44,7 +45,7 @@ sleep 2
 COL="\$(busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service ReadAlias s default 2>/dev/null | sed -n 's/^o \"\(.*\)\"$/\1/p')"
 echo "default collection: \${COL}"
 echo "locked: \$(busctl --user get-property org.freedesktop.secrets "\${COL}" org.freedesktop.Secret.Collection Locked 2>/dev/null | awk '{print \$2}')"
-echo "--- daemon log ---"; cat "\${T}/daemon.log"
+echo "--- daemon log ---"; cat "\${T}/daemon.log"; echo "--- ps ---"; ps aux | grep -i keyring | grep -v grep; echo "--- runtime tree ---"; ls -laR "\${XDG_RUNTIME_DIR}" 2>&1 | head -20
 INNER
 env HOME="\${T}/home" XDG_RUNTIME_DIR="\${T}/run" T="\${T}" dbus-run-session -- bash "\${T}/inner.sh"
 EOF
