@@ -68,7 +68,7 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 ## A decision set answers through an API its manifest page denies, or its page is missing from health
 
 - **Symptom:** A reader of `pages.ts` concludes the decision sets have no API, or `/health` shows no render record for a decision-set detail page that plainly renders.
-- **Cause:** Two manifest gaps (D7, D8). The `decisions` entry in `pages.ts` declares no `api:` twin — one of only three pages without one — while `server.ts` implements the full decisions API. And `SUBROUTE_PARENTS` omits `/decisions/&lt;setId&gt;`, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry `/api/health` reports.
+- **Cause:** Two manifest gaps (D7, D8). The `decisions` entry in `pages.ts` declares no `api:` twin — one of only two pages without one — while `server.ts` implements the full decisions API. And `SUBROUTE_PARENTS` omits `/decisions/&lt;setId&gt;`, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry `/api/health` reports.
 - **Confirm:** Read the routes in `aggregator/src/server.ts` for the API, and `SUBROUTE_PARENTS` in `pages.ts` for the missing sub-route.
 - **Fix:** For the reader: use the server as the authority for the decisions API — submit, defer, request-info, and events per set, plus the decision-sets list and submit routes. For the registry gap: the fix is a manifest change (add the sub-route parent), not a health-check change. Until that change lands, a missing render record for `/decisions/&lt;setId&gt;` is the known gap, not an outage.
 
