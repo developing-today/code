@@ -20,6 +20,7 @@ SESSION_CONF="$(cd "$(dirname "${REAL_DRS}")/../share/dbus-1" && pwd)/session.co
   printf '#!/usr/bin/env bash\n'
   printf 'exec %s --config-file %s "$@"\n' "${REAL_DRS}" "${SESSION_CONF}"
 } > "${SHIM_DIR}/dbus-run-session"
+chmod 755 "${SHIM_DIR}"
 chmod +x "${SHIM_DIR}/dbus-run-session"
 GK_SHARE="$(cd "$(dirname "$(command -v gnome-keyring-daemon)")/../share" && pwd)"
 cat > /tmp/probe-work/as-tester.sh <<EOF
@@ -49,5 +50,5 @@ env HOME="\${T}/home" XDG_RUNTIME_DIR="\${T}/run" T="\${T}" dbus-run-session -- 
 EOF
 chmod +x /tmp/probe-work/as-tester.sh
 cp /tmp/probe-work/as-tester.sh "${SHIM_DIR}/as-tester.sh"
-su tester -c "bash ${SHIM_DIR}/as-tester.sh"
+su tester -c "bash /tmp/probe-work/as-tester.sh"
 echo "PROBE_INNER_DONE"
