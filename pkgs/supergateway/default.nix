@@ -35,7 +35,7 @@
 #     npmDepsHash from the build failure message.
 
 let
-  version = "4.2.4";
+  version = "4.3.1";
 in
 buildNpmPackage {
   pname = "supergateway";
@@ -43,7 +43,7 @@ buildNpmPackage {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/supergateway/-/supergateway-${version}.tgz";
-    hash = "sha256-xyOK33kCZbBWHqGH35B9g2G/oatTp9qLkIWJViGLlGQ=";
+    hash = "sha256-Y2DBmjjLLoMXdv8QI4xU3V/3crltvKPIzFZ7YmDeABA=";
   };
 
   postPatch = ''
