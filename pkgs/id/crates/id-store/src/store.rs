@@ -745,7 +745,7 @@ mod reopen_probe_17070 {
         };
         let store = open_store(false).await.unwrap();
         let s = store.as_store();
-        let got = s.tags().get("reopen-probe.txt").await.unwrap();
+        let got = s.tags().get("reopen-probe.txt").await.unwrap().map(|info| info.hash);
         assert_eq!(got, Some(hash), "tag lost across reopen");
         store.shutdown().await.unwrap();
     }
