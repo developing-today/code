@@ -28,7 +28,7 @@ The remaining scripts are data jobs, not builds: the report generator, the quota
 
 ### Projector and pm-dispatch
 
-Both follow the aggregator's shape: `bun install --frozen-lockfile` inside the directory, then `bun test`. The projector's suite is in `pm-stack/projector/test/`; the dispatch suite is in `pm-stack/dispatch/test/` (16 files in the tree read for this chapter, including the launch-failure compensation pins). The stack workflow asserts the dispatch test directory exists and holds `*.test.ts` files before running it, so a green run cannot be a silently skipped suite. That assertion pattern — name the file, assert it exists, fail the job if it does not — repeats for every suite the workflow adopted after the suites were found running under no workflow at all.
+Both follow the aggregator's shape: `bun install --frozen-lockfile` inside the directory, then `bun test`. The projector's suite is in `pm-stack/projector/test/`; the dispatch suite is in `pm-stack/dispatch/test/` (17 files in the tree read for this chapter, including the launch-failure compensation pins). The stack workflow asserts the dispatch test directory exists and holds `*.test.ts` files before running it, so a green run cannot be a silently skipped suite. That assertion pattern — name the file, assert it exists, fail the job if it does not — repeats for every suite the workflow adopted after the suites were found running under no workflow at all.
 
 ## The Workers
 
