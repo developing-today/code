@@ -17,5 +17,9 @@
     "typecheck": "tsc --noEmit"
   },
   "type": "module",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "overrides": {
+    "undici": "7.30.2",
+    "sharp": "0.35.5"
+  }
 }
