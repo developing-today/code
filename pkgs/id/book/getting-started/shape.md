@@ -4,18 +4,19 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 20 crates
+## The workspace: a facade plus 24 crates
 
-`pkgs/id/` is a Rust workspace of 21 packages: the root package `id`
-version `0.1.0` (the facade) and 20 crates under `pkgs/id/crates/`.
-Default members are 18 packages: the root plus 17 crates. The three
-shell crates, `id-native-shell`, `id-hw-shell`, and `id-tui-shell`, are
+`pkgs/id/` is a Rust workspace of 25 packages: the root package `id`
+version `0.1.0` (the facade) and 24 crates under `pkgs/id/crates/`.
+Default members are 19 packages: the root plus 18 crates. Six crates —
+the three shell crates (`id-native-shell`, `id-hw-shell`, `id-tui-shell`),
+`id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` — are
 workspace members but not default members, so a plain `cargo build` in
 `pkgs/id/` never acquires the Bevy desktop or shell dependencies. Two vendored
 crates, `vendor/p2panda-sync` and `vendor/p2panda-encryption`, are
 excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 26 modules of
+The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
