@@ -1,6 +1,6 @@
 # fleet queue: lifecycle verbs
 
-The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `repair`, `resolution-backfill`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
+The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `time-recheck`, `repair`, `resolution-backfill`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
 
 Shared rules, stated in [fleet queue: core verbs](queue-core.md) and not repeated in full here: the global exit-code vocabulary (0 ok, 1 gate/not-found, 2 usage, 3 transport/401, 4 broker store failure, 5 no-claim/no-row, 6 fallback switch); the `--worker` default `repo-worker-code`; the `--lane` resolution (flag → env `REPO_QUEUE_LANE` → null, broker checks worker alone); and `--progress` / `--progress-file` mutual exclusion.
 
@@ -286,6 +286,21 @@ Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
 $ fleet queue quarantine-recheck
 {"checked": 3, "requeued": 1, "still_quarantined": 2}
 ```
+
+## fleet queue time-recheck
+
+```text
+usage: repo-queue time-recheck [--task <id>] [--limit <n>]
+```
+
+| Flag      | Argument | Default               | Meaning                                            |
+| --------- | -------- | --------------------- | -------------------------------------------------- |
+| `--task`  | task id  | unset                 | Force one task's recheck instead of a full pass.   |
+| `--limit` | integer  | no documented default | Pass size limit; forwarded verbatim to the broker. |
+
+**Behaviour.** Runs the broker's time recheck pass now, or forces one blocked task's recheck with `--task`. The pass requeues blocked rows whose `{"kind": "time"}` ready condition has lapsed — the tasks `park` and `block` set aside until a time. Production cadence is the broker sweep's; this is the manual trigger (#14212). Output: the pass result row as JSON.
+
+Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
 
 ## fleet queue repair
 
