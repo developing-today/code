@@ -11,10 +11,17 @@
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
 //!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   3. the **`op` CLI**, only where a vault is named
+//!   3. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
+//!      Where no vault is named but the seat is 1Password-provisioned
+//!      (a service-account token resolves locally), the vault is
+//!      discovered instead (#17140): a token that can see exactly
+//!      one vault names it, so 1Password stands as the backup path
+//!      behind the Bitwarden legs without per-seat vault config.
+//!      Zero or several visible vaults name nothing — the source
+//!      stays off rather than guessing a vault.
 //!
 //! Discipline, enforced by the types below:
 //!   * a resolved value lives in [`SecretValue`], whose `Debug` is
@@ -680,9 +687,10 @@ impl Resolver {
     /// broker there. On the sandbox the probe selects TCP, no
     /// direct source is inserted, and the broker leg is the
     /// historical broker-protocol shape. Behind the broker leg come
-    /// the `bws` fallback and, where a vault is named (env
-    /// `FLEET_OP_VAULT` or `[secrets] op_vault`, #14151), the
-    /// client-side op source.
+    /// the `bws` fallback and the client-side op source: where a
+    /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
+    /// #14151) that vault, and on a 1Password-provisioned seat with
+    /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
@@ -703,7 +711,7 @@ impl Resolver {
                 .with_retry_policy(broker_retry),
         ));
         sources.push(Box::new(BwsSource::new()));
-        if let Some(op) = OpSource::from_config(config) {
+        if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
         Resolver::new(sources)
@@ -768,7 +776,7 @@ impl Resolver {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
                 sources.push(Box::new(BwsSource::new()));
-                if let Some(op) = OpSource::from_config(config) {
+                if let Some(op) = OpSource::from_config_or_discovery(config) {
                     sources.push(Box::new(op));
                 }
                 Resolver::new(sources)
@@ -1977,8 +1985,10 @@ impl CommandRunner for OpTokenRunner {
 /// Source 3, opt-in: the 1Password CLI. One read per name:
 /// `op read --no-newline op://<vault>/<name>/<field>`, so the item
 /// title in the vault is the fleet secret name. It joins the default
-/// chain only where a vault is named, so a seat without 1Password
-/// keeps the historical chain exactly.
+/// chain where a vault is named, or — on a 1Password-provisioned
+/// seat with no vault named — where discovery finds exactly one
+/// visible vault (#17140), so a seat without 1Password keeps the
+/// historical chain exactly.
 ///
 /// Every `op` failure is `Unavailable`, never `NotFound`: the CLI
 /// exits non-zero the same way for a missing item, a locked vault
@@ -2052,6 +2062,58 @@ impl OpSource {
             field.as_deref(),
             Box::new(OpTokenRunner::from_environment()),
         )
+    }
+
+    /// The backup-path source (#17140): [`OpSource::from_config`]
+    /// first — a named vault always wins and never pays for a
+    /// discovery call. With no vault named, a seat that is
+    /// 1Password-provisioned (a service-account token resolves
+    /// locally, the same lookup [`OpTokenRunner`] performs) discovers
+    /// its vault via [`OpSource::discover`]. A seat with no token
+    /// keeps the historical chain exactly: no `op` subprocess is
+    /// spawned on its behalf.
+    pub fn from_config_or_discovery(config: &fleet_config::Config) -> Option<OpSource> {
+        if let Some(op) = Self::from_config(config) {
+            return Some(op);
+        }
+        if op_service_account_token().is_none() {
+            return None;
+        }
+        let field = std::env::var(Self::FIELD_ENV)
+            .ok()
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty())
+            .or_else(|| config.secrets_op_field());
+        Self::discover(
+            Box::new(OpTokenRunner::from_environment()),
+            field.as_deref(),
+        )
+    }
+
+    /// Discover the vault for an unnamed-vault seat: one
+    /// `op vault list --format json` call through `runner`. The
+    /// source is built only when the token can see **exactly one**
+    /// vault — zero visible vaults means 1Password is not this
+    /// seat's backup, and several means the vault must be named
+    /// explicitly (`FLEET_OP_VAULT` / `[secrets] op_vault`) rather
+    /// than guessed. Every failure — the CLI erroring, non-JSON
+    /// output, an entry with no string `name` — is a silent
+    /// no-source: discovery is a chain-construction convenience, and
+    /// a broken `op` must not turn every resolve on the seat into a
+    /// chain error. Once built, the source's own reads stay loud
+    /// (`Unavailable`, never a fabricated `NotFound`).
+    pub fn discover(runner: Box<dyn CommandRunner>, field: Option<&str>) -> Option<OpSource> {
+        let raw = runner.run("op", &["vault", "list", "--format", "json"]).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let vaults = parsed.as_array()?;
+        let mut names = Vec::with_capacity(vaults.len());
+        for vault in vaults {
+            names.push(vault.get("name").and_then(|n| n.as_str())?);
+        }
+        if names.len() != 1 {
+            return None;
+        }
+        Self::from_values(Some(names[0]), field, runner)
     }
 
     fn is_segment(s: &str) -> bool {
@@ -2477,6 +2539,79 @@ mod tests {
                 .push(args.iter().map(|a| a.to_string()).collect());
             Ok(serde_json::json!([{"title": "alpha"}, {"title": "beta"}]).to_string())
         }
+    }
+
+    /// A runner that answers `op vault list` with a fixed body (or
+    /// an error) and records its calls.
+    struct FakeVaultList {
+        calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        body: Result<String, String>,
+    }
+
+    impl CommandRunner for FakeVaultList {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            self.body.clone()
+        }
+    }
+
+    fn vault_list_runner(
+        body: Result<String, String>,
+    ) -> (Box<dyn CommandRunner>, std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Box::new(FakeVaultList {
+                calls: calls.clone(),
+                body,
+            }),
+            calls,
+        )
+    }
+
+    #[test]
+    fn op_discovery_names_the_single_visible_vault() {
+        // Oracle (#17140 acceptance 1, chain side): a provisioned
+        // seat with no vault named still gets the op backup leg when
+        // its token sees exactly one vault.
+        let (runner, calls) = vault_list_runner(Ok(
+            serde_json::json!([{"id": "v1", "name": "fleet-backup"}]).to_string(),
+        ));
+        let source = OpSource::discover(runner, None).unwrap();
+        assert_eq!(source.vault(), "fleet-backup");
+        assert_eq!(source.reference("some-name"), "op://fleet-backup/some-name/credential");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0], ["vault", "list", "--format", "json"]);
+    }
+
+    #[test]
+    fn op_discovery_stays_off_when_the_vault_is_not_unique() {
+        // Zero visible vaults: 1Password is not this seat's backup.
+        let (runner, _) = vault_list_runner(Ok("[]".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        // Several visible vaults: never guess — the vault must be
+        // named explicitly.
+        let (runner, _) = vault_list_runner(Ok(
+            serde_json::json!([{"name": "a"}, {"name": "b"}]).to_string(),
+        ));
+        assert!(OpSource::discover(runner, None).is_none());
+    }
+
+    #[test]
+    fn op_discovery_stays_off_on_a_broken_op() {
+        // A failing CLI, non-JSON output, and an entry with no
+        // string name all leave the chain without an op leg rather
+        // than erroring chain construction.
+        let (runner, _) = vault_list_runner(Err("exit status 1".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) = vault_list_runner(Ok("not json".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) =
+            vault_list_runner(Ok(serde_json::json!([{"id": "v1"}]).to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
     }
 
     #[test]
