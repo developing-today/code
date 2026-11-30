@@ -115,7 +115,7 @@ Rules that apply to every frame:
 - The first frame must arrive within the 10 s join timeout (`SessionConfig::default`). A client that connects and sends nothing for 10 s is dropped before it joins.
 - Client frames are the `ClientFrame` type, server frames the `ServerFrame` type, both in `crates/id-worlds/src/world_session/types.rs`, serialised with the serde tag `type` in snake_case.
 
-### Client frames: 43 kinds
+### Client frames: 45 kinds
 
 | Kind                       | Notes                                                                                                                        |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -165,7 +165,7 @@ Rules that apply to every frame:
 | `provider_offer`           | Provider offer.                                                                                                              |
 | `provider_reply`           | Provider reply.                                                                                                              |
 
-### Server frames: 35 kinds
+### Server frames: 36 kinds
 
 | Kind                  | Notes                                                                           |
 | --------------------- | ------------------------------------------------------------------------------- |
