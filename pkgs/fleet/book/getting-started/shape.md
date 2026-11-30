@@ -28,6 +28,7 @@ There are three classes of invocation name:
 | `laptop-agent-broker` | domain `proxy`        | `serve`          |
 | `atlas-search`        | domain `search`       | —                |
 | `laptop-agent`        | domain `laptop-agent` | —                |
+| `pki`                 | domain `cert`         | —                |
 
 An argv0 that is none of {`fleet`, a variant name, an alias} is a usage
 error: the binary prints the expected names and exits 2. Aliases are how the
