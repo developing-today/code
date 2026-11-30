@@ -129,6 +129,55 @@ jobs:
           test -f pkgs/t3code-seed-providers/test_seed.py
           python3 -m unittest discover -s pkgs/t3code-seed-providers -p test_seed.py -v
 
+      - name: Run fleet ci-silence checker tests (#17716)
+        run: |
+          test -f scripts/fleet/ci-silence/test_check_silence.py
+          python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v
+      - name: Run fleet conductor-silence checker tests (#17716)
+        run: |
+          test -f scripts/fleet/conductor-silence/test_check_conductor.py
+          python3 -I -m unittest discover -s scripts/fleet/conductor-silence -p 'test_check_conductor.py' -v
+      - name: Run fleet event-drain tests (#17716)
+        run: |
+          test -f scripts/fleet/event-drain/test_drain_events.py
+          python3 -I -m unittest discover -s scripts/fleet/event-drain -p 'test_drain_events.py' -v
+      - name: Run fleet tip-hygiene checker tests (#17716)
+        run: |
+          test -f scripts/fleet/tip-hygiene/test_check_tip.py
+          python3 -I -m unittest discover -s scripts/fleet/tip-hygiene -p 'test_check_tip.py' -v
+      - name: Run id gate planner tests (#17717)
+        run: |
+          test -f scripts/id/test_gate.py
+          python3 -I -m unittest discover -s scripts/id -p 'test_gate.py' -v
+      - name: Run id affected-crates tests (#17717)
+        run: |
+          test -f scripts/id/test_affected_crates.py
+          python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
+      - name: Run recovery import pipeline tests (#17718)
+        run: |
+          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+            test -f "scripts/recovery/$t"
+            python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
+          done
+      - name: Run ainventory interpretation tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ainventory_interpretation.py' -v
+      - name: Run fleet turso helper tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_fleet_turso.py' -v
+      - name: Run sheet staging schema inspection tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_inspect_sheet_staging_schema.py' -v
+      - name: Run lane prompts agent-next tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_lane_prompts_use_agent_next.py' -v
+      - name: Run muse bootstrap token tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_tokens.py' -v
+      - name: Run sheet staging idempotence tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_idempotence.py' -v
+      - name: Run sheet staging inventory tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_inventory.py' -v
+      - name: Run openchamber start wrapper tests (#17720)
+        run: |
+          test -f scripts/tests/test_openchamber_start.py
+          python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
     runs-on: ubuntu-latest
