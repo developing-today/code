@@ -23,7 +23,8 @@ import {
   type WorkerBinding,
   type WorkerCheckSet,
 } from "../edge/src/worker-checks.ts";
-import { workersList } from "../src/platform.ts";
+import { changes, NOTHING_SEEN, type Seen } from "../src/notify.ts";
+import { type WorkerCheckSet as ScreenCheckSet, withWorkerChecks, workerCheckSet, workersList } from "../src/platform.ts";
 
 const AT = 1_800_000_000_000;
 
@@ -262,4 +263,73 @@ describe("the Edge keeps a round", () => {
     expect(res.status).toBe(400);
     expect(await edge.lastWorkerChecks()).toBeNull();
   });
+});
+
+// --- step 3 of #13494: the screen's read of the round, and the telling
+// of a Worker that stops answering. Oracles written out by hand: the
+// round below is what the edge's store holds; what the screen may
+// make of it, and what the owner is told, is spelled out case by case.
+
+const ROUND = {
+  askedAt: AT,
+  checks: [
+    { name: "mcpx", answering: true, commit: "abc1234def", askedAt: AT, via: "/version", status: 200 },
+    { name: "pkarr", answering: false, commit: null, askedAt: AT, via: null, status: null },
+  ],
+};
+
+test("the screen reads a round whole or not at all", () => {
+  expect(workerCheckSet(ROUND)).toEqual(ROUND as ScreenCheckSet);
+  for (const bad of [
+    null,
+    "a round",
+    { askedAt: "just now", checks: [] },
+    { askedAt: AT, checks: "mcpx" },
+    { askedAt: AT, checks: [{ name: "mcpx", answering: "yes", commit: null, askedAt: AT, via: null, status: null }] },
+    { askedAt: AT, checks: [{ name: "mcpx", answering: true, commit: 7, askedAt: AT, via: null, status: null }] },
+    { askedAt: AT, checks: [{ name: "mcpx", answering: true, commit: null, askedAt: AT, via: null, status: "200" }] },
+  ]) {
+    expect(workerCheckSet(bad)).toBeNull();
+  }
+});
+
+test("the list's rows carry the round's answer for each, and no more", () => {
+  const rows = [{ name: "mcpx" }, { name: "pkarr" }, { name: "voice-line" }];
+  const merged = withWorkerChecks(rows, workerCheckSet(ROUND));
+  expect(merged.map((w) => [w.name, w.check?.answering ?? null])).toEqual([
+    ["mcpx", true],
+    ["pkarr", false],
+    ["voice-line", null],
+  ]);
+  expect(merged[0].check?.commit).toBe("abc1234def");
+  // No round: every row carries null, and the rows are otherwise as given.
+  expect(withWorkerChecks(rows, null)).toEqual(rows.map((w) => ({ ...w, check: null })));
+});
+
+test("a Worker that stops answering is told of once, and again only after it answers once more", () => {
+  const primed: Seen = { ...NOTHING_SEEN, primed: true };
+  const tell = (seen: Seen, workers: { name: string; answering: boolean }[] | null) => changes(seen, { workers }, AT);
+  let step = tell(primed, [{ name: "pkarr", answering: false }]);
+  expect(step.messages).toHaveLength(1);
+  expect(step.messages[0]).toMatchObject({ cls: "trouble", tag: "worker-pkarr", url: "/console/#more/platform" });
+  expect(step.messages[0].body).toContain("pkarr");
+  expect(step.seen.workersDown).toEqual(["pkarr"]);
+  // Still down on the next round: not told again.
+  step = tell(step.seen, [{ name: "pkarr", answering: false }]);
+  expect(step.messages).toHaveLength(0);
+  // A round that could not be read changes nothing.
+  step = tell(step.seen, null);
+  expect(step.messages).toHaveLength(0);
+  expect(step.seen.workersDown).toEqual(["pkarr"]);
+  // Answering again re-arms it, silently.
+  step = tell(step.seen, [{ name: "pkarr", answering: true }]);
+  expect(step.messages).toHaveLength(0);
+  expect(step.seen.workersDown).toEqual([]);
+  step = tell(step.seen, [{ name: "pkarr", answering: false }]);
+  expect(step.messages).toHaveLength(1);
+  // The first pass only takes stock: nothing is told of a Worker
+  // already down when watching starts.
+  const first = changes(NOTHING_SEEN, { workers: [{ name: "pkarr", answering: false }] }, AT);
+  expect(first.messages).toHaveLength(0);
+  expect(first.seen.workersDown).toEqual(["pkarr"]);
 });
