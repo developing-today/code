@@ -6,7 +6,8 @@ session's public identity on the ID plane — and moves bytes to ID
 peers under the design's mode rule. The registry summary's older
 wording ("proxy, postcard, stream and serve-ws verbs land as later
 slices") is historical: `session-key`, `proxy-mode` and `proxy` have
-landed (slices 1–2, #15430/#15434); the initiator verbs served by
+landed (slices 1–2, #15430/#15434), and `serve-ws` has landed
+(slice 5, #15399); the initiator verbs served by
 `fleet id postcard` / `fleet id stream` are the mode-3 surface the
 proxy verb names, not this domain's own verbs yet.
 
@@ -92,3 +93,37 @@ splices opaque QUIC stream bytes.
 
 Exit codes: 0 ok · 2 usage · 69 mode unavailable · 71 relay
 unreachable · 72 identity mismatch · 73 target unreachable.
+
+## fleet id serve-ws
+
+```text
+fleet id serve-ws [--bind <addr>] [--token <bearer> | --id-secret <hex>]
+```
+
+Slice 5 (#15399, design §4.5): the conversion + WebSocket serving
+socket. It serves the `{ v, seq, kind, alpn, payload, digest? }`
+envelope over WebSocket in CBOR (`fleet-id-cbor-v1`) or MessagePack
+(`fleet-id-msgpack-v1`), negotiated per connection — the client
+offers a `Sec-WebSocket-Protocol` and the server answers with the
+first offered protocol it speaks, refusing the handshake when
+neither is offered. Conversion (§4.4) is threshold-triggered: a
+browser or other non-Rust client, a payload over the 1 MiB
+conversion threshold, or a streaming exchange converts through
+`serde_json::Value` (variants by name, never by position); larger
+converted payloads split into 256 KiB chunk envelopes with per-chunk
+BLAKE3 digests. The iroh wire itself stays postcard.
+
+- `--bind <addr>` — listen address; default `127.0.0.1:9473`
+  (localhost only).
+- `--token <bearer>` / `--id-secret <hex>` — the session
+  credential: a non-local bind without one is refused before the
+  listener is created (exit 3); `--id-secret` derives the
+  NodeId session token from a slice-1 session key. When a token is
+  configured it is required as `Authorization: Bearer <token>` on
+  the handshake, on any bind.
+
+The built-in bridge is the fixture echo bridge; the live iroh dial
+plugs into the same bridge seam.
+
+Exit codes: 0 ok · 2 usage · 3 non-local serve without
+credentials · 4 bind/serve failure.
