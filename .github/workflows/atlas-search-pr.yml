@@ -54,6 +54,31 @@ jobs:
       - name: Test atlas-proto
         run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets
 
+      # The GitHub-comments checkpoint oracle (#17794) is a Python
+      # script that takes the built collector CLI as argv[1]; it
+      # cannot run bare, so atlas-search-python-tests.yml does not
+      # run it. This venue builds atlas-core anyway: build just the
+      # collector binary (no lancedb feature — the collector does
+      # not use the LanceDB reader) and run the oracle against it.
+      # The oracle asserts internally and prints nothing on success;
+      # a non-zero exit fails this step.
+      - name: Build the atlas-github-comments collector
+        run: cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments
+
+      - name: Run the GitHub-comments checkpoint oracle against the built collector
+        run: |
+          set -e
+          if [ ! -f pkgs/atlas-search/tests/test_github_comments_checkpoint.py ]; then
+            echo "::error::pkgs/atlas-search/tests/test_github_comments_checkpoint.py is missing — the oracle was not run."
+            exit 1
+          fi
+          if [ ! -x pkgs/atlas-search/target/debug/atlas-github-comments ]; then
+            echo "::error::the built atlas-github-comments collector is missing — the oracle was not run."
+            exit 1
+          fi
+          python3 -I pkgs/atlas-search/tests/test_github_comments_checkpoint.py pkgs/atlas-search/target/debug/atlas-github-comments
+          echo "github-comments checkpoint oracle: completed (exit 0)"
+
       # gate_a's model test stays #[ignore]d here: it requires
       # ATLAS_ORT_LIB and the pinned model snapshot (see the test's
       # file docs) — the venue runs the crate's remaining targets.
