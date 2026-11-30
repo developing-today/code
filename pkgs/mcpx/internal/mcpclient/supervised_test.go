@@ -29,7 +29,6 @@ import (
 //	floodchild                                        (flood > any socket buffer, then exit)
 //	burstchild                                        (numbered burst, then echo)
 //	echochild                                         (echo stdin to stdout)
-//	shortlivedchild                                   (echo for 2s, then exit 3)
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -48,13 +47,6 @@ func TestMain(m *testing.M) {
 			runBurstChild()
 			os.Exit(0)
 		case "echochild":
-			_, _ = io.Copy(os.Stdout, os.Stdin)
-			os.Exit(0)
-		case "shortlivedchild":
-			if os.Getenv("MCPX_SHORTLIVED_CHILD") != "" {
-				time.Sleep(2 * time.Second)
-				os.Exit(3)
-			}
 			_, _ = io.Copy(os.Stdout, os.Stdin)
 			os.Exit(0)
 		}
@@ -356,29 +348,25 @@ func TestSupervisedChildExitSurfaced(t *testing.T) {
 // exited"), failing the start and earning a restart cooldown the
 // call then trips over.
 //
-// The supervisor is started by hand with a child that dies on its
-// own before anyone attaches: nobody having ever attached, the
-// supervisor holds the exit report for its first-attach grace
-// (#16797), so the dial lands in the reporting window rather than
-// racing the supervisor's exit. Raw handshake probes read the
-// supervisor's childState directly: once a probe is answered
-// "exited", the report is being served and the dial that follows
-// lands inside the grace.
+// The supervisor is started by hand with a child that exits
+// immediately, and left alone for a settle beat: nobody having ever
+// attached, the supervisor parks holding the dead child instead of
+// exiting (the never-attached wait in finishWhenDone), so the first
+// probe is answered with the exit report and the dial that follows
+// lands inside the reporting grace (#16797) deterministically.
 func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
-	for attempt := 0; attempt < 5; attempt++ {
-		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "shortlivedchild")
+	for attempt := 0; attempt < 3; attempt++ {
+		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "exitchild")
 		sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
-		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "shortlivedchild")
-		sup.Env = append(os.Environ(), "MCPX_SHORTLIVED_CHILD=1")
-		var supOut strings.Builder
-		sup.Stdout = &supOut
-		sup.Stderr = &supOut
+		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "exitchild")
 		if err := sup.Start(); err != nil {
 			t.Fatalf("start supervisor: %v", err)
 		}
+		// Let the child die and the supervisor settle into its
+		// never-attached wait before anyone attaches.
+		time.Sleep(1 * time.Second)
 		if !waitBornExited(t, opts) {
 			_ = sup.Process.Kill()
-			t.Logf("attempt %d: supervisor output: %s", attempt, supOut.String())
 			continue
 		}
 		tr, err := mcpclient.NewSupervised(opts)
@@ -389,8 +377,11 @@ func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
 		if err := tr.Send(context.Background(), []byte(`{"ping":1}`)); err != nil {
 			t.Fatalf("send to revived child: %v", err)
 		}
-		if line, err := tr.Recv(); err != nil || string(line) != `{"ping":1}` {
-			t.Fatalf("echo from revived child: %q, %v", line, err)
+		// The revived child is a fresh exitchild: its one frame
+		// proves a live child was spawned by the dial. A born-exited
+		// transport would surface the exit error here instead.
+		if line, err := tr.Recv(); err != nil || string(line) != `{"ready":true}` {
+			t.Fatalf("frame from revived child: %q, %v", line, err)
 		}
 		_ = sup.Process.Kill()
 		return
@@ -401,12 +392,11 @@ func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
 // waitBornExited raw-probes opts' supervisor until a handshake
 // reply reports childState "exited" — the exit is recorded and the
 // report is being served — and returns true. It returns false when
-// the supervisor disappears first (its child died under a probe
-// attach that had observed it running, so no report is held).
+// the supervisor disappears first.
 func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 	t.Helper()
 	sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	dialMisses := 0
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("unix", sock, 2*time.Second)
@@ -429,21 +419,15 @@ func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
 			if err != nil {
 				return ""
 			}
-			t.Logf("probe raw reply: %s", strings.TrimSpace(string(line)))
 			var reply struct {
 				ChildState string `json:"childState"`
 				Error      string `json:"error"`
 			}
-			if err := json.Unmarshal(line, &reply); err != nil {
+			if err := json.Unmarshal(line, &reply); err != nil || reply.Error != "" {
 				return ""
-			}
-			if reply.Error != "" {
-				t.Logf("probe reply error: %s", reply.Error)
-				return "" // e.g. already attached: someone else's probe window
 			}
 			return reply.ChildState
 		}()
-		t.Logf("probe childState=%q", state)
 		if state == "exited" {
 			return true
 		}
