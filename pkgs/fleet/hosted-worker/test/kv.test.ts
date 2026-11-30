@@ -10,7 +10,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Hex } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
-import { KV_CATALOG, kvPipelineBody, privateScopePrefix, type KvPrimary, type KvValue } from "../src/kv-door.ts";
+import {
+  KV_CATALOG,
+  kvPipelineBody,
+  migrateKvPrimary,
+  privateScopePrefix,
+  type KvPrimary,
+  type KvValue,
+} from "../src/kv-door.ts";
 import { dispatch } from "../src/router.ts";
 import { SqlitePrimary } from "./kv-primary.ts";
 import {
@@ -384,7 +391,12 @@ async function seededGroup(grant: boolean) {
     const granted = await call(deps, adminA, grantUpsert("code-build", "fleet"));
     assert.equal(granted.status, 200, JSON.stringify(granted.body));
   }
-  await groupDb.pipeline(kvPipelineBody(defineNamespace("fleet", "fleet-shared")));
+  // Provisioning brings the group database's schema up itself, then
+  // replicates the definition; the door migrates again per request,
+  // which is a no-op by then.
+  await migrateKvPrimary(groupDb);
+  const replicated = await groupDb.pipeline(kvPipelineBody(defineNamespace("fleet", "fleet-shared")));
+  assert.equal(replicated.status, 200, JSON.stringify(replicated.body));
   return { primary, groupDb, deps };
 }
 
