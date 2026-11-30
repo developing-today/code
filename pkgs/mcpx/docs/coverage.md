@@ -160,9 +160,13 @@ entry with a chapter or a stated reason — a test
 (`TestEveryDocumentHasAChapter`) walks the tree and fails on
 an unplaced file.
 
-Every file under `docs/` is in `SUMMARY.md` except the eight
-`changes/` fragments, which are docs-history metadata —
-consumed by the build's preprocessor, not chapters. Before
+Every file under `docs/` is in `SUMMARY.md` except two
+families that are not chapters by design: the nine `changes/`
+fragments, which are docs-history metadata — consumed by the
+build's preprocessor, not chapters — and the four `adapters/`
+records, which are compendium chapter-sources for the
+research-and-findings chapter (manifest role `chapter-source`),
+not chapters themselves. Before
 this run, six placed chapters were missing from the summary
 and so never rendered: the testing set (4 files), the public
 client chapter, and decision record 0007. All are listed now.
