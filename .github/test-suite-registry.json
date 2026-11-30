@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 35,
+  "uncovered_count": 32,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -659,13 +659,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-conformance.yml",
         "job_step": "leg matrix / Run the leg",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "The official conformance workflow is disabled_manually.",
-      "notes": "Not a branch-protection block. Upstream skips and OAuth client limitations are documented in the workflow/spec."
+      "notes": "Not a branch-protection block. Upstream skips and OAuth client limitations are documented in the workflow/spec. Truthed 2026-11-30 (#17894): the workflow is active (not disabled_manually) and its scheduled main runs are green, e.g. run 46504563010 (2026-11-30, success)."
     },
     {
       "id": "mcpx.realsoftware",
@@ -687,13 +686,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-tier2-containers.yml",
         "job_step": "image and legs",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "The tier-2 container workflow is disabled_manually.",
-      "notes": "Tier-2 main/nightly verification, not a PR gate (#1987)."
+      "notes": "Tier-2 main/nightly verification, not a PR gate (#1987). Truthed 2026-11-30 (#17894): the workflow is active (not disabled_manually) and its scheduled main runs are green, e.g. run 46472401087 (2026-11-30, success)."
     },
     {
       "id": "mcpx.package.artifact",
@@ -702,13 +700,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-nixbuild.yml",
         "job_step": "nix-build / Packaging test",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [1981],
-      "reason": "The registered packaging-check workflow is disabled_manually."
+      "notes": "Truthed 2026-11-30 (#17894): the workflow is active (not disabled_manually) and its scheduled main runs are green, e.g. run 46504271764 (2026-11-30, success)."
     },
     {
       "id": "scripts.program-tending",
