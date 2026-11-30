@@ -4,6 +4,8 @@
 // identifiers changes no behavior during the alias window.
 import { describe, expect, test } from "bun:test";
 import * as drew from "../src/needs-drew.ts";
+import * as answer from "../src/needs-drew-answer.ts";
+import { validateNeedsUserChoice } from "../src/needs-drew-answer.ts";
 import {
   NEEDS_USER_ANSWER_TYPES,
   NEEDS_USER_LABELS,
@@ -65,5 +67,26 @@ describe("needsUser aliases are the needsDrew originals", () => {
       drew.needsDrewListUrl("developing-today/code", "user/review", 2),
     );
     expect(needsUserWaitCounts).toBe(drew.needsDrewWaitCounts);
+  });
+});
+
+describe("needs-drew-answer module: needsUser aliases", () => {
+  test("validateNeedsUserChoice is validateNeedsDrewChoice by identity", () => {
+    expect(validateNeedsUserChoice).toBe(answer.validateNeedsDrewChoice);
+  });
+
+  test("the alias validates a choice the same way", () => {
+    const item = {
+      options: [
+        { id: "red", label: "Red" },
+        { id: "blue", label: "Blue" },
+      ],
+    } as Parameters<typeof validateNeedsUserChoice>[0];
+    expect(validateNeedsUserChoice(item, { optionId: "red" })).toEqual({
+      ok: true,
+      value: { optionId: "red" },
+    });
+    expect(validateNeedsUserChoice(item, { optionId: "green" }).ok).toBe(false);
+    expect(validateNeedsUserChoice(item, {}).ok).toBe(false);
   });
 });
