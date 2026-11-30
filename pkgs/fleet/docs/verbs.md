@@ -146,7 +146,7 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 | `splice`  | Relay a raw TCP stream through the proxy.                                                                                                                                                                 |
 | `get`     | Copy a remote laptop path to a local destination.                                                                                                                                                         |
 | `put`     | Copy a local file or stdin to a remote laptop path.                                                                                                                                                       |
-| `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote relays through this host, local-to-local is refused. |
+| `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote on the same host is delegated to that host's daemon (relaying through this host is the fallback for a daemon without the copy route and for copies between different hosts), local-to-local is refused. |
 
 `connect`, `get`, `put`, and `copy` have argument-specific help. File transfers support mode and resume controls; see the leaf usage before scripting them.
 
