@@ -161,4 +161,4 @@ Reading the accounts side by side gives mcpx's job:
   when the host can answer.
 
 The places where mcpx does not yet meet one of these are the register's
-`mcpx missing` rows ([README](README.md#the-register)).
+`mcpx missing` rows ([README](./#the-register)).

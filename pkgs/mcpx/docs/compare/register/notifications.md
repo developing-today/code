@@ -21,7 +21,7 @@ subscribes to anything upstream. Other notifications are registered with their f
 `notifications/tasks` in [tasks.md](tasks.md); `notifications/initialized` goes with lifecycle, and
 `resources/subscribe`, `resources/updated` and mcpx's `mcpx://` URI rewriting (its R-7 and R-8) go with resources.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

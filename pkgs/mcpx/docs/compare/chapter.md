@@ -142,6 +142,6 @@ register is right.
 ## Related
 
 - [`history.md`](history.md): how mcpx got here, including the correction.
-- [`README.md`](README.md): the register, the matrices, the citation forms.
+- [`README.md`](./): the register, the matrices, the citation forms.
 - [`../../ASSESSMENT.md`](../../ASSESSMENT.md),
   [`../../OPENCODE-V2.md`](../../OPENCODE-V2.md): the two frozen records.

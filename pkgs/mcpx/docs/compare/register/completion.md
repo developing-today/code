@@ -15,7 +15,7 @@ method is in every revision, while the `completions` capability (2025-03-26; CAP
 `05c78b2`: mcpx's MCP server ignores the reference and answers with its own tool names although the daemon can already
 forward the request to the upstream that owns the prompt, and neither opencode version ever sends the request.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

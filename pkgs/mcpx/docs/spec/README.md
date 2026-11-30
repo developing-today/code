@@ -43,6 +43,6 @@ are the records under it, each tested by name
 
 **Not here:** how mcpx compares with the revisions side by side, with opencode,
 lootbox and Cloudflare code mode, and every place two of them disagree, is
-[`../compare/`](../compare/README.md) — start with
+[`../compare/`](../compare/) — start with
 [matrix-revisions.md](../compare/matrix-revisions.md) and
 [conflicts.md](../compare/conflicts.md).

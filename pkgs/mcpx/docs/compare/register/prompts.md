@@ -16,7 +16,7 @@ text message, and sends the 2025-06-18 `title` to 2025-03-26 hosts because lists
 Content-block types are in the content-types register, `prompts.listChanged` in the capabilities register, cache hints in
 the pagination-caching register, and `prompts/get` failures reported as `-32602` are ERR-04 in the resources register.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |
