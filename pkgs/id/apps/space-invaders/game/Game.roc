@@ -267,9 +267,10 @@ march = |model| {
 
 descend : Model, { count : U64, min_col : U64, max_col : U64, max_row : U64 } -> Model
 descend = |model, extent| {
-    dropped = { ..model, oy: model.oy + 1, dir: if model.dir == 1 { 0 } else { 1 } }
+    drop_rows = if model.oy <= 1 { 1 } else { 4 }
+    dropped = { ..model, oy: model.oy + drop_rows, dir: if model.dir == 1 { 0 } else { 1 } }
     if dropped.oy + extent.max_row >= player_row {
-        { ..dropped, phase: "lost" }
+        { ..dropped, lives: 0, phase: "lost" }
     } else {
         dropped
     }
@@ -396,10 +397,14 @@ set_alien = |aliens, index, alive| {
         Ok(updated) =>
             match Str.from_utf8(updated) {
                 Ok(text) => text
-                Err(_) => aliens
+                Err(_) => formation
             }
 
-        Err(_) => aliens
+        Err(_) =>
+            match Str.from_utf8(cells) {
+                Ok(text) => text
+                Err(_) => formation
+            }
     }
 }
 
@@ -487,6 +492,20 @@ color_for_row = |row|
 
 # --- records, wants, snapshot ------------------------------------------------
 
+result_outcome : Model -> Str
+result_outcome = |model|
+    if model.phase == "won" {
+        "wave_clear"
+    } else if model.phase == "lost" {
+        "game_over"
+    } else {
+        "in_progress"
+    }
+
+result_summary : Model -> Str
+result_summary = |model|
+    "Space Invaders wave ${model.wave.to_str()} score ${model.score.to_str()} (${model.phase})"
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
@@ -496,6 +515,18 @@ records = |model| encode_or_crash(
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "aliens_left", value: RocJson.Number(aliens_left(model).to_str()) },
         { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+        { key: "ship_x", value: RocJson.Number(model.player_x.to_str()) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("space-invaders") },
+                { key: "result_kind", value: RocJson.String("score") },
+                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+                { key: "score", value: RocJson.Number(model.score.to_str()) },
+                { key: "outcome", value: RocJson.String(result_outcome(model)) },
+                { key: "summary", value: RocJson.String(result_summary(model)) },
+            ]),
+        },
     ]),
 )
 
@@ -551,7 +582,7 @@ restore = |text|
                 player_x: clamp(num_field(event, "player_x", fresh.player_x), 1, field_width - 2),
                 dir: if num_field(event, "dir", fresh.dir) == 1 { 1 } else { 0 },
                 ox: clamp(num_field(event, "ox", fresh.ox), 0, field_width - 2),
-                oy: clamp(num_field(event, "oy", fresh.oy), 0, player_row - alien_rows),
+                oy: clamp(num_field(event, "oy", fresh.oy), 0, player_row),
                 aliens: if Str.count_utf8_bytes(aliens) == 32 { aliens } else { formation },
                 bullet_on: if num_field(event, "bullet_on", fresh.bullet_on) == 1 { 1 } else { 0 },
                 bullet_x: num_field(event, "bullet_x", fresh.bullet_x),
@@ -734,7 +765,14 @@ playthrough = List.fold(
 expect playthrough.score == 10 and playthrough.ticks == 5
 expect playthrough.phase == "playing" and playthrough.lives == 3 and aliens_left(playthrough) == 31
 expect playthrough.bullet_on == 0 and playthrough.player_x == 21
-expect records(playthrough) == "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5}"
+expect Str.starts_with(records(playthrough), "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5,\"ship_x\":21,\"app_result\":{")
+expect Str.contains(records(playthrough), "\"app_id\":\"space-invaders\"")
+expect Str.contains(records(playthrough), "\"result_kind\":\"score\"")
+
+invaded : Model
+invaded = List.fold(List.repeat(0, 65), init(1), |model, _| tick(model))
+
+expect invaded.phase == "lost" and invaded.lives == 0
 
 # Frame JSON: the view is a screen document. (Asserted on the
 # encoded text directly — a decode match here would leave one
