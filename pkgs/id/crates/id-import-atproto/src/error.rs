@@ -92,6 +92,12 @@ pub enum Error {
     /// blob backend failure.
     #[error("blob error: {0}")]
     Blob(String),
+    /// A live-follow event (slice 5) was malformed or could not be
+    /// applied: a `tooBig` commit, a create/update op missing its
+    /// record or CID, record bytes that do not hash to the op's CID,
+    /// or a relay sequence regression.
+    #[error("live follow error: {0}")]
+    Live(String),
 }
 
 /// Result alias for this crate.
