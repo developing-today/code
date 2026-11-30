@@ -73,6 +73,18 @@ FLEET_HEADER_HTTP='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_ht
 //! split from server.rs in #12671 to satisfy the production-line
 //! limit: mirror every change in both copies. Drift guard:
 //! .github/scripts/check-fleet-search-parity.sh.'
+# server/server_error.rs is a verbatim pair too (#16255 slice 5 split
+# it out of server.rs in the atlas copy only, which silently broke
+# this guard until #15653): the two copies are fully identical,
+# header included, so both pins below are the same text.
+ATLAS_HEADER_ERROR='//!
+//! Split from [`super`] (#16255) to keep `server` under the
+//! production line limit.'
+
+FLEET_HEADER_ERROR='//!
+//! Split from [`super`] (#16255) to keep `server` under the
+//! production line limit.'
+
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -143,8 +155,9 @@ check_pair render.rs "$ATLAS_HEADER_WRITERS" "$FLEET_HEADER_WRITERS"
 check_pair server.rs "$ATLAS_HEADER_SERVER" "$FLEET_HEADER_SERVER"
 check_pair server/server_feedback.rs "$ATLAS_HEADER_FEEDBACK" "$FLEET_HEADER_FEEDBACK"
 check_pair server/server_http.rs "$ATLAS_HEADER_HTTP" "$FLEET_HEADER_HTTP"
+check_pair server/server_error.rs "$ATLAS_HEADER_ERROR" "$FLEET_HEADER_ERROR"
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "fleet-search parity: OK - pyjson.rs, render.rs, server.rs, server/server_feedback.rs and server/server_http.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"
+echo "fleet-search parity: OK - pyjson.rs, render.rs, server.rs, server/server_feedback.rs, server/server_http.rs and server/server_error.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"

@@ -1464,6 +1464,7 @@ dependencies = [
  "fleet-config",
  "libc",
  "proptest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
