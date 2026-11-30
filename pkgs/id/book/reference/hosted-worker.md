@@ -133,6 +133,34 @@ Failure shapes: no or unknown actor → `401`; an actor §4 does not name for th
 
 The `hosted-worker` README describes the UserDO routes as `GET /v1/state` and `PUT|GET /v1/kv/<key>`, calls the KV store minimal, and states that R2 blobs, metering and caps are later steps and out of scope. The code implements blobs (PUT, GET, DELETE), usage and metering, export, KV DELETE, and the full bridge. The README's later sections cover the bridge and export but never revise that paragraph, and blobs, usage and KV-delete appear in no README route list. That is disagreement WEB-9; the table above is the implemented surface.
 
+## PublicPlaneDO routes
+
+Implementation: `src/public-plane-do.ts` (component F of #9078, #12807). One object per jurisdiction, bound as the `PUBLIC_PLANE` Durable Object namespace (migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`), hosting that jurisdiction's public partition: the public DB's `ReferenceStore`, the derived `ReferenceIndex`, the `GcSweeper` and the `PublicationService`, all over the object's own SQLite storage. The front door routes `/v1/publications/*` to it behind the same authenticated registry edge as the tenancy routes (#15481). There are **6 paths and 7 method routes**.
+
+Header discipline:
+
+- The publisher is minted by the front door from the authenticated binding and carried on `x-publication-publisher`. Client-supplied publisher headers are stripped at the door and never trusted by the object; a call without the minted header fails closed.
+- The sweep route additionally requires `x-publication-sweep: 1`, set only by the Worker's `scheduled` handler on a stub call it constructs itself. The front door strips the header from client calls and never routes the `/v1/internal/` prefix at all; a sweep call without the header answers `404 not_found`, exactly like an unknown route.
+
+Key bindings (secrets, from `PublicPlaneEnv`):
+
+| Binding                      | Notes                                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLICATION_CAPABILITY_KEY` | HMAC key for read capabilities and, unless `PUBLICATION_CDN_KEY` is also set, CDN paths. Unset or empty leaves the whole plane unavailable: the R2 adapter refuses to construct without a key. |
+| `PUBLICATION_CDN_KEY`        | Optional separate HMAC key for CDN paths; when unset, `PUBLICATION_CAPABILITY_KEY` serves both.                                                                                              |
+
+| Method | Path                                  | Purpose                                                                                                                                                                       |
+| ------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/publications/publish`            | Publish content to the public plane.                                                                                                                                          |
+| POST   | `/v1/publications/unpublish`          | Unpublish.                                                                                                                                                                    |
+| POST   | `/v1/publications/mint`               | Mint a read capability.                                                                                                                                                       |
+| POST   | `/v1/publications/cdn-path`           | Issue a CDN path for published content.                                                                                                                                       |
+| POST   | `/v1/publications/verify-cdn`         | Verify a CDN path back to its content and publication ids.                                                                                                                    |
+| GET    | `/v1/publications/read/{...}`         | Read published content by capability path.                                                                                                                                    |
+| POST   | `/v1/internal/publications/gc-sweep` | One GC sweep epoch: consume the public DB's reference events into the index, mark, sweep past-grace candidates against the authoritative store, then advance the CDN epoch. |
+
+The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.toml`), once per supported jurisdiction. Request bodies are bounded JSON objects: a body over 4096 bytes fails closed with `413 body_too_large` before any route logic reads it. Any other path or method: `404` with `not_found`. With no capability key provisioned, the plane fails closed with `503 publication_unavailable`.
+
 ## In-package surfaces that the front door does not route
 
 These modules exist in the package but are not routed by `worker.ts`:
