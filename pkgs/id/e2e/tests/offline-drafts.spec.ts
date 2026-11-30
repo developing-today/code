@@ -176,12 +176,16 @@ test.describe("Offline drafts", () => {
       await page.locator("#save-btn").click();
 
       await expect
-        .poll(() => readDraft(page, filename), { timeout: 20_000 })
-        .toSatisfy((raw: string | null) => {
-          if (raw === null) return false;
-          const record = JSON.parse(raw) as { name: string; baseHash: string; doc: unknown };
-          return record.name === filename && record.baseHash === baseHash && JSON.stringify(record.doc).includes(marker);
-        });
+        .poll(
+          async () => {
+            const raw = await readDraft(page, filename);
+            if (raw === null) return false;
+            const record = JSON.parse(raw) as { name: string; baseHash: string; doc: unknown };
+            return record.name === filename && record.baseHash === baseHash && JSON.stringify(record.doc).includes(marker);
+          },
+          { timeout: 20_000 },
+        )
+        .toBe(true);
 
       // Back online: reopening the editor syncs the draft through the
       // store layer and clears the local record.
