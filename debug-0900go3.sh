@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 set -u
 work=$(mktemp -d)
-mkdir -p "$work/tmp"
 cp -r nixos/home "$work/home"
 chmod -R u+w "$work/home"
 cd "$work/home" || exit 1
-TMPDIR="$work/tmp" bash pm-dashboard-backup-monthly.test.sh > "$work/suite.log" 2>&1
+bash pm-dashboard-backup-monthly.test.sh > "$work/suite.log" 2>&1
 echo "suite exit: $?"
 grep -E "FAIL:" "$work/suite.log"
+troot=$(ls -td /tmp/tmp.* | head -1)
+echo "suite tmp root: $troot"
 echo ===RUNLOG===
-cat "$work"/tmp/*/run-*.log
-echo ===TREES===
-find "$work"/tmp -path "*monthly*" -type f | sort
+cat "$troot"/run-*.log
 echo ===HASHES===
-find "$work"/tmp -name "dashboard-*.tar.zst" | sort | xargs sha256sum
+find "$troot" -name "dashboard-*.tar.zst" | sort | xargs sha256sum
+echo ===LOCAL===
+find "$troot" -path "*backups/dashboard*" -type f | sort
