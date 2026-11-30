@@ -116,6 +116,7 @@ func TestAddingAServerIsLiveWithoutARestart(t *testing.T) {
 	// CLI child while the daemon never answers. Root-cause stays open on
 	// #16312 — this quarantine only stops the 30m CI timeouts meanwhile.
 	// STRESS-ONLY (lane 0640-FR): quarantine lifted to reproduce #16312; not for merge.
+	_ = testsupport.Quarantine
 	e := newEnv(t, oneServer)
 	e.run("ls")
 
