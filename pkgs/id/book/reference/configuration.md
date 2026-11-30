@@ -14,7 +14,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 ## Environment variables: the complete table
 
-72 named variables are read across the tree: **33 production/build**, **21 bench**, **18 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 72.
+72 named variables are read across the tree: **33 production/build**, **21 bench**, **18 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and six variables the process _writes_ follow the tables; none of those are counted in the 72.
 
 ### Production and build variables (33)
 
@@ -101,7 +101,7 @@ One reader names no fixed variable. The `EnvCredentialResolver` in `src/foreign_
 
 ### Variables the process writes
 
-Three variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
+Six variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
 
 | Name              | Content                                      |
 | ----------------- | -------------------------------------------- |
@@ -109,7 +109,17 @@ Three variables are set by ID, not read by it. When `id serve --world-mail-comma
 | `ID_MAIL_SUBJECT` | The confirmation subject.                    |
 | `ID_MAIL_BODY`    | The confirmation body.                       |
 
-These are set in `crates/id-directory/src/directory_mail.rs` during construction of the child's environment. That construction is the only production `set_var` path in the tree.
+These are set in `crates/id-directory/src/directory_mail.rs` during construction of the child's environment.
+
+A granted app run (the `/v1/runs` surface in [The web UI: pages and HTTP API](web-ui.md), §4.5) receives three more in its environment, set by the run spawner in `crates/id-web/src/runs.rs`. They are not in the runs `ENV_ALLOWLIST`, so a request cannot set them itself:
+
+| Name                  | Content                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ID_RUN_APP`          | The granted app's name.                                                                                    |
+| `ID_RUN_CAPABILITIES` | The capabilities granted to the run, comma-separated in manifest order (required first, then the optional ones the client requested). |
+| `ID_RUN_CLIENT_KIND`  | The announced client kind of the run.                                                                      |
+
+These two constructions — the mail child's environment and the run spawner's — are the production env-write paths in the tree.
 
 ## The `id-config` v1 document
 
