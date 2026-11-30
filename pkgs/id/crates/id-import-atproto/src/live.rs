@@ -902,10 +902,11 @@ mod tests {
         assert_eq!(report.deleted, 1);
         assert!(store.list_records(DID).unwrap().is_empty());
 
-        // Replaying the delete frame is a seq regression.
+        // Replaying the delete frame regresses both rev and seq;
+        // the rev check (documented first in apply_event) fires.
         assert!(matches!(
             follow.apply_event(&mut store, &delete_event),
-            Err(Error::Live(_))
+            Err(Error::RevRegression { .. })
         ));
     }
 
