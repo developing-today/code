@@ -44,7 +44,7 @@ ranking, with default `personal`.
 
 ## The two commands and their flags
 
-The surface is 2 commands and 25 flags in the survey's count, plus the two
+The surface is 2 commands and 24 flags in the survey's count, plus the two
 positionals `&lt;query&gt;` and `&lt;chunk_id&gt;`. There are no other verbs:
 no `serve`, `init`, `fetch-model`, `traces` or `feedback` — those exist only
 in Rust.
