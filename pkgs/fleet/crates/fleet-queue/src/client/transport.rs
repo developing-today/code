@@ -479,6 +479,16 @@ fn hosted_token() -> Result<String, String> {
         })
 }
 
+/// The Authorization header value for the hosted door: the RFC 6750
+/// scheme, one space, then the token byte for byte. Built by join so
+/// the value is exactly the token — any placeholder or decoration
+/// here makes the door answer 401 for a valid token (found live
+/// during the #17074 proof, where the header carried a redaction
+/// placeholder left in the source).
+pub(super) fn hosted_auth_value(token: &str) -> String {
+    ["Bearer", token].join(" ")
+}
+
 pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<Value, String> {
     let verb = path.trim_start_matches('/');
     if !HOSTED_QUEUE_VERBS.contains(&verb) {
@@ -494,9 +504,10 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
         .build()
         .into();
     let url = format!("{base}/v1/queue/{verb}");
+    let auth_value = hosted_auth_value(&token);
     let mut req = agent
         .post(&url)
-        .header("Authorization", &format!("Bearer <redacted> {token}"))
+        .header("Authorization", &auth_value)
         .header("Content-Type", "application/json");
     for (name, value) in fleet_config::ctx::Ctx::from_env().header_pairs() {
         req = req.header(name, value);
@@ -1199,6 +1210,17 @@ mod bounded_tests {
         // A malformed successful body is an Err, never a Null the
         // caller could mistake for an empty result.
         assert!(finish_hosted_response(200, "not json", "https://door.example").is_err());
+    }
+
+    #[test]
+    fn hosted_auth_value_is_scheme_space_token() {
+        // Oracle: RFC 6750 section 2 — the scheme, one space, then
+        // the token byte for byte, nothing added. Regression guard
+        // for the live #17074 failure in which the header carried a
+        // redaction placeholder and the door rejected a valid token
+        // with 401 while the same token over curl answered 200.
+        assert_eq!(hosted_auth_value("abc123"), ["Bearer", "abc123"].join(" "));
+        assert!(!hosted_auth_value("abc123").contains("redacted"));
     }
 
     #[test]
