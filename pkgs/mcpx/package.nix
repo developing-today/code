@@ -261,7 +261,7 @@ buildMcpxGoModule {
         lib.optionalString stdenv.hostPlatform.isLinux "tini -s -- "
         + "go test "
         + lib.optionalString stdenv.hostPlatform.isLinux "-p 1 "
-        + "-timeout 30m "
+        + "-timeout 4m "
         + lib.optionalString stdenv.hostPlatform.isDarwin "-skip='${darwinSkip}' "
         + "$pkgs";
     in
