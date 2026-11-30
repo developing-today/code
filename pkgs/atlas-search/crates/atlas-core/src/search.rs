@@ -323,6 +323,8 @@ fn run_search_impl(
         opts.parameters.rrf_k,
         opts.parameters.fts_weight,
         opts.parameters.vector_weight,
+        opts.parameters.fts_multiplier,
+        opts.parameters.vector_multiplier,
     );
 
     // Jaccard rescore (#5733): a third signal over the fused
@@ -1404,6 +1406,8 @@ mod trace_tests {
         opts.parameters.global_top_k = 9;
         opts.parameters.rrf_k = 42;
         opts.parameters.fts_weight = 2.0;
+        opts.parameters.fts_multiplier = 3.0;
+        opts.parameters.vector_multiplier = 0.5;
         opts.parameters.jaccard_depth = 2;
         opts.parameters.jaccard_threshold = 0.5;
         run_search_traced(
@@ -1435,6 +1439,10 @@ mod trace_tests {
         assert_eq!(qp["rrf_k"], json!(42));
         assert_eq!(qp["fts_weight"], json!(2.0));
         assert_eq!(qp["vector_weight"], json!(1.0));
+        assert_eq!(qp["fts_multiplier"], json!(3.0));
+        assert_eq!(qp["vector_multiplier"], json!(0.5));
+        assert_eq!(params["multipliers"]["fts"], json!(3.0));
+        assert_eq!(params["multipliers"]["vector"], json!(0.5));
         assert_eq!(qp["jaccard_depth"], json!(2));
         assert_eq!(qp["jaccard_threshold"], json!(0.5));
         assert_eq!(qp["variant"], json!("raw"));
