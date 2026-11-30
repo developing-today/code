@@ -824,7 +824,8 @@ impl CollabState {
                     tracing::info!(
                         "[collab] Session '{key}' is stale: binding moved {stored} -> {hash} outside the session; resetting to the saved content"
                     );
-                    doc.reset_to_saved_content(content, mode_filename, hash).await;
+                    doc.reset_to_saved_content(content, mode_filename, hash)
+                        .await;
                 }
             }
             return doc;
