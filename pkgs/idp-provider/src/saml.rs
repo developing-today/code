@@ -209,6 +209,9 @@ impl MetadataSigner {
             attributes: attributes.to_vec(),
         }]);
         assertion.signature = Some(Signature::template(&assertion.id, &certificate));
+        if let Some(signature) = &mut assertion.signature {
+            plain_key_info(signature, &self.active().certificate_der);
+        }
         set_sha256_digest(&mut assertion.signature);
         let assertion_xml = assertion
             .to_string()
@@ -219,6 +222,9 @@ impl MetadataSigner {
             .parse::<Assertion>()
             .map_err(|e| format!("signed SAML assertion parse failed: {e}"))?;
         response.assertion = Some(signed_assertion);
+        if let Some(signature) = &mut response.signature {
+            plain_key_info(signature, &self.active().certificate_der);
+        }
         set_sha256_digest(&mut response.signature);
         let response_xml = response
             .to_string()
@@ -251,6 +257,7 @@ impl MetadataSigner {
             &id,
             &CertificateDer::from(self.active().certificate_der.clone()),
         );
+        plain_key_info(&mut signature_template, &self.active().certificate_der);
         for reference in &mut signature_template.signed_info.reference {
             reference.digest_method.algorithm = DigestAlgorithm::Sha256;
         }
@@ -271,6 +278,27 @@ impl MetadataSigner {
         );
         Crypto::sign_xml(unsigned.as_bytes(), &self.active().private_key_der)
             .map_err(|e| format!("SAML metadata signing failed: {e}"))
+    }
+}
+
+/// samael's `Signature::template` embeds the certificate as MIME
+/// base64 (line-wrapped, `BASE64_MIME` in samael's cert encoding),
+/// while every other certificate this provider publishes — the
+/// metadata `KeyDescriptor`s — uses the plain single-line encoding,
+/// and consumers look for the certificate in that form. Rewrite the
+/// template's `KeyInfo` certificates to the plain encoding before
+/// signing. `KeyInfo` sits outside `SignedInfo`, so the rewrite
+/// cannot affect the signature itself. (Root cause of #17525: the
+/// flip path signed with the correct new key, but the response's
+/// embedded certificate was MIME-wrapped, so the new certificate
+/// was not recognisable in the signed response.)
+fn plain_key_info(signature: &mut Signature, certificate_der: &[u8]) {
+    if let Some(key_infos) = &mut signature.key_info {
+        for key_info in key_infos {
+            if let Some(x509_data) = &mut key_info.x509_data {
+                x509_data.certificates = vec![B64.encode(certificate_der)];
+            }
+        }
     }
 }
 
