@@ -325,7 +325,7 @@ call fails closed. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 39 test files with no network and
+`npm test` runs node --test over 40 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 
