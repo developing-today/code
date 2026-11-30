@@ -359,58 +359,80 @@ func TestSupervisedChildExitSurfaced(t *testing.T) {
 // The supervisor is started by hand with a child that dies on its
 // own before anyone attaches: nobody having ever attached, the
 // supervisor holds the exit report for its first-attach grace
-// (#16797), so the dial lands in the reporting window
-// deterministically rather than racing the supervisor's exit.
+// (#16797), so the dial lands in the reporting window rather than
+// racing the supervisor's exit — provided the exit is observed the
+// right way. A born-exited probe transport is told apart from one
+// whose child died mid-attach by Recv timing: the born-exited Recv
+// surfaces the exit only at its 300ms reporting deadline, while a
+// mid-attach death arrives as EOF within milliseconds. If a probe
+// catches the death mid-attach the supervisor exits instead of
+// holding the report, so the construction is retried with a fresh
+// supervisor until a probe is born exited.
 func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
-	opts := supervisedOpts(t, "redial", selfExe(t), "shortlivedchild")
-	sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
-	sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "shortlivedchild")
-	if err := sup.Start(); err != nil {
-		t.Fatalf("start supervisor: %v", err)
+	for attempt := 0; attempt < 5; attempt++ {
+		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "shortlivedchild")
+		sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
+		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "shortlivedchild")
+		if err := sup.Start(); err != nil {
+			t.Fatalf("start supervisor: %v", err)
+		}
+		if !waitBornExited(t, opts) {
+			_ = sup.Process.Kill()
+			continue
+		}
+		tr, err := mcpclient.NewSupervised(opts)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = tr.Close() }()
+		if err := tr.Send(context.Background(), []byte(`{"ping":1}`)); err != nil {
+			t.Fatalf("send to revived child: %v", err)
+		}
+		if line, err := tr.Recv(); err != nil || string(line) != `{"ping":1}` {
+			t.Fatalf("echo from revived child: %q, %v", line, err)
+		}
+		_ = sup.Process.Kill()
+		return
 	}
-	defer func() { _ = sup.Process.Kill() }()
+	t.Fatal("never landed in the supervisor's exit-reporting window")
+}
 
-	// Wait until the supervisor has recorded the child's exit: a
-	// probe attach then reports it, which a short Recv surfaces at
-	// once. (The probe also starts the reporting grace's clock; the
-	// dial below lands well inside it.)
+// waitBornExited probes opts' supervisor until a probe attach is
+// born exited — its Recv reports the exit at the ~300ms reporting
+// deadline rather than as an immediate EOF — and returns true. It
+// returns false when the child died mid-attach instead (the
+// supervisor then exits without holding the report) or when the
+// supervisor disappears.
+func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
+	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
-	for {
+	for time.Now().Before(deadline) {
 		probe, err := mcpclient.AttachSupervised(opts)
-		if err == nil {
-			done := make(chan error, 1)
-			go func() {
-				_, rerr := probe.Recv()
-				done <- rerr
-			}()
-			select {
-			case rerr := <-done:
-				_ = probe.Close()
-				if rerr != nil && strings.Contains(rerr.Error(), "exited") {
-					goto recorded
-				}
-			case <-time.After(200 * time.Millisecond):
-				_ = probe.Close()
+		if err != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		done := make(chan error, 1)
+		start := time.Now()
+		go func() {
+			_, rerr := probe.Recv()
+			done <- rerr
+		}()
+		select {
+		case rerr := <-done:
+			_ = probe.Close()
+			if rerr == nil || !strings.Contains(rerr.Error(), "exited") {
+				continue
 			}
+			// ~300ms: the reporting deadline of a born-exited
+			// transport. Much faster is an EOF from a child that
+			// died under this very attach.
+			return time.Since(start) >= 250*time.Millisecond
+		case <-time.After(1 * time.Second):
+			_ = probe.Close()
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("supervisor never recorded the child's exit")
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
-recorded:
-
-	tr, err := mcpclient.NewSupervised(opts)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
-	if err := tr.Send(context.Background(), []byte(`{"ping":1}`)); err != nil {
-		t.Fatalf("send to revived child: %v", err)
-	}
-	if line, err := tr.Recv(); err != nil || string(line) != `{"ping":1}` {
-		t.Fatalf("echo from revived child: %q, %v", line, err)
-	}
+	return false
 }
 
 // rawAttach dials the supervisor socket and sends the attach
