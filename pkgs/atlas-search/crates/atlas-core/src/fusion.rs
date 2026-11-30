@@ -94,16 +94,25 @@ pub fn fuse(
         defaults.rrf_k,
         defaults.fts_weight,
         defaults.vector_weight,
+        defaults.fts_multiplier,
+        defaults.vector_multiplier,
     )
 }
 
-/// Fuse using query-time RRF and per-signal multipliers.
+/// Fuse using query-time RRF weights and per-signal multipliers
+/// (#5774). Each branch contributes
+/// `multiplier * weight / (rrf_k + rank)`: the weight is the RRF
+/// weight (0 removes the signal), the multiplier is an independent
+/// score scaling on top of it, so the two knobs can be swept
+/// separately in benchmarks.
 pub fn fuse_with_parameters(
     fts: &[BranchHit],
     vector: &[BranchHit],
     rrf_k: usize,
     fts_weight: f64,
     vector_weight: f64,
+    fts_multiplier: f64,
+    vector_multiplier: f64,
 ) -> (Vec<FusedEntry>, HashMap<i64, Option<f64>>) {
     let mut entries: Vec<FusedEntry> = Vec::new();
     let mut by_id: HashMap<i64, usize> = HashMap::new();
@@ -124,14 +133,14 @@ pub fn fuse_with_parameters(
     for (i, hit) in fts.iter().enumerate() {
         let rank = i + 1;
         let idx = get_or_insert(&mut entries, hit.chunk_id);
-        entries[idx].score += fts_weight / (rrf_k + rank) as f64;
+        entries[idx].score += fts_multiplier * fts_weight / (rrf_k + rank) as f64;
         entries[idx].fts_rank = Some(rank);
     }
     let mut vec_dist: HashMap<i64, Option<f64>> = HashMap::new();
     for (i, hit) in vector.iter().enumerate() {
         let rank = i + 1;
         let idx = get_or_insert(&mut entries, hit.chunk_id);
-        entries[idx].score += vector_weight / (rrf_k + rank) as f64;
+        entries[idx].score += vector_multiplier * vector_weight / (rrf_k + rank) as f64;
         entries[idx].vector_rank = Some(rank);
         vec_dist.insert(hit.chunk_id, hit.dist);
     }
@@ -207,10 +216,35 @@ mod tests {
 
     #[test]
     fn query_parameters_control_rrf_and_signal_weights() {
-        let (fused, _) = fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 20, 2.0, 1.0);
+        let (fused, _) =
+            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 20, 2.0, 1.0, 1.0, 1.0);
         assert_eq!(round6(fused[0].score), 0.142857);
-        let (fts_only, _) = fuse_with_parameters(&[hit(1, None)], &[], 20, 0.0, 1.0);
+        let (fts_only, _) = fuse_with_parameters(&[hit(1, None)], &[], 20, 0.0, 1.0, 1.0, 1.0);
         assert_eq!(round6(fts_only[0].score), 0.0);
+    }
+
+    #[test]
+    fn query_parameters_control_signal_multipliers_distinct_from_weights() {
+        // Oracle: contribution = multiplier * weight / (k + rank),
+        // computed by hand. Weights 1/1, multipliers 3/1, k=10,
+        // chunk 1 at rank 1 in both branches:
+        // 3/11 + 1/11 = 0.363636.
+        let (fused, _) =
+            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 1.0, 1.0, 3.0, 1.0);
+        assert_eq!(round6(fused[0].score), 0.363636);
+        // The same total via weights alone (3/1, multipliers 1/1)
+        // agrees numerically — the knobs are distinct surface
+        // controls, swept and recorded separately.
+        let (fused, _) =
+            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 3.0, 1.0, 1.0, 1.0);
+        assert_eq!(round6(fused[0].score), 0.363636);
+        // Multiplier 0 silences the signal's score but keeps its
+        // rank provenance: 0 * 1/11 + 1/11 = 0.090909, fts_rank set.
+        let (fused, _) =
+            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 1.0, 1.0, 0.0, 1.0);
+        assert_eq!(round6(fused[0].score), 0.090909);
+        assert_eq!(fused[0].fts_rank, Some(1));
+        assert_eq!(fused[0].vector_rank, Some(1));
     }
 
     #[test]
