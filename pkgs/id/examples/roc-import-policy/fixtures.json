@@ -191,7 +191,7 @@
       "case": "net-negative",
       "discovered_used": [],
       "expected": {
-        "failures": [{ "excess": ["net.connect"], "subreason": "unknown_requirement" }],
+        "failures": [{ "excess": ["net.connect"], "subreason": "not_on_platform" }],
         "outcome": "refused"
       },
       "import": {
@@ -216,7 +216,7 @@
           }
         }
       ],
-      "matrix": "#5994 §4 outbound-network negative, specified now: net.connect names no entry in the current catalog; refused as unknown_requirement, never as an unauthorized destination",
+      "matrix": "#5994 §4 outbound-network negative: net.connect is registered in the catalog but absent from standard_surface; refused as not_on_platform, never as an unauthorized destination",
       "platform": { "identity": "roc-world/standard", "surface_from": "standard_surface" },
       "require_checked": false,
       "world_requested": ["net.connect"]

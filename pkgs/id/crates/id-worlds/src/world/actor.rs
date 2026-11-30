@@ -3335,9 +3335,30 @@ mod authority_boundary_tests {
         // a fail-closed gap, not a bypass, but the audit pins it
         // here so registry growth without an executor fails loudly
         // instead of silently returning `unknown_cap` to a granted
-        // world. The two speech request providers are the
-        // documented exception (audit finding F-1): registered but
-        // with no executor, so a granted request fails closed.
+        // world. The two speech request providers (audit finding F-1) plus
+        // the 15 staged multi-platform / layout-introspection / composition
+        // host Request providers registered in M1 PR-03 ahead of M2/M6 host
+        // execution wiring are documented exceptions that fail closed with
+        // `unknown_cap` until their runtime executors land.
+        const STAGED_NO_EXECUTOR: &[&str] = &[
+            "speech.transcribe",
+            "speech.synthesize",
+            "layout.self",
+            "embed.slot",
+            "layout.inspect.page",
+            "layout.inspect.pages",
+            "layout.inspect.background",
+            "net.connect",
+            "exec.python",
+            "ipc.call",
+            "layout.integrate",
+            "portal.send",
+            "stream.post",
+            "clipboard.read",
+            "clipboard.write",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
+        ];
         let mut actor = boundary_actor();
         let mut served = 0;
         for entry in CATALOG_ENTRIES {
@@ -3346,7 +3367,7 @@ mod authority_boundary_tests {
             }
             match actor.execute(&request(entry.name)) {
                 Ok(_) => served += 1,
-                Err(error) if matches!(entry.name, "speech.transcribe" | "speech.synthesize") => {
+                Err(error) if STAGED_NO_EXECUTOR.contains(&entry.name) => {
                     assert_eq!(
                         error.code(),
                         CapError::unknown().code(),
@@ -3369,10 +3390,10 @@ mod authority_boundary_tests {
             .iter()
             .filter(|entry| entry.kind == ProviderKind::Request && entry.side == ProviderSide::Host)
             .count()
-            - 2;
+            - STAGED_NO_EXECUTOR.len();
         assert_eq!(
             served, expected,
-            "every host request provider except the two documented speech exceptions must dispatch"
+            "every host request provider except the documented staged exceptions must dispatch"
         );
     }
 
