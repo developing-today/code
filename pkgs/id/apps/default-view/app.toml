@@ -1,0 +1,21 @@
+[app]
+id = "default-view"
+name = "Default View"
+version = "0.1.0"
+description = "Default id 5-region workspace home view (QOTD, Global Stream, Explore+Graph, Discover, Apps/BG) with XL/LG/MD/SM responsive page switching and persistent live sessions."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/default-view-web.wasm"
+purity = "pure"
+permissions = ["layout.self"]

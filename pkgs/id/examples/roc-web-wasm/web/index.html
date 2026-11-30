@@ -3,17 +3,37 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Roc Web WASM — Standalone Games</title>
+    <title>id — Unified Multi-App Roc Web WASM Launcher</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
         <span class="badge">roc-web-wasm</span>
-        <h1>Standalone Roc WASM Games</h1>
+        <h1>id Unified Multi-App WASM Launcher</h1>
       </div>
-      <nav class="game-tabs" id="game-tabs" aria-label="Choose a game"></nav>
+      <div class="launcher-controls">
+        <label class="group-label" for="layout-preset-select">Layout:</label>
+        <select id="layout-preset-select" class="select-input" aria-label="Workspace layout preset">
+          <option value="single">Single</option>
+          <option value="split_h">Split Horizontal</option>
+          <option value="split_v">Split Vertical</option>
+          <option value="quarters">Quarters (2×2)</option>
+          <option value="id_default_home">Default Home (5-Region)</option>
+        </select>
+        <span id="pool-bg-count" class="badge badge-muted" data-bg-count="0">Background (0)</span>
+      </div>
     </header>
+
+    <section class="catalog-bar" aria-label="App Categories and Launcher">
+      <nav class="category-tabs" id="category-tabs" aria-label="App Categories"></nav>
+      <nav class="game-tabs" id="game-tabs" aria-label="Choose an app"></nav>
+    </section>
+
+    <section class="session-pool-bar" id="session-pool-bar" aria-label="Live Session Pool">
+      <span class="group-label">Live Sessions (zero restarts):</span>
+      <ul id="session-pills" class="session-pills"></ul>
+    </section>
 
     <main class="workspace">
       <section class="stage-card">
@@ -23,19 +43,25 @@
             <p id="game-subtitle" class="subtitle"></p>
           </div>
           <div class="stage-actions">
+            <button type="button" id="btn-background" class="btn">Background</button>
             <button type="button" id="btn-restart" class="btn">Restart</button>
             <button type="button" id="btn-save" class="btn">Save Snapshot</button>
             <button type="button" id="btn-load" class="btn">Load Snapshot</button>
           </div>
         </div>
 
-        <div
-          id="screen-host"
-          class="screen-host"
-          tabindex="0"
-          role="application"
-          aria-label="Game screen (click to focus keyboard)"
-        ></div>
+        <div id="workspace-slots" class="workspace-slots layout-single">
+          <div class="slot-pane slot-primary" data-slot="primary">
+            <div
+              id="screen-host"
+              class="screen-host"
+              tabindex="0"
+              role="application"
+              aria-label="Active app surface (click to focus keyboard)"
+            ></div>
+          </div>
+          <div id="secondary-slots" class="secondary-slots" hidden></div>
+        </div>
 
         <div class="controls-bar">
           <div id="seat-controls" class="control-group" hidden>
