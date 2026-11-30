@@ -168,6 +168,10 @@ async function readDraft(page: Page, name: string): Promise<string | null> {
 test.describe("Offline drafts", () => {
   test("a draft written while the server is down syncs on reopen", async ({ page, browser }) => {
     test.setTimeout(180_000);
+    // TEMPORARY (lane 0640-FV diagnosis — remove before merge): forward
+    // the page console so a gate run shows the reopen's collab flow.
+    page.on("console", (msg) => console.log(`PAGE-CONSOLE ${msg.type()}: ${msg.text()}`));
+    page.on("pageerror", (err) => console.log(`PAGE-ERROR: ${err.message}`));
     test.skip(!existsSync(ID_BIN), `no local id binary at ${ID_BIN} (remote-server mode)`);
     const server = new OwnServer();
     const filename = `offline-draft-${Date.now()}.txt`;
