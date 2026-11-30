@@ -198,7 +198,7 @@ jobs:
       # bus activation, so no other host dbus state is needed).
       - name: Install the pinned session bus config (#17824)
         run: |
-          dbus_out=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dbus)
+          dbus_out=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dbus.out)
           sudo mkdir -p /etc/dbus-1
           sudo cp "$dbus_out/share/dbus-1/session.conf" /etc/dbus-1/session.conf
       - name: Run keyring auto-unlock acceptance tests (#17824)
