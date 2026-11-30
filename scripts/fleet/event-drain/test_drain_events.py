@@ -21,6 +21,12 @@ C2-S2 #17077). Each test names its oracle:
 - test_observe_mode_writes_nothing — the house observe-only default.
 - test_quota_line_says_so_without_prediction — D5: "where C4 has
   no prediction yet, the line says so rather than guessing".
+- TestOtherKindsDrain (slice C2-S3 #17078) — the #17078 acceptance
+  oracles: a drain over each of pr_open / ci_failure / mention /
+  pr_review ensures exactly one task per item against the fake
+  enqueue log; a pr_review ensure finds the task pr_open created;
+  the pr_review packet names the review; a multi-kind drain report
+  carries the quota current + projected lines.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ from drain_events import (  # noqa: E402
     dedupe_key_for,
     drain_kind,
     due_kinds,
+    format_report,
+    packet_for,
     quota_lines,
     run_drain,
 )
@@ -183,6 +191,106 @@ class TestObserveAndReport(unittest.TestCase):
         lines = quota_lines({"current": "41% of weekly pool", "projected": "C4 record 2026-11-30: 63%"})
         self.assertTrue(any("41%" in line for line in lines))
         self.assertTrue(any("63%" in line for line in lines))
+
+
+def kind_event(event_id: int, kind: str, **detail) -> dict:
+    base = {"repo": REPO, "delivery_id": f"d-{event_id}"}
+    base.update(detail)
+    return {"id": event_id, "kind": kind, "detail": base, "created_at": NOW}
+
+
+def kind_store(events, kind: str) -> FixtureStore:
+    return FixtureStore(events, {f"drain:{kind}": "0", f"drain-due:{kind}": NOW})
+
+
+class TestOtherKindsDrain(unittest.TestCase):
+    """C2-S3 (#17078) acceptance oracle: "a drain over each of
+    pr_open, ci_failure, mention and pr_review ensures exactly one
+    task per item (dedupe keys per design D5), verified against a
+    fake log" — the RecordingEnqueuer is the fake; a second event
+    for the same item, and a replay after a cursor rewind, must
+    both find the existing task rather than create a twin."""
+
+    CASES = {
+        "pr_open": ({"number": 7, "title": "pr 7"}, {"number": 7, "title": "pr 7"}),
+        "ci_failure": ({"run_id": 99, "workflow": "CI", "branch": "main"}, {"run_id": 99, "workflow": "CI", "branch": "main"}),
+        "mention": ({"number": 42, "comment_id": 5}, {"number": 42, "comment_id": 5}),
+        "pr_review": ({"number": 7, "review_id": 555}, {"number": 7, "review_id": 556}),
+    }
+
+    def test_each_kind_ensures_exactly_one_task_per_item(self):
+        for kind, (first, second) in self.CASES.items():
+            with self.subTest(kind=kind):
+                store = kind_store(
+                    [kind_event(1, kind, **first), kind_event(2, kind, **second)], kind
+                )
+                enqueuer = RecordingEnqueuer()
+                entry = drain_kind(store, enqueuer, kind, NOW, run=True)
+                # Two events, one item: one task created, one found.
+                self.assertEqual(entry["created"], 1)
+                self.assertEqual(entry["found"], 1)
+                self.assertEqual(len(enqueuer.tasks), 1)
+                self.assertTrue(entry["signal_cleared"])
+                # Replay after a cursor rewind still creates nothing.
+                store.set_watermark(f"drain:{kind}", "0", NOW)
+                store.set_watermark(f"drain-due:{kind}", NOW, NOW)
+                replay = drain_kind(store, enqueuer, kind, NOW, run=True)
+                self.assertEqual(replay["created"], 0)
+                self.assertEqual(replay["found"], 2)
+                self.assertEqual(len(enqueuer.tasks), 1)
+
+    def test_pr_review_finds_the_pr_open_task(self):
+        # #17078: pr_review ensures "the PR's task sees the review" —
+        # the review's ensure lands on the very task pr_open created
+        # (same dedupe key), never a second task for the PR.
+        store = FixtureStore(
+            [
+                kind_event(1, "pr_open", number=7, title="pr 7"),
+                kind_event(2, "pr_review", number=7, review_id=555),
+            ],
+            {
+                "drain:pr_open": "0",
+                "drain-due:pr_open": NOW,
+                "drain:pr_review": "0",
+                "drain-due:pr_review": NOW,
+            },
+        )
+        enqueuer = RecordingEnqueuer()
+        opened = drain_kind(store, enqueuer, "pr_open", NOW, run=True)
+        reviewed = drain_kind(store, enqueuer, "pr_review", NOW, run=True)
+        self.assertEqual(opened["created"], 1)
+        self.assertEqual(reviewed["created"], 0)
+        self.assertEqual(reviewed["found"], 1)
+        self.assertEqual(len(enqueuer.tasks), 1)
+        self.assertEqual(
+            reviewed["tasks"][0]["task"], opened["tasks"][0]["task"]
+        )
+
+    def test_pr_review_packet_names_the_review(self):
+        packet = packet_for("pr_review", {"repo": REPO, "number": 7, "review_id": 555}, NOW)
+        self.assertEqual(packet["payload"]["review"], {"review_id": 555, "state": "changes_requested"})
+        self.assertIn("/pull/7", packet["payload"]["issue"]["url"])
+        self.assertTrue(any("555" in line for line in packet["payload"]["evidence"]))
+
+    def test_multi_kind_report_carries_quota_lines(self):
+        # #17078 acceptance: "drain reports include the quota current
+        # + projected lines ... with the no-prediction case stated
+        # plainly" — checked on a full multi-kind drain report.
+        store = FixtureStore(
+            [kind_event(1, "mention", number=42, comment_id=5)],
+            {"drain:mention": "0", "drain-due:mention": NOW},
+        )
+        report = run_drain(
+            store,
+            RecordingEnqueuer(),
+            NOW,
+            run=True,
+            quota={"current": "41% of weekly pool"},
+        )
+        text = format_report(report)
+        self.assertIn("mention: read 1", text)
+        self.assertIn("quota current: 41% of weekly pool", text)
+        self.assertIn("quota projected: no C4 prediction available yet", text)
 
 
 if __name__ == "__main__":
