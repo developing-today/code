@@ -23,6 +23,8 @@ up9="$migrations/20261129_0006_agg_coverage.up.sql"
 down9="$migrations/20261129_0006_agg_coverage.down.sql"
 up10="$migrations/20261129_0007_agg_feed.up.sql"
 down10="$migrations/20261129_0007_agg_feed.down.sql"
+up11="$migrations/20261129_0008_agg_identity_registry.up.sql"
+down11="$migrations/20261129_0008_agg_identity_registry.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -97,6 +99,10 @@ psql_test <"$up9"
 # #1744 Move 1 step 3: agg_feed_snapshots depends on no earlier
 # table; it applies after the coverage tables.
 psql_test <"$up10"
+# #1744 Move 1 step 2: agg_identity_sessions depends on no earlier
+# table; it applies after the coverage tables (and after the feed
+# snapshots once 20261129_0007 lands).
+psql_test <"$up11"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -785,6 +791,54 @@ if [[ $fd_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_feed_snapshots created and removed by the paired migrations"
+# --- #1744 agg_identity_sessions: shape, grants, and constraints -------------
+psql_test -c "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, provenance,
+   tokens_total, task_refs)
+  VALUES ('opencode-sandbox', 'ses_1', 'Session one', 'opencode:main',
+    'OpenCode main', 'idle', 'asserted-legacy', 1200,
+    ARRAY['developing-today/code#1744']);"
+psql_test -c "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('claude-code', 'ses_1', 'Session one (claude)', 'claude-code',
+    'Muse', 'in-progress');"
+
+id_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_identity_sessions'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_identity_sessions', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_identity_sessions', 'DELETE')::text)")"
+if [[ $id_privs != "true:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_identity_sessions: $id_privs" >&2
+  exit 1
+fi
+echo "ok - agg_identity_sessions has RLS enabled and service_role grants"
+
+expect_rejected "#1744 unknown registry source" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('carrier-pigeon', 'ses_9', 'S', 'a', 'A', 'idle')"
+expect_rejected "#1744 unknown registry provenance" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, provenance)
+  VALUES ('cron', 'ses_9', 'S', 'a', 'A', 'idle', 'claimed')"
+expect_rejected "#1744 negative registry tokens" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, tokens_total)
+  VALUES ('cron', 'ses_9', 'S', 'a', 'A', 'idle', -1)"
+expect_rejected "#1744 duplicate registry identity" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('opencode-sandbox', 'ses_1', 'S', 'a', 'A', 'idle')"
+
+if psql_test <"$down11" >/dev/null 2>&1; then
+  echo "#1744 agg_identity down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_identity down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_identity_sessions;'
+psql_test <"$down11"
+id_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_identity_sessions') IS NULL)::text")"
+if [[ $id_remaining != true ]]; then
+  echo "#1744 agg_identity down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_identity_sessions created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"
