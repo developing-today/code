@@ -147,6 +147,7 @@ func newEnv(t *testing.T, cfgBody string) *env {
 		// still alive at the bound is a leak, reported with its pid while
 		// the owning test can still be named.
 		if survivors := waitForDaemonsToExit(started, cleanupWaitBound); len(survivors) > 0 {
+			dumpSurvivorDiagnostics(t, e.dir, survivors)
 			t.Errorf("cleanup: %d daemon(s) still alive %s after stop: %s\nstop --all output:\n%s",
 				len(survivors), cleanupWaitBound, describeDaemons(survivors), stopOut)
 		}
@@ -204,6 +205,45 @@ func describeDaemons(infos []daemon.Info) string {
 		parts[i] = fmt.Sprintf("pid %d on %s", info.PID, info.Socket)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// dumpSurvivorDiagnostics is GF-DIAG instrumentation for the #16312
+// stress branch (NOT for merge): when daemons survive the cleanup bound,
+// SIGQUIT each one so the Go runtime dumps every goroutine to the
+// daemon's stderr — which autostart wired to <state>/daemon.log — then
+// print the log tail into the test output, naming which shutdown-tail
+// stage (orphan termination, cache save, pool drain) is parked.
+func dumpSurvivorDiagnostics(t *testing.T, dir string, survivors []daemon.Info) {
+	t.Helper()
+	for _, info := range survivors {
+		if info.PID > 0 {
+			_ = syscall.Kill(info.PID, syscall.SIGQUIT)
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		alive := false
+		for _, info := range survivors {
+			if info.PID > 0 && daemon.ProcessAlive(info.PID) {
+				alive = true
+			}
+		}
+		if !alive {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	logPath := filepath.Join(dir, "state", "daemon.log")
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Logf("GF-DIAG: read daemon log %s: %v", logPath, err)
+		return
+	}
+	lines := strings.Split(string(b), "\n")
+	if len(lines) > 300 {
+		lines = lines[len(lines)-300:]
+	}
+	t.Logf("GF-DIAG daemon.log tail (%s):\n%s", logPath, strings.Join(lines, "\n"))
 }
 
 // toolCache is where deno or bun caches, named absolutely so moving HOME
