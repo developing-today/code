@@ -1500,7 +1500,7 @@
       "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [6034, 17774],
-      "reason": "Venue wired by #17774: laptop-backups-flake-checks.yml builds every laptop-backups-* check (enumerated from the flake at run time) on PRs/pushes touching nixos/home/** or lib/default.nix. One registered exception: laptop-backups-pm-dashboard-backup-manifest fails at head (#17789) and is built-and-reported separately by the venue until that lands. Previously uncovered-in-fact: the root flake check was not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
+      "reason": "Venue wired by #17774: laptop-backups-flake-checks.yml builds every laptop-backups-* check (enumerated from the flake at run time) on PRs/pushes touching nixos/home/** or lib/default.nix. Three registered exceptions are built-and-reported separately by the venue until they land: laptop-backups-pm-dashboard-backup-manifest (deterministic, #17789), laptop-backups-laptop-repo-keeper and laptop-backups-oc-password-sync (intermittent, #17813). Previously uncovered-in-fact: the root flake check was not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
     },
     {
       "id": "atlas-search.rust",
