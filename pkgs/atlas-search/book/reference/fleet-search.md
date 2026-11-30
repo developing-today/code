@@ -55,13 +55,13 @@ Parser mechanics worth knowing: for search flags, both spellings are parsed — 
 
 `get-chunk` documents two flags: `--neighbors &lt;N&gt;` (include N chunks either side in the same message) and `--text` (human-readable output). In fact the fleet verb parses none of its arguments: after answering `--help` itself, it forwards every argument after the `get-chunk` token verbatim to `atlas-search get-chunk …`. So the artifact's full get-chunk surface — `--context`, `--backend`, `--db`, `--vecdb`, `--via-service`, `--service-url` — also works through this verb; the fleet help documents the delegation (#13281). Conversely, a mistyped flag is caught, if at all, by the artifact, with atlas-search's wording and exit codes.
 
-### The 20 atlas-search flags fleet omits
+### The 23 atlas-search flags fleet omits
 
-The fleet help names its surface the subset of `atlas-search search` that translates to the wire request or to routing (an earlier wording claimed it was "mirroring" atlas-search, and an earlier count here said 21; the enumeration below is 20 names, verified against atlas-search's argument parser, #13281). The omitted flags fall in these categories:
+The fleet help names its surface the subset of `atlas-search search` that translates to the wire request or to routing (an earlier wording claimed it was "mirroring" atlas-search, and an earlier count here said 21; the enumeration below is 23 names, verified against atlas-search's argument parser, #13281). The omitted flags fall in these categories:
 
 - **Disclosure**: `--context`.
-- **Backend and storage selection** (standalone-only engine knobs): `--backend`, `--db`, `--vecdb`, `--vec-table`, `--shards`.
-- **The query-parameter contract group**: `--parameters_version`, `--shard_top_k`, `--global_top_k`, `--fts_weight`, `--vector_weight`, `--jaccard_depth`, `--jaccard_threshold`, `--rrf_k`.
+- **Backend and storage selection** (standalone-only engine knobs): `--backend`, `--db`, `--vecdb`, `--vec-table`, `--shards`, `--source-registry`.
+- **The query-parameter contract group**: `--parameters_version`, `--shard_top_k`, `--global_top_k`, `--fts_weight`, `--vector_weight`, `--fts_multiplier`, `--vector_multiplier`, `--jaccard_depth`, `--jaccard_threshold`, `--rrf_k`.
 - **Unimplemented-stage and variant controls**: `--planner_enabled`, `--spell_enabled`, `--query_class_hint`, `--variant`, `--raw`.
 - **Wait control**: `--wait` (fleet implies waiting and offers only `--no-wait`).
 
