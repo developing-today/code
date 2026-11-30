@@ -4,7 +4,7 @@
 
 The platform rule is that secrets are resolved by name through the fleet-secrets chain only; no domain shells out to `bws` or reads a token file on its own.
 
-Writes exist at the same library level, for one flow: fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`. Its only caller is [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange), putting a freshly minted per-agent credential under its name during bootstrap enrolment. There is still no `fleet secrets` write verb, and the broker remains a read-through cache.
+Writes exist at two levels. At the library level, fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`; [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange) calls it to put a freshly minted per-agent credential under its name during bootstrap enrolment. At the verb level, `fleet secrets set` writes one store and `fleet secrets put` writes both stores (their sections are below). The broker remains a read-through cache.
 
 ## The resolution chain (shared context)
 
@@ -23,12 +23,16 @@ The three broker service tokens are published in Bitwarden Secrets Manager under
 ## fleet secrets get
 
 ```
-fleet secrets get <name>
+fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>
 ```
 
 | Flag                  | Argument    | Default  | Meaning                                                                                                                                                          |
 | --------------------- | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. This verb takes no flags. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call, over the environment, over fleet.toml. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store for this call. A vault with no store, or an unknown store, is a usage error (exit 2). |
+| `--upstream` | — | off | Bypass the local broker cache: drop the local direct leg and resolve through the broker network path and the stores (#13948 S5 §5.4). |
+| `--no-cache` | — | off | Bypass every broker leg and resolve straight from the stores. Mutually exclusive with `--upstream`; both together are a usage error (exit 2). Under a 1Password selection either bypass is a no-op — that chain holds no broker legs. |
 
 ### Behaviour
 
@@ -39,7 +43,7 @@ Broker response shapes this verb consumes: a cache hit answers `{"key", "value",
 ### Exit codes
 
 - `0` — ok, value on stdout (including the broken-pipe case).
-- `2` — usage (missing/extra name, or a name starting with `-`).
+- `2` — usage (missing/extra name, a name starting with `-`, an unknown flag, `--upstream` with `--no-cache`, or a vault/store selection error).
 - `3` — unresolved / broker unavailable and the fallback could not resolve the name either.
 
 ### Example
@@ -54,12 +58,13 @@ resolved
 ## fleet secrets list
 
 ```
-fleet secrets list
+fleet secrets list [--store <store>] [--vault <vault>]
 ```
 
 | Flag | Argument | Default | Meaning                          |
 | ---- | -------- | ------- | -------------------------------- |
-| —    | —        | —       | Takes no arguments and no flags. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store. A vault with no store, or an unknown store, is a usage error (exit 2). |
 
 ### Behaviour
 
@@ -70,7 +75,7 @@ Known discrepancy: `list` has **no `bws` fallback**, contradicting the symmetry 
 ### Exit codes
 
 - `0` — ok, names on stdout.
-- `2` — usage (trailing argument).
+- `2` — usage (a trailing argument, an unknown flag, `--upstream` or `--no-cache` — the cache controls are a `get` surface and are never silently ignored here — or a vault/store selection error).
 - `3` — broker unavailable. There is no fallback for this verb.
 
 ### Example

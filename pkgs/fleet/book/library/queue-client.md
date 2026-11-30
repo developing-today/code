@@ -5,7 +5,7 @@ and a secrets broker — and Cargo features are the walls between them.
 This chapter is about embedding the **client** surface: what the
 `client` feature turns on, how a verb call travels to the broker (the
 `call()` path), the argument-parsing helpers every verb is built on, the
-fallback module's feature gate, the two transport routes, and how token
+fallback module's feature gate, the three transport routes, and how token
 files are handled on each side.
 
 For the crate's place in the workspace, see [The crates](crates.md).
@@ -214,7 +214,25 @@ sibling `fleet` binary (`fleet proxy serve`) always wins; the Python
 `~/tools/laptop-agent-broker.py` is the fallback for standalone rollback
 builds — waits up to about 5 seconds for the socket, and retries once.
 
-Broker-unavailable on either route is exit `3`, or the fallback switch
+### 3. The hosted-door route (the last leg)
+
+For seats with no tailnet route to the laptop broker, the fleet-hosted
+Worker is a peer front door onto the same queue (`POST /v1/queue/<verb>`,
+Bearer service token). It is selected only when explicitly configured —
+`REPO_QUEUE_HOSTED_URL`, else the file `~/.config/repo-queue/hosted-url`
+(the env value wins) — and only as the last leg: the direct and
+session-proxy transports keep priority where they answer (#17074). The
+door token is resolved by name from the secrets plane
+(`fleet.hosted-queue-token`); `REPO_QUEUE_HOSTED_TOKEN` is the env
+override. The door serves 25 verbs (the `HOSTED_QUEUE_VERBS` mirror of
+the Worker's queue routes); native-only routes — the `/claim-flow`
+composite, the sweep and merge-intent stacks — are refused by name
+rather than sent to a door that would 404. The door answers every verb
+outcome at HTTP 200 with the broker envelope as the body, `{ok: false}`
+envelopes included; a 401 (a rejected token) or another ≥ 400 dies with
+exit `3`, exactly as the direct legs treat them.
+
+Broker-unavailable on any route is exit `3`, or the fallback switch
 (exit `6`) for the work verbs.
 
 ## Token file handling
@@ -235,6 +253,7 @@ read by the client code that names them, and never printed):
 | Direct route, client token | `REPO_QUEUE_TOKEN_FILE`, else `~/.config/queue-broker/token`                                                              |
 | Broker's own token         | `QUEUE_BROKER_TOKEN_FILE`, default `~/.config/queue-broker/token` — compared against the request's `X-Agent-Token` header |
 | Broker's Turso credential  | `QUEUE_BROKER_TURSO_TOKEN_FILE`, else resolved through the secrets broker by the secret name `turso.fleet-queue-rw-token` |
+| Hosted-door route, door token | Resolved by name (`fleet.hosted-queue-token`) through the secrets plane; `REPO_QUEUE_HOSTED_TOKEN` is the env override |
 
 The broker side mirrors the client's strictness: its pre-body gate
 refuses from headers alone — wrong or missing token gets
