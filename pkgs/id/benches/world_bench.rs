@@ -43,7 +43,10 @@
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
 //!   deepest actor queue depth) across the active worlds, so a run
-//!   attributes its latency without external tooling.
+//!   attributes its latency without external tooling. Setup and load
+//!   phases also emit `progress many_worlds ...` heartbeat lines on
+//!   stderr at a bounded rate, so a long tier run stays observable
+//!   while it runs instead of silent (#16266, #15056).
 //! - `fuel_spin_isolation` — F12.10's exit-criterion measurement (#1067): one
 //!   victim world accepts inputs in a calm phase and again while hostile Wasm
 //!   worlds spin until their fuel budget is exhausted. Prints each phase's
@@ -463,6 +466,47 @@ fn checkpoint_sequences(dir: &Path) -> Result<Vec<u64>> {
         .collect())
 }
 
+/// Heartbeat for the long `many_worlds` phases (#16266, #15056): the
+/// 100x tier's setup leased its worlds with no output at all for ~46
+/// minutes before the run was cancelled, so the log could not
+/// distinguish silent computation from a hang. Prints one
+/// `progress many_worlds ...` line to stderr when a phase starts, at
+/// most once every five seconds while it runs, and when it completes.
+/// Stderr keeps the machine-parseable `bench`/`profile` result lines
+/// on stdout untouched.
+struct PhaseProgress {
+    phase: &'static str,
+    total: usize,
+    started: Instant,
+    last_print: Instant,
+}
+
+impl PhaseProgress {
+    fn new(phase: &'static str, total: usize) -> Self {
+        eprintln!("progress many_worlds phase={phase} done=0/{total} elapsed_secs=0.0");
+        let now = Instant::now();
+        Self {
+            phase,
+            total,
+            started: now,
+            last_print: now,
+        }
+    }
+
+    fn tick(&mut self, done: usize) {
+        if done >= self.total || self.last_print.elapsed() >= Duration::from_secs(5) {
+            eprintln!(
+                "progress many_worlds phase={} done={}/{} elapsed_secs={:.1}",
+                self.phase,
+                done,
+                self.total,
+                self.started.elapsed().as_secs_f64()
+            );
+            self.last_print = Instant::now();
+        }
+    }
+}
+
 async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     let config = if quick {
         ManyWorldsConfig::quick()
@@ -495,6 +539,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
 
     // Materialize the idle durable worlds on disk while the hub lazily opens
     // and evicts them through its configured open-world ceiling.
+    let mut idle_progress = PhaseProgress::new("idle_worlds", config.idle_worlds);
     for index in 0..config.idle_worlds {
         let name = format!("idle-{index:04}");
         let lease = hub
@@ -502,6 +547,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
             .await
             .map_err(|error| anyhow::anyhow!(error.message()))?;
         drop(lease);
+        idle_progress.tick(index + 1);
     }
     let initially_evicted = hub.evict_idle(Duration::ZERO).await;
     ensure!(
@@ -513,6 +559,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     // counter guest; the idle worlds have durable journals but no resident
     // actor, matching F12.12's lazy-open target.
     let mut active = Vec::with_capacity(config.active_worlds);
+    let mut active_progress = PhaseProgress::new("active_worlds", config.active_worlds);
     for index in 0..config.active_worlds {
         let name = format!("active-{index:03}");
         let lease = hub
@@ -525,6 +572,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
             .issue(format!("bench-{index}"), WorldScopes::GUEST)
             .await?;
         active.push(ActiveWorld { name, lease, token });
+        active_progress.tick(index + 1);
     }
     ensure!(
         hub.open_count() == config.active_worlds,
@@ -569,12 +617,16 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     let mut latencies = Vec::with_capacity(expected_commands);
     let mut wake_lateness = Vec::with_capacity(expected_commands);
     let mut input_ack = Vec::with_capacity(expected_commands);
+    let mut load_progress = PhaseProgress::new("load_tasks", config.active_worlds);
+    let mut completed_tasks = 0_usize;
     while let Some(result) = pending.join_next().await {
         for (latency, wake, acknowledgement) in result.context("join many-worlds load task")?? {
             latencies.push(latency);
             wake_lateness.push(wake);
             input_ack.push(acknowledgement);
         }
+        completed_tasks += 1;
+        load_progress.tick(completed_tasks);
     }
     let load_elapsed_secs = load_started.elapsed().as_secs_f64();
     ensure!(
