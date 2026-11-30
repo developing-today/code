@@ -33,6 +33,8 @@ class HarnessSafetyTests(unittest.TestCase):
                     shutil.copyfile(ROOT / name, source / name)
                 (source / "test").mkdir()
                 (source / "test_claimant.py").write_text(injected_test)
+                (source / "test_babysitter.py").write_text("")
+                (source / "test_nudges.py").write_text("")
                 (source / "test_poll.py").write_text("")
                 (source / "test/test_claimant.py").write_text("")
                 (source / "test_prompt_constants.py").write_text("")
