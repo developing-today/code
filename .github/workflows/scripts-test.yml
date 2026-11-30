@@ -332,3 +332,28 @@ jobs:
           test -f pkgs/mcpx/scripts/tests/test_affected_embeds.py
           command -v git >/dev/null
           python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_affected_embeds.py' -v
+
+  keyring-auto-unlock:
+    name: "basic: keyring auto-unlock (dbus/gnome-keyring)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # The suite (#17799, split from #17747) spins up an isolated
+      # Secret Service: it needs dbus-run-session + busctl, keyctl
+      # (keyutils), and gnome-keyring-daemon, none of which the stock
+      # scripts-test job provisions. It drives the in-repo packaged
+      # scripts via the suite's STASH_BIN/UNLOCK_BIN env knobs (the
+      # deployed defaults are the post-switch /run/current-system
+      # paths, which do not exist in CI).
+      - name: Install the keyring suite's session dependencies (#17799)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus keyutils gnome-keyring
+      - name: Run keyring auto-unlock acceptance tests (#17799)
+        env:
+          STASH_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-password-stash.sh
+          UNLOCK_BIN: ${{ github.workspace }}/nixos/services/keyring-auto-unlock/keyring-auto-unlock.sh
+        run: |
+          test -f nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh
+          bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh

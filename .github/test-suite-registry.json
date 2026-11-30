@@ -1723,6 +1723,34 @@
       "related_issues": [17786]
     },
     {
+      "id": "nixos.services.follow-main-timer",
+      "paths": ["nixos/services/pm-stack/follow-main-timer.test.sh"],
+      "invocation": "bash nixos/services/pm-stack/follow-main-timer.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "host-eval / Test the pm-stack follow-main timer shape (#17799)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17799 (split from #17747): the suite evaluates the amd host's pm-stack-follow-main timer via nix eval, so it runs in nix-ci's nix-provided host-eval job instead of the stock scripts-test environment.",
+      "related_issues": [17799, 17747]
+    },
+    {
+      "id": "nixos.services.keyring-auto-unlock",
+      "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
+      "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "keyring-auto-unlock / Run keyring auto-unlock acceptance tests (#17799)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17799 (split from #17747): the isolated Secret Service acceptance suite runs in a dedicated scripts-test job that installs dbus, keyutils and gnome-keyring and points the suite's STASH_BIN/UNLOCK_BIN knobs at the in-repo packaged scripts.",
+      "related_issues": [17799, 17747, 10724]
+    },
+    {
       "id": "cf.record-worker-deploy",
       "paths": ["scripts/tests/test_record_worker_deploy.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v",
