@@ -293,6 +293,46 @@ class ConstraintTests(unittest.TestCase):
             " '2026-11-25T00:00:00Z', '{}', 'r1', 'r1')"
         )
 
+    def test_orch_tier_needs_user_migration(self):
+        # #13507 slice A10: apply every migration before A10, store
+        # a needsDrew row, then apply A10: the stored row is
+        # data-updated to needsUser, the widened check accepts both
+        # values during the window, and anything else is refused.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        client = tm.LocalSqliteClient(str(Path(tmp.name) / "store.db"))
+        migrations = tm.load_migrations()
+        before = [(m, s) for m, s in migrations if not m.startswith("20261130_")]
+        after = [(m, s) for m, s in migrations if m.startswith("20261130_")]
+        self.assertEqual(len(after), 1)
+        verdict = tm.apply_migrations(client, before)
+        self.assertIsNone(verdict["failed"])
+        client.db.execute(
+            "INSERT INTO orch_runs VALUES ('r1', '2026-11-25T00:00:00Z', 1,"
+            " '{}', '{\"runId\":\"r1\",\"version\":1}', 1)"
+        )
+        client.db.execute(
+            "INSERT INTO orch_items VALUES ('i1', 'needsDrew', 'decision',"
+            " 't', 'test', NULL, 'r', NULL, '2026-11-25T00:00:00Z',"
+            " '2026-11-25T00:00:00Z', '{\"id\":\"i1\"}', 'r1', 'r1')"
+        )
+        client.db.commit()
+        verdict = tm.apply_migrations(client, after)
+        self.assertIsNone(verdict["failed"])
+        rows = client.query("SELECT tier FROM orch_items WHERE id = 'i1'")
+        self.assertEqual(rows[0]["tier"], "needsUser")
+        insert = (
+            "INSERT INTO orch_items VALUES (?, ?, 'decision', 't', 'test',"
+            " NULL, 'r', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z',"
+            " ?, 'r1', 'r1')"
+        )
+        client.db.execute(insert, ("i2", "needsUser", '{"id":"i2"}'))
+        client.db.execute(insert, ("i3", "needsDrew", '{"id":"i3"}'))
+        client.db.commit()
+        with self.assertRaises(sqlite3.Error):
+            client.db.execute(insert, ("i4", "needsBogus", '{"id":"i4"}'))
+        client.db.rollback()
+
     def test_usage_value_shape(self):
         insert = (
             "INSERT INTO agg_usage_snapshots (snapshot_key, ts, service_id,"
