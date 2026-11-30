@@ -5666,6 +5666,7 @@ dependencies = [
  "id-events",
  "id-grants",
  "id-groups",
+ "id-render",
  "id-store",
  "id-sync",
  "id-worlds",

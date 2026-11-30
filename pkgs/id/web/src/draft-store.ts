@@ -87,6 +87,50 @@ export function draftSyncDecision(
   return draft.baseHash === currentHash ? "sync" : "conflict";
 }
 
+export interface RestoreDraftUiOptions {
+  store: Pick<DraftStore, "loadDraft">;
+  filename: string;
+  currentHash: string | undefined;
+  saveBtn: HTMLButtonElement | null;
+  editorContainer?: HTMLElement | null;
+  onDirty?: (draft: DraftRecord) => void;
+}
+
+export interface RestoreDraftUiResult {
+  decision: DraftSyncDecision;
+  restored: boolean;
+  draft: DraftRecord | null;
+}
+
+/**
+ * Restore a saved offline draft on editor reopen (#17070).
+ *
+ * When a persisted draft matches the server document (`baseHash === currentHash`),
+ * explicitly enables `#save-btn` (clearing both `.disabled` and the HTML `disabled`
+ * attribute) and marks dirty state so the user can immediately save the restored
+ * draft without making another edit first.
+ */
+export async function restoreOfflineDraftState(
+  options: RestoreDraftUiOptions,
+): Promise<RestoreDraftUiResult> {
+  const draft = await options.store.loadDraft(options.filename);
+  const decision = draftSyncDecision(draft, options.currentHash);
+  if (decision !== "sync" || draft === null) {
+    return { decision, restored: false, draft };
+  }
+  if (options.saveBtn) {
+    options.saveBtn.disabled = false;
+    options.saveBtn.removeAttribute("disabled");
+    options.saveBtn.textContent = "save •";
+  }
+  if (options.editorContainer) {
+    options.editorContainer.dataset.dirty = "true";
+    options.editorContainer.dataset.draftRestored = "true";
+  }
+  options.onDirty?.(draft);
+  return { decision, restored: true, draft };
+}
+
 export class DraftStore {
   private readonly port: RecordStorePort;
   private opCounter = 0;
