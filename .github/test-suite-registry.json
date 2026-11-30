@@ -832,6 +832,23 @@
       "reason": "Active Python workflow tests do not include worker/."
     },
     {
+      "id": "github-backup.rehost-worker",
+      "paths": [
+        "infra/github-backup/rehost/worker/test/protocol.test.mjs",
+        "infra/github-backup/rehost/worker/test/version.test.mjs"
+      ],
+      "invocation": "node --test infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/github-backup-tests.yml",
+        "job_step": "tests / Run the github-backup rehost Worker tests (node --test)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17840],
+      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered — the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
+    },
+    {
       "id": "decision-events-worker",
       "paths": [
         "pm-stack/decision-events-worker/test/events.test.ts",
