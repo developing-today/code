@@ -1420,6 +1420,75 @@
       "related_issues": [14999]
     },
     {
+      "id": "scripts.change-ledger",
+      "paths": ["scripts/test_change_ledger.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run change ledger tests (#17758)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17758]
+    },
+    {
+      "id": "scripts.fleet-dns-cold-start",
+      "paths": ["scripts/test_fleet_dns_cold_start.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_dns_cold_start.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet dns cold-start tests (#17758)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17758],
+      "notes": "Imports PyYAML at module level; the venue installs PyYAML==6.0.3 in the preceding step."
+    },
+    {
+      "id": "scripts.fleet-machine-placement",
+      "paths": ["scripts/test_fleet_machine_placement.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_placement.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet machine placement tests (#17758)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17758],
+      "notes": "Imports PyYAML at module level; the venue installs PyYAML==6.0.3 in the preceding step."
+    },
+    {
+      "id": "scripts.fleet-machine-registry-validation",
+      "paths": ["scripts/test_validate_fleet_machine_registry.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_validate_fleet_machine_registry.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet machine registry validation tests (#17758)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17758],
+      "notes": "Imports PyYAML at module level; the venue installs PyYAML==6.0.3 in the preceding step."
+    },
+    {
+      "id": "scripts.world-bench-profile",
+      "paths": ["scripts/test_world_bench_profile.py"],
+      "invocation": "python3 -I scripts/test_world_bench_profile.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run world bench profile record check (#17758)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17758],
+      "notes": "Script-style check (main + SystemExit), not a unittest suite: validates the committed many-worlds benchmark record carries its latency profile fields."
+    },
+    {
       "id": "scripts.provider-retirement-gate",
       "paths": ["scripts/tests/test_check_provider_retirement_gate.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v",
