@@ -121,3 +121,57 @@ mistaken for a refresh.
 - `2` — usage (any argument or flag).
 - `3` — the broker is unreachable, the refresh failed, the broker is
   not serving, or it did not settle within the wait bound.
+
+## fleet secrets set
+
+Store a secret in one store. The value is read from stdin (a single
+trailing newline is stripped) and never taken from argv, printed, or
+logged. The name is mapped through the configured prefix exactly as
+`get` maps it, so a scoped `set` is read back by a scoped `get`.
+
+`--store` is `bitwarden` (the default; `--vault` names the project,
+overriding `[secrets] bws_project_id` / `$FLEET_BWS_PROJECT_ID`) or
+`1password` (`--vault` names the vault, overriding `[secrets]
+op_vault` / `$FLEET_OP_VAULT`). The `$FLEET_SECRETS_STORE` and
+`$FLEET_SECRETS_VAULT` variables are the flag fallbacks. Both stores
+verify the write by reading the name back before reporting success.
+
+### Exit codes
+
+- `0` — stored and verified.
+- `2` — usage (no name, a second positional, an unknown flag or store).
+- `3` — the name was refused, the store is not configured, or the
+  write or its read-back verification failed.
+
+## fleet secrets put
+
+The dual-write put (#13948 S5): one call writes **both** stores —
+the Bitwarden project is the primary (its write is the commit
+point) and the 1Password vault is the mirror. The value is read
+from stdin under the same rules as `set`, and the name is mapped
+through the configured prefix.
+
+Each side is stamped at write time with the sync metadata
+(`fleet-sync/1 counterpart=<other-store>:<name> kind=secret
+hash=<anchor>`, the anchor being a truncated SHA-256 of the value),
+so the periodic reconcile can prove both sides hold the same write
+from the stamps alone and repair drift from the primary.
+
+Partial failures are reported by store name, never claimed as
+both-sided:
+
+- Primary failure: nothing lands; exit 3.
+- Mirror failure after the primary landed: exit 3, the report names
+  the failed store, and a name-only pending record
+  (`fleet-sync.pending.<name>`, carrying the stamp — names and the
+  hash anchor, never the value) is left in the primary for the
+  reconcile to close.
+- Either store unconfigured on the seat: exit 3 naming it. `put`
+  never falls back to a silent single-store write.
+
+### Exit codes
+
+- `0` — both stores landed and verified.
+- `2` — usage (no name, a second positional, any flag).
+- `3` — the name was refused, a store is not configured, the
+  primary failed, or the outcome is one-sided.

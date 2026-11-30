@@ -1474,6 +1474,7 @@ dependencies = [
  "fleet-proxy-proto",
  "libc",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
