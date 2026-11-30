@@ -325,7 +325,7 @@ describe("submitQuestionAnswers", () => {
       {
         url: "https://decision-events.test/sets/set-a/answers",
         method: "POST",
-        authorization: "Bearer <redacted>",
+        authorization: "Bearer de-test-secret",
         body: JSON.stringify({ submissions }),
       },
     ]);
