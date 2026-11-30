@@ -36,7 +36,7 @@ Each integrated app keeps its own directory, with its own compose file, seed, an
 | `pm-stack/voice-line-worker/`      | The `voice-line` Worker: `src/`, `test/`, `wrangler.toml`. In service                                                                                                                                                          |
 | `pm-stack/notify-relay/`           | The `pm-notify` relay Worker: `src/`, `test/`, `wrangler.toml`. Recorded in the registry as not deployed, address null (D5)                                                                                                    |
 | `pm-stack/console/edge/`           | The `pm-console-edge` Worker, inside the console tree rather than at the top level. Deployed from Actions                                                                                                                      |
-| `pm-stack/platform/`               | Not a service. The Workers registry: `workers.json` (20 Workers, checked 2026-11-23), its README, and `workers.test.ts`, which holds the list to the repository's wrangler files. The README's count of eighteen is stale (D6) |
+| `pm-stack/platform/`               | Not a service. The Workers registry: `workers.json` (22 Workers, re-derived 2026-11-30), its README, and `workers.test.ts`, which holds the list to the repository's wrangler files. The README's count of eighteen is stale (D6) |
 
 ### Execution, guards, and monitors
 

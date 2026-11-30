@@ -67,7 +67,7 @@ The coverage ledger assigns 12 Workers to this book. Their deployment state, as 
 | pm-stack aggregator worker | —                                                                       | Named by the #13844 audit as a Cloudflare Worker writing `fleet-platform`; no wrangler config exists in `pm-stack/aggregator/`, and its deploy path is UNVERIFIED |
 | pm-stack dashboard worker  | —                                                                       | Named by the audit as a reader and writer of `fleet-platform` ingest families; no wrangler config found in the census                                             |
 
-The platform registry itself, `pm-stack/platform/workers.json`, lists 20 Workers across the estate (D6). The console's Platform screen at `#more/platform` is drawn from that file.
+The platform registry itself, `pm-stack/platform/workers.json`, lists 22 Workers across the estate (D6). The console's Platform screen at `#more/platform` is drawn from that file.
 
 The D5 caveat governs the `pm-notify` row and every procedure that touches it: the relay's heartbeat target, its `stack.silent` push, and its answer-intake routes do not exist in production. Laptop silence sends nothing through the relay today. Procedures in this book that involve phone answers route them to the laptop aggregator. See [Health checks and the heal stack](health-and-healing.md) for the detection layer that does run.
 
