@@ -13,11 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "bin" / "openchamber-start.sh"
 
 
-def run(*args):
+def run(*args, state_path=None):
+    env = dict(os.environ)
+    if state_path is not None:
+        env["OPENCHAMBER_OPENCODE_STATE"] = str(state_path)
     return subprocess.run(
         ["bash", str(SCRIPT), *args],
         text=True,
         capture_output=True,
+        env=env,
     )
 
 
@@ -47,13 +51,23 @@ class OpenchamberStartArgContractTests(unittest.TestCase):
             f.write("#!/bin/sh\nexit 0\n")
             path = f.name
         os.chmod(path, 0o755)
+        # The wrapper requires the standing server's state file
+        # (openchamber#766); point it at a fixture via the
+        # OPENCHAMBER_OPENCODE_STATE override so the valid-argument
+        # contract is exercised without a live laptop state file.
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False
+        ) as sf:
+            sf.write('{"password": "fixture-password"}\n')
+            state_path = sf.name
         try:
-            r = run(path)
+            r = run(path, state_path=state_path)
             # Valid invocation execs the serve script (exit 0) without usage error.
             self.assertEqual(r.returncode, 0)
             self.assertNotIn("usage:", r.stderr)
         finally:
             os.unlink(path)
+            os.unlink(state_path)
 
 
 def run_with_config(*args, config_path):

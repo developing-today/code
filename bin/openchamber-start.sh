@@ -44,7 +44,9 @@ if [[ -r $opencode_config ]] && grep -Eq '^(<<<<<<<|>>>>>>>|=======$)' "$opencod
   exit 1
 fi
 
-state="$HOME/.local/state/opencode/service-prod.json"
+# The state path is overridable via OPENCHAMBER_OPENCODE_STATE for tests,
+# mirroring the OPENCHAMBER_OPENCODE_CONFIG override above.
+state="${OPENCHAMBER_OPENCODE_STATE:-$HOME/.local/state/opencode/service-prod.json}"
 if [ ! -r "$state" ]; then
   echo "openchamber-start: $state is not readable -- refusing to start OpenChamber without the standing OpenCode server's state (openchamber#766)" >&2
   exit 1

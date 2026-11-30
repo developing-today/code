@@ -20,3 +20,11 @@ jobs:
         run: .github/scripts/check-openclaw-unit-wants.test.sh
       - name: Test the OpenClaw comment-loop pre-filter
         run: home/openclaw/comment-loop/pilot-loop-prefilter.test.sh
+      - name: Test the pm-apps health probe
+        run: bash nixos/services/pm-apps/pm-apps-health.test.sh
+      - name: Test the pm-apps units shape
+        run: bash nixos/services/pm-apps/pm-apps-units.test.sh
+      - name: Test the lab tunnel units shape
+        run: bash nixos/services/lab-tunnel/tunnel-units.test.sh
+      - name: Test the lab tunnel watchdog
+        run: bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
