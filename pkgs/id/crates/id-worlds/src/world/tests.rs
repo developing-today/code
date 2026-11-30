@@ -16611,8 +16611,9 @@ mod template_roles_tests {
             JOURNAL_VERSION_TEMPLATE_ROLES
         );
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        // Version 19 (#13938 item 1, append stamps) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        // Version 20 (#13938 item 2, mirror position receipts) is the
+        // newest; version 19 (#13938 item 1, append stamps) precedes it.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
     }
 
     #[test]
