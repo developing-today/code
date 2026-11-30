@@ -21,7 +21,7 @@ use super::*;
 /// absent. Fleet never fetches this token from a vault itself: a
 /// seat that keeps it in Bitwarden loads it into one of these
 /// places (env or file) once, outside this crate.
-fn op_token_from(env_value: Option<&str>, home: &Path) -> Option<String> {
+pub(crate) fn op_token_from(env_value: Option<&str>, home: &Path) -> Option<String> {
     if let Some(t) = env_value {
         if !t.trim().is_empty() {
             return Some(t.trim().to_string());
