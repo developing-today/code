@@ -32,7 +32,7 @@ Locally, the worker fails closed on jurisdiction: local workerd does not impleme
 
 The per-user object is `UserDO` in `src/user-do.ts`. Its schema version is 3, stored in SQLite tables `meta`, `kv` and `blobs`, plus the bridge schema (`bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`) — the same table family as the native event store in [Events and the signed audit chain](events.md), under `bridge_` names.
 
-Every route first runs the common guard: routing context present, runtime jurisdiction matches, and the persisted (binding_id, jurisdiction) pair — bound immutably by the first routed request — matches. The object exposes 25 method routes over 23 paths; the table below lists the 15 original data-plane routes, and the remaining routes — `GET /v1/storage` and the 9 migration-control routes (#3404) — are tabulated in [The hosted Worker API](../reference/hosted-worker.md).
+Every route first runs the common guard: routing context present, runtime jurisdiction matches, and the persisted (binding_id, jurisdiction) pair — bound immutably by the first routed request — matches. The object exposes 25 method routes over 22 paths; the table below lists the 15 original data-plane routes, and the remaining routes — `GET /v1/storage` and the 9 migration-control routes (#3404) — are tabulated in [The hosted Worker API](../reference/hosted-worker.md).
 
 | Method and path             | Purpose                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
