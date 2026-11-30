@@ -144,6 +144,6 @@ workstream. The table above is the complete edge list.
 - Spec and programme tracker:
   [#9359](https://github.com/developing-today/code/issues/9359).
 - Bedside & Away is not an item on [The merged priority
-  list](priorities/the-merged-list.md); that list is this book's selective
+  list](../priorities/the-merged-list.md); that list is this book's selective
   highest-level view, and this chapter is the programme's home in the
   book.
