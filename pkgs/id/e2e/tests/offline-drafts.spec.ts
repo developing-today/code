@@ -133,7 +133,11 @@ async function createFile(page: Page, name: string): Promise<string> {
 async function openEditor(page: Page, name: string): Promise<void> {
   await page.goto(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#save-btn")).toBeEnabled({ timeout: 10_000 });
+  // The save button enables when the collab Init round-trip completes.
+  // After a server restart that round-trip also waits on the store
+  // replay, so it gets a longer budget than the first open (the
+  // autosave.spec 10s pattern assumes a long-running server).
+  await expect(page.locator("#save-btn")).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".ProseMirror")).toBeVisible({ timeout: 10_000 });
 }
 
