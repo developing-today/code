@@ -34,7 +34,7 @@ Both follow the aggregator's shape: `bun install --frozen-lockfile` inside the d
 
 Each Worker directory carries its own `package.json`, `tsconfig.json`, and `wrangler.toml`, and the surveyed Workers carry their own test directories: `pm-stack/decision-events-worker/test/`, `pm-stack/notify-relay/test/`, `pm-stack/voice-line-worker/test/`. The console edge Worker is the fourth: its tests sit in `pm-stack/console/test/` (the edge and direct tests). The exact per-Worker test command beyond the console edge's is UNVERIFIED in the sources this chapter grounds on; read the Worker's own `package.json` before running it.
 
-One registry test stands apart. `pm-stack/platform/workers.test.ts` holds `pm-stack/platform/workers.json` to the repository's wrangler files: a Worker added to the repository without a registry entry, or a registry entry with no wrangler file behind it, fails that test. The stack workflow runs it in the `pm-stack/platform/` directory. The registry lists 22 Workers; its README's count of eighteen is stale (D6).
+One registry test stands apart. `pm-stack/platform/workers.test.ts` holds `pm-stack/platform/workers.json` to the repository's wrangler files: a Worker added to the repository without a registry entry, or a registry entry with no wrangler file behind it, fails that test. The stack workflow runs it in the `pm-stack/platform/` directory. The registry lists 23 Workers; its README now states the same figures (its earlier count of eighteen was stale, D6, corrected 2026-11-30).
 
 ## The Python and shell suites
 

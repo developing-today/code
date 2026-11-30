@@ -49,7 +49,7 @@ Three parts of the stack do not deploy by the laptop rebuild:
 
 The notify relay Worker, `pm-notify`, is recorded in `workers.json` as not deployed, with a null address (D5). Do not treat the relay as part of a working installation: the dead-man's switch and the edge answer routes do not exist in production.
 
-The Workers registry itself is `pm-stack/platform/workers.json`, which lists 22 Workers. The platform README still says eighteen; the JSON is the live list, held to the repository's wrangler files by `workers.test.ts` (D6).
+The Workers registry itself is `pm-stack/platform/workers.json`, which lists 23 Workers. The platform README now states the same figure (its earlier count of eighteen was stale, D6, corrected 2026-11-30); the JSON is the live list, held to the repository's wrangler files by `workers.test.ts` (D6).
 
 ## Keeping the laptop clone current
 
