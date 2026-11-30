@@ -2101,6 +2101,16 @@ setTimeout(() => {
         todayContext(),
         programSources(),
         commentIdentities(),
+        // #14060 remaining slice: precompute the registry projection in
+        // the boot warm-up so the first /sessions or /api/registry.json
+        // request does not pay the cold merge on the request path (feed
+        // parse + laptop map + store merge; 36 s cold first hit in the
+        // #14060 filing, ~0.09 s warm). registry() shares one in-flight
+        // computation with request-path callers and keeps the merged
+        // snapshot while its inputs are unchanged, so this call costs
+        // later requests nothing, and a request landing mid-warm waits
+        // only for the remainder of the merge, never a second one.
+        source.registry(),
       ]);
       // #9781: warm the briefs' latest comments for the program pool
       // too — the board briefs read a subset of the same refs, so one
