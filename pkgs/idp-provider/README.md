@@ -99,9 +99,16 @@ SAML IdP metadata is served at `/saml/metadata` when
 `IDP_PROVIDER_SAML_KEY` points to the encrypted Slice 2 SAML private
 key. The passphrase comes from the existing `IDP_CA_PASSPHRASE`
 environment variable. Startup checks that the key matches the
-published SAML certificate. This metadata slice does not yet enable
-SAML sign-in; the Redirect request and POST response flow is the next
-implementation step.
+published SAML certificate.
+
+The SAML signing key is a served set, following the Slice 5 OIDC
+rollover pattern (S4 parity): `IDP_PROVIDER_SAML_KEYS` /
+`IDP_PROVIDER_SAML_CERTS` configure parallel key/certificate lists,
+metadata publishes every certificate in the set as its own
+`KeyDescriptor`, responses and metadata are signed with the key
+named by `IDP_PROVIDER_SAML_ACTIVE_KID`, and a rollover is publish
+the successor alongside the incumbent, flip the active kid, then
+retire the incumbent by removing its pair — no SP flag day.
 
 | Variable                                                                                | Default                                                                   | Meaning                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -115,6 +122,9 @@ implementation step.
 | `IDP_PROVIDER_OIDC_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 OIDC private key. Required when `IDP_PROVIDER_CONFIG` is set.                                                                                                               |
 | `IDP_PROVIDER_SAML_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 SAML private key; enables signed SAML metadata. Uses `IDP_CA_PASSPHRASE`.                                                                                                   |
 | `IDP_PROVIDER_SAML_CERT`                                                                | `pkgs/idp-pki/trust/saml-signing.crt.pem` (relative to the repo checkout) | Optional path override for the published SAML signing certificate.                                                                                                                                        |
+| `IDP_PROVIDER_SAML_KEYS`                                                                | _(unset)_                                                                 | Comma-separated SAML signing-key list, parallel to `IDP_PROVIDER_SAML_CERTS` (S4 rollover); overrides `IDP_PROVIDER_SAML_KEY` when set.                                                                 |
+| `IDP_PROVIDER_SAML_CERTS`                                                               | _(unset)_                                                                 | Comma-separated SAML certificate list for the metadata served set; overrides `IDP_PROVIDER_SAML_CERT` when set.                                                                                           |
+| `IDP_PROVIDER_SAML_ACTIVE_KID`                                                          | _(first certificate's kid)_                                               | Which key in the SAML set signs responses and metadata; the rest are still published.                                                                                                                     |
 | `IDP_CA_PASSPHRASE`                                                                     | _(unset)_                                                                 | Passphrase for the signing key, in process memory only (vault name `idp.ca-passphrase`). Required when `IDP_PROVIDER_CONFIG` is set. Never logged, never written to disk by the provider.                 |
 | `IDP_PROVIDER_AUDIT_DB`                                                                 | _(registry config's `audit_db_path`, else in-memory)_                     | Append-only audit SQLite path override.                                                                                                                                                                   |
 | `IDP_PROVIDER_IDENTITY_DB`                                                              | _(registry config's `identity_db_path`, else in-memory)_                  | Identity store (#13415) SQLite path override.                                                                                                                                                             |
