@@ -190,6 +190,23 @@ disagrees — `src/capabilities.ts` marks the door live and
 `src/routes/sync.ts` implements it — and this chapter follows the
 code (disagreement D31).
 
+## The secrets door
+
+The secrets door (#17180, `src/secrets-door.ts`,
+`src/routes/secrets.ts`) is the `secrets` domain's hosted front door,
+added after the five doors above. `GET /v1/secrets/lookup?name=<name>`
+answers a by-name lookup from the Cloudflare-side store and names its
+route (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
+is the sync path's write side, keeping that store current from the
+vaults — sync answers name entries only, never a value. The door has
+its own service-token scope: a token scoped to `secrets` only, recorded
+through the tenancy plane's additive source (#17074); a token scoped to
+any other door is refused here, and a secrets-scoped token is refused
+at every other door. The store is the `SECRETS_KV` namespace binding
+when declared, else the fixture store (local/dev semantics); with no
+store wired the door answers 503. Wiring the native fleet-secrets
+chain through this door is #17181.
+
 ## Sessions and the CLI
 
 The session registry (#12584) answers
