@@ -2436,6 +2436,63 @@
       },
       "status": "mapped",
       "related_issues": [17766]
+    },
+    {
+      "id": "infra.laptop-db-backup.import",
+      "paths": [
+        "infra/laptop-db-backup/tests/test_import_to_turso.py"
+      ],
+      "invocation": "python3 -I infra/laptop-db-backup/tests/test_import_to_turso.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run laptop-db-backup import regression tests (#17743)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17743,
+        17770
+      ],
+      "notes": "Hermetic script-style suite; prints its tests-passed line and exits non-zero on failure. Wiring landed by #17743 (PR #17750) in scripts-test.yml; registered by #17770 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "infra.laptop-db-backup.leg-wiring",
+      "paths": [
+        "infra/laptop-db-backup/tests/test_leg_wiring.py"
+      ],
+      "invocation": "python3 -I infra/laptop-db-backup/tests/test_leg_wiring.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run laptop-db-backup leg wiring regression tests (#17743)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17743,
+        17770
+      ],
+      "notes": "Hermetic script-style suite; prints its tests-passed line and exits non-zero on failure. Wiring landed by #17743 (PR #17750) in scripts-test.yml; registered by #17770 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "infra.laptop-db-backup.restore-drill",
+      "paths": [
+        "infra/laptop-db-backup/tests/test_restore_drill.py"
+      ],
+      "invocation": "python3 -I infra/laptop-db-backup/tests/test_restore_drill.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run laptop-db-backup restore drill regression tests (#17743)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17743,
+        17770
+      ],
+      "notes": "Hermetic script-style suite; prints its tests-passed line and exits non-zero on failure. Wiring landed by #17743 (PR #17750) in scripts-test.yml; registered by #17770 (orphan census, lane 0900-GS)."
     }
   ],
   "waivers": []
