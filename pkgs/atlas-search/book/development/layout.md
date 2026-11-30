@@ -51,11 +51,24 @@ The full crate inventory is [The crates](../library/crates.md).
 
 ### `worker/` — the Cloudflare Worker
 
-The hosted surface, in TypeScript: `src/index.ts` (routing and the gate),
-`src/mcp.ts` (the MCP endpoint), `src/search.ts` (the one search execution
-path), `src/service.ts` (the client for the laptop service), `src/cache_do.ts`
-(the per-query Durable Object cache), `src/hot_cache.ts` (the D1 hot-cache
-storage layer), `src/key.ts`, `src/space.ts` and `src/body.ts`. Beside the
+The hosted surface, in TypeScript — 25 source files: `src/index.ts` (routing
+and the gate), `src/mcp.ts` (the MCP endpoint), `src/mcp_auth.ts` (the
+`AGENT_TOKENS` identity map, #8625), `src/mcp_policy.ts` (per-agent query
+ceilings), `src/search.ts` (the one search execution path), `src/service.ts`
+(the client for the laptop service), `src/version.ts` (the deployed-commit
+answer for `GET /version`), `src/cache_do.ts` (the per-query Durable Object
+cache), `src/hot_cache.ts` (the D1 hot-cache storage layer), `src/admission.ts`
+(hot-cache admission: heat counters, quotas, the LRU eviction sweep),
+`src/freshness.ts` (the hot-cache freshness evaluator), `src/invalidation.ts`
+(tenant hot-cache invalidation), `src/measurement.ts` (the hot-cache
+measurement report), `src/read_path.ts` (read-path hot-cache integration),
+`src/retained_object.ts` (the retained-object store, #9140) with its families
+`src/recommendation_history.ts`, `src/search_history.ts` and
+`src/hot_snapshot.ts`, its reports `src/audit_report.ts` and
+`src/retention_report.ts`, and the recommendation accumulator
+`src/recommendation_do.ts` with its paging state machine
+`src/recommendation_state.ts`; then `src/key.ts`, `src/space.ts` and
+`src/body.ts`. Beside the
 sources: `test/` (the vitest suite), `migrations/` (the D1 migration
 `0001_hot_cache.sql`), `package.json`, `wrangler.toml` (local development and
 tests) and `cloudflare.config.ts` (the deploy source of truth — the two
