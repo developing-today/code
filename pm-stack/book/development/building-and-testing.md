@@ -67,7 +67,7 @@ CI in this repository runs on `main` only; pull requests merge without CI and ve
 1. **`.github/workflows/pm-stack-tests.yml`** — the stack suite. It runs on `workflow_dispatch` and on a nightly schedule (`17 7 * * *`), not on every push, per the repository's nightly-main-CI policy recorded in the workflow header. Its jobs: a provenance job (the aggregator provenance matrix, 5-minute timeout) and a test job (20-minute timeout) that installs and tests the aggregator, the projector, and pm-dispatch with Bun; installs the console edge's type-check tools with Node 24; runs the platform registry test; and then runs the named Python and shell suites above, each asserted to exist before it runs.
 2. **`.github/workflows/pm-aggregator-tests.yml`** — a second aggregator workflow exists in the tree. Its trigger and job shape are UNVERIFIED from the sources read for this chapter.
 
-Worker deployment has its own workflows outside these two: the console edge deploys from Actions per the platform registry, and the message-bridge Worker deploys by `message-bridge-deploy.yml`. The decision-events Worker is deployed by hand, per the registry. The per-Worker deploy triggers are UNVERIFIED beyond those registry statements.
+Worker deployment has its own workflows outside these two: the console edge deploys from Actions per the platform registry, and the message-bridge Worker deploys by `message-bridge-deploy.yml`. The decision-events Worker is deployed from GitHub Actions, per the registry (`decision-events-worker-deploy.yml`). The per-Worker deploy triggers are UNVERIFIED beyond those registry statements.
 
 ## What a green run proves, and what it does not
 
