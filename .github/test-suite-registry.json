@@ -1695,6 +1695,20 @@
       "related_issues": [14999]
     },
     {
+      "id": "dot-bridge.site.test-helpers",
+      "paths": ["pkgs/dot-bridge/site/scripts/test-helpers.sh"],
+      "invocation": "bash pkgs/dot-bridge/site/scripts/test-helpers.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dot-bridge site build/staging contract tests (#17793)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17793: the hermetic dot-bridge site build/staging contract suite (prepare-site-source argument refusal, build/validate stale-artifact and symlink refusal, clean build, Worker test.mjs) now runs as an explicit scripts-test step. The package's two Python suites were wired separately by #17745.",
+      "related_issues": [17793]
+    },
+    {
       "id": "cf.record-worker-deploy",
       "paths": ["scripts/tests/test_record_worker_deploy.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v",

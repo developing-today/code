@@ -199,6 +199,10 @@ jobs:
         run: |
           test -f infra/github-backup/systemd/test-rehost-arguments.sh
           bash infra/github-backup/systemd/test-rehost-arguments.sh
+      - name: Run dot-bridge site build/staging contract tests (#17793)
+        run: |
+          test -f pkgs/dot-bridge/site/scripts/test-helpers.sh
+          bash pkgs/dot-bridge/site/scripts/test-helpers.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh
