@@ -30,6 +30,7 @@ HASH=$(curl -s -X POST "$ORIGIN/api/save" -H 'content-type: application/json' -d
 echo "[probeB] save hash=$HASH"
 echo "[probeB] p1 /api/files has-name: $(curl -s "$ORIGIN/api/files" | grep -c "$NAME")"
 echo "[probeB] p1 /edit doc-id: $(curl -s "$ORIGIN/edit/$NAME" | grep -o 'data-doc-id="[^"]*"' | head -1)"
+echo "[probeB] sleeping ${PROBE_DELAY:-0}s before SIGTERM"; sleep "${PROBE_DELAY:-0}"
 
 kill -TERM $SRV; wait $SRV 2>/dev/null; echo "[probeB] p1 exit=$?"
 sleep 1
