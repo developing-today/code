@@ -115,17 +115,19 @@ loads must be the same one. The main package compiles in
 
 ### `docs/` — package-local notes
 
-Exactly three files: `external-set-enumeration.md` (the external-corpus
+Six files: `external-set-enumeration.md` (the external-corpus
 candidate list, #6023), `memory-integration-design-8567.md` (the memory
-integration decision, #8567) and `owner-inventory-matcher.md` (the Layer 3
-owner-inventory matcher note). The large design archive — including the
+integration decision, #8567), `owner-inventory-matcher.md` (the Layer 3
+owner-inventory matcher note) and `repo-docs-connector.md` (the repo-docs
+corpus connector note, #8626), plus the book-coverage checker pair
+`check_book_coverage.py` and its test `test_book_coverage.py`. The large design archive — including the
 design of record — does **not** live here; it lives in the repository-root
 `doc/` directory.
 
 ### `atlas_search.py` — the Python reference
 
 The Python implementation the Rust crates port, kept permanently as the
-eval instrument and parity reference. The in-repo copy is 1,629 lines. (The
+eval instrument and parity reference. The in-repo copy is 1,674 lines. (The
 design of record describes a 1,177-line Python file; that number is true of
 the older hatch-personal copy, not of this one — where a chapter cites "the
 Python reference", it means this file.) Its own header points at a
