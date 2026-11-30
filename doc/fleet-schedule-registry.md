@@ -724,9 +724,9 @@ registered. The primary user's repos are maintained by git's own
 per-user launchd agents, which `git maintenance start` installs outside
 Nix; they are not recorded here until a review reads them on the Mac.
 
-## Surface 6 — PM-stack process intervals (14 entries)
+## Surface 6 — PM-stack process intervals (15 entries)
 
-Recurring loops owned by PM-stack processes (aggregator, console, dispatch). These are not
+Recurring loops owned by PM-stack processes (aggregator, console, dispatch, projector). These are not
 external scheduler surfaces; this inventory records timers that run only
 while the service is alive.
 
@@ -746,6 +746,7 @@ while the service is alive.
 | Alert engine tick (#3676) | developing-today/code | `cfg.alerts.tickMs` (default 60 seconds) | live aggregator process only (live mode) | issue #3676 | `pm-stack/aggregator/src/alerts.ts` (`startAlertEngine`); started in `src/server.ts` live mode only | not recorded | Remove if the alert throat's delivery/escalation engine is retired | not recorded | 2026-11-30 |
 | Actions-exec applier (#14043 S3) | developing-today/code | every 60 seconds (first pass 10 seconds after start) | live aggregator process only (live mode) | issue #14043 | `pm-stack/aggregator/src/actions-exec-apply.ts` (`startActionsExecApplier`); started in `src/server.ts` live mode only | not recorded | Remove if broker answers stop being applied in-process; timer is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
 | Notify-relay heartbeat (#8569) | developing-today/code | every 60 seconds | live aggregator process only; a no-op until `PM_AGG_NOTIFY_RELAY_URL` is set | issue #8569 | `pm-stack/aggregator/src/notify-relay.ts` (`NOTIFY_RELAY_HEARTBEAT_MS`); started by `startNotifyRelay` in `src/server.ts` | not recorded | Remove if the pm-notify relay mirror is retired | not recorded | 2026-11-30 |
+| Projector health-snapshot refresh (#9850) | developing-today/code | every 15 seconds + immediate refresh at process start | live projector process only | issue #9850 | `pm-stack/projector/src/server.ts` (`HEALTH_REFRESH_MS`); started by `serve()` in `src/server.ts` | not recorded | Remove if /health stops serving the background-refreshed snapshot; timer is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
 
 Surface 6 amended 2026-11-30 by lane 0900-CN for issue #17393:
 seven rows (freshness reconciler, snapshot ingest, GitHub hot-list
@@ -755,6 +756,15 @@ the aggregator's live-mode interval loops at main `56da0dbdf0`
 (every `setInterval` loop started from
 `pm-stack/aggregator/src/server.ts` in live mode, diffed against
 this table — zero missing after this amendment).
+
+Surface 6 amended 2026-11-30 by lane 0900-FU for issue #17644:
+one row (projector health-snapshot refresh) was backfilled from a
+scripted census of every `setInterval` loop in `pm-stack/*/src` at
+main `0f75031468` — the projector's `serve()` health loop was the
+only live process interval outside this table (per-session polling
+in `aggregator/src/prompt-ws.ts` and browser-side timers in
+`aggregator/src/render-*.ts` are not process loops), and the
+surface header now names the projector among the owning processes.
 
 PM-core coexistence note (2026-11-27, issue #16056): the two PM-core rows
 above run the quota (15m) and fleet-feed (5m) cadences in-process in the
@@ -768,7 +778,7 @@ kill-collector drill pauses the in-process feed job through its
 state-file gate and refuses to run while the legacy collector timer
 remains active.
 
-## Surface 7 — Cloudflare Worker cron triggers (10 entries)
+## Surface 7 — Cloudflare Worker cron triggers (11 entries)
 
 Cron triggers on Cloudflare Workers in this account, from each Worker's
 `wrangler.jsonc` (`triggers.crons`) and deployed from the flake. They
@@ -789,6 +799,7 @@ schedules listing.
 | `github-ci C2 drain age sweep` (Worker cron trigger, declared, takes effect on the next github-ci deploy) | developing-today/code | `*/5 * * * *` (every 5 min UTC)   | declared in the Worker's `wrangler.toml`; on each tick the scheduled handler reads every C2 queued kind's oldest item past its `drain:<kind>` cursor in the fleet-queue store and sets `drain-due:<kind>` when the oldest reaches the kind's age threshold in `pkgs/github-ci/worker/src/thresholds.ts` (the age leg of the threshold drain, design D4.2); a standing signal is never moved, and the count leg fires on append in the same Worker          | issue #15834  | `pkgs/github-ci/worker/` (`wrangler.toml` `[triggers]`, `src/index.ts` `scheduled`, `src/drain.ts`)               | a few store reads per tick (one cursor + one oldest read per queued kind) | Remove the trigger if the signals misfire (drain-due set for kinds under their age threshold) or the drain runner (C2-S2) replaces the signal mechanism | 2026-11-26 | 2026-11-26  |
 
 | `pm-dispatch-hosted heartbeat` (Worker cron trigger, declared, not deployed) | developing-today/code | `*/15 * * * *` (every 15 min UTC) | declared in the package's `wrangler.toml` but not deployed: the trigger takes effect when the coordinator's deploy of the pm-dispatch-hosted Worker (#16886, slice 1 of #16850) lands; on each tick the scheduled handler writes one heartbeat row into the Worker's own `dispatch_hosted_meta` table in the D1 fleet-dispatch-jobs store, through the d1-gateway — no scheduling, no launches, no writes to `jobs` (the laptop programme remains the only scheduler in this slice) | issue #16886 | `pm-stack/dispatch-hosted/` (`wrangler.toml` `[triggers]`, `src/index.ts` `scheduled`, `src/jobs.ts` `heartbeat`) | one small D1 write per tick | Remove the trigger if a later #16850 slice gives the hosted control plane the real wake cadence or the package's deployment is retired | 2026-11-29 | 2026-11-29 |
+| `fleet-conductor-hosted heartbeat` (Worker cron trigger, declared; live state not verified, #17653) | developing-today/code | `*/15 * * * *` (every 15 min UTC) | declared in the package's `wrangler.toml`; on each tick the scheduled handler writes one heartbeat row into the Worker's own `conductor_hosted_meta` table in the D1 fleet-conductor store, naming the lease holder it observed — no conducting, no dispatches, no lease claims (the laptop conductor remains the only conductor in this slice; the cycle slice sets the real wake cadence) | issue #16851 | `pkgs/fleet/conductor-hosted/` (`wrangler.toml` `[triggers]`, `src/index.ts` `scheduled`) | one small D1 write per tick | Remove the trigger if the #16851 cycle slice gives the hosted conductor its real wake cadence or the package's deployment is retired | 2026-11-29 | 2026-11-30 |
 | `lab-ops-hub daily maintenance` (Worker cron trigger, declared; live state not verified, #17373) | developing-today/code | `23 4 * * *` (daily 04:23 UTC) | declared in the package's `wrangler.jsonc`; on each tick the scheduled handler trims the usage ledger (90d) and refreshes the KV machines-list snapshot (package README, Cron Triggers row) | issue #17373 | `pkgs/lab-ops-hub/` (`wrangler.jsonc` `triggers.crons`, `src/index.ts` `scheduled`) | one ledger trim + KV refresh per day | Remove the trigger if the ledger/KV maintenance moves to another surface or the hub is retired | not recorded | 2026-11-30 |
 | `atlas-search retention cycle` (Worker cron trigger, declared; live state not verified, #17373) | developing-today/code | `17 */6 * * *` (every 6h at :17 UTC) | declared in the Worker's `wrangler.toml`; each scheduled event runs one retention cycle over the `RETAINED` store (`runScheduledCycle`) | issue #17373 | `pkgs/atlas-search/worker/` (`wrangler.toml` `[triggers]`, `src/index.ts` `scheduled`) | one retention cycle per tick | Remove the trigger if retention moves in-process or the Worker is retired | not recorded | 2026-11-30 |
 | `id-hosted-worker GC sweep` (Worker cron trigger, declared; live state not verified, #17373) | developing-today/code | `23 */6 * * *` (every 6h at :23 UTC) | declared in the Worker's `wrangler.toml`; the scheduled handler drives the public-plane Durable Object's GC sweep (see `src/public-plane-do.ts` §2) | issue #17373 | `pkgs/id/hosted-worker/` (`wrangler.toml` `[triggers]`, `src/worker.ts` `scheduled`) | one GC sweep per tick | Remove the trigger if the sweep is replaced by lazy expiry or the hosted Worker is retired | not recorded | 2026-11-30 |

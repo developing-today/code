@@ -56,11 +56,11 @@ Each module below becomes available at the `id::` path shown. Feature gates are 
 
 From `id-core`: `abuse`, `access`, `admission_gate`, `connectivity`, `discovery`, `frames`, `holders`, `membership`, `migration_control`, `rejection`, `residency`, `sync_method`, `tuple`, `waiting`; plus `petname` and `world_presentation` under `world`, and `qr` under `web`.
 
-From `id-events`: `attestation`, `event_store`, `event_sync`, `idset`, `local_claims`, `local_events`.
+From `id-events`: `attestation`, `event_store`, `event_sync`, `idset`, `local_claims`, `local_events`; plus `events_admission` (the `id_events::admission` module, renamed at the facade to disambiguate it from `id_store::admission`).
 
 From `id-store`: `admission`, `chain`, `chat`, `chat_anchor`, `documents`, `issuer_rotation`, `media`, `note_links`, `notes`, `search`, `store`, `tag_claims`, `tag_index`, `tags`, `turso`; plus `session_checkpoint` under `world`.
 
-From `id-sync`: `chained_message`, `dht`, `log_sync`, `transfer`. The `dht` module itself is feature-built inside `id-sync`.
+From `id-sync`: `chained_message`, `dht`, `log_sync`, `transfer`; plus `sync_admission` (the `id_sync::admission` module, renamed at the facade to disambiguate it from `id_store::admission`). The `dht` module itself is feature-built inside `id-sync`.
 
 From `id-directory`: `keyset`, `invite`, `invites` unconditionally; `directory`, `directory_auth`, `directory_log`, `directory_mail`, `directory_view`, and `seitan` under `world`.
 
