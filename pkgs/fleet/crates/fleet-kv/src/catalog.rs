@@ -107,6 +107,12 @@ pub const DOOR_NAMESPACE_SCOPE: &str = "SELECT scope_kind, shared_scope_id FROM 
 pub const DOOR_NAMESPACE_PLACEMENT: &str = "SELECT jurisdiction, tier FROM kv_namespace_placement
          WHERE registry_id = ?1 AND namespace = ?2";
 
+/// The query the group door runs on the shared primary to learn whether a
+/// grant authorizes a group database for a namespace. No row: the pipeline
+/// is refused (a group database exists only behind a `kv_grants` row).
+pub const DOOR_GROUP_GRANT: &str = "SELECT group_id FROM kv_grants
+         WHERE database_name = ?1 AND registry_id = ?2 AND namespace = ?3";
+
 /// Every statement the client sends to the central primary.
 pub fn entries() -> Vec<Entry> {
     use Class::{Admin, Read, Write};
@@ -265,6 +271,7 @@ pub fn is_known(sql: &str) -> bool {
     find(sql).is_some()
         || sql == DOOR_NAMESPACE_SCOPE
         || sql == DOOR_NAMESPACE_PLACEMENT
+        || sql == DOOR_GROUP_GRANT
         || [
             central::MIGRATIONS_TABLE,
             central::MIGRATIONS_READ,
@@ -290,6 +297,7 @@ pub fn document() -> serde_json::Value {
         "admin_door": "kv-admin",
         "door_namespace_scope": DOOR_NAMESPACE_SCOPE,
         "door_namespace_placement": DOOR_NAMESPACE_PLACEMENT,
+        "door_group_grant": DOOR_GROUP_GRANT,
         "statements": entries().iter().map(|entry| json!({
             "name": entry.name,
             "class": entry.class.as_str(),
@@ -389,7 +397,7 @@ mod tests {
         for sql in entries()
             .iter()
             .map(|entry| entry.sql)
-            .chain([DOOR_NAMESPACE_SCOPE])
+            .chain([DOOR_NAMESPACE_SCOPE, DOOR_GROUP_GRANT])
         {
             let args = vec![Value::Null; central::highest_parameter(sql)];
             // Prepared and run inside a transaction the test then drops: a

@@ -131,6 +131,11 @@ export interface AuthDeps {
    * Absent → the kv door fails closed with 503, like unconfigured
    * auth. */
   kvPrimary?: KvPrimary;
+  /** Granted group databases (#13316, src/kv-door.ts), by database
+   * name: the Turso DBs the group door forwards grant-checked
+   * pipelines to. Absent (or a name absent) → the group door fails
+   * closed with 503 group_db_unprovisioned for that database. */
+  kvGroupPrimaries?: ReadonlyMap<string, KvPrimary>;
   /** The kv blob bucket (#13318, src/kv-blobs.ts). Absent → the blob
    * upload door fails closed with 503. */
   kvBlobs?: KvBlobBucket;
