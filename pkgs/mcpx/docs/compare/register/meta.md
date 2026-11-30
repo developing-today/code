@@ -17,7 +17,7 @@ travel end to end. It replaces the per-hop keys correctly, but drops everything 
 trace context and opencode v2's per-session isolation hint. The per-request version, capability, client and server
 identity keys are rows in [lifecycle-versioning.md](lifecycle-versioning.md) (LV-19..LV-22).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

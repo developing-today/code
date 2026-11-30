@@ -18,7 +18,7 @@ result carries is registered with lifecycle. For mcpx the point is that its `req
 `Mcp-Session-Id` that 2026 removed, so the mechanism works only for 2026 hosts that behave like legacy ones (MRTR-08), and
 that results routed through it come back flattened to text (MRTR-19).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

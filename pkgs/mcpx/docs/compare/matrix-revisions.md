@@ -14,9 +14,9 @@ description:  every method, notification, capability field, content type,
 What the specification defines, revision by revision. This page is about the
 specification only; what mcpx does with each row is in
 [matrix-mcpx.md](matrix-mcpx.md) and, per difference, in the
-[register](README.md#the-register). Every row names one source; sources are
+[register](./#the-register). Every row names one source; sources are
 at `modelcontextprotocol/modelcontextprotocol` commit `046fa30` (conventions in
-[README.md](README.md#citations)).
+[README.md](./#citations)).
 
 Columns: `24-11` = 2024-11-05, `25-03` = 2025-03-26, `25-06` = 2025-06-18,
 `25-11` = 2025-11-25, `26-07` = 2026-07-28.
