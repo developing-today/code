@@ -5634,6 +5634,7 @@ dependencies = [
  "iroh-blobs",
  "iroh-docs",
  "iroh-gossip",
+ "libc",
  "mime_guess",
  "p2panda-core",
  "proptest",
