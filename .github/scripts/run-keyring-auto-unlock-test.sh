@@ -56,11 +56,20 @@ else
   sudo install -m 0644 .github/scripts/dbus-session.conf /etc/dbus-1/session.conf
 fi
 
-# --inputs-from pins the bare `nixpkgs` registry name to this repo's
-# locked flake input, i.e. the exact nixpkgs the deployed hosts build
-# from (follows chain resolved by the lock file).
-exec nix shell --inputs-from "${ROOT}" \
-  nixpkgs#gnome-keyring nixpkgs#keyutils nixpkgs#dbus nixpkgs#systemd \
+# The nixpkgs pin is read from this repo's flake.lock (the `nixpkgs`
+# node): leg 1's locked-fresh-state presentation is a property of
+# that pin's gnome-keyring. The follows-chain head (gnome-keyring 50)
+# presents the fresh default collection unlocked and fails leg 1 —
+# firsthand, nix-ci run 46537825474 on this branch.
+NIXPKGS_REV="$(python3 -c 'import json; print(json.load(open("flake.lock"))["nodes"]["nixpkgs"]["locked"]["rev"])')"
+[ -n "${NIXPKGS_REV}" ] || {
+  echo "could not read nixpkgs rev from flake.lock" >&2
+  exit 1
+}
+exec nix shell "github:NixOS/nixpkgs/${NIXPKGS_REV}#gnome-keyring" \
+  "github:NixOS/nixpkgs/${NIXPKGS_REV}#keyutils" \
+  "github:NixOS/nixpkgs/${NIXPKGS_REV}#dbus" \
+  "github:NixOS/nixpkgs/${NIXPKGS_REV}#systemd" \
   --command env \
   STASH_BIN="${STAGE}/keyring-password-stash" \
   UNLOCK_BIN="${STAGE}/keyring-auto-unlock" \
