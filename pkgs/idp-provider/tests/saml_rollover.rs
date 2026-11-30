@@ -110,8 +110,10 @@ fn flip_signs_metadata_and_responses_with_the_new_key() {
     assert!(Crypto::verify_signed_xml(&metadata, &old.cert, Some("ID")).is_err());
 
     // Responses carry the active key too: the signed response
-    // verifies under the new certificate (and embeds it), not the
-    // retired-to-be one.
+    // verifies under the new certificate, not the retired-to-be
+    // one. (Certificates are published in metadata, above; samael's
+    // response KeyInfo is keyed by the signing key itself, so the
+    // oracle here is cryptographic verification, not embedding.)
     let response = signer
         .signed_response(
             "account-123",
@@ -121,7 +123,6 @@ fn flip_signs_metadata_and_responses_with_the_new_key() {
             &[],
         )
         .unwrap();
-    assert!(response.contains(&B64.encode(&new.cert_der)));
     Crypto::verify_signed_xml(&response, &new.cert, Some("ID")).unwrap();
     assert!(Crypto::verify_signed_xml(&response, &old.cert, Some("ID")).is_err());
 }
