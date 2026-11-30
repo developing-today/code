@@ -225,10 +225,22 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 | `offers` | List every offer with its claims.                                                                                                                                                                                                                           |
 | `agents` | List registered agents and groups with unread counts.                                                                                                                                                                                                       |
 | `log`    | Read bridge message history with filters.                                                                                                                                                                                                                   |
+| `pipeline` | The unified owner feed over connector messages, fleet mailboxes and notes, with real senders shown; filterable by kind, sender, receiver, surface, batch and work state.                                                                             |
+| `directory` | The unified agents list: fleet registry and note identities, each row marked by surface.                                                                                                                                                          |
+| `credentials` | Per-agent credential state (active or revoked, live scopes; never a hash).                                                                                                                                                                        |
+| `revoke` | Revoke an agent's fleet credentials (`--agent`) or a notes identity's tokens (`--identity`) — the owner's kill switch.                                                                                                                              |
+| `mint-enroll` | Mint a bootstrap enroll token bound to an agent (and kind, groups, notes identity); the value is printed once, in that answer only.                                                                                                              |
+| `enroll-tokens` | List every minted bootstrap token's state (pending, used, expired, revoked; never a hash or a value).                                                                                                                                             |
+| `revoke-enroll` | Revoke unused bootstrap tokens: an agent's pending ones, or one token by its stored hash.                                                                                                                                                         |
+| `wake-hooks` | List every wake hook (address, kind, host; never the token or the path), or set/remove one.                                                                                                                                                         |
+| `mint-credential` | Mint a per-agent credential directly; the value is printed once, in that answer only.                                                                                                                                                            |
 | `hello`  | Register or refresh an agent and its groups.                                                                                                                                                                                                                |
 | `inbox`  | Read unread messages or commands; can mark returned rows read or wait for arrivals.                                                                                                                                                                         |
 | `post`   | Reply to central or send a message/instruction to an address.                                                                                                                                                                                               |
 | `ack`    | Mark one or more inbound messages read.                                                                                                                                                                                                                     |
+| `work`   | Record the work-item lifecycle of your own instructions (acted, queued, done); states move only forward, from received.                                                                                                                             |
+| `exchange` | Trade a single-use bootstrap token for the agent's own credentials, stored in the vault by name; the values are never printed.                                                                                                                    |
+| `notes`  | Send, read and ack notes to class/name identities with the calling identity's notes token.                                                                                                                                                          |
 | `health` | Check the bridge health endpoint.                                                                                                                                                                                                                           |
 
 `fleet bridge --help` lists the central and agent forms and their accepted flags.
@@ -362,17 +374,23 @@ standalone artifact).
 
 | Group        | Verbs                           | Purpose                                                                                                                                                      |
 | ------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                                              |
-| `issuer`     | create, inspect, list           | Issuer sets under a named root.                                                                                                                              |
-| `leaf`       | issue, inspect, list            | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
+| `root`       | create, renew, rotate, replace, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                              |
+| `issuer`     | create, renew, rotate, replace, inspect, list | Issuer sets under a named root.                                                                                                                              |
+| `leaf`       | issue, renew, rotate, inspect, list | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
 | `ocsp`       | sign, inspect, test             | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                                                       |
+| `revoke`     | leaf, issuer, root              | Revoke a leaf, an issuer, or a root.                                                                                                                         |
+| `crl`        | generate, inspect, verify       | Certificate revocation lists.                                                                                                                                |
 | `chain`      | build, test                     | Signature-verified certificate paths under selected trust sets.                                                                                              |
 | `bundle`     | inspect                         | Verify and read a bundle manifest and its indexed artifacts.                                                                                                 |
+| `format`     | convert, verify                 | Convert and verify certificate and key formats (PEM/DER, PKCS#12 identity archives, public JWK).                                                             |
 | `inventory`  | list, show, search, audit       | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
 | `key`        | generate, inspect               | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                                        |
-| `publish`    | plan, verify                    | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
-| `profile`    | list, show                      | The built-in profiles.                                                                                                                                       |
-| `algorithms` | list, describe                  | Supported signature algorithms.                                                                                                                              |
+| `publish`    | plan, apply, verify             | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
+| `dns`        | plan, render, verify            | Offline CAA + TLSA/DANE change-sets.                                                                                                                         |
+| `batch`      | validate, plan, apply, status   | Reviewed, all-or-nothing batch operations.                                                                                                                   |
+| `trust`      | export, stage, ack, activate, retire, status, inspect, pin, verify, install-plan | Trust over a root set (documentation/output only; nothing installs trust).                                                               |
+| `profile`    | list, show, validate, scaffold  | The built-in profiles.                                                                                                                                       |
+| `algorithms` | list, describe, benchmark, doctor | Supported signature algorithms.                                                                                                                            |
 | `explain`    | [topic]                         | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                                                   |
 | `doctor`     | —                               | Distinguish implemented capabilities from deferred ones.                                                                                                     |
 
@@ -411,6 +429,7 @@ The owner and context come only from the launch-identity record the session laun
 | `jobs`                                                  | List laptop jobs.                                  |
 | `kill JOB`                                              | Stop a laptop job.                                 |
 | `exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...` | Execute a guarded command and wait for its result. |
+| `exec-batch FILE.json`                                  | Execute the batch of guarded commands named in a JSON file. |
 | `run [--cwd DIR] [--shell] -- CMD...`                   | Submit a guarded laptop command as a job.          |
 | `poll JOB [--wait SECS]`                                | Read a job result or wait for it to finish.        |
 | `fetch REMOTE_PATH LOCAL_PATH`                          | Fetch a file from the laptop.                      |

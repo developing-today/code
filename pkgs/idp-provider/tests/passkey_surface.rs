@@ -294,15 +294,8 @@ async fn passkey_surface_binding_and_attachment_shapes() {
 
     // The whole surface run is in the append-only history, in
     // order, under the established-session actor.
-    let events: Vec<&str> = h
-        .flow
-        .passkeys
-        .store()
-        .events()
-        .expect("events")
-        .iter()
-        .map(|e| e.event.as_str())
-        .collect();
+    let stored_events = h.flow.passkeys.store().events().expect("events");
+    let events: Vec<&str> = stored_events.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(
         events,
         vec![

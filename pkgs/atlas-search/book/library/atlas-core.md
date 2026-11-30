@@ -132,10 +132,11 @@ fixtures recorded from the production Python module.
 | `shingles`        | Token shingles and the Jaccard rescore signal: a third signal applied only at rescore time over the fused candidate union, never a retrieval scorer. Off by default in the shipped parameters                                                                                                        |
 | `version`         | The version strings for the Atlas CLI family (#13279 part 2): every Atlas binary reports `<package version>+g<source revision>` from `--version`, with the revision baked by atlas-core's build script (`ATLAS_SOURCE_REV`); a build with no git history reports `unknown` rather than inventing one |
 
-Four binaries live in this crate's `src/bin/` — `atlas-classify`,
-`atlas-eval`, `atlas-github-comments` and `atlas-sweep` — each a thin front
-end over the module of the same job. Three examples (`live_smoke`,
-`retrieval_proof`, `shard_bench`) exercise the library against live stores.
+Five binaries live in this crate's `src/bin/` — `atlas-classify`,
+`atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments` and
+`atlas-sweep` — each a thin front end over the module of the same job. Four
+examples (`live_smoke`, `remediation_inventory`, `retrieval_proof`,
+`shard_bench`) exercise the library against live stores.
 
 ## Key public types
 

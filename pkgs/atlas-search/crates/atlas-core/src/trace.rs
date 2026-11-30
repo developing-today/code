@@ -398,6 +398,13 @@ pub fn build_trace_record(
             "rescore": "none",
         }),
     );
+    parameters.insert(
+        "multipliers".into(),
+        json!({
+            "fts": opts.parameters.fts_multiplier,
+            "vector": opts.parameters.vector_multiplier,
+        }),
+    );
     parameters.insert("filters".into(), filters.describe());
 
     let mut per_shard = Map::new();

@@ -328,12 +328,8 @@ fn attach_detach_and_rename_are_audited() {
         .0;
     assert_eq!(row.name, "work laptop key");
 
-    let events: Vec<&str> = store
-        .events()
-        .expect("events")
-        .iter()
-        .map(|e| e.event.as_str())
-        .collect();
+    let stored_events = store.events().expect("events");
+    let events: Vec<&str> = stored_events.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(
         events,
         vec!["passkey_register", "passkey_attach", "passkey_detach", "passkey_rename"]
