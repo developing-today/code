@@ -3299,6 +3299,18 @@ const GROUP_SAID = { platform: "The platform", fleet: "Fleet", data: "Data", id:
  * deploy went, and whether that needs looking at. */
 export function workerSaid(w, now = Date.now()) {
   if (w.state !== "in service") return { text: "Not deployed.", tone: "" };
+  // The edge's own last asking (#13494 step 3) is fresher than any
+  // deploy record: a Worker that did not answer it is said as that,
+  // and one that answered names the commit it is running.
+  if (w.check && !w.check.answering) {
+    return { text: `It did not answer the edge's check ${ago(new Date(w.check.askedAt).toISOString(), now)}.`, tone: "warn" };
+  }
+  if (w.check?.answering && w.check.commit) {
+    return {
+      text: `Answering: the edge asked ${ago(new Date(w.check.askedAt).toISOString(), now)}, and it named ${w.check.commit.slice(0, 7)} as the commit it runs.`,
+      tone: "good",
+    };
+  }
   if (w.deploy !== "actions") return { text: "In service. Deployed by hand, from a machine.", tone: "warn" };
   const run = w.run;
   if (!run) return { text: "In service. Deployed from Actions; it has not run on main yet.", tone: "" };
@@ -3438,7 +3450,11 @@ async function viewPlatform() {
         { class: "meta" },
         "One platform means each of these is deployed from Actions with a check and a way back, and is seen and managed from here. This list is the repository's own, and changes with a merge.",
       ),
-      p.checked ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`) : null,
+      p.checksAt
+        ? h("p", { class: "meta" }, `The edge last asked each of them ${ago(p.checksAt)}: which are in service below is what answered.`)
+        : p.checked
+          ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`)
+          : null,
       p.malformed ? h("p", { class: "why" }, `${p.malformed} entr${p.malformed === 1 ? "y" : "ies"} in the list could not be read and ${p.malformed === 1 ? "is" : "are"} not shown.`) : null,
     ),
   ];

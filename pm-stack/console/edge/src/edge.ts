@@ -979,6 +979,10 @@ export class Edge {
           if (this.outward.length > OUTWARD_KEPT) this.outward.splice(0, this.outward.length - OUTWARD_KEPT);
         },
       });
+      // The Platform screen's round of Worker checks (#13494 step
+      // 3) is this object's own store: the classes read it from here
+      // rather than asking this Worker from outside.
+      made.ops.workerChecksSource = async () => this.machines.lastWorkerChecks();
       this.kept = {
         ...made,
         cfg,

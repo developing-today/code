@@ -25,6 +25,10 @@ export interface Seen {
    * what he was told: that it soon will, or that it has. Absent in a
    * state written before tokens were watched. */
   tokens?: Record<string, "soon" | "expired">;
+  /** Workers the owner has been told have stopped answering the
+   * edge's checks (#13494 step 3), by name. Absent in a state written
+   * before Workers were watched. */
+  workersDown?: string[];
 }
 export const NOTHING_SEEN: Seen = { primed: false, asks: {}, hands: [], questions: 0, failed: [] };
 
@@ -73,6 +77,9 @@ interface State {
   questionCount?: { total: number } | null;
   services?: { unit: string; active: string; description?: string }[] | null;
   tokens?: TokenExpiry[] | null;
+  /** The Workers the edge's last round of checks asked, and whether
+   * each answered (#13494 step 3). Null where no round could be read. */
+  workers?: { name: string; answering: boolean }[] | null;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -99,6 +106,7 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
     failed: seen.failed,
     ...(seen.failing ? { failing: seen.failing } : {}),
     ...(seen.tokens ? { tokens: seen.tokens } : {}),
+    ...(seen.workersDown ? { workersDown: seen.workersDown } : {}),
   };
   const messages: Message[] = [];
   for (const ask of now.asks ?? []) {
@@ -275,6 +283,27 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
     for (const name of Object.keys(told)) if (!listed.has(name)) delete told[name];
     next.tokens = told;
   }
+  if (now.workers) {
+    // A Worker that has stopped answering the edge's checks is told
+    // of once, and not again until it has answered once more: the
+    // round is the edge's own asking (#13494 step 3), so a name here
+    // is a Worker in service that did not answer it. A round that
+    // could not be read (null) changes nothing, and a Worker the
+    // round no longer asks is forgotten, like a unit unlisted.
+    const down = now.workers.filter((w) => !w.answering).map((w) => w.name);
+    for (const name of down) {
+      if ((seen.workersDown ?? []).includes(name)) continue;
+      messages.push({
+        cls: "trouble",
+        title: "A Worker has stopped answering",
+        body: clip(`${name} did not answer the edge's latest check.`, 300),
+        url: "/console/#more/platform",
+        tag: `worker-${name}`,
+        actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
+      });
+    }
+    next.workersDown = down;
+  }
   return { messages: seen.primed ? messages : [], seen: next };
 }
 
@@ -294,6 +323,9 @@ export class Notifier {
     /** When the store tokens run out, where this side can read every
      * token (a machine); absent where it cannot. */
     private tokens?: () => Promise<TokenExpiry[]>,
+    /** Whether each Worker answered the edge's last round of checks
+     * (#13494 step 3); absent where no round can be read. */
+    private workers?: () => Promise<{ name: string; answering: boolean }[] | null>,
   ) {}
 
   private async load(): Promise<Seen> {
@@ -318,6 +350,9 @@ export class Notifier {
       const now = Object.fromEntries(WATCHED.map((n) => [n, this.docs.good(n)])) as State;
       // Tokens that could not be read this pass change nothing.
       if (this.tokens) now.tokens = await this.tokens().catch(() => null);
+      // A round of Worker checks that could not be read this pass
+      // changes nothing either.
+      if (this.workers) now.workers = await this.workers().catch(() => null);
       // The services as of when they were last read, not as of now.
       const { messages, seen } = changes(await this.load(), now, this.docs.goodAt("services") || this.now());
       for (const m of messages) await this.push.send(m.cls, m);
