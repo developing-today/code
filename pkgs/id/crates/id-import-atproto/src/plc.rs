@@ -447,7 +447,7 @@ mod tests {
         // fixture signs the way a real client would — a raw high-S
         // signature is rejected at the signer's own entry, before the
         // chain property under test is ever reached.
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         op["sig"] = Json::String(data_encoding::BASE64URL_NOPAD.encode(&sig.to_bytes()));
         op
     }
