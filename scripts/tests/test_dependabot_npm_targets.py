@@ -32,14 +32,40 @@ BUN_DIRS = {
 BUN_TARGETS = BUN_DIRS - {"pm-stack/voice-line-worker/ci"}
 
 
-def npm_block(text):
-    blocks = re.findall(
+def npm_blocks(text):
+    return re.findall(
         r'(?ms)^  - package-ecosystem: "npm"\n(.*?)(?=^  - package-ecosystem:|\Z)',
         text,
     )
-    if len(blocks) != 1:
-        raise AssertionError(f"expected one npm update block, found {len(blocks)}")
-    return blocks[0]
+
+
+def npm_block(text):
+    # The shared enumerated block is the one carrying a `directories:`
+    # list. Single-directory npm blocks are deliberate splits (the
+    # grok-cli ignore carrier, #15492; the atlas-search/worker vitest
+    # split, #16880) and are covered by npm_single_directories below.
+    enumerated = [
+        block
+        for block in npm_blocks(text)
+        if re.search(r"(?m)^    directories:", block)
+    ]
+    if len(enumerated) != 1:
+        raise AssertionError(
+            f"expected one enumerated npm update block, found {len(enumerated)}"
+        )
+    return enumerated[0]
+
+
+def npm_single_directories(text):
+    singles = []
+    for block in npm_blocks(text):
+        if re.search(r"(?m)^    directories:", block):
+            continue
+        match = re.search(r'(?m)^    directory: "([^"]+)"', block)
+        if not match:
+            raise AssertionError("npm block has neither directories nor directory")
+        singles.append(match.group(1))
+    return singles
 
 
 def bun_block(text):
@@ -78,7 +104,24 @@ class DependabotNpmTargetTests(unittest.TestCase):
         # The repository root is intentionally not an npm target: root
         # discovery was the path that let lock-only subdirectories enter
         # the security update job without a package.json.
-        expected = manifest_dirs - TARBALL_DIRS - BUN_DIRS - {"."}
+        # Single-directory npm blocks cover their directories through
+        # their own entries, so those directories are not expected in
+        # the enumerated list; each must still be manifest-backed and
+        # must not double-cover an enumerated target.
+        single_dirs = {
+            path.lstrip("/") for path in npm_single_directories(CONFIG.read_text())
+        }
+        for directory in single_dirs:
+            self.assertIn(
+                directory,
+                manifest_dirs,
+                f"single-directory npm target has no tracked manifest: {directory}",
+            )
+        self.assertTrue(
+            single_dirs.isdisjoint(targets),
+            "single-directory npm targets must not duplicate enumerated targets",
+        )
+        expected = manifest_dirs - TARBALL_DIRS - BUN_DIRS - {"."} - single_dirs
 
         self.assertEqual(
             targets, expected, "npm directories must match tracked npm manifests"
@@ -117,6 +160,7 @@ class DependabotNpmTargetTests(unittest.TestCase):
                     path.lstrip("/")
                     for path in list_values(npm_block(text), "directories")
                 }
+                | {path.lstrip("/") for path in npm_single_directories(text)}
             ),
             "Bun targets must not also be configured for npm",
         )
