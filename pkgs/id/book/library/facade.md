@@ -54,11 +54,11 @@ The binary entry point `src/main.rs` also stays in this package and consumes the
 
 Each module below becomes available at the `id::` path shown. Feature gates are noted; unmarked items are unconditional.
 
-From `id-core`: `abuse`, `access`, `admission_gate`, `connectivity`, `discovery`, `frames`, `holders`, `membership`, `rejection`, `residency`, `sync_method`, `tuple`, `waiting`; plus `petname` and `world_presentation` under `world`, and `qr` under `web`.
+From `id-core`: `abuse`, `access`, `admission_gate`, `connectivity`, `discovery`, `frames`, `holders`, `membership`, `migration_control`, `rejection`, `residency`, `sync_method`, `tuple`, `waiting`; plus `petname` and `world_presentation` under `world`, and `qr` under `web`.
 
 From `id-events`: `attestation`, `event_store`, `event_sync`, `idset`, `local_claims`, `local_events`.
 
-From `id-store`: `admission`, `chain`, `chat`, `chat_anchor`, `documents`, `issuer_rotation`, `media`, `note_links`, `notes`, `search`, `store`, `tag_claims`, `tag_index`, `tags`; plus `session_checkpoint` under `world`.
+From `id-store`: `admission`, `chain`, `chat`, `chat_anchor`, `documents`, `issuer_rotation`, `media`, `note_links`, `notes`, `search`, `store`, `tag_claims`, `tag_index`, `tags`, `turso`; plus `session_checkpoint` under `world`.
 
 From `id-sync`: `chained_message`, `dht`, `log_sync`, `transfer`. The `dht` module itself is feature-built inside `id-sync`.
 
