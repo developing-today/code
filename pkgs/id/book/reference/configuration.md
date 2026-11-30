@@ -14,7 +14,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 ## Environment variables: the complete table
 
-66 named variables are read across the tree: **29 production/build**, **20 bench**, **17 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 66.
+66 named variables are read across the tree: **29 production/build**, **20 bench**, **17 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further nineteen hosted-Worker bindings and vars, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 66.
 
 ### Production and build variables (29)
 
@@ -88,7 +88,7 @@ Read only in tests, test helpers, or test configuration. None affects a producti
 
 ### Hosted-Worker bindings (not process environment)
 
-The hosted Worker reads Cloudflare `Env` bindings, not process environment variables: `USERS`, `BLOBS`, `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`, plus test-only `TEST_USERS`. They are specified in [The hosted Worker API](hosted-worker.md).
+The hosted Worker reads Cloudflare `Env` bindings, not process environment variables. The front door (`src/worker.ts`, with `src/routing.ts`) reads `USERS`, `TENANT_OPS`, `PUBLIC_PLANE`, `TENANCY_DB`, `HOSTED_DIRECTORY`, `FRONT_DOOR_CALLERS`, `MIGRATION_OPERATOR_TOKEN`, `USER_CEILING_BYTES`, and the per-jurisdiction blob buckets `BLOBS_US`, `BLOBS_EU`, `BLOBS_FEDRAMP` — there is no single `BLOBS` binding; `src/routing.ts` chooses the bucket binding from the authoritative jurisdiction and fails closed without it. The `UserDO` adds `USER_REQUEST_CEILING`, `USER_REQUEST_WINDOW_SECONDS`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`; the `PublicPlaneDO` adds the secret keys `PUBLICATION_CAPABILITY_KEY` and `PUBLICATION_CDN_KEY`; the `TenantOpsDO` adds `TENANT_DELETION_COOLING_OFF_MS`. Two further names, `TENANT_DB_PROVIDER` and `TENANT_TOKEN_ISSUER`, are structural seams in the `TenantOpsDO` interface, not wrangler-provisioned bindings. Test-only `TEST_USERS` belongs to the separate test harness. They are specified in [The hosted Worker API](hosted-worker.md).
 
 ### The dynamic `env:<VAR>` credential scheme
 
