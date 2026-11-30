@@ -1,0 +1,189 @@
+// Secrets door tests (#17180). Oracles are the issue's acceptance
+// criteria and the tenancy rules of design §4.1:
+//   1. the door answers a by-name lookup from the Cloudflare-side
+//      store with the route named in the response;
+//   2. a queue-door token is refused by the secrets door, and a
+//      secrets-door token is refused by the queue door (token
+//      scoping, both directions);
+//   3. the sync path keeps the store current — writes and deletes
+//      land, and its answers name entries only, never a value.
+// Plus the house fail-closed posture: no credential -> 401, no
+// store wired -> 503, malformed name or sync body -> 400 before
+// anything is read or written.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sha256Hex, type AuthDeps } from "../src/auth.ts";
+import { configFromEnv } from "../src/config.ts";
+import { dispatch } from "../src/router.ts";
+import { FixtureSecretsStore, KvSecretsStore, SECRETS_ROUTE_NAME } from "../src/secrets-door.ts";
+import { bearerReq, BINDING_A } from "./helpers.ts";
+
+const SECRETS_TOKEN = "svc-token-for-secrets-door-a-0123456789abcdef";
+const QUEUE_TOKEN = "svc-token-for-queue-door-a-0123456789abcdef";
+
+async function makeDeps(store?: FixtureSecretsStore): Promise<AuthDeps> {
+  const fixture = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex(SECRETS_TOKEN),
+        binding_id: BINDING_A,
+        routes: ["secrets"],
+        active: true,
+        label: "secrets-door-test",
+      },
+      {
+        sha256: await sha256Hex(QUEUE_TOKEN),
+        binding_id: BINDING_A,
+        routes: ["queue"],
+        active: true,
+        label: "queue-door-test",
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_FIXTURE_JSON: fixture });
+  return store ? { config, secretsStore: store } : { config };
+}
+
+function syncReq(token: string, body: unknown): Request {
+  return bearerReq("/v1/secrets/sync", token, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+test("lookup answers by name from the store, with the route named", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  const sync = await dispatch(
+    syncReq(SECRETS_TOKEN, { entries: [{ name: "demo-secret", value: "demo-value-1" }] }),
+    deps,
+  );
+  assert.equal(sync.status, 200);
+
+  const res = await dispatch(bearerReq("/v1/secrets/lookup?name=demo-secret", SECRETS_TOKEN), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.name, "demo-secret");
+  assert.equal(body.found, true);
+  assert.equal(body.route, SECRETS_ROUTE_NAME);
+  assert.equal(body.value, "demo-value-1");
+});
+
+test("lookup of an unknown name answers found:false and no value", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  const res = await dispatch(bearerReq("/v1/secrets/lookup?name=never-synced", SECRETS_TOKEN), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.found, false);
+  assert.equal(body.route, SECRETS_ROUTE_NAME);
+  assert.ok(!("value" in body));
+});
+
+test("token scoping is refused in both directions", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  // A queue-door token at the secrets door.
+  const wrongDoor = await dispatch(bearerReq("/v1/secrets/lookup?name=demo-secret", QUEUE_TOKEN), deps);
+  assert.equal(wrongDoor.status, 403);
+  assert.equal(((await wrongDoor.json()) as { error: string }).error, "service_token_route_scope");
+  // A secrets-door token at the queue door.
+  const wrongDoorBack = await dispatch(
+    bearerReq("/v1/queue/health", SECRETS_TOKEN, { method: "POST" }),
+    deps,
+  );
+  assert.equal(wrongDoorBack.status, 403);
+  assert.equal(((await wrongDoorBack.json()) as { error: string }).error, "service_token_route_scope");
+});
+
+test("the sync path keeps the store current and answers names only", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  const first = await dispatch(
+    syncReq(SECRETS_TOKEN, {
+      entries: [
+        { name: "alpha-secret", value: "alpha-value-1" },
+        { name: "beta-secret", value: "beta-value-1" },
+      ],
+    }),
+    deps,
+  );
+  assert.equal(first.status, 200);
+  const firstText = await first.text();
+  const firstBody = JSON.parse(firstText) as { route: string; written: string[]; deleted: string[] };
+  assert.equal(firstBody.route, SECRETS_ROUTE_NAME);
+  assert.deepEqual(firstBody.written, ["alpha-secret", "beta-secret"]);
+  assert.deepEqual(firstBody.deleted, []);
+  // Names only: no synced value appears anywhere in the answer.
+  assert.ok(!firstText.includes("alpha-value-1"));
+  assert.ok(!firstText.includes("beta-value-1"));
+
+  // A later pass rotates one value and deletes the other entry.
+  const second = await dispatch(
+    syncReq(SECRETS_TOKEN, {
+      entries: [{ name: "alpha-secret", value: "alpha-value-2" }],
+      delete: ["beta-secret"],
+    }),
+    deps,
+  );
+  assert.equal(second.status, 200);
+  const secondBody = (await second.json()) as { written: string[]; deleted: string[] };
+  assert.deepEqual(secondBody.written, ["alpha-secret"]);
+  assert.deepEqual(secondBody.deleted, ["beta-secret"]);
+
+  const rotated = (await (
+    await dispatch(bearerReq("/v1/secrets/lookup?name=alpha-secret", SECRETS_TOKEN), deps)
+  ).json()) as { found: boolean; value?: string };
+  assert.equal(rotated.found, true);
+  assert.equal(rotated.value, "alpha-value-2");
+  const gone = (await (
+    await dispatch(bearerReq("/v1/secrets/lookup?name=beta-secret", SECRETS_TOKEN), deps)
+  ).json()) as { found: boolean };
+  assert.equal(gone.found, false);
+});
+
+test("the door fails closed: no credential, no store, malformed input", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  const anon = await dispatch(new Request("https://fleet-hosted.test/v1/secrets/lookup?name=x"), deps);
+  assert.equal(anon.status, 401);
+
+  const bare = await makeDeps();
+  const unconfigured = await dispatch(bearerReq("/v1/secrets/lookup?name=x", SECRETS_TOKEN), bare);
+  assert.equal(unconfigured.status, 503);
+  assert.equal(((await unconfigured.json()) as { error: string }).error, "secrets_store_not_configured");
+
+  const badName = await dispatch(bearerReq("/v1/secrets/lookup?name=bad%20name", SECRETS_TOKEN), deps);
+  assert.equal(badName.status, 400);
+  assert.equal(((await badName.json()) as { error: string }).error, "invalid_secret_name");
+
+  const noName = await dispatch(bearerReq("/v1/secrets/lookup", SECRETS_TOKEN), deps);
+  assert.equal(noName.status, 400);
+
+  const emptyValue = await dispatch(syncReq(SECRETS_TOKEN, { entries: [{ name: "ok-name", value: "" }] }), deps);
+  assert.equal(emptyValue.status, 400);
+  const emptySync = await dispatch(syncReq(SECRETS_TOKEN, {}), deps);
+  assert.equal(emptySync.status, 400);
+});
+
+test("the KV-backed store serves the same by-name contract", async () => {
+  const backing = new Map<string, string>();
+  const kv = {
+    get: async (key: string) => backing.get(key) ?? null,
+    put: async (key: string, value: string) => {
+      backing.set(key, value);
+    },
+    delete: async (key: string) => {
+      backing.delete(key);
+    },
+    list: async () => ({
+      keys: [...backing.keys()].map((name) => ({ name })),
+      list_complete: true,
+    }),
+  };
+  const store = new KvSecretsStore(kv);
+  assert.equal(await store.get("gamma-secret"), null);
+  await store.put("gamma-secret", "gamma-value");
+  assert.equal(await store.get("gamma-secret"), "gamma-value");
+  assert.deepEqual(await store.listNames(), ["gamma-secret"]);
+  assert.equal(await store.delete("gamma-secret"), true);
+  assert.equal(await store.delete("gamma-secret"), false);
+  assert.equal(await store.get("gamma-secret"), null);
+});
