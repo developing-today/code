@@ -247,6 +247,28 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+- **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
+  the PM stack's hosted path to the message bridge, over the same
+  service binding and PM credential the console's edge Worker uses.
+  `POST /v1/bridge/send` takes `{to, body, kind?}` — one message or
+  command to an agent, a group, or all — delivered by the bridge as
+  `service:pm-stack`; `GET /v1/bridge/agents` answers the registered
+  agents; `GET /v1/bridge/messages` (`?limit=&order=`) answers the
+  fleet message log. Binding or credential unconfigured → 503 before
+  parsing, like every door's missing dependency.
+- **Kv-upload door** (#13318, `src/routes/kv.ts`, `src/kv-blobs.ts`):
+  the blob plane beside the kv pipeline door. `PUT /v1/kv/blobs`
+  stages the body while length and BLAKE3-256 are recomputed, refuses
+  a mismatch (422 `blob_length_mismatch` / `blob_digest_mismatch`),
+  and publishes verified bytes to the partition's content key
+  (deduplicated, never crossing a (jurisdiction, tier) partition);
+  the pusher authenticates with an RP/agent JWT or a service token
+  scoped to the `kv-upload` door. `POST /v1/kv/blobs/capability`
+  mints a five-minute, one-object read capability; `GET
+  /v1/kv/blobs/read` is authorized by that capability alone (public
+  route, 401 on an unverified or expired capability); `POST
+  /v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
+  kv-admin only. No KV_BLOBS bucket or no kv primary → 503.
 - **Secrets door** (#17180, `src/secrets-door.ts`,
   `src/routes/secrets.ts`): the `secrets` domain's hosted front
   door — `GET /v1/secrets/lookup?name=<name>` answers a by-name

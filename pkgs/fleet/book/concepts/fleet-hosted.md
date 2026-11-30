@@ -10,10 +10,10 @@ hosted-editions epic #9078, designed in #9081 (design record
 Worker puts nine front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
 set — **stamping, query, queue, ingestion, sync** — and four added
-since: **bridge** (#14373, covered by the bridge chapter), **kv** and
-**kv-upload** (#13316 / #13318, covered by the kv reference chapter),
-and **secrets** (#17180, covered by its own section in this chapter
-below). The door inventory of record is `HOSTED_DOORS` in
+since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
+their own section in this chapter below), **kv** (#13316, covered by
+the kv reference chapter), and **secrets** (#17180, covered by its own
+section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
@@ -89,9 +89,9 @@ open.
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The four later doors are not covered here: bridge
-has its own chapter, kv and kv-upload have theirs, and secrets has
-its own section in this chapter, below the five.
+record names them. The four later doors are covered below the five:
+bridge and kv-upload in their own section, kv by the kv reference
+chapter, and secrets in its own section in this chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -216,6 +216,41 @@ at every other door. The store is the `SECRETS_KV` namespace binding
 when declared, else the fixture store (local/dev semantics); with no
 store wired the door answers 503. Wiring the native fleet-secrets
 chain through this door is #17181.
+
+## The bridge and kv-upload doors
+
+The bridge door (#14373, `src/routes/bridge.ts`, engine
+`src/bridge.ts`) is the PM stack's hosted path to the message bridge,
+over the same service binding and PM credential the console's edge
+Worker uses, so the PM service API and the console share one send
+path. `POST /v1/bridge/send` takes `{to, body, kind?}` — one message
+or command to an agent, a group, or all — delivered by the bridge as
+`service:pm-stack`, with no machine relaying it. `GET /v1/bridge/agents`
+answers the registered agents, read at the edge, and
+`GET /v1/bridge/messages` (`?limit=&order=`) answers the fleet message
+log. Every handler refuses 503 before parsing when the binding or the
+credential is unconfigured, like every door's missing dependency.
+
+The kv-upload door (#13318, `src/routes/kv.ts`, engine
+`src/kv-blobs.ts`) is the blob plane beside the kv pipeline door.
+`PUT /v1/kv/blobs` (query naming registry, namespace, scope,
+jurisdiction, tier, digest and length; the value's exact bytes as the
+body) stages the body while its length and BLAKE3-256 are recomputed,
+refuses a mismatch (422 `blob_length_mismatch` /
+`blob_digest_mismatch`), and publishes the verified bytes to the
+partition's content key — deduplicated, never crossing a
+(jurisdiction, tier) partition — before central records the object as
+published; only the client's publish-CAS then points a key's value at
+the blob. The pusher authenticates with an RP/agent JWT or a service
+token scoped to the `kv-upload` door, and may only push into a
+namespace scope it could write a row in. `POST /v1/kv/blobs/capability`
+mints a five-minute, one-object read capability for a reader that
+first proves it may read the row; `GET /v1/kv/blobs/read` is
+authorized by that capability alone (the route is public and fails
+closed, 401, on a capability that does not verify or has expired);
+`POST /v1/kv/blobs/purge` removes the bytes of blobs GC already
+deleted centrally, kv-admin only. Unconfigured (no KV_BLOBS bucket or
+no kv primary) the door answers 503.
 
 ## Sessions and the CLI
 
