@@ -1,0 +1,68 @@
+name: laptop backups flake checks
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Issue #17774: the laptop-backups-* flake checks (lib/default.nix
+# make-laptop-backups-checks, #1841) were executed by no workflow.
+# nix-ci.yml's header claimed a nightly full flake check, but that
+# file only evaluates drvPaths — no workflow ran `nix flake check`,
+# and the only .#checks builds in the repo were deploy-flake-checks'
+# two deploy checks. The registry row nixos.home.shell-checks recorded
+# the family as uncovered-in-fact. This dedicated basic-tier workflow
+# builds exactly the laptop-backups-* checks on PRs and pushes that
+# touch the suites or their wiring — the check names are enumerated
+# from the flake at run time, so suites added to
+# make-laptop-backups-checks are picked up automatically — never a
+# full flake check on a PR (ci-policy.md class 4).
+#
+# No merge_group trigger: main has no merge queue (Drew ruling,
+# 2026-11-08; see .github/ci-policy.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      [
+        nixos/home/**,
+        lib/default.nix,
+        .github/workflows/laptop-backups-flake-checks.yml,
+      ]
+  pull_request:
+    paths:
+      [
+        nixos/home/**,
+        lib/default.nix,
+        .github/workflows/laptop-backups-flake-checks.yml,
+      ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  laptop-backups-flake-checks:
+    name: "basic: laptop backups flake checks"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Build laptop-backups flake checks
+        run: |
+          set -euo pipefail
+          mapfile -t checks < <(nix eval --json ".#checks.x86_64-linux" --apply 'attrs: builtins.filter (name: builtins.match "laptop-backups-.*" name != null) (builtins.attrNames attrs)' | jq -r '.[]')
+          echo "Executing flake checks: ${checks[*]}"
+          if [ "${#checks[@]}" -eq 0 ]; then
+            echo "::error::No laptop-backups-* checks found in the flake — the suites were not run."
+            exit 1
+          fi
+          attrs=()
+          for c in "${checks[@]}"; do
+            attrs+=(".#checks.x86_64-linux.$c")
+          done
+          nix build "${attrs[@]}" --print-build-logs
+          echo "laptop backups flake checks: all ${#checks[@]} checks built."

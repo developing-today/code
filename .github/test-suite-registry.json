@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 42,
+  "uncovered_count": 39,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1492,15 +1492,15 @@
       ],
       "invocation": "nix flake check (make-laptop-backups-checks)",
       "venue": {
-        "kind": "flake-check",
-        "check": "root flake checks from lib/default.nix",
-        "state": "not_run_by_active_workflow",
-        "dispatchable": false
+        "workflow": ".github/workflows/laptop-backups-flake-checks.yml",
+        "job_step": "laptop-backups-flake-checks / Build laptop-backups flake checks",
+        "state": "active",
+        "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [6034],
-      "reason": "Root flake check is not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
+      "related_issues": [6034, 17774],
+      "reason": "Venue wired by #17774: laptop-backups-flake-checks.yml builds every laptop-backups-* check (enumerated from the flake at run time) on PRs/pushes touching nixos/home/** or lib/default.nix. Previously uncovered-in-fact: the root flake check was not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
     },
     {
       "id": "atlas-search.rust",

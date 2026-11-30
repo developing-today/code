@@ -3,7 +3,10 @@ name: nix ci
 # CI tier policy: see .github/ci-policy.md
 on:
   schedule:
-    # Nightly backstop: the full flake check runs on main + nightly, not PRs.
+    # Nightly run of this file's basic/eval jobs. Flake checks are NOT
+    # run here (this file only evaluates drvPaths): they have dedicated
+    # venues — deploy-flake-checks.yml and
+    # laptop-backups-flake-checks.yml (#17774).
     - cron: "17 8 * * *"
   workflow_dispatch:
 
