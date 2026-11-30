@@ -35,13 +35,13 @@ are stated with the numbers.
 
 ## Commands and verbs
 
-The binary declares **75 top-level commands** in six groups
+The binary declares **77 top-level commands** in six groups
 (running code, finding tools, the daemon, configuration,
-inspection, daemon operations). All 75 are in the generated
+inspection, daemon operations). All 77 are in the generated
 command table in [Parity](./parity.md), and the equality of
 the declaration list with the binary's dispatch table is a
 test: `TestEveryDispatchedCommandIsDeclared`. The prose group
-tables in [The CLI](./cli.md) now also name all 75 — the audit
+tables in [The CLI](./cli.md) now also name all 77 — the audit
 found five missing there (`cache` and `stdio-proxy` from the
 daemon group, `plugin` from configuration, `hook` and `want`
 from inspection) and they are added.
