@@ -2046,17 +2046,15 @@ export function liveSource(
           const alreadyRecorded = opts?.hasEvent
             ? await opts.hasEvent("orchestration-published", publishRef).catch(() => false)
             : false;
-          if (opts?.onEvent && section.runId !== lastOrchEventRunId && !alreadyRecorded) {
-            opts.onEvent({
-              actor: "orchestrator",
-              kind: "orchestration-published",
-              ref: `orchestration:${section.runId}`,
-              summary:
-                `orchestration run ${section.runId} published: ` +
-                `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
-            });
+          if (opts?.onEvent && section.runId !== lastOrchEventRunId) {
+            // #17453: the run's full event set — its published actions,
+            // then the tier changes against the in-memory baseline. The
+            // publish marker is the completion record and is emitted
+            // LAST, so a durable marker can only be read as "emitted"
+            // together with the reconciliation below.
+            const siblings: NewStreamEvent[] = [];
             for (const action of section.actions) {
-              opts.onEvent({
+              siblings.push({
                 at: action.at,
                 actor: "orchestrator",
                 kind: action.kind,
@@ -2064,13 +2062,14 @@ export function liveSource(
                 summary: capUnits(action.summary, 500),
               });
             }
+            const tierChanges: NewStreamEvent[] = [];
             if (lastOrchEventRunId !== null) {
               const allIds = new Set([...lastOrchTierById.keys(), ...tierById.keys()]);
               for (const id of allIds) {
                 const prev = lastOrchTierById.get(id);
                 const tier = tierById.get(id);
                 if (prev !== tier) {
-                  opts.onEvent({
+                  tierChanges.push({
                     actor: "orchestrator",
                     kind: "tier-change",
                     ref: id,
@@ -2079,10 +2078,49 @@ export function liveSource(
                 }
               }
             }
+            if (!alreadyRecorded) {
+              for (const event of siblings) opts.onEvent(event);
+              for (const event of tierChanges) opts.onEvent(event);
+              opts.onEvent({
+                actor: "orchestrator",
+                kind: "orchestration-published",
+                ref: publishRef,
+                summary:
+                  `orchestration run ${section.runId} published: ` +
+                  `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
+              });
+            } else {
+              // #17453 reconciliation: a durable marker alone no longer
+              // proves the run was fully emitted — a partially emitted
+              // publish (marker persisted, siblings lost to a crash or a
+              // validation drop) used to suppress the run forever and
+              // silently advance the tier baseline past the gap. Emit
+              // every sibling whose durable identity is absent, exactly
+              // once. Tier-change events share their (kind, ref)
+              // identity across runs, so they cannot be checked
+              // individually: when any action proves missing the publish
+              // was partial, and the tier diff is re-emitted with it —
+              // a visible duplicate over a silent, permanent loss (the
+              // same fail-open direction as the hasEvent catch below).
+              let publishWasPartial = false;
+              for (const event of siblings) {
+                const present = opts.hasEvent
+                  ? await opts.hasEvent(event.kind, event.ref).catch(() => false)
+                  : false;
+                if (!present) {
+                  publishWasPartial = true;
+                  opts.onEvent(event);
+                }
+              }
+              if (publishWasPartial) {
+                for (const event of tierChanges) opts.onEvent(event);
+              }
+            }
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           } else if (alreadyRecorded) {
-            // The durable publication event proves this run was already emitted.
+            // Fully emitted (or no event sink wired): adopt the run and
+            // its tier membership as the current baseline.
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           }

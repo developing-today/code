@@ -536,7 +536,10 @@ describe("live source orchestration states (#1140)", () => {
     const opts = {
       onEvent: (event: { kind: string; ref: string }) => {
         events.push(event);
-        if (event.kind === "orchestration-published") persisted.add(`${event.kind}:${event.ref}`);
+        // A genuinely fully emitted run: every event it produced is
+        // durable, the marker included (#17453 — the marker alone is a
+        // partial publish, reconciled by the next test).
+        persisted.add(`${event.kind}:${event.ref}`);
       },
       hasEvent: async (kind: string, ref: string) => persisted.has(`${kind}:${ref}`),
     };
@@ -544,6 +547,111 @@ describe("live source orchestration states (#1140)", () => {
     const firstRunCount = events.length;
     await liveSource(cfg, opts).orchestration();
     expect(events).toHaveLength(firstRunCount);
+  });
+
+  test("a marker-only partial publish is reconciled, not suppressed (#17453)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pm-orch-partial-"));
+    const feedFile = join(dir, "fleet-feed.json");
+    const cfg = loadConfig({
+      PM_AGG_SOURCE: "live",
+      PM_AGG_FEED_FILE: feedFile,
+      PM_AGG_REGISTRY_FILE: join(dir, "registry.json"),
+      PM_PROJECTOR_URL: "off",
+    });
+    const writeRun = async (section: unknown) =>
+      writeFile(
+        feedFile,
+        JSON.stringify({
+          version: 1,
+          generatedAt: new Date().toISOString(),
+          quota: { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } },
+          attention: [],
+          orchestration: section,
+        }),
+      );
+    const persisted = new Set<string>();
+    const events: Array<{ kind: string; ref: string; summary: string }> = [];
+    const opts = {
+      onEvent: (event: { kind: string; ref: string; summary: string }) => {
+        events.push(event);
+        persisted.add(`${event.kind}:${event.ref}`);
+      },
+      hasEvent: async (kind: string, ref: string) => persisted.has(`${kind}:${ref}`),
+    };
+    const src = liveSource(cfg, opts);
+    // Run 1 publishes fully: baseline tier membership is now durable
+    // in memory (code#812 needs-user) and every event is in the store.
+    await writeRun(LIVE_SHAPE);
+    await src.orchestration();
+    const run1Count = events.length;
+    expect(run1Count).toBeGreaterThan(0);
+    // Run 2's publish partially emitted before a crash: ONLY its
+    // orchestration-published marker reached the store; its action and
+    // the tier-change for the departed code#812 never landed.
+    const run2 = {
+      ...LIVE_SHAPE,
+      runId: "orch-run2",
+      provenance: { ...LIVE_SHAPE.provenance, runId: "orch-run2" },
+      tiers: { needsDrew: [], needsOrchestrator: [] },
+      actions: [
+        {
+          at: "2026-10-27T04:14:56Z",
+          kind: "merge",
+          target: "code #999",
+          summary: "Merged the run-2 pull request.",
+        },
+      ],
+    };
+    persisted.add(`orchestration-published:orchestration:${run2.runId}`);
+    await writeRun(run2);
+    await src.orchestration();
+    const reconciled = events.slice(run1Count);
+    // The missing action is emitted exactly once, the marker is NOT
+    // re-emitted (it is already durable), and the tier-change for the
+    // departed item rides along instead of being silently skipped by
+    // the baseline advancing past the partial publish.
+    expect(reconciled.filter((event) => event.kind === "merge")).toHaveLength(1);
+    expect(reconciled.filter((event) => event.kind === "orchestration-published")).toHaveLength(0);
+    expect(
+      reconciled.find((event) => event.kind === "tier-change" && event.ref === "developing-today/code#812")?.summary,
+    ).toContain("needs-user → —");
+    // A later read of the same run emits nothing further.
+    const afterReconcile = events.length;
+    await src.orchestration();
+    expect(events).toHaveLength(afterReconcile);
+  });
+
+  test("a failing hasEvent stays fail-open: the run still emits (#17453)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pm-orch-hasfail-"));
+    const feedFile = join(dir, "fleet-feed.json");
+    const cfg = loadConfig({
+      PM_AGG_SOURCE: "live",
+      PM_AGG_FEED_FILE: feedFile,
+      PM_AGG_REGISTRY_FILE: join(dir, "registry.json"),
+      PM_PROJECTOR_URL: "off",
+    });
+    await writeFile(
+      feedFile,
+      JSON.stringify({
+        version: 1,
+        generatedAt: new Date().toISOString(),
+        quota: { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } },
+        attention: [],
+        orchestration: LIVE_SHAPE,
+      }),
+    );
+    const events: Array<{ kind: string; ref: string }> = [];
+    const src = liveSource(cfg, {
+      onEvent: (event: { kind: string; ref: string }) => events.push(event),
+      hasEvent: async () => {
+        throw new Error("store unreadable");
+      },
+    });
+    await src.orchestration();
+    // Duplicates over silent loss: with the durable check failing, the
+    // run emits its full set, marker included.
+    expect(events.some((event) => event.kind === "orchestration-published")).toBe(true);
+    expect(events.some((event) => event.kind === "verify")).toBe(true);
   });
 
   test("registry merge emits events for every newly merged session", async () => {
