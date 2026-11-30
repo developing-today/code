@@ -111,6 +111,26 @@ jobs:
           python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v
       - name: Run sops atomic writers regression tests (#6555)
         run: bash lib/sops-atomic-writers.test.sh
+      - name: Run id roc-test argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/roc-test-args-test.sh
+          bash pkgs/id/scripts/roc-test-args-test.sh
+      - name: Run id rebuild-roc-examples argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/rebuild-roc-examples-args-test.sh
+          bash pkgs/id/scripts/rebuild-roc-examples-args-test.sh
+      - name: Run id five-minute-path argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/five-minute-path-args-test.sh
+          bash pkgs/id/scripts/five-minute-path-args-test.sh
+      - name: Run dns save atomic encryption tests (#17727)
+        run: |
+          test -f infra/dns/test_save_atomic.sh
+          bash infra/dns/test_save_atomic.sh
+      - name: Run dns compress-logs failure-path tests (#17727)
+        run: |
+          test -f infra/dns/test_compress_logs_failure.sh
+          bash infra/dns/test_compress_logs_failure.sh
       - name: Run run-switch regression tests (#7667)
         run: |
           test -f lib/run-switch.test.sh
