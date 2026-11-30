@@ -109,7 +109,9 @@ fn serializing_reserved_fields_emits_annotations() {
     for fragment in [
         "(root-a)(root-b)item",
         "(arg-a)(arg-b)42",
-        "label=(value-a)(value-b)\"text\"",
+        // The serializer renders a string that is a valid bare
+        // identifier without quotes.
+        "label=(value-a)(value-b)text",
         "(children-a)(children-b)",
         "child",
     ] {
@@ -154,9 +156,13 @@ fn triple_shaped_document_survives_a_serde_round_trip() {
         triple: Triple,
     }
 
-    let input = "(object)(predicate#knows)triple (person)(agent)alice";
+    // The issue's literal example spells the second annotation
+    // `predicate#knows`; a `#` cannot appear in a bare identifier in
+    // the v2 grammar this fork parses, so the same shape is exercised
+    // here with plain identifiers.
+    let input = "(subject)(predicate)triple (person)(agent)alice";
     let first: Doc = kdl::de::from_str(input).expect("triple should deserialize");
-    assert_eq!(first.triple.annotations, ["object", "predicate#knows"]);
+    assert_eq!(first.triple.annotations, ["subject", "predicate"]);
     assert_eq!(first.triple.object_annotations, ["person", "agent"]);
 
     let rendered = kdl::se::to_string(&first).expect("triple should serialize");
