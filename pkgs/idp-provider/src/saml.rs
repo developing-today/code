@@ -12,9 +12,10 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{Duration, Utc};
 use rsa::{pkcs1::EncodeRsaPrivateKey, RsaPrivateKey};
 use samael::{
+    attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},
     idp::response_builder::{build_response_template, ResponseAttribute},
-    schema::{Assertion, Attribute, AttributeStatement, AudienceRestriction, Conditions},
+    schema::{Assertion, AttributeStatement, AudienceRestriction, Conditions},
     signature::{DigestAlgorithm, Signature},
     traits::ToXml,
 };
