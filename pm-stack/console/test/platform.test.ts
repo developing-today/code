@@ -18,6 +18,16 @@ import { Ops, type Run } from "../src/ops.ts";
 import { DEPLOYED, GROUPS, STATES, type WorkerRow, workerRow, workersList } from "../src/platform.ts";
 import { letters, pick, rng } from "./support.ts";
 
+// Base64 of a string's UTF-8 bytes, as the GitHub contents API sends a
+// file: raw btoa() throws on any code point above U+00FF, and
+// workers.json carries an em-dash (#17614).
+function b64utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 const good: Omit<WorkerRow, "runDeploys"> = {
   name: "message-bridge",
   title: "Message bridge",
@@ -117,7 +127,7 @@ test("read through the fleet binary: the repository's list, with the last deploy
   const answers: Record<string, () => unknown> = {
     "repos/developing-today/code/contents/pm-stack/platform/workers.json": () => ({
       // As GitHub sends a file: encoded, and wrapped in lines.
-      content: (btoa(file).match(/.{1,60}/g) ?? []).join("\n"),
+      content: (b64utf8(file).match(/.{1,60}/g) ?? []).join("\n"),
     }),
     "repos/developing-today/code/actions/workflows/pm-console-edge-deploy.yml/runs?branch=main&per_page=1": () => ({
       workflow_runs: [

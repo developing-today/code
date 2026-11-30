@@ -12,6 +12,16 @@
 // "run once" is counted on the host; a signature is made here with a key
 // the edge was never given; stored values are measured in the map.
 import { readFileSync } from "node:fs";
+
+// Base64 of a string's UTF-8 bytes, as the GitHub contents API sends a
+// file: raw btoa() throws on any code point above U+00FF, and
+// workers.json carries an em-dash (#17614).
+function b64utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DIRECT_ACTIONS, queueWrites } from "../edge/src/direct.ts";
@@ -607,7 +617,7 @@ async function setup(
     }
     if (method === "GET" && path === "contents/pm-stack/platform/workers.json") {
       // The repository's own list, as it stands in this checkout.
-      return ok({ content: btoa(readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8")) });
+      return ok({ content: b64utf8(readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8")) });
     }
     if (method === "GET" && path === "contents/planning/roadmaps/pm-stack.md") {
       const file =
