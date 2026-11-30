@@ -33,6 +33,7 @@ Every route except `GET /health` requires a per-identity bearer token (see "Iden
 | `DELETE /v1/search/jobs/&lt;job_id&gt;`                     | client token or job token | 200     | Delete a job and its stored ranking.                                   |
 | `GET /v1/search/jobs/&lt;job_id&gt;/chunk/&lt;chunk_id&gt;` | client token or job token | 200     | One chunk, scoped to an existing job.                                  |
 | `POST /v1/embed`                                            | client token              | 200     | Embed one query text in the pinned Snowflake space.                    |
+| `GET /v1/content/&lt;hash&gt;`                             | client token              | 200     | Hydrate one content item by its canonical SHA-256, under the caller's ceiling cap. |
 | `POST /v1/feedback`                                         | client token              | 201     | Cast a feedback vote (`atlas-feedback/v1`); returns the stored record. |
 | `GET /v1/feedback`                                          | client token              | 200     | Retrieve feedback by query (and optionally chunk).                     |
 | any other route                                             | —                         | 404     | `not_found` in the shared error envelope.                              |
@@ -223,6 +224,10 @@ Embeds one query text and returns the vector, for callers — in practice the Wo
 (The vector above is a toy two-number stand-in; a real response carries 768 numbers.) `trunc` is optional; absent or 0 means full width. The response names its space — model and dimensions — so a caller can refuse a vector from the wrong space, and callers do: the Worker validates every embed response against the pinned space (model `Snowflake/snowflake-arctic-embed-m-v2.0`, 768 dimensions, every component finite) and refuses anything else before storing it. See [Embeddings: Snowflake Arctic and the parity contract](../concepts/embeddings.md).
 
 Any valid client token may embed. Ceilings govern search, not embedding: an embedding of a query text discloses nothing from the corpus, so no cap applies to this route.
+
+## `GET /v1/content/<hash>`
+
+Hydrates one content item by its canonical SHA-256 hash, outside any job. The hash must be 64 lowercase hexadecimal characters; anything else is a 400. The service returns the item as served under the authenticated client's ceiling cap, reusing the same authorized chunk hydration as the job chunk route. Content that does not exist — or that sits above the caller's ceiling — answers 404 `chunk_not_found`, so the route confirms nothing about content the caller may not see.
 
 ## `POST` and `GET /v1/feedback`
 
