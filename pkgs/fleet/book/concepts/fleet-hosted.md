@@ -353,6 +353,26 @@ fallback-claim answers 200/409/400/502 by failure class. The rule that
 runs through every door: unconfigured means fail closed, never fall
 open.
 
+## The sibling plane: fleet-conductor-hosted
+
+The fleet package holds a second hosted Worker, in
+`pkgs/fleet/conductor-hosted/`: the conductor's control plane on
+Cloudflare (#16851, programme #14866), landed as a scaffold slice
+mirroring the pm-dispatch-hosted pattern. It serves `GET /health`
+and `GET /version` unauthenticated, and `GET /driver` behind
+fleet-hosted-style caller auth (fail-closed; an unprovisioned
+deployment answers 503 on the authenticated door): the
+`conductor_driver` single-driver lease row from the dedicated
+`fleet-conductor` D1 store, with the current holder computed by the
+handover rule. A `*/15 * * * *` cron writes one heartbeat row into
+its own `conductor_hosted_meta` table naming the lease holder it
+observed. It makes no cycle decisions, dispatches nothing, and
+never writes `conductor_driver` — the laptop conductor remains the
+only conductor in this slice; claiming the lease is the cutover
+slice's act. Its own README is the package record; deployment runs
+through the CF-1 versions workflow, with caller provisioning owned
+by the #14866 coordinator.
+
 ## Sources
 
 Package `pkgs/fleet/hosted-worker/` (`wrangler.toml`, `src/config.ts`,
