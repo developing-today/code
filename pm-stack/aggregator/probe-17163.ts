@@ -30,7 +30,7 @@ try {
 }
 const dir = mkdtempSync(join(tmpdir(), "probe-"));
 const qcp = join(dir, "quota-current.json");
-writeFileSync(qcp, JSON.stringify({ providers: [] }));
+writeFileSync(qcp, JSON.stringify({ providers: [{ providerId: "mistral", credentialId: "cred-1" }] }));
 let settle!: () => void;
 const settled = new Promise<void>((r) => { settle = r; });
 const started = primeActivityCounts(target, join(dir, "ledger"), join(dir, "fleet.jsonl"), settle);
@@ -38,7 +38,7 @@ console.log("prime started:", started);
 await settled;
 console.log("prime settled");
 const analytics = buildQuotaAnalytics({
-  quota: { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } } as never,
+  quota: { pools: [{ id: "mistral", provider: "mistral", plan: "test", state: "ok", windows: [] }], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } } as never,
   usage: { services: [], uninstrumentedServices: [], payg: [], charges: [], attention: [], domains: null, subscriptions: [], history: {} } as never,
   quotaCurrentPath: qcp,
   routeApi: target,
