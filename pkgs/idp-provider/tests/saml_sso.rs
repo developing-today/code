@@ -523,3 +523,142 @@ async fn wrapped_assertion_is_rejected_by_the_sp() {
         "the SP must reject a response carrying an injected unsigned assertion"
     );
 }
+
+// ---------------------------------------------------------------------------
+// §6 step-2 (SAMLtest.id) local conformance extension for #13794: the public
+// harness's SP is Shibboleth, whose AuthnRequests differ from samael's own
+// SP in three ways the step-1 suite never exercised — NameIDPolicy /
+// RequestedAuthnContext / ProviderName elements, the HTTP-POST binding for
+// the request, and AssertionConsumerServiceIndex instead of a literal ACS
+// URL. Oracle for each: the IdP serves the login challenge (200) instead of
+// denying, and the local SP accepts the resulting signed response.
+// ---------------------------------------------------------------------------
+
+async fn complete_login(fx: &Fixture, query_or_form: (bool, String)) -> String {
+    let (is_redirect, payload) = query_or_form;
+    let (status, challenge_html) = if is_redirect {
+        get_sso(fx.app.clone(), &payload).await
+    } else {
+        let response = fx
+            .app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/saml/sso")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(axum::body::Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        (status, body)
+    };
+    assert_eq!(status, axum::http::StatusCode::OK, "challenge: {challenge_html}");
+    let handle = hidden_value(&challenge_html, "handle");
+    let login_body = form(&[
+        ("handle", &handle),
+        ("login_id", LOGIN_ID),
+        ("credential", CREDENTIAL),
+    ]);
+    let response = fx
+        .app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/saml/sso")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(axum::body::Body::from(login_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let response_html = String::from_utf8(
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    hidden_value(&response_html, "SAMLResponse")
+}
+
+#[tokio::test]
+async fn shibboleth_style_authn_request_completes_sso() {
+    let fx = fixture();
+    let xml = format!(
+        "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" \
+         xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_shib-1\" Version=\"2.0\" \
+         IssueInstant=\"{}\" Destination=\"{ISSUER}/saml/sso\" \
+         AssertionConsumerServiceURL=\"{ACS}\" \
+         ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" \
+         ProviderName=\"SAMLtest SP\" ForceAuthn=\"false\" IsPassive=\"false\">\
+         <saml:Issuer>{SP_ENTITY}</saml:Issuer>\
+         <samlp:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\" AllowCreate=\"true\"/>\
+         <samlp:RequestedAuthnContext Comparison=\"exact\">\
+         <saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef>\
+         </samlp:RequestedAuthnContext></samlp:AuthnRequest>",
+        now_rfc3339()
+    );
+    let encoded_response = complete_login(&fx, (true, redirect_query(&xml))).await;
+    let accepted = fx
+        .sp
+        .parse_base64_response(&encoded_response, Some(&["_shib-1"]))
+        .expect("SP accepts the response to a Shibboleth-style request");
+    assert_eq!(
+        accepted.subject.unwrap().name_id.unwrap().value,
+        "account-123"
+    );
+}
+
+#[tokio::test]
+async fn post_binding_authn_request_completes_sso() {
+    let fx = fixture();
+    let xml = raw_authn_request("_post-1", SP_ENTITY, ACS, &now_rfc3339());
+    let payload = form(&[
+        ("SAMLRequest", &B64.encode(xml.as_bytes())),
+        ("RelayState", "post-state"),
+    ]);
+    let encoded_response = complete_login(&fx, (false, payload)).await;
+    let accepted = fx
+        .sp
+        .parse_base64_response(&encoded_response, Some(&["_post-1"]))
+        .expect("SP accepts the response to a POST-binding request");
+    assert_eq!(
+        accepted.subject.unwrap().name_id.unwrap().value,
+        "account-123"
+    );
+}
+
+#[tokio::test]
+async fn acs_index_authn_request_uses_registered_acs() {
+    let fx = fixture();
+    let xml = format!(
+        "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" \
+         xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_index-1\" Version=\"2.0\" \
+         IssueInstant=\"{}\" Destination=\"{ISSUER}/saml/sso\" \
+         AssertionConsumerServiceIndex=\"0\" \
+         ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\">\
+         <saml:Issuer>{SP_ENTITY}</saml:Issuer></samlp:AuthnRequest>",
+        now_rfc3339()
+    );
+    let encoded_response = complete_login(&fx, (true, redirect_query(&xml))).await;
+    let accepted = fx
+        .sp
+        .parse_base64_response(&encoded_response, Some(&["_index-1"]))
+        .expect("SP accepts the response when the request named the ACS by index");
+    assert_eq!(
+        accepted.subject.unwrap().name_id.unwrap().value,
+        "account-123"
+    );
+}
