@@ -94,6 +94,25 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+  # pkgs/grok-cli needs its own entry for one ignore (#15492): it is
+  # exclude-paths'd out of the shared npm entry above (tarball-built), so
+  # no entry's ignore reaches its security-update jobs, and Dependabot
+  # keeps failing security_update_not_possible for decode-uri-component
+  # there. The shipped tree is not vulnerable: pkgs/grok-cli/package.json
+  # overrides decode-uri-component to ^0.5.1 and its package-lock.json
+  # resolves node_modules/decode-uri-component to 0.5.1 (the advisory
+  # covers <=0.2.2, pulled in at ^0.2.2 by query-string via
+  # @coinbase/agentkit); the security updater does not credit the
+  # override-pinned resolution. open-pull-requests-limit: 0 keeps this
+  # entry from opening version-update PRs for the tarball-built
+  # directory — it exists only to carry the ignore to security updates.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/grok-cli"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "decode-uri-component"
   # atlas-search/worker is split out of the shared npm entry: its test
   # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
   # requires vitest ^4.1.0, and the grouped bump has twice proposed
