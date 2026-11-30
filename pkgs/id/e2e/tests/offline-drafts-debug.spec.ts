@@ -81,7 +81,7 @@ class OwnServer {
     throw new Error(`id serve did not answer on ${OWN_ORIGIN} within 60s`);
   }
 
-  async dumpStore(tag: string): Promise<void> {
+  async dumpStore(tag: string, fname: string): Promise<void> {
     try {
       const fs = await import("node:fs");
       const path = await import("node:path");
@@ -96,7 +96,7 @@ class OwnServer {
       };
       walk(storeDir, "");
       const db = fs.readFileSync(path.join(storeDir, "blobs.db"));
-      console.log(`[probe] store dump (${tag}):`, listing.join(" "), "blobs.db has-name=", db.includes(Buffer.from(filename)));
+      console.log(`[probe] store dump (${tag}):`, listing.join(" "), "blobs.db has-name=", db.includes(Buffer.from(fname)));
     } catch (err) {
       console.log("[probe] store dump failed:", String(err));
     }
@@ -210,7 +210,7 @@ test.describe("Offline drafts", () => {
       // The network to the server is gone: the next save cannot reach
       // /api/save, so the store layer must keep the edit as a draft.
       await server.stop();
-      await server.dumpStore("after-stop-1");
+      await server.dumpStore("after-stop-1", filename);
 
       await page.locator(".ProseMirror").click();
       await page.keyboard.press("End");
@@ -234,7 +234,7 @@ test.describe("Offline drafts", () => {
       // Back online: reopening the editor syncs the draft through the
       // store layer and clears the local record.
       await server.start();
-      await server.dumpStore("after-start-2");
+      await server.dumpStore("after-start-2", filename);
       for (let i = 0; i < 15; i++) {
         const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(filename)}`);
         const html = await resp.text();
