@@ -223,6 +223,11 @@ test.describe("Offline drafts", () => {
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
+      // The main page closes first — while its session holds the doc,
+      // the /edit route renders the container without a doc-id (the
+      // document is open elsewhere), so a concurrent second editor
+      // can never become ready.
+      await page.close();
       const fresh = await browser.newContext();
       try {
         const freshPage = await fresh.newPage();
