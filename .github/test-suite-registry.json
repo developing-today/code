@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 34,
+  "uncovered_count": 33,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -981,11 +981,16 @@
     {
       "id": "ready-for-agent.shell",
       "paths": ["pm-stack/ready-for-agent/test-install.sh", "pm-stack/ready-for-agent/test-apply-config.sh"],
-      "invocation": "bash <path> (one invocation per file)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6179,
-      "reason": "No venue found."
+      "invocation": "bash pm-stack/ready-for-agent/test-install.sh && bash pm-stack/ready-for-agent/test-apply-config.sh",
+      "venue": {
+        "workflow": ".github/workflows/ready-for-agent-tests.yml",
+        "job_step": "ready-for-agent-tests / Test ready-for-agent install and config suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6179, 17851],
+      "notes": "Truthed by #17851: both shell suites were already wired in ready-for-agent-tests.yml (job ready-for-agent-tests asserts both files exist, runs each with bash, and fails if any suite fails) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.aggregator",
