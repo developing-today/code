@@ -1,0 +1,21 @@
+[app]
+id = "phpbb"
+name = "phpBB Forums"
+version = "0.1.0"
+description = "Forums and bulletin boards with nested sub-boards, threaded replies, polls, data-only themes, moderation audit log, and AppResult stream compatibility."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/phpbb"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/phpbb-web.wasm"
+purity = "impure"
+permissions = ["boards", "stream.post"]
