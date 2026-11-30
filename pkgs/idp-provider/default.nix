@@ -20,6 +20,8 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     libclang
+    # samael's bindgen build script shells out to xmlsec1-config.
+    xmlsec
   ];
   buildInputs = [
     libxml2
