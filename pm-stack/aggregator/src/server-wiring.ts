@@ -45,6 +45,7 @@ import { watchdogTierItems } from "./watchdog.ts";
 import { buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
+import { productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -95,6 +96,17 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
     return null;
   }
 };
+
+/** #4825: the production cost-anomaly evidence loader for the alert
+ * engine — built only when the operator opts in via
+ * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
+ * the detector stays dormant. It reads the same rollup store as the
+ * spend cards. The auxiliary certified seams are not supplied until
+ * production ingestion lands, so the classes that need them stay
+ * suppressed — never fabricated (see COST-ANOMALY.md). */
+export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
+  readRollups: () => spendRollupStore.readAll(),
+});
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(
