@@ -63,11 +63,11 @@ Two binaries exist in the workspace, both by Cargo's implicit
   `RemoteNode` (started as `id repl <NODE>`).
 - **The web UI** (`id-web`, behind the root crate's `web` feature).
   Served by `id serve --web` with bind default `127.0.0.1` and port
-  default `3000`. The main router holds 54 distinct paths and 58 method
-  bindings (surveyed 2026-11-23): file pages, a ProseMirror collaborative
+  default `3000`. The main router holds 66 distinct paths and 70 method
+  bindings (surveyed 2026-11-30): file pages, a ProseMirror collaborative
   editor, the world bridge surface, the program gallery, and three
   WebSocket protocols (collaborative editing, tag changes, and the world
-  session bridge). A second, program-only router holds 10 paths and is
+  session bridge). A second, program-only router holds 14 paths and is
   what a publication mount serves.
 - **The hosted Worker scaffold** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one

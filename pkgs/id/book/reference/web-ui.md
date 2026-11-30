@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/routes.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/security.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/assets.rs, https://github.com/developing-today/code/blob/main/pkgs/id/web/package.json
 
-The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. The main router has **54 distinct paths and 58 method bindings**. A second, program-only router has **10 paths**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`:
+The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. The main router has **66 distinct paths and 70 method bindings**. A second, program-only router has **14 paths**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`. The main-router total counts the served configuration — a world socket declared and the runs surface merged (see "Runs, sessions and app presentation" below); without the runs surface the main router has 57 paths and 61 bindings:
 
 | Constructor             | Surface                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -82,6 +82,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 | POST              | `/api/identity/name`     | Update the identity display name.                                                                                                                                                               |
 | POST              | `/api/seitan/invite`     | Seitan admission: create an invite.                                                                                                                                                             |
 | POST              | `/api/seitan/admit`      | Seitan admission: admit with an invite.                                                                                                                                                         |
+| GET               | `/sw.js`                 | The offline-shell service worker (#13918), served at root scope.                                                                                                                                |
 | GET               | `/assets/{*path}`        | Embedded static assets; see "Assets" below.                                                                                                                                                     |
 
 The delete pair is a web-layer construction: `/api/delete` and `/api/restore` implement soft delete on top of the FileOps hard delete described in [Data stores and schemas](data-stores.md).
@@ -94,7 +95,7 @@ The store layer owns sync: at editor open, a draft may be pushed through the nor
 
 ## World bridge HTTP routes
 
-These 9 paths are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; see [Configuration and environment](configuration.md).
+The 10 HTTP paths in this table are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves the 10 HTTP paths. See [Configuration and environment](configuration.md).
 
 | Method    | Path                         | Purpose                                                                                                                         |
 | --------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -106,6 +107,8 @@ These 9 paths are merged into the main router always. The WebSocket socket path 
 | POST      | `/explore/login`             | Explorer login: an admin token is exchanged for the `id_explore` session cookie, scoped to path `/explore`.                     |
 | POST      | `/explore/act`               | Explorer directory action.                                                                                                      |
 | GET       | `/invite`                    | Invite landing page.                                                                                                            |
+| POST      | `/id/session/{id}`           | HTTPS fallback carrier (#5811 §3.2, #8215): batched client-to-server session frames, the same frames as the WebSocket bridge.    |
+| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier: the server-to-client session frame stream (SSE).                                                       |
 | WS        | `/ws/world` (default socket) | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                            |
 
 ## Program gallery routes
@@ -122,6 +125,22 @@ These 7 paths are merged into the main router always. Every one of them answers 
 | GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                 |
 | GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.             |
 
+## Runs, sessions and app presentation
+
+This surface is merged into the main router whenever the running executable can be found (`runs::RunsConfig::current_exe`), which is the case for a served binary. `POST /v1/runs` runs one subcommand of this binary with argv parity, for loopback clients only (#10392 §6.1, #14224); the session and presentation routes are merged into the same sub-router (`runs.rs`, `sessions.rs`, `presentation.rs`).
+
+| Method | Path                                  | Purpose                                                                |
+| ------ | ------------------------------------- | ---------------------------------------------------------------------- |
+| POST   | `/v1/runs`                            | Run one subcommand of this binary with argv parity (loopback only).    |
+| GET    | `/v1/apps/{app}/manifest`             | The app's manifest (§4.5).                                             |
+| POST   | `/v1/sessions`                        | Create a session.                                                      |
+| POST   | `/v1/sessions/{id}/input`             | Send input to a session.                                               |
+| GET    | `/v1/sessions/{id}/events`            | A session's events.                                                    |
+| GET    | `/v1/sessions/{id}/socket`            | A session's socket.                                                    |
+| GET    | `/v1/apps/{app}/assets/{*path}`       | App presentation assets.                                               |
+| GET    | `/v1/apps/{app}/bundle`               | The app's presentation bundle.                                         |
+| GET    | `/v1/apps/{app}/bundle.html`          | The app's presentation bundle as HTML.                                 |
+
 ## WebSocket routes
 
 | Path                  | Protocol                                                |
@@ -133,11 +152,12 @@ Both protocols are specified in full in [WebSocket protocols](websockets.md).
 
 ## The program-only router
 
-`create_program_router` serves one listener pinned to one world. It has 10 paths:
+`create_program_router` serves one listener pinned to one world. It has 14 paths:
 
 - `GET /` — the program page.
+- `GET /sw.js` — the offline-shell service worker, root scope.
 - `GET /assets/{*path}` — embedded static assets.
-- The full world bridge surface above (8 HTTP paths plus the world socket), bound at that world's socket.
+- The full world bridge surface above (10 HTTP paths plus the world socket), bound at that world's socket.
 
 A publication mount serves exactly this router under a mounted prefix.
 
