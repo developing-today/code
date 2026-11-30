@@ -37,7 +37,7 @@ At this book's first census the ledger stood at 22 workers (3 covered, 19 assign
 
 ## Census figures are re-derived, never restated
 
-Every count in this book came from a count: 50 primary pages and routes from the manifest and the console's view map, 36 components from the tree, 22 Workers from the registry file, 8 notification classes from the class defaults in code, 50 databases from a live list. The rule for keeping them true:
+Every count in this book came from a count: 60 primary pages and routes from the manifest and the console's view map, 36 components from the tree, 22 Workers from the registry file, 8 notification classes from the class defaults in code, 50 databases from a live list. The rule for keeping them true:
 
 1. **Re-derive from the named source.** A page count is recounted from `pages.ts`, `server.ts`, and the console view map. A Worker count is recounted from `workers.json` and the wrangler files its test checks. A database count is recounted from a live `turso db list` or from the governing programme's audit, read that day.
 2. **Date the figure in the sentence that carries it**, or in the chapter's snapshot line where the chapter has one, as [Project Management: prioritised issue map and dependency map](issue-map.md) does. An undated count in this book is a defect.
