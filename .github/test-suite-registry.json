@@ -2518,6 +2518,78 @@
         17770
       ],
       "notes": "Hermetic script-style suite; prints its tests-passed line and exits non-zero on failure. Wiring landed by #17743 (PR #17750) in scripts-test.yml; registered by #17770 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.gh-fleet.content-ledger",
+      "paths": [
+        "pkgs/gh-fleet/content-ledger/test_content_ledger.py"
+      ],
+      "invocation": "python3 -I pkgs/gh-fleet/content-ledger/test_content_ledger.py",
+      "venue": {
+        "workflow": ".github/workflows/gh-fleet-tests.yml",
+        "job_step": "python-tests / Run the gh-fleet suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17772
+      ],
+      "notes": "Hermetic script-style suite (stub gh on PATH, no network); exits non-zero on failure. Wired by #17772 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.gh-fleet.content-throttle",
+      "paths": [
+        "pkgs/gh-fleet/content-throttle/test_content_throttle.py"
+      ],
+      "invocation": "python3 -I pkgs/gh-fleet/content-throttle/test_content_throttle.py",
+      "venue": {
+        "workflow": ".github/workflows/gh-fleet-tests.yml",
+        "job_step": "python-tests / Run the gh-fleet suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17772
+      ],
+      "notes": "Hermetic script-style suite (stub gh on PATH, no network); exits non-zero on failure. Wired by #17772 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.gh-fleet.gh-post-app-leg",
+      "paths": [
+        "pkgs/gh-fleet/test-gh-post-app-leg.py"
+      ],
+      "invocation": "python3 -I pkgs/gh-fleet/test-gh-post-app-leg.py",
+      "venue": {
+        "workflow": ".github/workflows/gh-fleet-tests.yml",
+        "job_step": "python-tests / Run the gh-fleet suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17772
+      ],
+      "notes": "Hermetic script-style suite (stub gh on PATH, no network); exits non-zero on failure. Wired by #17772 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pkgs.gh-fleet.gh-post-runtime",
+      "paths": [
+        "pkgs/gh-fleet/test-gh-post-runtime.py"
+      ],
+      "invocation": "python3 -I pkgs/gh-fleet/test-gh-post-runtime.py",
+      "venue": {
+        "workflow": ".github/workflows/gh-fleet-tests.yml",
+        "job_step": "python-tests / Run the gh-fleet suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17772
+      ],
+      "notes": "Hermetic script-style suite (stub gh on PATH, no network); exits non-zero on failure. Wired by #17772 (orphan census, lane 0900-GS)."
     }
   ],
   "waivers": []
