@@ -1,0 +1,54 @@
+# IndexedDB conformance for pkgs/id/browser (#17818).
+#
+# The suite (pkgs/id/browser/test/indexeddb_conformance.test.ts) drives
+# the real IndexedDB adapter inside a real Chromium over CDP and checks
+# the shared port-v1 vectors three ways. It was run by nothing: the
+# pkgs/id dev shell and flake checks carry no Chromium, so the suite's
+# own guard ("no Chromium binary found; the conformance verdict
+# requires a real browser engine") fired everywhere it could have run.
+#
+# Venue decision (#17818): a standalone job that takes Node and
+# Chromium from the pkgs/id flake's pinned nixpkgs via `nix shell
+# --inputs-from`, so the browser and runtime versions are the repo's
+# own pins, not the runner image's. Verified green before wiring:
+# fleet dispatch probe run 46532904530 — 2 tests, 2 pass, 0 fail
+# (Chromium 158, Node 24 from nixpkgs).
+name: id browser conformance
+
+on:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "pkgs/id/browser/**"
+      - "pkgs/id/tests/fixtures/port-v1.json"
+      - "pkgs/id/web/**"
+      - ".github/workflows/id-browser-conformance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: id-browser-conformance-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  indexeddb-conformance:
+    name: "basic: id browser indexeddb conformance"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Run IndexedDB conformance suite in Chromium (#17818)
+        run: |
+          test -f pkgs/id/browser/test/indexeddb_conformance.test.ts
+          cd pkgs/id/browser
+          nix --extra-experimental-features 'nix-command flakes' shell \
+            --inputs-from .. \
+            nixpkgs#nodejs nixpkgs#chromium \
+            --command bash -euc 'export CHROMIUM_BIN=$(command -v chromium); node --experimental-transform-types --test test/indexeddb_conformance.test.ts'

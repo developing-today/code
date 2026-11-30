@@ -170,6 +170,19 @@
       "status": "mapped"
     },
     {
+      "id": "id.browser.indexeddb-conformance",
+      "paths": ["pkgs/id/browser/test/indexeddb_conformance.test.ts"],
+      "invocation": "cd pkgs/id/browser && nix shell --inputs-from .. nixpkgs#nodejs nixpkgs#chromium --command bash -euc 'export CHROMIUM_BIN=$(command -v chromium); node --experimental-transform-types --test test/indexeddb_conformance.test.ts'",
+      "venue": {
+        "workflow": ".github/workflows/id-browser-conformance.yml",
+        "job_step": "Run IndexedDB conformance suite in Chromium (#17818)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17818]
+    },
+    {
       "id": "id.roc.library",
       "paths": ["pkgs/id/examples/roc-world/**", "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh"],
       "invocation": "bash scripts/roc-test.sh (roc-test flake check)",
