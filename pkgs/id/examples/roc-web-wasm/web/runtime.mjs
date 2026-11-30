@@ -26,6 +26,11 @@ const REQUIRED_EXPORTS = [
   "web_out_len",
 ];
 
+function own(obj, key) {
+  if (!obj || typeof obj !== "object") return undefined;
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
 export class WebWasmApp {
   /** @param {WebAssembly.Exports} exports @param {number} model */
   constructor(exports, model) {
@@ -187,9 +192,11 @@ export class WebWasmApp {
     const raw = this.wantsRaw();
     try {
       const parsed = JSON.parse(raw);
+      const sub = own(parsed, "subscribe");
+      const req = own(parsed, "requests");
       return {
-        subscribe: Array.isArray(parsed?.subscribe) ? parsed.subscribe : [],
-        requests: Array.isArray(parsed?.requests) ? parsed.requests : [],
+        subscribe: Array.isArray(sub) ? sub : [],
+        requests: Array.isArray(req) ? req : [],
       };
     } catch {
       return { subscribe: [], requests: [] };
@@ -211,50 +218,135 @@ export class WebWasmApp {
 }
 
 /**
- * Parse a `view()` / `layout()` string into either a structured Screen v1
- * document or a plain-text fallback.
+ * Parse a `view()` / `layout()` string into a structured surface document
+ * (`screen/1`, `text/1`, `semantic/1`, `form/1`, `widget/1`) or a plain-text
+ * fallback.
  * @param {string} raw
  */
 export function parseView(raw) {
-  if (raw.startsWith("{")) {
+  if (typeof raw === "string" && raw.startsWith("{")) {
     try {
       const doc = JSON.parse(raw);
-      if (
-        doc &&
-        doc.kind === "screen" &&
-        doc.version === 1 &&
-        typeof doc.width === "number" &&
-        typeof doc.height === "number" &&
-        Array.isArray(doc.rows)
-      ) {
-        return {
-          kind: "screen",
-          width: doc.width,
-          height: doc.height,
-          rows: doc.rows,
-          styles: Array.isArray(doc.styles) ? doc.styles : [],
-        };
+      if (doc && typeof doc === "object") {
+        const kind = own(doc, "kind");
+        const version = own(doc, "version");
+        const width = own(doc, "width");
+        const height = own(doc, "height");
+        const rows = own(doc, "rows");
+        if (
+          kind === "screen" &&
+          version === 1 &&
+          typeof width === "number" &&
+          typeof height === "number" &&
+          Array.isArray(rows)
+        ) {
+          const styles = own(doc, "styles");
+          const tokens = own(doc, "tokens");
+          return {
+            kind: "screen",
+            version: 1,
+            width,
+            height,
+            rows,
+            styles: Array.isArray(styles) ? styles : [],
+            tokens: Array.isArray(tokens) ? tokens : [],
+          };
+        }
+        const rawLines = own(doc, "lines");
+        if (kind === "text" && version === 1 && Array.isArray(rawLines)) {
+          const lines = [];
+          for (let i = 0; i < rawLines.length; i++) {
+            if (Object.hasOwn(rawLines, i) && typeof rawLines[i] === "string") {
+              lines.push(rawLines[i]);
+            }
+          }
+          return {
+            kind: "text",
+            version: 1,
+            width: typeof width === "number" ? width : 80,
+            lines,
+            text: lines.join("\n"),
+          };
+        }
+        const root = own(doc, "root");
+        if (kind === "semantic" && version === 1 && root && typeof root === "object") {
+          const title = own(doc, "title");
+          const actions = own(doc, "actions");
+          return {
+            kind: "semantic",
+            version: 1,
+            title: typeof title === "string" ? title : "",
+            root,
+            actions: Array.isArray(actions) ? actions : [],
+          };
+        }
+        const formId = own(doc, "form_id");
+        const fields = own(doc, "fields");
+        const actions = own(doc, "actions");
+        if (
+          kind === "form" &&
+          version === 1 &&
+          typeof formId === "string" &&
+          Array.isArray(fields) &&
+          Array.isArray(actions)
+        ) {
+          const presentationToken = own(doc, "presentation_token");
+          const title = own(doc, "title");
+          return {
+            kind: "form",
+            version: 1,
+            form_id: formId,
+            presentation_token:
+              typeof presentationToken === "string" ? presentationToken : null,
+            title: typeof title === "string" ? title : "",
+            fields,
+            actions,
+          };
+        }
+        const controls = own(doc, "controls");
+        if (kind === "widget" && version === 1 && Array.isArray(controls)) {
+          const title = own(doc, "title");
+          return {
+            kind: "widget",
+            version: 1,
+            title: typeof title === "string" ? title : "",
+            controls,
+          };
+        }
       }
     } catch {
       // Fall through to plain text.
     }
   }
-  return { kind: "text", text: raw };
+  const fallbackText =
+    typeof raw === "string"
+      ? raw
+      : typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint"
+        ? String(raw)
+        : "";
+  return { kind: "text", text: fallbackText };
 }
 
 /**
  * Extract tick interval subscriptions (in milliseconds) from `wants()`.
+ * Requires a strict positive integer suffix (`time.tick:<ms>`).
  * @param {{ subscribe?: string[] }} wantsObj
  * @returns {number[]}
  */
 export function parseTickIntervals(wantsObj) {
-  const subs = wantsObj?.subscribe ?? [];
+  const subs = own(wantsObj, "subscribe");
+  if (!Array.isArray(subs)) return [];
   const intervals = [];
-  for (const sub of subs) {
+  for (let i = 0; i < subs.length; i++) {
+    if (!Object.hasOwn(subs, i)) continue;
+    const sub = subs[i];
     if (typeof sub === "string" && sub.startsWith("time.tick:")) {
-      const ms = Number.parseInt(sub.slice("time.tick:".length), 10);
-      if (Number.isFinite(ms) && ms > 0) {
-        intervals.push(ms);
+      const suffix = sub.slice("time.tick:".length);
+      if (/^\d+$/.test(suffix)) {
+        const ms = Number.parseInt(suffix, 10);
+        if (Number.isSafeInteger(ms) && ms > 0) {
+          intervals.push(ms);
+        }
       }
     }
   }
@@ -266,11 +358,15 @@ export function parseTickIntervals(wantsObj) {
  * @param {{ subscribe?: string[] }} wantsObj
  */
 export function wantsPlayers(wantsObj) {
-  const subs = wantsObj?.subscribe ?? [];
-  return subs.includes("players");
+  const subs = own(wantsObj, "subscribe");
+  if (!Array.isArray(subs)) return false;
+  for (let i = 0; i < subs.length; i++) {
+    if (Object.hasOwn(subs, i) && subs[i] === "players") return true;
+  }
+  return false;
 }
 
-const SPECIAL_KEYS = {
+const SPECIAL_KEYS = Object.freeze({
   Enter: "\r",
   Tab: "\t",
   Backspace: "\x7f",
@@ -284,7 +380,7 @@ const SPECIAL_KEYS = {
   ArrowDown: "\x1b[B",
   ArrowRight: "\x1b[C",
   ArrowLeft: "\x1b[D",
-};
+});
 
 /**
  * Encode a browser KeyboardEvent into terminal bytes understood by `Key.parse`.
@@ -293,9 +389,15 @@ const SPECIAL_KEYS = {
  * @returns {string | null}
  */
 export function encodeKeyEvent(event) {
-  if (!event || event.metaKey) return null;
+  if (!event || typeof event !== "object" || event.metaKey) return null;
   const { key } = event;
-  if (!key || key === "Unidentified" || key === "Dead" || key === "Process") {
+  if (
+    typeof key !== "string" ||
+    !key ||
+    key === "Unidentified" ||
+    key === "Dead" ||
+    key === "Process"
+  ) {
     return null;
   }
   if (Object.hasOwn(SPECIAL_KEYS, key)) {
