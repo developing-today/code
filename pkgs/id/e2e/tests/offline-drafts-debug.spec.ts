@@ -173,6 +173,14 @@ test.describe("Offline drafts", () => {
     try {
       await server.start();
       const baseHash = await createFile(page, filename);
+      const tagsResp = await page.request.get(`${OWN_ORIGIN}/api/tags`);
+      console.log("[probe] /api/tags status=", tagsResp.status(), "body=", (await tagsResp.text()).slice(0, 400));
+      const filesResp = await page.request.get(`${OWN_ORIGIN}/files`);
+      console.log("[probe] /files status=", filesResp.status(), "has-name=", (await filesResp.text()).includes(filename));
+      const nf = await createFile(page, `probe2-${Date.now()}.txt`);
+      console.log("[probe] created fresh file in process 2, hash=", nf);
+      const files2 = await page.request.get(`${OWN_ORIGIN}/files`);
+      console.log("[probe] /files after fresh create has-probe2=", (await files2.text()).includes("probe2-"));
       await openEditor(page, filename);
 
       // The network to the server is gone: the next save cannot reach
