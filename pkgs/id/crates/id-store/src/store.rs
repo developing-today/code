@@ -749,4 +749,74 @@ mod reopen_probe_17070 {
         assert_eq!(got, Some(hash), "tag lost across reopen");
         store.shutdown().await.unwrap();
     }
+
+    /// Child-process body for the abrupt-exit probe. Driven by env:
+    /// PROBE17070_MODE=create|create-fast|verify, PROBE17070_DIR=<dir>.
+    /// `create` sets the tag, waits past the FsStore batch window (2s),
+    /// then exits WITHOUT shutdown — the SIGTERM-kill equivalent.
+    /// `create-fast` exits immediately after `tags().set()` returns.
+    #[tokio::test]
+    async fn probe17070_child() {
+        let Ok(mode) = std::env::var("PROBE17070_MODE") else { return };
+        let dir = std::env::var("PROBE17070_DIR").unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let store = open_store(false).await.unwrap();
+        let s = store.as_store();
+        match mode.as_str() {
+            "create" | "create-fast" => {
+                let out = s.blobs().add_bytes(b"hello".to_vec()).await.unwrap();
+                s.tags()
+                    .set(iroh_blobs::api::Tag::from("reopen-probe.txt"), out.hash)
+                    .await
+                    .unwrap();
+                std::fs::write(std::path::Path::new(&dir).join("hash.txt"), out.hash.to_string())
+                    .unwrap();
+                if mode == "create" {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                // Abrupt exit: no store.shutdown(), no destructors — like SIGTERM.
+                std::process::exit(0);
+            }
+            "verify" => {
+                let want = std::fs::read_to_string(std::path::Path::new(&dir).join("hash.txt"))
+                    .unwrap();
+                let got = s
+                    .tags()
+                    .get("reopen-probe.txt")
+                    .await
+                    .unwrap()
+                    .map(|info| info.hash.to_string());
+                assert_eq!(got.as_deref(), Some(want.trim()), "tag lost across abrupt exit");
+                store.shutdown().await.unwrap();
+            }
+            _ => panic!("unknown mode"),
+        }
+    }
+
+    #[test]
+    fn tags_survive_abrupt_exit_probe() {
+        run_abrupt_exit_case("create");
+    }
+
+    #[test]
+    fn tags_survive_abrupt_exit_fast_probe() {
+        run_abrupt_exit_case("create-fast");
+    }
+
+    fn run_abrupt_exit_case(mode: &str) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let run_child = |m: &str| {
+            std::process::Command::new(&exe)
+                .args(["reopen_probe_17070::probe17070_child", "--exact", "--nocapture"])
+                .env("PROBE17070_MODE", m)
+                .env("PROBE17070_DIR", dir.path())
+                .status()
+                .unwrap()
+        };
+        let st = run_child(mode);
+        assert!(st.success(), "create child ({mode}) failed: {st}");
+        let st = run_child("verify");
+        assert!(st.success(), "verify child after {mode} failed: {st}");
+    }
 }
