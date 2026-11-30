@@ -808,7 +808,7 @@ mod reopen_probe_17070 {
         let exe = std::env::current_exe().unwrap();
         let run_child = |m: &str| {
             std::process::Command::new(&exe)
-                .args(["reopen_probe_17070::probe17070_child", "--exact", "--nocapture"])
+                .args(["reopen_probe_17070::probe17070_child", "--nocapture"])
                 .env("PROBE17070_MODE", m)
                 .env("PROBE17070_DIR", dir.path())
                 .status()
@@ -816,6 +816,10 @@ mod reopen_probe_17070 {
         };
         let st = run_child(mode);
         assert!(st.success(), "create child ({mode}) failed: {st}");
+        assert!(
+            dir.path().join("hash.txt").exists(),
+            "create child ({mode}) produced no hash.txt — child test did not run"
+        );
         let st = run_child("verify");
         assert!(st.success(), "verify child after {mode} failed: {st}");
     }
