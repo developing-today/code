@@ -122,8 +122,7 @@ owner-inventory matcher note) and `repo-docs-connector.md` (the repo-docs
 corpus connector note, #8626), plus the book-coverage checker pair
 `check_book_coverage.py` and its test `test_book_coverage.py`. The large
 design archive — including the design of record — does **not** live here;
-it lives in the repository-root
-`doc/` directory.
+it lives in the repository-root `doc/` directory.
 
 ### `atlas_search.py` — the Python reference
 
