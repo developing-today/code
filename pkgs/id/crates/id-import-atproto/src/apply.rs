@@ -384,7 +384,9 @@ mod tests {
             ("version".to_string(), Value::Int(3)),
         ]);
         let digest: [u8; 32] = Sha256::digest(unsigned.encode_canonical().unwrap()).into();
-        let sig: p256::ecdsa::Signature = sk.sign_prehash(&digest).unwrap();
+        let raw_sig: p256::ecdsa::Signature = sk.sign_prehash(&digest).unwrap();
+        // atproto requires low-S signatures; normalise the fixture's.
+        let sig = raw_sig.normalize_s().unwrap_or(raw_sig);
         let commit = Value::Map(vec![
             ("data".to_string(), Value::Link(node_cid)),
             ("did".to_string(), Value::Text(DID.to_string())),
