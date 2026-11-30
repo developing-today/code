@@ -639,19 +639,25 @@ impl Engine {
             return false;
         };
         let grant_past = causal_past(by_id, &[grant]);
-        self.removals.values().any(|removal| {
-            removal.group == target_group
-                && removal.member == original
-                && seen.contains(&removal.id)
-                && self.settled.contains(&removal.id)
-                && !grant_past.contains(&removal.id)
-                && causal_past(by_id, &[removal.id]).contains(&grant)
-                && match removal.mode {
-                    RemoveMode::Transfer(opts) => self
-                        .successors_of(by_id, target_group, removal, opts.successor)
-                        .contains(&author),
-                    _ => false,
-                }
+        // Collected first because `successors_of` borrows the engine mutably.
+        let removals: Vec<Removal> = self
+            .removals
+            .values()
+            .filter(|removal| {
+                removal.group == target_group
+                    && removal.member == original
+                    && seen.contains(&removal.id)
+                    && self.settled.contains(&removal.id)
+                    && !grant_past.contains(&removal.id)
+                    && causal_past(by_id, &[removal.id]).contains(&grant)
+            })
+            .cloned()
+            .collect();
+        removals.iter().any(|removal| match removal.mode {
+            RemoveMode::Transfer(opts) => self
+                .successors_of(by_id, target_group, removal, opts.successor)
+                .contains(&author),
+            _ => false,
         })
     }
 
