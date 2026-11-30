@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""C2 event drain runner (#9570 design record D2/D4/D5; slice C2-S2 #17077).
+"""C2 event drain runner (#9570 design record D2/D4/D5; slices C2-S2 #17077, C2-S3 #17078).
 
 The github-ci Worker (slice C2-S1, #15834) is the intake of record: it
 appends raw events and derived per-kind queue rows to the fleet-queue
@@ -336,11 +336,35 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
             },
         }
     if kind in ("pr_open", "pr_review"):
-        action = "opened" if kind == "pr_open" else "received a changes-requested review"
+        # C2-S3 (#17078): pr_open and pr_review share the PR's one
+        # dedupe key, so a PR has exactly one minding task; the
+        # pr_review packet is what makes that task *see* the review
+        # when it is the event that creates the task, and its
+        # evidence names the review either way.
+        pr_url = f"https://github.com/{repo}/pull/{number}"
+        if kind == "pr_open":
+            trigger = detail.get("action") or "opened"
+            action_text = f"was {trigger}"
+            problem = (
+                f"PR {trigger} and its event crossed the drain threshold; "
+                "ensure a task reviews/shepherds it."
+            )
+            evidence = [f"Event drain {checked_at}: pr_open ({trigger}) event for {pr_url}", pr_url]
+            acceptance = ["PR reviewed or shepherded to a recorded disposition (merge, changes, or park with a wake)"]
+        else:
+            review_id = detail.get("review_id")
+            review_ref = f"review {review_id}" if review_id else "a review"
+            action_text = f"received a changes-requested review ({review_ref})"
+            problem = (
+                f"A pull_request_review submitted with changes requested ({review_ref}) crossed "
+                "the drain threshold; the PR's task must see the review and mind the requested changes."
+            )
+            evidence = [f"Event drain {checked_at}: pr_review event for {pr_url} ({review_ref}, state: changes_requested)", pr_url]
+            acceptance = ["Requested changes addressed or dispositioned on the PR (new commits, a reply to the review, or a park with a wake)"]
         return {
-            "title": f"Shepherd {repo}#{number}: PR {action} (event drain)"[:180],
+            "title": f"Shepherd {repo}#{number}: PR {action_text} (event drain)"[:180],
             "body": (
-                f"Ensured by the C2 event drain (#9570, slice C2-S2): {url} {action}; "
+                f"Ensured by the C2 event drain (#9570, slices C2-S2/C2-S3): {pr_url} {action_text}; "
                 "a review/shepherd task must mind the PR."
             ),
             "priority": 40,
@@ -350,17 +374,17 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "kind": "pr_shepherd",
                 "repo": repo,
                 "queue": queue,
-                "issue": {"number": number, "url": url, "title": detail.get("title"), "state_checked_at": checked_at},
-                "problem": f"PR {action} and its event crossed the drain threshold; ensure a task reviews/shepherds it.",
-                "evidence": [f"Event drain {checked_at}: {kind} event for {url}", url],
-                "acceptance": ["PR reviewed or shepherded to a recorded disposition (merge, changes, or park with a wake)"],
+                "issue": {"number": number, "url": pr_url, "title": detail.get("title"), "state_checked_at": checked_at},
+                "problem": problem,
+                "evidence": evidence,
+                "acceptance": acceptance,
                 "tests": ["Disposition recorded on the PR"],
                 "scope": {"include": [f"Review/shepherd of PR {repo}#{number}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
                 "risk": {"level": "low", "flags": ["event-drain"]},
                 "priority_reason": "Normal (40): ensured by the event drain on the pr threshold.",
                 "timebox_minutes": 45,
                 "max_attempts": 1000,
-                "context_refs": [url],
+                "context_refs": [pr_url],
                 "dedupe": {"checked_at": checked_at, "basis": f"C2 event drain: {kind} event past the drain cursor."},
             },
         }
@@ -370,8 +394,10 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
         return {
             "title": f"CI failure {repo}: run {run_id} ({detail.get('workflow') or 'workflow'})"[:180],
             "body": (
-                f"Ensured by the C2 event drain (#9570, slice C2-S2): workflow run {run_id} "
-                f"completed with failure on the default branch of {repo}."
+                f"Ensured by the C2 event drain (#9570, slices C2-S2/C2-S3): workflow run {run_id} "
+                f"completed with failure on the default branch of {repo}"
+                + (f" ({detail['branch']})" if detail.get("branch") else "")
+                + "."
             ),
             "priority": 40,
             "dedupe_key": key,
@@ -382,7 +408,7 @@ def packet_for(kind: str, detail: dict, checked_at: str) -> dict | None:
                 "queue": queue,
                 "issue": {"number": number, "url": run_url, "title": detail.get("workflow"), "state_checked_at": checked_at},
                 "problem": "A default-branch workflow run failed; a task must mind the failing run.",
-                "evidence": [f"Event drain {checked_at}: ci_failure event for run {run_id}", run_url],
+                "evidence": [f"Event drain {checked_at}: ci_failure event for run {run_id}" + (f" on branch {detail['branch']}" if detail.get("branch") else ""), run_url],
                 "acceptance": ["Failing run dispositioned: fixed forward, or filed as an issue with the failure evidence"],
                 "tests": ["Disposition recorded on the run's issue or the queue task"],
                 "scope": {"include": [f"CI failure run {run_id} in {repo}"], "exclude": ["Secrets, credentials, purchases, or Drew-only decisions"]},
