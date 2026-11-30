@@ -27,7 +27,7 @@ cat > /tmp/probe-work/as-tester.sh <<EOF
 #!/usr/bin/env bash
 set -uo pipefail
 export XDG_DATA_DIRS="${GK_SHARE}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-export PATH="${SHIM_DIR}:\${PATH}"
+export PATH="${SHIM_DIR}:${PATH}"
 T="\$(mktemp -d)"
 mkdir -p "\${T}/home" "\${T}/run"
 cat > "\${T}/inner.sh" <<'INNER'
