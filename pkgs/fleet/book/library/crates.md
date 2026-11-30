@@ -149,7 +149,9 @@ the last successful sync time. The Turso URL comes from
 
 A domain-free library crate: it owns no registry domain and no verbs.
 One `src/lib.rs` carries the whole machine that five estate codebases
-had each re-implemented — members in nested groups, the per-member
+had each re-implemented, joined by `src/model_route.rs`, the
+model-route boundary adapter (#14723) that turns recorded route
+outcomes into classifications and returns selections — members in nested groups, the per-member
 state machine (serving, demoted, walled at a scope until a reset,
 probing, then serving again), scope-keyed walls that narrow on a
 sibling's success and never widen past their evidence, and the
