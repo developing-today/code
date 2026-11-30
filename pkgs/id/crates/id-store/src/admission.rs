@@ -66,7 +66,8 @@ use std::sync::{Arc, Mutex};
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, MAX_CONTEXT_BYTES,
 };
-use id_core::signed_envelope::{Envelope, EnvelopeId};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Envelope, EnvelopeId, PayloadId};
 
 /// Maximum annotations one prepare hook may return per operation.
 pub const MAX_ANNOTATIONS_PER_HOOK: usize = 8;
@@ -1312,6 +1313,373 @@ where
     }
 }
 
+// ---------------------------------------------------------------------------
+// Durable operation ledger (issue #17179, slice 2)
+// ---------------------------------------------------------------------------
+
+/// Fail-closed halt for the durable ledger. The
+/// [`OperationLedger`] trait has no error channel — `entry`
+/// returns an `Option`, `record` returns nothing — so a ledger
+/// whose durable record cannot be trusted has exactly one safe
+/// behaviour left: stop the process rather than improvise state.
+/// Returning `None` for a committed operation would let a replay
+/// re-run its commit step (the double-apply the #10192 oracle
+/// forbids), and appending to a corrupt log would bury the
+/// incident under new records. A corrupt or unreadable ledger
+/// file is an operator incident: restore or repair the record,
+/// then restart.
+#[allow(clippy::panic)]
+fn ledger_fail_closed(problem: String) -> ! {
+    panic!("durable admission ledger (issue #17179) is unusable: {problem}")
+}
+
+fn ledger_hex_encode(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex
+}
+
+fn ledger_hex_decode(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+fn ledger_content_id_text(id: &ContentId) -> String {
+    format!(
+        "{}:{}",
+        id.profile().token(),
+        ledger_hex_encode(id.digest())
+    )
+}
+
+fn ledger_parse_content_id(text: &str) -> Result<ContentId, String> {
+    let (token, digest_hex) = text
+        .split_once(':')
+        .ok_or_else(|| format!("content ID {text:?} has no profile separator"))?;
+    let profile = HashProfile::from_token(token)
+        .ok_or_else(|| format!("content ID profile {token:?} is not an admitted profile"))?;
+    let digest = ledger_hex_decode(digest_hex)
+        .ok_or_else(|| format!("content ID digest {digest_hex:?} is not hex"))?;
+    let digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| "content ID digest is not 32 bytes".to_owned())?;
+    Ok(ContentId::new(profile, digest))
+}
+
+fn ledger_state_text(state: OpState) -> &'static str {
+    match state {
+        OpState::Admitted => "admitted",
+        OpState::Committed => "committed",
+        OpState::Rejected => "rejected",
+    }
+}
+
+fn ledger_parse_state(text: &str) -> Result<OpState, String> {
+    match text {
+        "admitted" => Ok(OpState::Admitted),
+        "committed" => Ok(OpState::Committed),
+        "rejected" => Ok(OpState::Rejected),
+        other => Err(format!("unknown operation state {other:?}")),
+    }
+}
+
+/// Encodes one ledger entry as one record line. The format is
+/// `adm-ledger-v1` followed by space-separated `key=value`
+/// tokens; every free-form string and byte string is hex, so no
+/// value can break the line structure. Follow-up envelopes ride
+/// as their canonical bytes — the same bytes their envelope ID
+/// hashes — so a decoded follow-up is the identical signed
+/// object, never a reconstruction.
+fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> String {
+    let receipt = &entry.receipt;
+    let mut line = String::from("adm-ledger-v1");
+    line.push_str(&format!(
+        " op={}",
+        ledger_hex_encode(operation_id.as_str().as_bytes())
+    ));
+    line.push_str(&format!(" state={}", ledger_state_text(entry.state)));
+    line.push_str(&format!(" cursor={}", entry.prepare_cursor));
+    line.push_str(&format!(
+        " env={}",
+        ledger_content_id_text(entry.envelope_id.content_id())
+    ));
+    line.push_str(&format!(
+        " pay={}",
+        ledger_content_id_text(receipt.payload_id().content_id())
+    ));
+    line.push_str(&format!(
+        " signer={}",
+        ledger_hex_encode(receipt.signer_id().as_bytes())
+    ));
+    line.push_str(&format!(
+        " tenant={}",
+        ledger_hex_encode(receipt.tenant_scope().as_bytes())
+    ));
+    line.push_str(&format!(" plen={}", receipt.payload_length()));
+    line.push_str(&format!(" ann={}", entry.annotations.len()));
+    for annotation in &entry.annotations {
+        line.push_str(&format!(
+            " ans={}",
+            ledger_hex_encode(annotation.namespace().as_bytes())
+        ));
+        line.push_str(&format!(
+            " akey={}",
+            ledger_hex_encode(annotation.key().as_bytes())
+        ));
+        line.push_str(&format!(
+            " aval={}",
+            ledger_hex_encode(annotation.value())
+        ));
+    }
+    line.push_str(&format!(" fu={}", entry.follow_ups.len()));
+    for follow_up in &entry.follow_ups {
+        let canonical = follow_up.envelope.canonical_bytes().unwrap_or_else(|error| {
+            ledger_fail_closed(format!(
+                "follow-up envelope for operation {} does not encode: {error:?}",
+                follow_up.operation_id
+            ))
+        });
+        line.push_str(&format!(
+            " fop={}",
+            ledger_hex_encode(follow_up.operation_id.as_str().as_bytes())
+        ));
+        line.push_str(&format!(" fenv={}", ledger_hex_encode(&canonical)));
+    }
+    line
+}
+
+fn ledger_next<'a>(
+    tokens: &[&'a str],
+    pos: &mut usize,
+    key: &str,
+) -> Result<&'a str, String> {
+    let token = tokens
+        .get(*pos)
+        .ok_or_else(|| format!("record ends before the {key} token"))?;
+    *pos += 1;
+    let prefix = format!("{key}=");
+    token
+        .strip_prefix(prefix.as_str())
+        .ok_or_else(|| format!("expected a {key}= token, found {token:?}"))
+}
+
+fn ledger_text_field(tokens: &[&str], pos: &mut usize, key: &str) -> Result<String, String> {
+    let hex = ledger_next(tokens, pos, key)?;
+    let bytes =
+        ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{key} value is not UTF-8"))
+}
+
+fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String> {
+    let tokens: Vec<&str> = line.split(' ').collect();
+    if tokens.first() != Some(&"adm-ledger-v1") {
+        return Err(format!("record does not start with adm-ledger-v1: {line:?}"));
+    }
+    let mut pos = 1;
+    let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
+        .map_err(|error| format!("recorded operation ID is invalid: {error}"))?;
+    let state = ledger_parse_state(ledger_next(&tokens, &mut pos, "state")?)?;
+    let cursor: usize = ledger_next(&tokens, &mut pos, "cursor")?
+        .parse()
+        .map_err(|_| "recorded prepare cursor is not a number".to_owned())?;
+    let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
+        &tokens,
+        &mut pos,
+        "env",
+    )?)?);
+    let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
+        &tokens,
+        &mut pos,
+        "pay",
+    )?)?);
+    let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
+    let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
+    let payload_length: u64 = ledger_next(&tokens, &mut pos, "plen")?
+        .parse()
+        .map_err(|_| "recorded payload length is not a number".to_owned())?;
+    let receipt = AdmissionReceipt::from_recorded(
+        envelope_id.clone(),
+        payload_id,
+        signer_id,
+        tenant_scope,
+        payload_length,
+    );
+    let annotation_count: usize = ledger_next(&tokens, &mut pos, "ann")?
+        .parse()
+        .map_err(|_| "recorded annotation count is not a number".to_owned())?;
+    let mut annotations = Vec::with_capacity(annotation_count);
+    for _ in 0..annotation_count {
+        let namespace = ledger_text_field(&tokens, &mut pos, "ans")?;
+        let key = ledger_text_field(&tokens, &mut pos, "akey")?;
+        let value_hex = ledger_next(&tokens, &mut pos, "aval")?;
+        let value = ledger_hex_decode(value_hex)
+            .ok_or_else(|| format!("annotation value {value_hex:?} is not hex"))?;
+        annotations.push(
+            Annotation::new(namespace, key, value)
+                .map_err(|error| format!("recorded annotation is invalid: {error}"))?,
+        );
+    }
+    let follow_up_count: usize = ledger_next(&tokens, &mut pos, "fu")?
+        .parse()
+        .map_err(|_| "recorded follow-up count is not a number".to_owned())?;
+    let mut follow_ups = Vec::with_capacity(follow_up_count);
+    for _ in 0..follow_up_count {
+        let follow_up_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "fop")?)
+            .map_err(|error| format!("recorded follow-up ID is invalid: {error}"))?;
+        let envelope_hex = ledger_next(&tokens, &mut pos, "fenv")?;
+        let envelope_bytes = ledger_hex_decode(envelope_hex)
+            .ok_or_else(|| format!("follow-up envelope {envelope_hex:?} is not hex"))?;
+        let envelope = Envelope::decode(&envelope_bytes)
+            .map_err(|error| format!("recorded follow-up envelope does not decode: {error}"))?;
+        follow_ups.push(QueuedOperation {
+            operation_id: follow_up_id,
+            envelope,
+        });
+    }
+    if pos != tokens.len() {
+        return Err(format!(
+            "record has {} unexpected trailing tokens",
+            tokens.len() - pos
+        ));
+    }
+    Ok((
+        operation_id,
+        LedgerEntry {
+            envelope_id,
+            receipt,
+            annotations,
+            prepare_cursor: cursor,
+            follow_ups,
+            state,
+        },
+    ))
+}
+
+/// A durable [`OperationLedger`] backed by one append-only log
+/// file (issue #17179, slice 2): the production counterpart of
+/// [`MemoryOperationLedger`], and the ledger half of this issue
+/// (the policy-epoch source is slice 1; the outbox journal
+/// adapter is the follow-on slice).
+///
+/// Every [`OperationLedger::record`] appends one full entry
+/// snapshot as a single line and fsyncs before returning, so a
+/// record the pipeline acted on is a record a restarted process
+/// reads back. [`OperationLedger::entry`] folds the log
+/// last-record-wins per operation. Records are never edited or
+/// deleted — a state transition is a new line, exactly the
+/// append-only shape the issue names — so the log is also the
+/// audit trail of admission decisions: which envelope each
+/// operation bound, what the gate receipt recorded, how far
+/// prepare progressed, and where the operation rests.
+///
+/// Fail-closed, per the parent oracle: a missing file is an
+/// empty ledger (nothing was ever recorded), but a file that
+/// exists and cannot be read or parsed in full halts the process
+/// via [`ledger_fail_closed`] rather than guessing at state —
+/// see that function for why the trait leaves no safer option.
+///
+/// One ledger object serializes its own reads and writes; the
+/// format assumes a single writing process at a time (the same
+/// assumption slice 1's epoch advance lock makes), with readers
+/// in other processes seeing every fsynced record.
+#[derive(Debug)]
+pub struct FileOperationLedger {
+    path: PathBuf,
+    access_lock: Mutex<()>,
+}
+
+impl FileOperationLedger {
+    /// A ledger over the log at `path`. The file is neither
+    /// created nor read until first use: a missing file is the
+    /// empty ledger, not an implicit state.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            access_lock: Mutex::new(()),
+        }
+    }
+
+    /// The path of the ledger log.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn load(&self) -> BTreeMap<OperationId, LedgerEntry> {
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return BTreeMap::new();
+            }
+            Err(error) => {
+                ledger_fail_closed(format!(
+                    "cannot read ledger record at {}: {error}",
+                    self.path.display()
+                ));
+            }
+        };
+        let mut entries = BTreeMap::new();
+        for (index, line) in content.lines().enumerate() {
+            match ledger_parse_record(line) {
+                Ok((operation_id, entry)) => {
+                    entries.insert(operation_id, entry);
+                }
+                Err(problem) => {
+                    ledger_fail_closed(format!(
+                        "ledger record at {} line {} is corrupt: {problem}",
+                        self.path.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+        entries
+    }
+}
+
+impl OperationLedger for FileOperationLedger {
+    fn entry(&self, operation_id: &OperationId) -> Option<LedgerEntry> {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.load().remove(operation_id)
+    }
+
+    fn record(&self, operation_id: OperationId, entry: LedgerEntry) {
+        let _guard = self
+            .access_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Never append to a log that does not parse in full: the
+        // fold must stay trustworthy for every later reader.
+        let _ = self.load();
+        let mut line = ledger_encode_record(&operation_id, &entry);
+        line.push('\n');
+        let appended = (|| -> Result<(), std::io::Error> {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            std::io::Write::write_all(&mut file, line.as_bytes())?;
+            file.sync_all()
+        })();
+        if let Err(error) = appended {
+            ledger_fail_closed(format!(
+                "cannot append ledger record at {}: {error}",
+                self.path.display()
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -1937,5 +2305,134 @@ mod epoch_tests {
         assert_eq!(reauthorizer.policy_epoch(), 7);
         assert!(reauthorizer.reauthorize(&receipt, &context).is_ok());
         let _ = fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use id_core::admission_gate::{GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory};
+    use id_core::id_shape::HashProfile;
+    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+
+    const RAW: HashProfile = HashProfile::RawBlake3_256;
+
+    fn temp_ledger_path(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "id-admission-ledger-{}-{tag}-{n}",
+            std::process::id()
+        ))
+    }
+
+    fn admitted() -> (AdmissionReceipt, Envelope) {
+        let key = SigningKey::from_bytes(&[11u8; 32]);
+        let payload = vec![1u8; 8];
+        let body = Body {
+            domain: "id/atlas".to_string(),
+            context: "tenant-a".to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "alice".to_string(),
+            key: key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_string(),
+            payload_id: PayloadId::of(RAW, &payload).unwrap(),
+            payload_length: payload.len() as u64,
+        };
+        let envelope = Envelope::sign(body, payload, &key).unwrap();
+        let context = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("alice", key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting(["id/atlas".to_string()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+        (gate.admit(&envelope, &context).unwrap(), envelope)
+    }
+
+    fn sample_entry(receipt: &AdmissionReceipt, envelope: &Envelope) -> LedgerEntry {
+        LedgerEntry {
+            envelope_id: receipt.envelope_id().clone(),
+            receipt: receipt.clone(),
+            annotations: vec![Annotation::new("notes", "k", vec![1, 2, 3]).unwrap()],
+            prepare_cursor: 1,
+            follow_ups: vec![QueuedOperation {
+                operation_id: OperationId::new("op-child").unwrap(),
+                envelope: envelope.clone(),
+            }],
+            state: OpState::Admitted,
+        }
+    }
+
+    #[test]
+    fn round_trip_preserves_the_entry_across_reopen() {
+        let path = temp_ledger_path("round-trip");
+        let (receipt, envelope) = admitted();
+        let entry = sample_entry(&receipt, &envelope);
+        let ledger = FileOperationLedger::new(&path);
+        ledger.record(OperationId::new("op-1").unwrap(), entry);
+        drop(ledger);
+
+        // A fresh ledger over the same log — the restart case —
+        // returns the identical entry, receipt included.
+        let reopened = FileOperationLedger::new(&path);
+        let loaded = reopened
+            .entry(&OperationId::new("op-1").unwrap())
+            .expect("recorded entry survives reopen");
+        assert_eq!(loaded.envelope_id, receipt.envelope_id().clone());
+        assert_eq!(loaded.receipt, receipt);
+        assert_eq!(loaded.annotations.len(), 1);
+        assert_eq!(loaded.annotations[0].namespace(), "notes");
+        assert_eq!(loaded.annotations[0].key(), "k");
+        assert_eq!(loaded.annotations[0].value(), &[1, 2, 3]);
+        assert_eq!(loaded.prepare_cursor, 1);
+        assert_eq!(loaded.follow_ups.len(), 1);
+        assert_eq!(
+            loaded.follow_ups[0].operation_id,
+            OperationId::new("op-child").unwrap()
+        );
+        assert_eq!(loaded.follow_ups[0].envelope, envelope);
+        assert_eq!(loaded.state, OpState::Admitted);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn missing_file_is_an_empty_ledger() {
+        let path = temp_ledger_path("missing");
+        let ledger = FileOperationLedger::new(&path);
+        assert!(ledger.entry(&OperationId::new("op-none").unwrap()).is_none());
+    }
+
+    #[test]
+    fn last_record_wins_for_state_transitions() {
+        let path = temp_ledger_path("transitions");
+        let (receipt, envelope) = admitted();
+        let mut entry = sample_entry(&receipt, &envelope);
+        let ledger = FileOperationLedger::new(&path);
+        let operation_id = OperationId::new("op-1").unwrap();
+        ledger.record(operation_id.clone(), entry.clone());
+        entry.state = OpState::Committed;
+        ledger.record(operation_id.clone(), entry);
+        let loaded = ledger.entry(&operation_id).expect("entry recorded");
+        assert_eq!(loaded.state, OpState::Committed);
+        // The append-only log kept both snapshots.
+        let content = fs::read_to_string(&path).unwrap();
+        assert_eq!(content.lines().count(), 2);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    #[should_panic(expected = "durable admission ledger")]
+    fn corrupt_record_fails_closed() {
+        let path = temp_ledger_path("corrupt");
+        fs::write(&path, "adm-ledger-v1 op=zz state=admitted\n").unwrap();
+        let ledger = FileOperationLedger::new(&path);
+        let _ = ledger.entry(&OperationId::new("op-1").unwrap());
     }
 }
