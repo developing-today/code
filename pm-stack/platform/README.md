@@ -2,12 +2,11 @@
 
 This repository holds twenty-three Cloudflare Workers (registry
 re-derived 2026-11-30, #17422 + #17455). The registry records
-nineteen in service and four not deployed. Eighteen are deployed
-from GitHub Actions (one of them, pm-dispatch-hosted, has its
-release row in place but is not deployed yet). Two — pm-notify and
-atlas-search — are deployed by hand, by someone running
-`wrangler deploy` on a machine, and nothing in the repository says
-which commit each of those is running.
+nineteen in service and four not deployed. Seventeen are deployed
+from GitHub Actions. Two — pm-notify and atlas-search — are deployed
+by hand, by someone running `wrangler deploy` on a machine, and
+nothing in the repository says which commit each of those is
+running.
 
 [`workers.json`](workers.json) lists all twenty-three: where each lives,
 what it does, whether it is in service, how it gets there, and what
