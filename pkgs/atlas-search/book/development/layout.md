@@ -66,8 +66,11 @@ Worker's operator notes. See [The service and the Worker](../concepts/service-an
 
 The offline evaluation programme: `eval3.py` (the Python reference runner),
 `gate5733.py` and its recorded results, the boundary-drift and overlap
-experiments, an `eval/README.md`, and `fixtures/` holding the golden query
-sets (`golden-311.json`, `heldout-nearexact-54.json`). See
+experiments (the overlap experiment also leaves `overlap-results.json`),
+the session-cooccurrence evaluation (`session_cooccurrence.py` with its
+test `test_session_cooccurrence.py`), an `eval/README.md`, and `fixtures/`
+holding the golden query sets (`golden-311.json`,
+`heldout-nearexact-54.json`, `session-cooccurrence.json`). See
 [Evaluation: golden sets and gates](../concepts/evaluation.md).
 
 ### `schema/` — versioned DDL
@@ -83,19 +86,28 @@ tier. See [Data stores and schemas](../reference/data-stores.md).
 
 ### `tools/` — auxiliary tools
 
-One tool: `note_promotion_sweep.py`, the pointer-stub sweep for note
-promotions, with its tests in `tools/tests/`. Note what it is not: it is a
-notes-placement tool that lives in this package, not a corpus-ingest tool.
+Three tools: `atlas_census.py` (aggregate SQLite counts on the Atlas
+laptop), `embed_storage_bench.py` (a deterministic, content-free hydration
+benchmark smoke test) and `note_promotion_sweep.py`, the pointer-stub sweep
+for note promotions — with their tests in `tools/tests/`
+(`test_atlas_census.py`, `test_embed_storage_bench.py`,
+`test_note_promotion_sweep.py`, plus `test_disclosure.py`). Note what the
+sweep is not: it is a notes-placement tool that lives in this package, not
+a corpus-ingest tool.
 
 ### `fixtures/` — parity fixtures
 
 The recorded evidence the parity gates run against: `embed-probes.json`
 (Gate A embedder probes), `core-expectations.json` (Gate B envelopes and SQL
 strings recorded from the Python reference), the miniature fixture corpus
-(`fixture_corpus.sql` + `fixture_spec.json`), `eval-smoke.json`, the
-generators that recorded them (`gen_fixtures.py`, `gen_core_fixtures.py`,
-`make_fixture_db.py`), and `smoke_check.py` — the script the Nix package
-runs as its install check.
+(`fixture_corpus.sql` + `fixture_spec.json`), `eval-smoke.json` and
+`eval-negatives-smoke.json`, the DNS source-retrieval fixture
+(`dns-search-corpus.sql` + `dns-search-spec.json`), the metadata
+version-conformance set (`atlas-metadata-v1.json`), the ID projection rows
+(`id_projection_rows.json`), the generators that recorded them
+(`gen_fixtures.py`, `gen_core_fixtures.py`, `make_fixture_db.py`), and
+`smoke_check.py` — the script the Nix package runs as its install check.
+A `README.md` in the directory records the Gate A provenance.
 
 ### `test-vectors/` — known-answer vectors
 
@@ -106,7 +118,7 @@ and that interop claims for it are forbidden until it is.
 
 ### `onnxruntime/` — the vendored runtime
 
-A small Nix package (`default.nix`, plus a musl patch) vendoring the pinned
+A small Nix package (`default.nix`, plus two patches — `musl-cstdint.patch` and `remove-MATH_NO_EXCEPT-macro.patch`) vendoring the pinned
 ONNX Runtime release in-tree (code#6765, the user's ruling 2026-11-08) rather
 than taking the ambient nixpkgs version: the corpus and the Gate A fixtures
 were embedded and certified under that release, so the library the binary
