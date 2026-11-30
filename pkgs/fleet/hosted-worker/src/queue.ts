@@ -981,12 +981,12 @@ async function expireLeases(store: QueueStore, env: QueueEnv): Promise<number> {
 }
 
 async function quarantineSweep(store: QueueStore, env: QueueEnv, queue: string | null): Promise<void> {
-  for (const row of await store.allTasks()) {
-    if (queue !== null && row.queue !== queue) continue;
-    if (!["queued", "parked", "handed_off"].includes(row.status)) continue;
-    if (payloadMissing(row.payload)) {
-      await quarantineTask(store, env, row.id, "quarantined by claim path: payload missing/empty (#5444)");
-    }
+  // Bounded scan (#17074): the sweep set is computed by the store
+  // (SQL-side on D1/libsql) — loading every task row here exceeded
+  // D1's 50 MB response cap on production-shaped data and made
+  // every claim on the hosted door fail before it could pick.
+  for (const id of await store.missingPayloadTaskIds(queue)) {
+    await quarantineTask(store, env, id, "quarantined by claim path: payload missing/empty (#5444)");
   }
 }
 
