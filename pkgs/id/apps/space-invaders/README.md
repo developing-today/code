@@ -61,3 +61,17 @@ Each green run publishes this directory — including
 `program/space-invaders.wasm` — as the `space-invaders-<sha>`
 workflow artifact, so other machines pull the binary instead of
 rebuilding.
+
+## Standalone browser WASM (`roc-web-wasm`)
+
+All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
+shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
+`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+
+```sh
+cd web
+ROC=/path/to/roc ZIG=zig ./build.sh
+# Or build and stage all four browser games together:
+bash ../../examples/roc-web-wasm/build-apps.sh
+```
+
