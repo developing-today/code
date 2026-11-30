@@ -35,7 +35,7 @@ Where each domain lives, in one rule: a domain's client surface, parser, and usa
 
 - `default.nix` — the Nix builder for all fleet packages. See [Building fleet](building.md).
 - `fleet-surfaces.json` — the placement registry: the execution surfaces placement may choose between, the owners they draw capacity from, and the laptop saturation flag. It is compiled into the binary (`include_str!`) and rendered by `fleet queue surfaces`. Add a surface by adding a registry entry and a compatible workflow.
-- `migrations/` — the fleet database migrations, numbered SQL files from `0001_agent.sql` through `0026_ainventory_interpretation.sql`, including their test, check, and rollback companions.
+- `migrations/` — the fleet database migrations, numbered SQL files from `0001_agent.sql` through `0027_user_decision_class.sql`, including their test, check, and rollback companions.
 - `repo-task-v1.schema.json` — the task packet schema that `fleet queue validate` checks a task packet against.
 - `smoke.sh` — the hermetic, per-variant, post-build smoke suite. See [Testing](testing.md).
 - `fleet-build-lock` — the bash helper that serialises heavy builds fleet-wide to a small number of slots. See [Building fleet](building.md).
@@ -48,10 +48,13 @@ Where each domain lives, in one rule: a domain's client surface, parser, and usa
 
 Fleet's documentation predates this book and is split three ways. Do not merge the directories; each has a distinct job.
 
-1. `pkgs/fleet/docs/` — long-form operator documents that ship with the package. Exactly two files today:
+1. `pkgs/fleet/docs/` — long-form operator documents that ship with the package. Exactly five files today:
    - `docs/verbs.md` — the canonical command reference. The repository-root `AGENTS.md` points contributors at it, and the DOC-01 contract requires it to change with every command change.
    - `docs/fleet-gh-credentials.md` — the `fleet gh` credential lifecycle.
-2. `pkgs/fleet/doc/` — agent-facing runbooks inside the package. Exactly one file today: `doc/agents/remote-build-and-test.md` (dispatch builds and tests remotely; do not compile on the sandbox or the laptop).
+   - `docs/fleet-gh-fallback-chain-design.md` — the `fleet gh` fallback-chain design.
+   - `docs/python-client-migration.md` — the Python-client migration notes.
+   - `docs/runbook-agent-last-resort.md` — the agent last-resort runbook.
+2. `pkgs/fleet/doc/` — agent-facing runbooks inside the package. Exactly four files today: `doc/agents/remote-build-and-test.md` (dispatch builds and tests remotely; do not compile on the sandbox or the laptop), `doc/agents/documentation.md`, `doc/ctx-env-contract.md`, and `doc/fleet/orgs-registry.md`.
 3. Repository-root `doc/` — the fleet-wide record that lives outside the package: `doc/agents/` runbooks (including `fleet-command-channel.md` and `onboarding-an-agent.md`, which the fleet README cites by paths that look fleet-local) and `doc/decisions/`, the fleet decision records (FDR-0001 onwards, with an index in `doc/decisions/README.md`).
 
 Two consequences to know before you go looking:
