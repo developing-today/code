@@ -2001,6 +2001,223 @@ mod tests {
         assert!(error.to_string().contains("operation ID"), "{error:#}");
     }
 
+    // ---- #17197 failure walkthroughs --------------------------------
+    // Oracle (from #17197): in every scenario, the journal contains
+    // appends from exactly one writer per epoch and no append crosses
+    // the replay barrier — operationally here: the AppendStamp chain
+    // is unbroken (each stamp's operation ID is `{writer}:{epoch}:{seq}`
+    // with `seq` counting the journal's stamps in order) and each
+    // epoch's stamps name a single writer. The walkthroughs run at
+    // full journal fidelity (real journal entries, real write-lease
+    // gate, replayed through `WorldCore::restore`); the failure itself
+    // is simulated at the transport seam — the holder's appends simply
+    // stop, arrive late, or are refused — because #13938 item 3
+    // (native transport) has not landed. Scenario 4 (journal mirror
+    // lag at handoff) is not here: it tests the item-2 replay barrier
+    // (#17195), which has not landed yet.
+
+    fn assert_exactly_one_writer_per_epoch(entries: &[JournalEntry]) {
+        let mut writer_by_epoch: BTreeMap<u64, &str> = BTreeMap::new();
+        let mut expected_seq = 0_u64;
+        for entry in entries {
+            let JournalEntry::AppendStamp {
+                writer,
+                epoch,
+                operation_id,
+            } = entry
+            else {
+                continue;
+            };
+            expected_seq += 1;
+            assert_eq!(
+                *operation_id,
+                format!("{writer}:{epoch}:{expected_seq}"),
+                "the append stamp chain is unbroken at stamp {expected_seq}"
+            );
+            if let Some(existing) = writer_by_epoch.get(epoch) {
+                assert_eq!(
+                    *existing,
+                    writer.as_str(),
+                    "epoch {epoch} has exactly one writer"
+                );
+            } else {
+                writer_by_epoch.insert(*epoch, writer.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn walkthrough_crash_holding_the_lease_keeps_a_single_writer() {
+        // Scenario 1 (#17197): a native crash holding the lease.
+        // native-1 takes the lease at epoch 1 and appends, then
+        // crashes — no renewal, no revoke, no handoff out; its appends
+        // simply stop. The authority revokes the dead holder (epoch 2)
+        // and grants the lease to native-2 (epoch 3), which appends
+        // under its own epoch.
+        let entries = vec![
+            stamp_header(),
+            spill_handoff(),
+            append_stamp("native-1", 1, 1),
+            JournalEntry::KvSet {
+                key: "a".to_owned(),
+                value: "\"1\"".to_owned(),
+            },
+            append_stamp("native-1", 1, 2),
+            JournalEntry::KvSet {
+                key: "b".to_owned(),
+                value: "\"2\"".to_owned(),
+            },
+            // The crash: native-1 never writes again.
+            JournalEntry::LeaseRevoked {
+                former_holder: "native-1".to_owned(),
+                epoch: 2,
+                reason: "holder crashed; term abandoned".to_owned(),
+                position: 2,
+            },
+            JournalEntry::LeaseGranted {
+                holder: "native-2".to_owned(),
+                epoch: 3,
+                expires_at_ms: None,
+                position: 3,
+            },
+            append_stamp("native-2", 3, 3),
+            JournalEntry::KvSet {
+                key: "c".to_owned(),
+                value: "\"3\"".to_owned(),
+            },
+        ];
+        assert_exactly_one_writer_per_epoch(&entries);
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.kv.len(), 3);
+        assert_eq!(restored.core.append_stamp_seq, 3);
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 3);
+        // The crashed holder stays fenced at the current epoch.
+        assert_eq!(
+            lease.check_writer("native-1", 1, 0),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+    }
+
+    #[test]
+    fn walkthrough_partition_with_both_sides_alive_keeps_a_single_writer() {
+        // Scenario 2 (#17197): a partition with both sides alive.
+        // native-1 holds epoch 1 and keeps appending on its side while
+        // the authority hands the lease to native-2 (epoch 2).
+        // native-1's post-boundary attempt reaches the authority and
+        // is refused and audited; it never lands as an append.
+        let mut entries = vec![
+            stamp_header(),
+            spill_handoff(),
+            append_stamp("native-1", 1, 1),
+            JournalEntry::KvSet {
+                key: "a".to_owned(),
+                value: "\"1\"".to_owned(),
+            },
+            JournalEntry::LeaseHandedOff {
+                from: "native-1".to_owned(),
+                to: "native-2".to_owned(),
+                epoch: 2,
+                expires_at_ms: None,
+                position: 2,
+            },
+            // native-1, partitioned and unaware, presents epoch 1.
+            JournalEntry::LeaseWriteRejected {
+                writer: "native-1".to_owned(),
+                presented_epoch: 1,
+                operation_id: "native-1:1:2".to_owned(),
+                observed_epoch: 2,
+                reason: LeaseRejectionReason::NotHolder,
+                received_at_ms: 31_000,
+                position: 3,
+            },
+            append_stamp("native-2", 2, 2),
+            JournalEntry::KvSet {
+                key: "b".to_owned(),
+                value: "\"2\"".to_owned(),
+            },
+        ];
+        assert_exactly_one_writer_per_epoch(&entries);
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), entries.clone()).unwrap();
+        assert_eq!(restored.core.kv.len(), 2);
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 2);
+        // The counterfactual — native-1's partitioned append actually
+        // landing after the boundary — is refused at restore: the
+        // journal can never contain a second writer at a dead epoch.
+        entries.push(append_stamp("native-1", 1, 3));
+        entries.push(JournalEntry::KvSet {
+            key: "c".to_owned(),
+            value: "\"3\"".to_owned(),
+        });
+        let error = WorldCore::restore("w", WorldLimits::default(), entries).unwrap_err();
+        assert!(
+            error.to_string().contains("append stamp names writer"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn walkthrough_lease_expiry_mid_turn_keeps_a_single_writer() {
+        // Scenario 3 (#17197): lease expiry mid-turn. native-1's term
+        // (handed off at epoch 1, renewed to 40_000) expires mid-turn:
+        // the gate fences it on expiry alone, its late attempt is
+        // audited as Expired, and after revoke + grant the DO resumes
+        // as the writer at epoch 3.
+        let entries = vec![
+            stamp_header(),
+            spill_handoff(),
+            spill_renewal(),
+            append_stamp("native-1", 1, 1),
+            JournalEntry::KvSet {
+                key: "a".to_owned(),
+                value: "\"1\"".to_owned(),
+            },
+            // The term passes 40_000 mid-turn; native-1's next attempt
+            // is refused on expiry alone, before any revoke lands.
+            JournalEntry::LeaseWriteRejected {
+                writer: "native-1".to_owned(),
+                presented_epoch: 1,
+                operation_id: "native-1:1:2".to_owned(),
+                observed_epoch: 1,
+                reason: LeaseRejectionReason::Expired,
+                received_at_ms: 40_500,
+                position: 3,
+            },
+            JournalEntry::LeaseRevoked {
+                former_holder: "native-1".to_owned(),
+                epoch: 2,
+                reason: "term expired without renewal".to_owned(),
+                position: 4,
+            },
+            JournalEntry::LeaseGranted {
+                holder: DO_WRITE_LEASE_HOLDER.to_owned(),
+                epoch: 3,
+                expires_at_ms: None,
+                position: 5,
+            },
+            append_stamp(DO_WRITE_LEASE_HOLDER, 3, 2),
+            JournalEntry::KvSet {
+                key: "b".to_owned(),
+                value: "\"2\"".to_owned(),
+            },
+        ];
+        assert_exactly_one_writer_per_epoch(&entries);
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.kv.len(), 2);
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some(DO_WRITE_LEASE_HOLDER));
+        assert_eq!(lease.epoch, 3);
+        // The expired holder stays fenced at the current epoch.
+        assert_eq!(
+            lease.check_writer("native-1", 1, 40_500),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+    }
+
     #[test]
     fn unstamped_journals_restore_without_stamp_coverage() {
         // The legacy prefix rule: a journal with no stamps at all
