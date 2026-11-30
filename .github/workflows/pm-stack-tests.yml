@@ -542,6 +542,26 @@ jobs:
           fi
           bun test
 
+      # Bun suite for #17804: pm-stack/dispatch-hosted/test/ (29 tests:
+      # auth.test.ts, the fail-closed caller-auth contract; jobs.test.ts,
+      # the jobs-store Hrana wire contract; worker.test.ts, the Worker
+      # surface + cron wiring) was run by no venue — the package's own
+      # "test": "bun test" script is invoked nowhere, and the release
+      # lane promotes this Worker on a /health marker alone. The three
+      # files are asserted to exist first, so a green run cannot be a
+      # silently skipped suite; any failure fails the job. It needs
+      # only bun, no install step.
+      - name: Test dispatch-hosted suite
+        working-directory: pm-stack/dispatch-hosted
+        run: |
+          for f in test/auth.test.ts test/jobs.test.ts test/worker.test.ts; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing suite file pm-stack/dispatch-hosted/$f - the dispatch-hosted suite was not run."
+              exit 1
+            fi
+          done
+          bun test
+
       # Bun suites for #12825 + #12826 + #12828: pm-stack/pm-service/test/
       # (tenant-store.test.ts, the component A PM tenant store
       # schema + migrations conformance suite; collector.test.ts,
