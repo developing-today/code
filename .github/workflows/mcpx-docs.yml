@@ -4,9 +4,9 @@ name: mcpx docs
 
 # Build the mcpx book (#1941, Approach C) and publish it to GitHub Pages.
 #
-# Builds run on pushes to main and on manual dispatch — there is no
-# pull-request build (the sibling docs workflows, fleet-docs.yml,
-# atlas-docs.yml and id-docs.yml, are shaped the same way). Pushes and
+# Validation and Nix builds run on pushes to main, path-filtered pull
+# requests targeting main, the nightly schedule, and manual dispatch
+# (matching the sibling docs workflows). Pushes to main and manual
 # dispatches deploy the build to Pages via the Actions artifact flow:
 # Pages source for this repository is "GitHub Actions"
 # (build_type=workflow), no generated HTML is ever committed, and no
@@ -22,6 +22,17 @@ name: mcpx docs
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "pkgs/mcpx/book.toml"
+      - "pkgs/mcpx/docs/**"
+      - "pkgs/mcpx/README.md"
+      - "pkgs/mcpx/docs.nix"
+      - "scripts/docs-check/**"
+      - ".github/workflows/mcpx-docs.yml"
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,6 +45,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Run docs-check unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts/docs-check -p "test_*.py"
+
+      - name: Validate book structure, links, tables, headings, and Mermaid
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/docs-check/check_books.py
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
