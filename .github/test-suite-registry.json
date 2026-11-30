@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 30,
+  "uncovered_count": 29,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -727,11 +727,16 @@
     {
       "id": "infra.fleet-paperwork",
       "paths": ["infra/fleet-paperwork/tests/test_fleet_paperwork.py"],
-      "invocation": "Python test; exact command not established",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 5942,
-      "reason": "No workflow, flake, or recipe venue found."
+      "invocation": "python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet-paperwork pacing regression tests (#5942)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5942, 17858],
+      "notes": "Truthed by #17858: the pacing regression suite was already wired in scripts-test.yml (dedicated step running unittest discover over infra/fleet-paperwork/tests) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "infra.worktree-reaper",
