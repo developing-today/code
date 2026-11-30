@@ -70,7 +70,7 @@ Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-wo
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **23 paths and 25 method routes**: the 15 data-plane routes in the table below, `GET /v1/storage`, and the 9 migration-control routes listed after the table.
+Implementation: `src/user-do.ts`. There are **23 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
