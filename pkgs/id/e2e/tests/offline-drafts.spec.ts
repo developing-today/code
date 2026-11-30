@@ -131,6 +131,21 @@ async function createFile(page: Page, name: string): Promise<string> {
 }
 
 async function openEditor(page: Page, name: string): Promise<void> {
+  // The /edit route renders the editor container with a doc-id only
+  // once the server's file registry has the doc — after a restart that
+  // can lag the /files health answer, and the not-found render never
+  // recovers on its own (no doc-id, no editor). Poll the route itself
+  // for the precondition this helper needs before navigating.
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
+        if (!resp.ok()) return false;
+        return (await resp.text()).includes(`data-doc-id="${name}"`);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   await page.goto(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   // The save button enables when the collab Init round-trip completes.
