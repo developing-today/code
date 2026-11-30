@@ -166,6 +166,118 @@ async function scenario(store: QueueStore, label: string): Promise<void> {
   );
 }
 
+// Bounded list/events reads (#17168): the list, events-count and
+// events-list verbs and the dep-recheck due scan must answer from
+// bounded store queries with exactly the rows the old full-table
+// scans produced — the D1 door failed every list with the 50 MB
+// response-cap error while these loaded allTasks()/allEvents().
+async function listScenario(store: QueueStore, label: string): Promise<void> {
+  clock = T0;
+  const env = hostedEnv();
+
+  const enq = async (queue: string, packet: JsonObject): Promise<number> => {
+    const r = await executeQueueVerb(store, "enqueue", { queue, packet }, env);
+    assert.equal(r["ok"], true, `${label}: enqueue ok`);
+    return (r["row"] as JsonObject)["id"] as number;
+  };
+  const idA = await enq("pilot-a", fixPacket(301, {}, { priority: 40 }));
+  const idB = await enq("pilot-a", fixPacket(302, {}, { priority: 10 }));
+  const idC = await enq("pilot-b", fixPacket(303, {}, { priority: 20 }));
+  void idC;
+
+  // Verb parity: queue filter + limit slice + total + truncated,
+  // in the list sort (priority ASC).
+  const page1 = await executeQueueVerb(store, "list", { queue: "pilot-a", limit: 1 }, env);
+  assert.equal(page1["ok"], true, `${label}: list ok`);
+  assert.equal(page1["total"], 2, `${label}: list total counts the filtered set`);
+  assert.equal(page1["truncated"], true, `${label}: list truncated`);
+  const page1Rows = page1["rows"] as Array<Record<string, unknown>>;
+  assert.equal(page1Rows.length, 1, `${label}: list page size`);
+  assert.equal(page1Rows[0]["id"], idB, `${label}: lowest priority first`);
+  const page2 = await executeQueueVerb(store, "list", { queue: "pilot-a", limit: 1, offset: 1 }, env);
+  assert.equal((page2["rows"] as Array<Record<string, unknown>>)[0]["id"], idA, `${label}: offset page`);
+  assert.equal(page2["truncated"], false, `${label}: last page not truncated`);
+
+  // Store parity against the in-memory oracle over allTasks().
+  const all = await store.allTasks();
+  const oracle = all
+    .filter((t) => t.queue === "pilot-a")
+    .sort(
+      (a, b) =>
+        (a.priority === null ? 1 : 0) - (b.priority === null ? 1 : 0) ||
+        (a.priority ?? 0) - (b.priority ?? 0) ||
+        (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
+        a.id - b.id,
+    );
+  const bounded = await store.listTasksPage({ queue: "pilot-a", order: "list", limit: 500, offset: 0 });
+  assert.deepEqual(
+    bounded.rows.map((t) => t.id),
+    oracle.map((t) => t.id),
+    `${label}: bounded page matches the full-scan order`,
+  );
+  assert.equal(bounded.total, oracle.length, `${label}: bounded total matches`);
+
+  // Events: count and list verbs bounded, same answers as the
+  // allEvents() filter.
+  await store.appendEvent("w", idA, "claimed", {}, iso(clock));
+  await store.appendEvent("w", idA, "completed", {}, iso(clock + 10));
+  await store.appendEvent("w", idB, "claimed", {}, iso(clock + 20));
+  const allEvents = await store.allEvents();
+  const count = await executeQueueVerb(store, "events-count", { kind: "claimed" }, env);
+  assert.equal(
+    (count["row"] as JsonObject)["count"],
+    allEvents.filter((e) => e.kind === "claimed").length,
+    `${label}: events-count matches`,
+  );
+  assert.equal(await store.countEvents({ kind: "claimed" }), 2, `${label}: countEvents store`);
+  assert.equal(
+    await store.countEvents({ since: iso(clock + 15) }),
+    allEvents.filter((e) => e.created_at > iso(clock + 15)).length,
+    `${label}: countEvents since is exclusive`,
+  );
+  const evList = await executeQueueVerb(store, "timeline", { task_id: idA, limit: 1 }, env);
+  const evRows = (evList["row"] as JsonObject)["rows"] as Array<Record<string, unknown>>;
+  assert.equal(evRows.length, 1, `${label}: events-list limit applied in store`);
+  assert.equal(evRows[0]["kind"], "claimed", `${label}: events-list id ASC`);
+
+  // Dep-recheck due scan: blocked + deps + recheck due, bounded.
+  await store.updateTask(idA, {
+    status: "blocked",
+    blocked_deps: { "developing-today/code#1": "open" },
+    dep_next_recheck_at: null,
+  });
+  const due = await store.listTasksPage({ depDueBefore: iso(clock), order: "dep_recheck", limit: 200, offset: 0 });
+  assert.deepEqual(
+    due.rows.map((t) => t.id),
+    [idA],
+    `${label}: dep due page finds exactly the due blocked row`,
+  );
+}
+
+test("bounded list/events reads match over the fixture store", async () => {
+  await listScenario(new FixtureQueueStore(), "fixture");
+});
+
+test("bounded list/events reads match over the LibSQL store", async () => {
+  const opened = openLibSQL();
+  try {
+    await listScenario(opened.store, "libsql");
+  } finally {
+    opened.db.close();
+    rmSync(opened.dir, { recursive: true, force: true });
+  }
+});
+
+test("bounded list/events reads match over the D1 store", async () => {
+  const opened = openD1();
+  try {
+    await listScenario(opened.store, "d1");
+  } finally {
+    opened.db.close();
+    rmSync(opened.dir, { recursive: true, force: true });
+  }
+});
+
 test("bounded hot paths match over the fixture store", async () => {
   await scenario(new FixtureQueueStore(), "fixture");
 });
