@@ -1183,3 +1183,16 @@ $ id peers --abuse
 ```
 
 Failures: an invalid `[NODE]` fails with `invalid node ID: must be 64 hex characters`, exit `1`. `--rpc` with no local serve running and no node ID fails the command, exit `1`. `--abuse` combined with `--gossip` or a remote `[NODE]` fails the command, exit `1`. A negative `--depth` is a clap error, exit `2`.
+
+## `petname`
+
+Lists the petnames one owner gave, read-only, from a `petnames.jsonl` journal. Petnames are private to their owner: the command changes no petname state and shares nothing with peers.
+
+```
+id petname list --file <PATH> --owner <ACCOUNT>
+```
+
+| Flag      | Argument          | Default    | Meaning                                     |
+| --------- | ----------------- | ---------- | ------------------------------------------- |
+| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read.     |
+| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.         |
