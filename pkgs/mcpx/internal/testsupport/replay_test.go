@@ -338,3 +338,25 @@ func TestReplayTruncatedTraceFailsTheCall(t *testing.T) {
 	}
 	_ = c.Close()
 }
+
+// TestReplaySendHonoursContextDeadline pins #17227's structural fix:
+// a Send blocked behind an unconsumed server frame must return the
+// caller's context error when the deadline ends, not hang past it —
+// Send previously ignored its context entirely.
+func TestReplaySendHonoursContextDeadline(t *testing.T) {
+	trace := &mcpclient.CallTrace{Frames: []mcpclient.CallFrame{
+		{Dir: mcpclient.TraceRecv, Msg: json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{}}`)},
+		{Dir: mcpclient.TraceSend, Msg: json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)},
+	}}
+	rt := NewReplayTransport(trace)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := rt.Send(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	if err == nil || !strings.Contains(err.Error(), "context deadline exceeded") {
+		t.Fatalf("Send err = %v, want the context deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Send returned after %v, want it near the 200ms deadline", elapsed)
+	}
+}

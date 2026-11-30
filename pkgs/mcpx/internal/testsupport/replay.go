@@ -51,12 +51,25 @@ func NewReplayTransport(trace *mcpclient.CallTrace) *ReplayTransport {
 	return r
 }
 
-// Send matches msg against the recording's next client frame.
-func (r *ReplayTransport) Send(_ context.Context, msg []byte) error {
+// Send matches msg against the recording's next client frame. The
+// wait honours ctx: when the caller's deadline ends, the wait wakes
+// and Send returns the context error instead of hanging past it
+// (#17227 — a stalled interleave previously held a call to the full
+// deadline with no cancellation path).
+func (r *ReplayTransport) Send(ctx context.Context, msg []byte) error {
+	stop := context.AfterFunc(ctx, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.cond.Broadcast()
+	})
+	defer stop()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for r.err == nil && !r.closed && r.next < len(r.frames) && r.frames[r.next].Dir == mcpclient.TraceRecv {
+	for r.err == nil && !r.closed && ctx.Err() == nil && r.next < len(r.frames) && r.frames[r.next].Dir == mcpclient.TraceRecv {
 		r.cond.Wait()
+	}
+	if r.err == nil && !r.closed && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	if r.err != nil {
 		return r.err
