@@ -2115,6 +2115,12 @@ pub(super) fn cmd_health(rest: &[String]) -> i32 {
         .and_then(|v| v.as_str())
         .unwrap_or("bitwarden");
     println!("project: {netloc} (resolved via {source})");
+    // #17074 item 3: when the hosted door served this call, name
+    // the route — `fleet agent doctor` reads this line to report
+    // the queue leg's route.
+    if let Some(door) = resp.get("hosted_door").and_then(|v| v.as_str()) {
+        println!("route: hosted door ({door})");
+    }
     let rows = resp
         .get("rows")
         .and_then(|r| r.as_array())
