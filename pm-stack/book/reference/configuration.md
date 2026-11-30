@@ -6,10 +6,10 @@ This chapter covers only verified names: configuration files, environment variab
 
 ### `pm-stack/aggregator/src/pages.ts` — the page manifest
 
-- **What it is:** The aggregator's page registry: the `PAGES` list (23 entries) and the `PAGE_GROUPS` navigation groups (Overview, Work, Ops, System), plus `SUBROUTE_PARENTS`.
-- **Shape:** Each page entry carries its route, title, blurb, group, `nav` curation (`primary` or `dropdown`), and, for all but three pages, an `api:` twin.
+- **What it is:** The aggregator's page registry: the `PAGES` list (26 entries, re-derived 2026-11-30, #17438) and the `PAGE_GROUPS` navigation groups (Overview, Work, Ops, System), plus `SUBROUTE_PARENTS`.
+- **Shape:** Each page entry carries its route, title, blurb, group, `nav` curation (`primary` or `dropdown`), and, for all but two pages (`decisions` and `pages`), an `api:` twin.
 - **Behaviour:** The manifest is rendered as the `/pages` page, reported in the `/api/health` render registry, and handed to the console, whose `#more` view renders the dashboard links from the same manifest data.
-- **Known gap:** D8 — `SUBROUTE_PARENTS` omits `/decisions/&lt;setId&gt;`, so that page's renders sit outside the render registry.
+- **Known gap (fixed 2026-11-30, #17449):** D8 — `SUBROUTE_PARENTS` omitted `/decisions/&lt;setId&gt;`, so that page's renders sat outside the render registry; the `decisions-detail` entry now counts them toward `/decisions`.
 
 ### `pm-stack/PORTS.md` — the port registry
 

@@ -118,6 +118,9 @@ async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
+        saml_key_paths: vec![],
+        saml_cert_paths: vec![],
+        saml_active_kid: None,
         audit_db_path: None,
         identity_db_path: None,
     };
@@ -333,6 +336,9 @@ fn fixture() -> Fixture {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
+        saml_key_paths: vec![],
+        saml_cert_paths: vec![],
+        saml_active_kid: None,
         audit_db_path: None,
         identity_db_path: None,
     };

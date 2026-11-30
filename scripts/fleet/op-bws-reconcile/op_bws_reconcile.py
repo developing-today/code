@@ -12,7 +12,11 @@ Rules (from the cron definition + #13948 sync-metadata design, 2026-11-23):
   note block / 1Password "Sync" section), falling back to exact name match.
 - Anchor rule, using sync.last-hash (sha256 of the value at last sync):
   * present one side only            -> copy to the other side, stamp metadata
-  * both present, hashes equal       -> skip (refresh a stale/missing anchor)
+  * both present, hashes equal       -> skip (refresh a stale/missing anchor);
+    an anchor deliberately WITHHELD (either side's sync `representation`
+    meta says "anchor withheld" — a held divergence or an unsettled
+    representation) is reported as anchor-withheld, never as a refresh
+    candidate: stamping it would silently clear the hold
   * exactly one side differs from
     the anchor                       -> propagate the changed side, re-anchor
   * both sides differ from anchor,
@@ -164,9 +168,10 @@ def classify(bws, op):
             if name not in pairs:
                 pairs[name] = {"bws": None, "op": title}
 
-    result = {"identical": 0, "anchor_refresh": [], "copy_to_op": [],
-              "copy_to_bws": [], "prop_to_op": [], "prop_to_bws": [],
-              "holds": [], "noncomparable": [], "pairs": len(pairs)}
+    result = {"identical": 0, "anchor_refresh": [], "anchor_withheld": [],
+              "copy_to_op": [], "copy_to_bws": [], "prop_to_op": [],
+              "prop_to_bws": [], "holds": [], "noncomparable": [],
+              "pairs": len(pairs)}
     for name, p in sorted(pairs.items()):
         b = bws.get(p["bws"]) if p["bws"] else None
         o = op.get(p["op"]) if p["op"] else None
@@ -187,7 +192,12 @@ def classify(bws, op):
         if hb == ho:
             result["identical"] += 1
             if anchor != hb:
-                result["anchor_refresh"].append(name)
+                reps = ((b["meta"].get("representation") or "") + " " +
+                        (o["meta"].get("representation") or "")).lower()
+                if "anchor withheld" in reps:
+                    result["anchor_withheld"].append(name)
+                else:
+                    result["anchor_refresh"].append(name)
             continue
         if anchor and hb == anchor and ho != anchor:
             result["prop_to_bws"].append(name)
@@ -255,6 +265,7 @@ def main():
     r = classify(bws, op)
     print(f"pairs: {r['pairs']} | identical: {r['identical']} | "
           f"anchor-refresh: {len(r['anchor_refresh'])} | "
+          f"anchor-withheld: {len(r['anchor_withheld'])} | "
           f"copy BWS->OP: {len(r['copy_to_op'])} | "
           f"copy OP->BWS: {len(r['copy_to_bws'])} | "
           f"propagate BWS->OP: {len(r['prop_to_op'])} | "
@@ -266,6 +277,7 @@ def main():
                        ("propagate BWS->OP", "prop_to_op"),
                        ("propagate OP->BWS", "prop_to_bws"),
                        ("anchor-refresh", "anchor_refresh"),
+                       ("anchor-withheld", "anchor_withheld"),
                        ("HOLD", "holds"),
                        ("noncomparable", "noncomparable")):
         for n in r[key]:

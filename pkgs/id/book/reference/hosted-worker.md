@@ -32,18 +32,20 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 ## The front door
 
-`src/worker.ts` (73 lines) is the entry point. It does not authenticate users itself. It consumes an _already-authenticated_ resolved context set by an authenticated internal caller; the binding ceremony that produces that context is native code, in `pkgs/id/src/hosted_binding.rs`.
+`src/worker.ts` (360 lines) is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
 
 Request handling, in order:
 
-1. Read the resolved context headers `X-Binding-Id` and `X-Jurisdiction` (and `X-Iroh-Id`).
-2. Strip every client-supplied internal header.
-3. Re-set the internal headers itself: `x-hosted-binding-id`, `x-hosted-jurisdiction`, `x-hosted-routed: restricted`, `x-hosted-iroh-id`.
-4. Enforce the front-door body limit (see `USER_CEILING_BYTES` below; the cap is 100 MiB).
-5. When `HOSTED_DIRECTORY` (below) is configured, read and validate a stable `hosted_accounts` row for the binding before any namespace access. A missing row, a jurisdiction mismatch, migration/pending metadata, or an unreadable directory fails closed; only then:
-6. Forward to the per-user Durable Object through the jurisdiction-restricted namespace only.
+1. **Migration-operator branch.** A path under `/v1/internal/migrations/` is handled by the migration-operator handler and is exempt from caller authentication: it carries its own dedicated credential (`MIGRATION_OPERATOR_TOKEN`, below). The branch fails closed when the operator credential is unset (`503 migration_operator_disabled`) or the directory is not configured (`503 directory_unavailable`).
+2. **Caller authentication (#15479).** The bearer credential is resolved through the caller directory to the caller's binding and jurisdiction (and, when the record carries them, its Iroh ID key and client-side-encryption choice). An absent caller directory admits no callers: every non-operator request fails closed.
+3. **Central registry check.** The resolved binding must exist and be active in the central tenancy registry (`TENANCY_DB`, below), and its account must be active: a missing record, an inactive binding, or an inactive account is refused `403` (`registry_binding_missing`, `registry_binding_inactive`, `registry_account_inactive`).
+4. **Directory projection.** When `HOSTED_DIRECTORY` (below) is configured, the legacy directory is consulted as a migration-routing projection only — it cannot grant access without the central row from step 3. A legacy-inventory conflict fails closed (`503 invalid_directory_record`); an account in the `switched` phase is answered `503 migration_switching` with a retry-after; a jurisdiction mismatch or a legacy binding with no central account record is refused `403`; an unreadable projection fails closed (`503 directory_unavailable`). Unset, this step is skipped.
+5. **Body limit.** For non-GET/HEAD requests, a declared body larger than the front-door limit (see `USER_CEILING_BYTES` below; the cap is 100 MiB) is refused before anything reads it. Bodies are streamed, never buffered at the door.
+6. **Tenancy branch.** `/v1/tenant` and `/v1/tenant/*` are routed to the caller's own `TenantOpsDO` (see TenantOpsDO routes below), with the owner actor minted from the authenticated binding; client-supplied actor headers are stripped, and operator/platform roles are never minted here. An unconfigured `TENANT_OPS` namespace fails closed (`503 tenant_ops_unavailable`).
+7. **Publication branch.** `/v1/publications` and `/v1/publications/*` are routed to the jurisdiction's `PublicPlaneDO`, with the publisher minted from the authenticated binding; the sweep header is never set here. An unconfigured `PUBLIC_PLANE` namespace fails closed (`503 publication_unavailable`).
+8. **UserDO forwarding.** Everything else is forwarded to the per-user Durable Object through the jurisdiction-restricted namespace only. The door strips every client-supplied internal header (and the credential itself, which is consumed at the door and never forwarded), then re-sets the internal headers itself: `x-hosted-binding-id`, `x-hosted-jurisdiction`, `x-hosted-routed: restricted`, plus the Iroh ID key and client-side-encryption headers when the caller record carries them. The migration-principal header is stripped and never set here: only the migration coordinator sets it, on its own stub calls.
 
-The optional directory guard is a read of a persisted snapshot, not authentication, migration coordination, signup, or a routing lease; unset, the front door keeps consuming the upstream resolved context as a local-only scaffold and performs no directory authorization.
+The Worker also exports a `scheduled` handler: on each cron tick (`23 */6 * * *` in `wrangler.toml`) it drives one publication GC sweep epoch on every supported jurisdiction's `PublicPlaneDO`. This handler is the one place the sweep header is ever set. An unconfigured public plane skips the tick; a configured plane whose sweep fails fails the invocation loudly.
 
 Routing rules in `src/routing.ts` — the only module that touches the raw `USERS` namespace:
 
@@ -58,19 +60,27 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | Binding / var               | Type                                     | Notes                                                                                                                                                                                                                   |
 | --------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `USERS`                     | Durable Object namespace → `UserDO`      | Migration tag `v1`, `new_sqlite_classes = ["UserDO"]`.                                                                                                                                                                  |
-| `TENANT_OPS`                | Durable Object namespace → `TenantOpsDO` | Migration tag `v2`, `new_sqlite_classes = ["TenantOpsDO"]`. One object per tenant, named by `binding_id`. Exported by `worker.ts` but never routed by the front door; the tenancy Worker drives it.                     |
-| `BLOBS`                     | R2 bucket `id-hosted-blobs`              | Content-addressed blob bytes. Local emulation only. In the `UserDO` interface the binding is optional, and the code that needs it fails closed without it.                                                              |
+| `TENANT_OPS`                | Durable Object namespace → `TenantOpsDO` | Migration tag `v2`, `new_sqlite_classes = ["TenantOpsDO"]`. One object per tenant, named by `binding_id`. The front door routes owner-scoped `/v1/tenant` calls to it (#15481), minting the owner actor from the authenticated binding; operator and platform roles are not minted at the front door (their auth story is #13710). |
+| `PUBLIC_PLANE`              | Durable Object namespace → `PublicPlaneDO` | Migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`. One object per jurisdiction, hosting the public DB, the publication service and the GC sweeper (#12807). The front door routes `/v1/publications` calls to it, and the `scheduled` handler drives its GC sweep. Optional in the `Env` interface; a missing binding fails closed for publication routes. |
+| `TENANCY_DB`                | D1 database `id-hosted-tenancy`          | The central account/binding registry every front-door request is checked against (see step 3 above). The `database_id` in `wrangler.toml` is a local-only placeholder; deployments create and bind the real database separately. Missing configuration fails closed. |
+| `FRONT_DOOR_CALLERS`        | String var, optional                     | The front-door caller directory (#15479): a JSON array of `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }` records. Absent means no callers are admitted — the front door fails closed for every non-operator request. |
+| `MIGRATION_OPERATOR_TOKEN`  | String var (secret), optional            | The dedicated credential for the `/v1/internal/migrations/*` operator routes. Unset keeps migration control disabled (`503 migration_operator_disabled`).                                                              |
+| `BLOBS_US` / `BLOBS_EU` / `BLOBS_FEDRAMP` | R2 buckets `id-hosted-blobs-us` / `id-hosted-blobs-eu` / `id-hosted-blobs-fedramp` | Content-addressed blob bytes, one immutable bucket per supported jurisdiction; `src/routing.ts` chooses the binding from the authoritative jurisdiction. Local emulation only. In the `UserDO` interface the bindings are optional, and the code that needs one fails closed without it. |
 | `USER_CEILING_BYTES`        | String var, optional                     | Per-user storage ceiling. Absent or empty means no ceiling. A malformed value fails writes closed. Also read by the front door for the body limit: `MAX_BODY_BYTES` is a 100 MiB cap.                                   |
+| `USER_REQUEST_CEILING`      | String var, optional                     | Per-binding request cap (#15485): most requests one binding may make in a window. Absent or empty means no request cap. A malformed value fails every request closed. Only read by the `UserDO`.                          |
+| `USER_REQUEST_WINDOW_SECONDS` | String var, optional                   | Length of the request-cap window in seconds. Absent or empty means 86400 (one day). Only read when `USER_REQUEST_CEILING` is set.                                                                                         |
 | `BRIDGE_WAITING_PER_AUTHOR` | String var, optional                     | Bridge waiting-pool bound, per author. Absent means the native default in `bridge-store.ts`. A malformed value fails bridge writes closed.                                                                              |
 | `BRIDGE_WAITING_TOTAL`      | String var, optional                     | Bridge waiting-pool bound, total. Same default and failure rule.                                                                                                                                                        |
 | `BRIDGE_WAITING_MAX_AGE_MS` | String var, optional                     | Bridge waiting-pool bound, maximum age in milliseconds. Same default and failure rule.                                                                                                                                  |
-| `HOSTED_DIRECTORY`          | Optional structural adapter              | Presence enables the persisted read guard; absence preserves local-scaffold behaviour. Not a raw D1 binding: D1's `.all()` returns `{ results }` and needs an adapting statement. No production binding is provisioned. |
+| `TENANT_DELETION_COOLING_OFF_MS` | String var, optional                | Deployment override for the tenant-deletion cooling-off window (§4 step 10); the default is `DEFAULT_COOLING_OFF_MS` (24h) in `tenant-ops.ts`. A value that is not a non-negative integer fails deletion closed (`cooling_off_misconfigured`). |
+| `TENANT_DB_PROVIDER`        | Optional structural seam                 | The `TenantOpsDO`'s tenant-database provider seam in `tenant-ops.ts`. Not a wrangler-provisioned binding: like `HOSTED_DIRECTORY` below, it is an interface the object is constructed over, named here so the chapter's list of read names is complete. |
+| `HOSTED_DIRECTORY`          | Optional structural adapter              | The legacy hosted-account directory, consulted only as a migration-routing projection after the central registry check (see step 4 above); it cannot grant access on its own. Not a raw D1 binding: D1's `.all()` returns `{ results }` and needs an adapting statement. No production binding is provisioned. |
 
 Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-worker-test`, main `src/test-harness.ts`, with binding `TEST_USERS` → `UserDO`, bucket `id-hosted-blobs-test`, and `USER_CEILING_BYTES = "1073741824"`. It is test-only and is never an application entry point.
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **13 paths and 15 method routes**.
+Implementation: `src/user-do.ts`. There are **22 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -84,6 +94,7 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/state`            | `binding_id`, `jurisdiction`, `schema_version`, object name.                                                                                                   |
 | GET    | `/v1/usage`            | Usage, ceiling, and `at_cap`.                                                                                                                                  |
+| GET    | `/v1/storage`          | The storage-contract read: `contract_version`, head, manifest, the manifest backend's capabilities, declared limits, meters, and the stored-bytes budget ladder. |
 | GET    | `/v1/export`           | Full KV plus blob index export. Stays available at cap, by design.                                                                                             |
 | PUT    | `/v1/kv/{key}`         | Per-user KV write. The key must match `[A-Za-z0-9._-]{1,128}`.                                                                                                 |
 | GET    | `/v1/kv/{key}`         | KV read.                                                                                                                                                       |
@@ -98,6 +109,22 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | GET    | `/v1/bridge/export`    | Export sets for the native `build_export`. Answers `502` naming the hash if R2 cannot produce a cited blob.                                                    |
 | WS     | `/v1/bridge/ws`        | Bridge session: in-band `CHALLENGE`/`AUTH`, binary frames only.                                                                                                |
 
+### Migration-control routes
+
+The remaining 9 routes are the migration control family (#3404). They are dispatched ahead of every other route and are exempt from the request cap — a capped tenant must still be able to move — and a staged migration target serves nothing else until it is activated. Only the migration principal reaches them: the handler refuses any call without the migration-principal header with `403 migration_principal_required`, and the front door strips that header from client requests (only the migration coordinator sets it, on its own stub calls). All routes are POST except the two reads.
+
+| Method | Path                      | Purpose                                                                                                                                                              |
+| ------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/migration/target`   | The staged migration target record for this object, plus its activation record once activated.                                                                     |
+| POST   | `/v1/migration/import`   | Import a snapshot as the staged target. The imported data is digest-verified; a mismatch clears the staged tables and fails with `500 snapshot_verify_failed`.      |
+| GET    | `/v1/migration/fence`    | The source fence status: the fence, the epoch floor, and the current mutation sequence.                                                                             |
+| POST   | `/v1/migration/freeze`   | Freeze the source at its last committed mutation watermark for a migration and epoch; live bridge sockets are closed with `source_frozen`.                          |
+| POST   | `/v1/migration/unfreeze` | Clear the fence, raising the epoch floor.                                                                                                                            |
+| POST   | `/v1/migration/snapshot` | Export the frozen snapshot. Refused with `409 freeze_not_acknowledged` unless the source is frozen for this migration at this epoch, and `500 fence_breached` if a mutation committed after the freeze. |
+| POST   | `/v1/migration/activate` | Activate the staged target: refused until every blob the staged data references is present in this jurisdiction's bucket and the staged digest still matches.     |
+| POST   | `/v1/migration/discard`  | Discard a staged import, clearing the migrated tables and the target record.                                                                                         |
+| POST   | `/v1/migration/seal`     | Seal the source with a final fence for the migration.                                                                                                                |
+
 Failure shapes:
 
 - Any other path or method: `404` with body `{"error":"not_found"}`.
@@ -108,7 +135,7 @@ Failure shapes:
 
 ## TenantOpsDO routes
 
-Implementation: `src/tenant-ops.ts` (E2 of the hosted-tenancy component, #12797), implementing the provisioning lifecycle of the tenancy design record §4 over the central tenancy DB's `tenant_db` row (schema baseline in `pkgs/id/hosted-worker/tenancy/`). One object per tenant, named by `binding_id`. The front door does not route to it; the caller is the tenancy Worker, which sets the actor on internal headers (`x-tenancy-actor-role`, `x-tenancy-actor-id`, `x-tenancy-trigger`) after authentication, and every step refuses an actor §4 does not name for it. All routes are POST except the state read.
+Implementation: `src/tenant-ops.ts` (E2 of the hosted-tenancy component, #12797), implementing the provisioning lifecycle of the tenancy design record §4 over the central tenancy DB's `tenant_db` row (schema baseline in `pkgs/id/hosted-worker/tenancy/`). One object per tenant, named by `binding_id`. Since #15481 the front door routes owner-scoped calls to it: it mints the owner actor from the authenticated binding on the internal headers (`x-tenancy-actor-role`, `x-tenancy-actor-id`, `x-tenancy-trigger`), and client-supplied actor headers are stripped, never trusted. Operator and platform actors are not minted at the front door (their auth story is #13710), so a step naming one of those actors refuses a front-door-routed call in the DO's own role check; every step refuses an actor §4 does not name for it. All routes are POST except the state read.
 
 | Method | Path                            | Who (§4)                                       | Effect                                                                                                                                                                                                                            |
 | ------ | ------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -133,6 +160,34 @@ Failure shapes: no or unknown actor → `401`; an actor §4 does not name for th
 
 The `hosted-worker` README describes the UserDO routes as `GET /v1/state` and `PUT|GET /v1/kv/<key>`, calls the KV store minimal, and states that R2 blobs, metering and caps are later steps and out of scope. The code implements blobs (PUT, GET, DELETE), usage and metering, export, KV DELETE, and the full bridge. The README's later sections cover the bridge and export but never revise that paragraph, and blobs, usage and KV-delete appear in no README route list. That is disagreement WEB-9; the table above is the implemented surface.
 
+## PublicPlaneDO routes
+
+Implementation: `src/public-plane-do.ts` (component F of #9078, #12807). One object per jurisdiction, bound as the `PUBLIC_PLANE` Durable Object namespace (migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`), hosting that jurisdiction's public partition: the public DB's `ReferenceStore`, the derived `ReferenceIndex`, the `GcSweeper` and the `PublicationService`, all over the object's own SQLite storage. The front door routes `/v1/publications/*` to it behind the same authenticated registry edge as the tenancy routes (#15481). There are **7 paths and 7 method routes**.
+
+Header discipline:
+
+- The publisher is minted by the front door from the authenticated binding and carried on `x-publication-publisher`. Client-supplied publisher headers are stripped at the door and never trusted by the object; a call without the minted header fails closed.
+- The sweep route additionally requires `x-publication-sweep: 1`, set only by the Worker's `scheduled` handler on a stub call it constructs itself. The front door strips the header from client calls and never routes the `/v1/internal/` prefix at all; a sweep call without the header answers `404 not_found`, exactly like an unknown route.
+
+Key bindings (secrets, from `PublicPlaneEnv`):
+
+| Binding                      | Notes                                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLICATION_CAPABILITY_KEY` | HMAC key for read capabilities and, unless `PUBLICATION_CDN_KEY` is also set, CDN paths. Unset or empty leaves the whole plane unavailable: the R2 adapter refuses to construct without a key. |
+| `PUBLICATION_CDN_KEY`        | Optional separate HMAC key for CDN paths; when unset, `PUBLICATION_CAPABILITY_KEY` serves both.                                                                                              |
+
+| Method | Path                                  | Purpose                                                                                                                                                                       |
+| ------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/publications/publish`            | Publish content to the public plane.                                                                                                                                          |
+| POST   | `/v1/publications/unpublish`          | Unpublish.                                                                                                                                                                    |
+| POST   | `/v1/publications/mint`               | Mint a read capability.                                                                                                                                                       |
+| POST   | `/v1/publications/cdn-path`           | Issue a CDN path for published content.                                                                                                                                       |
+| POST   | `/v1/publications/verify-cdn`         | Verify a CDN path back to its content and publication ids.                                                                                                                    |
+| GET    | `/v1/publications/read/{...}`         | Read published content by capability path.                                                                                                                                    |
+| POST   | `/v1/internal/publications/gc-sweep` | One GC sweep epoch: consume the public DB's reference events into the index, mark, sweep past-grace candidates against the authoritative store, then advance the CDN epoch. |
+
+The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.toml`), once per supported jurisdiction. Request bodies are bounded JSON objects: a body over 4096 bytes fails closed with `413 body_too_large` before any route logic reads it. Any other path or method: `404` with `not_found`. With no capability key provisioned, the plane fails closed with `503 publication_unavailable`.
+
 ## In-package surfaces that the front door does not route
 
 These modules exist in the package but are not routed by `worker.ts`:
@@ -140,7 +195,7 @@ These modules exist in the package but are not routed by `worker.ts`:
 | Module                                               | What it is                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/provisioning.ts`, `src/provisioning-surface.ts` | The provisioning surface.                                                                                                                                                                                                                                               |
-| `src/tenant-ops.ts`                                  | `TenantOpsDO`, the tenancy provisioning state machine (see TenantOpsDO routes above). Exported and bound, but driven by the tenancy Worker, not the front door.                                                                                                         |
+| `src/tenant-ops.ts`                                  | `TenantOpsDO`, the tenancy provisioning state machine (see TenantOpsDO routes above). Exported and bound, and routed by the front door for owner-scoped calls; its operator/platform-actor surfaces are the part the front door does not drive.                                                                                                         |
 | `src/account-directory.ts`                           | Account directory.                                                                                                                                                                                                                                                      |
 | `src/identity-link.ts`                               | SSO relying-party identity links (H2 of #9086, #14260): the link/unlink API over the tenancy `identity_link` table (migration `0002_identity_link.sql`). One row per linked login door, keyed by the provider's subject at that door; email never appears in the table. Served through TenantOpsDO since #15481 (see TenantOpsDO routes above). |
 | `src/admission-gate.ts`                              | Admission gate.                                                                                                                                                                                                                                                         |

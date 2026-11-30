@@ -566,6 +566,7 @@ impl WorldActor {
             );
         }
 
+        let outgoing_epoch = self.core.write_lease().epoch;
         // The handoff's journal position is the ownership boundary
         // (#13711): stamp the next position on the entry and on the
         // lease history in the same step, before the durable append.
@@ -583,6 +584,10 @@ impl WorldActor {
             position,
         })?;
         self.core.write_lease = next_lease;
+        // The incoming writer appends only past the replay barrier
+        // (#13938 item 2): arm it at the mirror-confirmed position
+        // for the outgoing epoch.
+        self.core.arm_replay_barrier(outgoing_epoch);
         self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
         Ok(epoch)
     }
@@ -660,6 +665,10 @@ impl WorldActor {
             position: grant_position,
         })?;
         self.core.write_lease = granted;
+        // Recovery is a writer takeover (#13938 item 2): the DO
+        // appends only past the replay barrier for the expired
+        // holder's epoch.
+        self.core.arm_replay_barrier(lease.epoch);
         self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
         Ok(grant_epoch)
     }
@@ -2456,6 +2465,90 @@ mod replication_feed_tests {
         let restored = WorldCore::restore("lobby", WorldLimits::default(), journal).unwrap();
         assert_eq!(restored.core.append_stamp_seq, 2);
         assert_eq!(restored.core.kv.len(), 1);
+    }
+
+    #[test]
+    fn persist_refuses_mutations_while_the_replay_barrier_stands() {
+        // #13938 item 2: the persist funnel is the append boundary —
+        // while the replay barrier stands, a mutation append is
+        // refused with the typed `ReplayBarrierError` and nothing is
+        // journaled (not even a stamp); a control entry lands; and
+        // once replay notes the receipt position, appends resume.
+        let restored = WorldCore::restore(
+            "lobby",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "lobby".to_owned(),
+                    version: JOURNAL_VERSION_MIRROR_RECEIPT,
+                },
+                JournalEntry::MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 0,
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                },
+                JournalEntry::LeaseHandedOff {
+                    from: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    to: "native-1".to_owned(),
+                    epoch: 1,
+                    expires_at_ms: Some(30_000),
+                    position: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut actor = WorldActor::for_test(
+            restored.core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: captured.clone(),
+            })),
+        );
+        let error = actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<ReplayBarrierError>(),
+            Some(&ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A batch carrying a mutation is refused whole, too.
+        assert!(
+            actor
+                .persist_batch(&[JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                }])
+                .is_err()
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A mirror receipt is control metadata: it lands (stamped,
+        // like every funnel append) while the barrier stands.
+        actor
+            .persist(JournalEntry::MirrorPositionReceipt {
+                position: 5,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        // Replay reaching the receipt position clears the barrier and
+        // the funnel admits mutations again.
+        actor.core.note_replayed_position(5);
+        actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 4);
     }
 
     fn legacy_oversized_checkpoint() -> Vec<JournalEntry> {

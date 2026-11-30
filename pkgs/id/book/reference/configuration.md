@@ -88,7 +88,7 @@ Read only in tests, test helpers, or test configuration. None affects a producti
 
 ### Hosted-Worker bindings (not process environment)
 
-The hosted Worker reads Cloudflare `Env` bindings, not process environment variables: `USERS`, `BLOBS`, `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`, plus test-only `TEST_USERS`. They are specified in [The hosted Worker API](hosted-worker.md).
+The hosted Worker reads Cloudflare `Env` bindings, not process environment variables. At the front door (`src/worker.ts`): the Durable Object namespaces `USERS`, `TENANT_OPS` and `PUBLIC_PLANE`; the D1 registry `TENANCY_DB` and the transitional `HOSTED_DIRECTORY`; the per-jurisdiction R2 buckets `BLOBS_US`, `BLOBS_EU` and `BLOBS_FEDRAMP` (there is no single `BLOBS` binding); and the string vars `FRONT_DOOR_CALLERS`, `MIGRATION_OPERATOR_TOKEN` and `USER_CEILING_BYTES`. The UserDO adds `USER_REQUEST_CEILING`, `USER_REQUEST_WINDOW_SECONDS` and the bridge bounds `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`; the PublicPlaneDO adds the secrets `PUBLICATION_CAPABILITY_KEY` and `PUBLICATION_CDN_KEY`. Plus test-only `TEST_USERS`. They are specified in [The hosted Worker API](hosted-worker.md).
 
 ### The dynamic `env:<VAR>` credential scheme
 

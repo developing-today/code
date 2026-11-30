@@ -1,0 +1,65 @@
+// #13507 item 4: the needsUser alias surface of the needs-drew
+// module. Oracle: identity — every alias must be the same
+// value/function as its needsDrew original, so a consumer switching
+// identifiers changes no behavior during the alias window.
+import { describe, expect, test } from "bun:test";
+import * as drew from "../src/needs-drew.ts";
+import {
+  NEEDS_USER_ANSWER_TYPES,
+  NEEDS_USER_LABELS,
+  NEEDS_USER_OPEN_MAX_AGE_MS,
+  NEEDS_USER_RESOLUTION_RULES,
+  buildNeedsUserCensus,
+  createNeedsUserSweeper,
+  defaultNeedsUserFile,
+  extractNeedsUserHands,
+  extractNeedsUserReason,
+  getNeedsUser,
+  listOpenNeedsUser,
+  needsUserAnswerHandle,
+  needsUserIncidentKey,
+  needsUserListUrl,
+  needsUserOwnerItems,
+  needsUserSweepTtlMs,
+  needsUserWait,
+  needsUserWaitCounts,
+  raiseNeedsUser,
+  shouldFetchNeedsUserCensus,
+  validateNeedsUser,
+} from "../src/needs-drew.ts";
+
+describe("needsUser aliases are the needsDrew originals", () => {
+  test("constants alias by identity", () => {
+    expect(NEEDS_USER_LABELS).toBe(drew.NEEDS_DREW_LABELS);
+    expect(NEEDS_USER_ANSWER_TYPES).toBe(drew.NEEDS_DREW_ANSWER_TYPES);
+    expect(NEEDS_USER_RESOLUTION_RULES).toBe(drew.NEEDS_DREW_RESOLUTION_RULES);
+    expect(NEEDS_USER_OPEN_MAX_AGE_MS).toBe(drew.NEEDS_DREW_OPEN_MAX_AGE_MS);
+  });
+
+  test("functions alias by identity", () => {
+    expect(needsUserListUrl).toBe(drew.needsDrewListUrl);
+    expect(extractNeedsUserReason).toBe(drew.extractNeedsDrewReason);
+    expect(extractNeedsUserHands).toBe(drew.extractNeedsDrewHands);
+    expect(needsUserWait).toBe(drew.needsDrewWait);
+    expect(needsUserOwnerItems).toBe(drew.needsDrewOwnerItems);
+    expect(needsUserWaitCounts).toBe(drew.needsDrewWaitCounts);
+    expect(needsUserSweepTtlMs).toBe(drew.needsDrewSweepTtlMs);
+    expect(shouldFetchNeedsUserCensus).toBe(drew.shouldFetchNeedsDrewCensus);
+    expect(createNeedsUserSweeper).toBe(drew.createNeedsDrewSweeper);
+    expect(buildNeedsUserCensus).toBe(drew.buildNeedsDrewCensus);
+    expect(defaultNeedsUserFile).toBe(drew.defaultNeedsDrewFile);
+    expect(validateNeedsUser).toBe(drew.validateNeedsDrew);
+    expect(raiseNeedsUser).toBe(drew.raiseNeedsDrew);
+    expect(needsUserAnswerHandle).toBe(drew.needsDrewAnswerHandle);
+    expect(getNeedsUser).toBe(drew.getNeedsDrew);
+    expect(needsUserIncidentKey).toBe(drew.needsDrewIncidentKey);
+    expect(listOpenNeedsUser).toBe(drew.listOpenNeedsDrew);
+  });
+
+  test("an alias computes the same result as the original", () => {
+    expect(needsUserListUrl("developing-today/code", "user/review", 2)).toBe(
+      drew.needsDrewListUrl("developing-today/code", "user/review", 2),
+    );
+    expect(needsUserWaitCounts).toBe(drew.needsDrewWaitCounts);
+  });
+});
