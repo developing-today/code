@@ -3,7 +3,12 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildQuotaAnalytics, primeActivityCounts, type ActivityCounts } from "../src/analytics-store.ts";
+import {
+  buildQuotaAnalytics,
+  primeActivityCounts,
+  primeAttemptAggregates,
+  type ActivityCounts,
+} from "../src/analytics-store.ts";
 import type { QuotaView, UsageView } from "../src/model.ts";
 
 // #17163: the /quota activity counts ride the OpenCode server's
@@ -192,6 +197,11 @@ const server = Bun.serve({
   fetch(req) {
     const url = new URL(req.url);
     seen.push(url.pathname + url.search);
+    // The builder gates every section on the attempt-aggregates cache
+    // (buildQuotaAnalytics returns early until it lands), so the
+    // stand-in also serves the rollup read — empty: this fixture is
+    // about the activity counts, not the burn legs.
+    if (url.pathname === "/api/route/attempts/rollup") return Response.json({ data: [] });
     if (url.pathname !== "/api/experimental/session/activity") return new Response("not found", { status: 404 });
     if (req.headers.get("authorization") !== `Basic ${Buffer.from("opencode:pw").toString("base64")}`)
       return new Response("unauthorized", { status: 401 });
@@ -217,6 +227,12 @@ afterAll(() => {
 
 describe("session activity via the server read API (#17163)", () => {
   test("primed activity counts equal the direct-read baseline for the same ledger", async () => {
+    let settleAggregates!: () => void;
+    const aggregatesSettled = new Promise<void>((resolve) => {
+      settleAggregates = resolve;
+    });
+    expect(primeAttemptAggregates(target, settleAggregates)).toBe(true);
+    await aggregatesSettled;
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
