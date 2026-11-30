@@ -1,0 +1,90 @@
+name: atlas-search python tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Test verification for the pkgs/atlas-search Python suites
+# (#17778). The Python suites under tests/,
+# tools/tests/ and eval/ were run by nothing — the two atlas
+# workflows cover the Rust and Worker surfaces only, and no flake
+# check, justfile recipe, or package script names them — so the
+# behaviours they pin (branch concurrency, eval3 log hygiene, the
+# GitHub-comments checkpoint, the atlas census, disclosure
+# filtering, embed-storage bench invariants, note-promotion sweep,
+# session cooccurrence) could regress silently.
+#
+# This workflow runs each suite with `python3 -I` on pushes to
+# main and PRs that touch pkgs/atlas-search or this workflow,
+# following the house pattern for per-area python test workflows
+# (fleet-queue-backup-tests.yml). Main tier only: not a merge
+# gate. test_branch_concurrency.py needs numpy (its header says
+# so); it is the set's only third-party import, installed below.
+# The run step checks each suite file exists first, so a green
+# run can never be a silently skipped suite.
+#
+# Deliberately not here: tests/test_github_comments_checkpoint.py
+# is an oracle script that takes the built collector CLI's path as
+# argv[1]; it cannot run bare and is tracked for wiring where the
+# CLI is built in #17794.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      [
+        pkgs/atlas-search/**,
+        .github/workflows/atlas-search-python-tests.yml,
+      ]
+  pull_request:
+    paths:
+      [
+        pkgs/atlas-search/**,
+        .github/workflows/atlas-search-python-tests.yml,
+      ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-search-python-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  atlas-search-python-tests:
+    name: "full (main tier): atlas-search python tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the suites' one third-party dependency
+        run: python3 -m pip install numpy
+      - name: unit tests
+        run: |
+          set -e
+          for t in \
+            pkgs/atlas-search/tests/test_branch_concurrency.py \
+            pkgs/atlas-search/tests/test_eval3_log_hygiene.py \
+            pkgs/atlas-search/tools/tests/test_atlas_census.py \
+            pkgs/atlas-search/tools/tests/test_disclosure.py \
+            pkgs/atlas-search/tools/tests/test_embed_storage_bench.py \
+            pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::$t is missing — the suite was not run."
+              exit 1
+            fi
+            echo "== $t"
+            python3 -I "$t"
+          done
+          # eval/test_session_cooccurrence.py imports its sibling
+          # module session_cooccurrence.py by name; isolated mode
+          # (-I) drops the script's directory from sys.path, so this
+          # one runs unisolated, by path.
+          if [ ! -f pkgs/atlas-search/eval/test_session_cooccurrence.py ]; then
+            echo "::error::pkgs/atlas-search/eval/test_session_cooccurrence.py is missing — the suite was not run."
+            exit 1
+          fi
+          echo "== pkgs/atlas-search/eval/test_session_cooccurrence.py"
+          python3 pkgs/atlas-search/eval/test_session_cooccurrence.py

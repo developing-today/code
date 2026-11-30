@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 42,
+  "uncovered_count": 36,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -693,11 +693,16 @@
     {
       "id": "scripts.program-tending",
       "paths": ["scripts/tests/test_program_tending.py"],
-      "invocation": "python3 scripts/tests/test_program_tending.py (candidate; exact command not established)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 5935,
-      "reason": "Not included by scripts-test.yml or research-workflow.yml."
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_program_tending.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/program-tending.yml",
+        "job_step": "Test program-tending contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17739],
+      "reason": "Truthed by #17739: program-tending.yml runs the suite in its Test program-tending contracts step; the Phase 1 registry row (venue null) was stale."
     },
     {
       "id": "infra.fleet-paperwork",
@@ -1367,16 +1372,16 @@
         "scripts/tests/test_worker_preflight.py",
         "scripts/tests/test_bitwarden_load_secrets.py"
       ],
-      "invocation": "python3 <file> (each explicitly listed in workflow)",
+      "invocation": "python3 -m unittest discover -s scripts/tests -p '<file>' -v (each file named by its own scripts-test step)",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
-        "job_step": "direct script tests",
-        "state": "disabled_manually",
+        "job_step": "Run update-nixpkgs-inputs contract tests (#603); Run worker preflight contract tests (#4862); Run bitwarden-load-secrets multiline contract tests (#5650)",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The registered scripts-test workflow is disabled_manually."
+      "status": "mapped",
+      "related_issues": [17739],
+      "reason": "Truthed by #17739: scripts-test.yml is active and names each of the three suites in its own step; the disabled_manually note was stale registry state."
     },
     {
       "id": "scripts.nix-dep-gate",
@@ -1524,25 +1529,134 @@
         "scripts/tests/test_sync_research_workflow.py",
         "scripts/tests/test_plan_check.py"
       ],
-      "invocation": "python3 unittest discovery for test_*workflow*.py; python3 scripts/tests/test_plan_check.py; python3 scripts/research_workflow.py check --repo-root .",
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_*workflow*.py' -v; python3 -m unittest discover -s scripts/tests -p 'test_plan_check.py' -v; python3 scripts/research_workflow.py check --repo-root .",
       "venue": {
         "workflow": ".github/workflows/research-workflow.yml",
-        "job_step": "workflow checks and unit tests",
-        "state": "disabled_manually",
+        "job_step": "Exercise lossless intake and validation failures; Reject duplicate feature-plan step numbers; Check workflow profiles, skills, links, and actual packages",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The registered research-workflow workflow is disabled_manually."
+      "status": "mapped",
+      "related_issues": [17739],
+      "reason": "Truthed by #17739: research-workflow.yml is active (daily scheduled runs) and its discovery glob test_*workflow*.py covers the four workflow suites; test_plan_check.py has its own step. The disabled_manually note was stale registry state."
+    },
+    {
+      "id": "scripts.ainventory-interpretation",
+      "paths": ["scripts/tests/test_ainventory_interpretation.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_ainventory_interpretation.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run ainventory interpretation tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.fleet-turso",
+      "paths": ["scripts/tests/test_fleet_turso.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_fleet_turso.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet turso helper tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.inspect-sheet-staging-schema",
+      "paths": ["scripts/tests/test_inspect_sheet_staging_schema.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_inspect_sheet_staging_schema.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run sheet staging schema inspection tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.lane-prompts-agent-next",
+      "paths": ["scripts/tests/test_lane_prompts_use_agent_next.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_lane_prompts_use_agent_next.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run lane prompts agent-next tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.muse-bootstrap-tokens",
+      "paths": ["scripts/tests/test_muse_bootstrap_tokens.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_tokens.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run muse bootstrap token tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.sheet-staging-idempotence",
+      "paths": ["scripts/tests/test_sheet_staging_idempotence.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_idempotence.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run sheet staging idempotence tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.sheet-staging-inventory",
+      "paths": ["scripts/tests/test_sheet_staging_inventory.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_inventory.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run sheet staging inventory tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
+    },
+    {
+      "id": "scripts.openchamber-start",
+      "paths": ["scripts/tests/test_openchamber_start.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run openchamber start wrapper tests (#17720)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17720, 17739]
     },
     {
       "id": "scripts.auto-format-workflow",
       "paths": ["scripts/tests/test_auto_format_workflow.py"],
-      "invocation": "python3 scripts/tests/test_auto_format_workflow.py",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "No venue found; Phase 2 follow-up must be filed."
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run auto-format workflow contract tests (#7664)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17739],
+      "reason": "Truthed by #17739: scripts-test.yml names the suite in its own step; the Phase 1 no-venue row was stale."
     },
     {
       "id": "nixos.home.shell-checks",
@@ -1648,6 +1762,20 @@
       },
       "status": "mapped",
       "related_issues": [14999]
+    },
+    {
+      "id": "fleet.book.backup-inventory",
+      "paths": ["pkgs/fleet/book/operations/backup-inventory.test.sh"],
+      "invocation": "bash pkgs/fleet/book/operations/backup-inventory.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet book backup-inventory drift guard tests (#17786)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17786: the hermetic drift guard for pkgs/fleet/book/operations/backup-inventory.md (every repo path the inventory cites must exist) now runs as an explicit scripts-test step in the sibling explicit-suite style.",
+      "related_issues": [17786]
     },
     {
       "id": "cf.record-worker-deploy",

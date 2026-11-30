@@ -86,3 +86,20 @@ jobs:
         run: bash .github/scripts/check-rust-module-reach.test.sh
       - name: Every Rust source file is compiled into its crate (#12232)
         run: bash .github/scripts/check-rust-module-reach.sh
+
+  # Its own job, for the same reason as rust-module-reach above: these
+  # hermetic contract suites guard the main-broken automation, and a
+  # failure in one must be reported whatever else is red. They were run
+  # by no workflow at all before #17740.
+  main-broken-contracts:
+    name: "basic: main-broken automation contract tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Contract tests for the remediation budget (#1782)
+        run: bash .github/scripts/main-broken-budget.test.sh
+      - name: Contract tests for the find-existing helper (#9546)
+        run: bash .github/scripts/main-broken-find-existing.test.sh
+      - name: Contract tests for the fork schedule-stall classifier (#14444)
+        run: bash .github/scripts/check-fork-schedule-stall.test.sh

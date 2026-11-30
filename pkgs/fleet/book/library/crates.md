@@ -116,10 +116,11 @@ it is trigger-driven: every verb runs only when a caller invokes it, and
 The identity-scoped SQLite storage core (#13362) that other fleet
 surfaces build on — and, since the `kv` domain was wired behind its
 fail-closed launch identity (#14912, 2026-11-25), the library under
-that domain: `get`, `set`, `list`, `delete`, `clear-override`,
-`revert`, `snapshot`, and `restore` in the registry inventory, with
-the namespace, blob, and central-plane verbs of the operations
-chapters riding the same crate.
+that domain: the registry inventory is fourteen subcommands — the
+local-store verbs `get`, `set`, `list`, `delete`, `clear-override`,
+`rebase` and `revert`, the whole-store `snapshot` and `restore`, and
+the central-plane verbs `sync`, `backup`, `namespace`, `grant` and
+`blob` — with the operations chapters' verbs riding the same crate.
 
 ### `fleet-laptop-agent`
 
@@ -128,8 +129,13 @@ chapters riding the same crate.
 Owns the `laptop-agent` domain (`health`, `jobs`, `kill`, `exec`,
 `run`, `poll`, `fetch`): the client for the laptop-agent daemon on port
 4799, with a four-leg transport ladder — broker, Cloudflare, Tailscale,
-and an SSH leg that exists in the ordering as a stub and never carries
-traffic in this build.
+and an SSH leg that is fully implemented (#10796): it launches the
+seat's `laptop-ssh-real.sh`, does not tunnel HTTP, and instead owns the
+`sshfb-` job namespace — jobs spooled under the laptop's
+`~/.local/state/laptop-agent/sshfb-jobs/` — serving health and the
+`/jobs` surface (including poll/kill/list) for those jobs, which the
+ladder routes to it exclusively. The leg is absent from the ladder
+only when the script is missing or the fallback is disabled.
 
 ### `fleet-orgs`
 
@@ -149,7 +155,9 @@ the last successful sync time. The Turso URL comes from
 
 A domain-free library crate: it owns no registry domain and no verbs.
 One `src/lib.rs` carries the whole machine that five estate codebases
-had each re-implemented — members in nested groups, the per-member
+had each re-implemented, joined by `src/model_route.rs`, the
+model-route boundary adapter (#14723) that turns recorded route
+outcomes into classifications and returns selections — members in nested groups, the per-member
 state machine (serving, demoted, walled at a scope until a reset,
 probing, then serving again), scope-keyed walls that narrow on a
 sibling's success and never widen past their evidence, and the

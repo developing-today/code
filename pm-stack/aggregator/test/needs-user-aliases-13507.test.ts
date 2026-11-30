@@ -6,8 +6,7 @@ import { describe, expect, test } from "bun:test";
 import * as drew from "../src/needs-drew.ts";
 import * as answer from "../src/needs-drew-answer.ts";
 import { validateNeedsUserChoice } from "../src/needs-drew-answer.ts";
-import * as decisionRoutes from "../src/server-decision-routes.ts";
-import { afterNeedsUserAnswered } from "../src/server-decision-routes.ts";
+
 import * as renderAttention from "../src/render-attention.ts";
 import { needsUserCensusHtml } from "../src/render-attention.ts";
 import {
@@ -96,8 +95,27 @@ describe("needs-drew-answer module: needsUser aliases", () => {
 });
 
 describe("server-decision-routes module: needsUser aliases", () => {
-  test("afterNeedsUserAnswered is afterNeedsDrewAnswered by identity", () => {
-    expect(afterNeedsUserAnswered).toBe(decisionRoutes.afterNeedsDrewAnswered);
+  test("afterNeedsUserAnswered is afterNeedsDrewAnswered by identity", async () => {
+    // Dynamic import under the PM_AGG_DEV guard, the pattern the
+    // edge-answers suite documents: server-decision-routes pulls in
+    // server-wiring, whose top-level loadConfig() throws when
+    // PM_AGG_SOURCE is unset outside dev mode, so a static import of
+    // the routes module would take this whole file down at load time
+    // in combined-suite runs. Set the dev switch just for the import
+    // and restore the environment for the other suites sharing this
+    // process.
+    const prevDev = process.env.PM_AGG_DEV;
+    const prevSource = process.env.PM_AGG_SOURCE;
+    if (prevSource !== "live" && prevSource !== "fixtures" && prevDev !== "1") {
+      process.env.PM_AGG_DEV = "1";
+    }
+    try {
+      const decisionRoutes = await import("../src/server-decision-routes.ts");
+      expect(decisionRoutes.afterNeedsUserAnswered).toBe(decisionRoutes.afterNeedsDrewAnswered);
+    } finally {
+      if (prevDev === undefined) delete process.env.PM_AGG_DEV;
+      else process.env.PM_AGG_DEV = prevDev;
+    }
   });
 });
 
