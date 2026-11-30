@@ -47,6 +47,8 @@ pub mod id_shape;
 pub mod id_uri;
 pub mod id_uri_format;
 pub mod id_uri_parse;
+pub mod id_uri_v2;
+pub mod idbundle;
 pub mod intranet;
 pub mod ip_evidence;
 pub mod iroh_hash;

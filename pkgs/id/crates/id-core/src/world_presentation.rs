@@ -64,6 +64,8 @@ use unicode_width::UnicodeWidthStr;
 /// Maximum dimensions accepted from one world screen.
 mod form;
 pub use form::*;
+mod semantic;
+pub use semantic::*;
 
 pub const MAX_SCREEN_WIDTH: usize = 120;
 /// Maximum height accepted from one world screen.
@@ -141,6 +143,10 @@ pub enum WorldSurface {
     /// by shells with a media presenter; other shells use its text
     /// projection.
     Media(MediaSurface),
+    /// A semantic UI tree (`semantic/1`): target-neutral `#5849` + layout/embed
+    /// document emitted by `Ui.roc` for zero-WASM native HTML, terminal,
+    /// Gopher, and Gemini lowering.
+    Semantic(SemanticSurface),
 }
 
 impl WorldSurface {
@@ -158,6 +164,7 @@ impl WorldSurface {
             Self::Audio(audio) => audio.text_projection(),
             Self::Widget(widget) => widget.text_projection(),
             Self::Media(media) => media.text_projection(),
+            Self::Semantic(semantic) => semantic.text_projection(),
         }
     }
 }
@@ -1792,7 +1799,16 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                     .and_then(Value::as_str);
                 if matches!(
                     kind,
-                    Some("screen" | "text" | "form" | "scene" | "audio" | "widget" | "media")
+                    Some(
+                        "screen"
+                            | "text"
+                            | "form"
+                            | "scene"
+                            | "audio"
+                            | "widget"
+                            | "media"
+                            | "semantic"
+                    )
                 ) || top_level_kind_is_duplicated(data)
                 {
                     return Err(err).context("duplicate JSON object key in world presentation");
@@ -1852,6 +1868,16 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                 serde_json::from_value(value).context("decode world media presentation")?;
             media.validate()?;
             return Ok(Some(WorldSurface::Media(media)));
+        }
+        Some("semantic") => {
+            let mut value = value;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("kind");
+            }
+            let semantic: SemanticSurface =
+                serde_json::from_value(value).context("decode world semantic presentation")?;
+            semantic.validate()?;
+            return Ok(Some(WorldSurface::Semantic(semantic)));
         }
         Some("text") => {
             let payload: TextPayload =

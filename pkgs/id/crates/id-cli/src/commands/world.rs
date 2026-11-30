@@ -1678,6 +1678,15 @@ fn render_view_frame(
         id_worlds::world_presentation::WorldSurface::Audio(_) => None,
         id_worlds::world_presentation::WorldSurface::Widget(_) => None,
         id_worlds::world_presentation::WorldSurface::Media(_) => None,
+        id_worlds::world_presentation::WorldSurface::Semantic(semantic) => {
+            let rendered = semantic.text_projection();
+            let lines: Vec<String> = if rendered.is_empty() {
+                Vec::new()
+            } else {
+                rendered.lines().map(str::to_owned).collect()
+            };
+            Some(presenter.render_lines(&lines))
+        }
     }
 }
 
