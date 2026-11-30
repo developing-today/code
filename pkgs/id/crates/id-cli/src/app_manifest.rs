@@ -151,6 +151,12 @@ pub struct AppInfo {
     pub version: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Optional declared purity class (`pure` or `impure`).
+    #[serde(default)]
+    pub purity: Option<String>,
+    /// Optional default composition mode (`embed` or `integrate`).
+    #[serde(default)]
+    pub default_composition_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,6 +431,18 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             );
         }
         ensure_distinct_entries(&platforms.permissions, "platforms.permissions")?;
+    }
+    if let Some(purity) = &manifest.app.purity {
+        ensure!(
+            matches!(purity.as_str(), "pure" | "impure"),
+            "app.purity must be pure or impure"
+        );
+    }
+    if let Some(mode) = &manifest.app.default_composition_mode {
+        ensure!(
+            matches!(mode.as_str(), "embed" | "integrate"),
+            "app.default_composition_mode must be embed or integrate"
+        );
     }
     Ok(manifest)
 }
@@ -1608,5 +1626,34 @@ commands = ["play"]
         );
         assert_eq!(discovery.apps.len(), 1);
         assert_eq!(discovery.apps[0].manifest.app.id, "tic-tac-toe");
+    }
+
+    #[test]
+    fn all_checked_in_apps_manifests_are_valid() {
+        let apps_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps");
+        let discovery = discover_apps(&apps_root);
+        assert!(
+            discovery.errors.is_empty(),
+            "checked-in app manifest errors: {:?}",
+            discovery.errors
+        );
+        assert!(
+            discovery.apps.len() >= 41,
+            "expected at least 41 discovered apps, got {}",
+            discovery.apps.len()
+        );
+        let layout = discovery
+            .apps
+            .iter()
+            .find(|a| a.manifest.app.id == "layout")
+            .expect("layout app discovered");
+        assert_eq!(layout.manifest.app.purity.as_deref(), Some("pure"));
+        assert_eq!(
+            layout.manifest.app.default_composition_mode.as_deref(),
+            Some("embed")
+        );
     }
 }
