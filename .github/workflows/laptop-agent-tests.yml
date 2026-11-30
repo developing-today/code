@@ -1,0 +1,83 @@
+name: laptop-agent tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Test verification for pkgs/laptop-agent (#17729).
+#
+# The six unittest suites in pkgs/laptop-agent/tests/ (136 test
+# methods) plus the parity_roundtrip.py client-protocol check guard
+# the resident fleet execution agent (pkgs/laptop-agent/src/
+# laptop_agent.py, #10131): startup auth, bounded output capture,
+# the bind guard, the FLEET_CTX contract (#14186/#14188), endpoint
+# TLS, and the /file routes. They were run by nothing — no workflow
+# named them, and the flake check `laptop-agent-tests` that
+# test_laptop_agent.py's header claimed wired them does not exist
+# (pkgs/laptop-agent/package.nix is install-only, no checkPhase) —
+# so any of those behaviours could regress silently.
+#
+# This workflow runs the suites on pushes to main and PRs that touch
+# the laptop-agent package or this workflow, following the house
+# pattern for per-area python test workflows
+# (fleet-queue-backup-tests.yml). Main tier only: not a merge gate.
+#
+# The run step first checks every expected suite file exists and
+# fails if one is missing, so a green run can never be a silently
+# skipped suite; unittest discovery must report the suites' tests
+# (a 0-test discovery is a failure, not a pass).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      [
+        pkgs/laptop-agent/**,
+        .github/workflows/laptop-agent-tests.yml,
+      ]
+  pull_request:
+    paths:
+      [
+        pkgs/laptop-agent/**,
+        .github/workflows/laptop-agent-tests.yml,
+      ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laptop-agent-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  laptop-agent-tests:
+    name: "full (main tier): laptop-agent tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Run the laptop-agent unittest suites
+        run: |
+          set -e
+          for t in \
+            pkgs/laptop-agent/tests/test_bind_guard.py \
+            pkgs/laptop-agent/tests/test_ctx_14186.py \
+            pkgs/laptop-agent/tests/test_ctx_14188.py \
+            pkgs/laptop-agent/tests/test_endpoint_tls.py \
+            pkgs/laptop-agent/tests/test_files_routes.py \
+            pkgs/laptop-agent/tests/test_laptop_agent.py \
+            pkgs/laptop-agent/tests/parity_roundtrip.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::$t is missing — the suite was not run."
+              exit 1
+            fi
+          done
+          python3 -m unittest discover -s pkgs/laptop-agent/tests -v 2>&1 | tee unittest.log
+          grep -Eq "Ran [1-9][0-9]* tests" unittest.log || {
+            echo "::error::unittest discovery ran no tests — vacuous pass refused."
+            exit 1
+          }
+      - name: Run the client-protocol parity round-trip
+        run: python3 pkgs/laptop-agent/tests/parity_roundtrip.py
