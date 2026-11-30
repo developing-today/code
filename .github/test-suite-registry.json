@@ -2149,6 +2149,7 @@
         "pkgs/id/benchmarks/tests/d1_adapter.rs",
         "pkgs/id/benchmarks/tests/r2_adapter.rs",
         "pkgs/id/benchmarks/tests/redb_adapter.rs",
+        "pkgs/id/benchmarks/tests/turso_adapter.rs",
         "pkgs/id/benchmarks/tests/workload_oracle.rs"
       ],
       "invocation": "nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests",
@@ -2159,7 +2160,24 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Standalone benchmark-crate integration targets added to the nightly/manual benchmark workflow on 2026-11-17 while restoring the #6188 ratchet (#10329)."
+      "notes": "Standalone benchmark-crate integration targets added to the nightly/manual benchmark workflow on 2026-11-17 while restoring the #6188 ratchet (#10329). turso_adapter.rs added to this enumeration by #17808: it always ran under the same cargo test --tests invocation but was missing from the row, so the checker flagged it as unwired."
+    },
+    {
+      "id": "id.benchmarks.python",
+      "paths": [
+        "pkgs/id/benchmarks/tests/test_cloud_preflight.py",
+        "pkgs/id/benchmarks/tests/test_local_runner.py"
+      ],
+      "invocation": "python3 pkgs/id/benchmarks/tests/test_cloud_preflight.py && python3 pkgs/id/benchmarks/tests/test_local_runner.py --fixture-only",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Test benchmark Python fixture oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17808, 10187, 9133],
+      "notes": "Wired by #17808: the benchmark runners' fixture-only Python oracles (cloud preflight + result validator, local runner + validator) were run by no workflow and unregistered; id-bench.yml gains a guarded step asserting both files exist before running them with their fixture-only contracts (no provider calls)."
     },
     {
       "id": "id.rust.crate-integration",
@@ -2180,6 +2198,60 @@
       },
       "status": "mapped",
       "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs all six member-crate targets, including the MCP bridge surface, the four named by the issue and id-caps/roc_import_policy."
+    },
+    {
+      "id": "id.rust.crate-tests",
+      "paths": [
+        "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
+        "pkgs/id/crates/id-client/tests/authenticated_session.rs",
+        "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
+        "pkgs/id/crates/id-core/tests/board_view_forest.rs",
+        "pkgs/id/crates/id-core/tests/board_view_paging.rs",
+        "pkgs/id/crates/id-core/tests/board_view_tokens.rs",
+        "pkgs/id/crates/id-core/tests/existence_receipt.rs",
+        "pkgs/id/crates/id-core/tests/social_object_contract.rs",
+        "pkgs/id/crates/id-events/tests/feed_cursor_model.rs",
+        "pkgs/id/crates/id-grants/tests/invariants.rs",
+        "pkgs/id/crates/id-grants/tests/listing.rs",
+        "pkgs/id/crates/id-grants/tests/persist.rs",
+        "pkgs/id/crates/id-grants/tests/publication.rs",
+        "pkgs/id/crates/id-import-notion/tests/recorded_degradation.rs",
+        "pkgs/id/crates/id-import-notion/tests/recorded_export.rs",
+        "pkgs/id/crates/id-import-notion/tests/recorded_export_only.rs",
+        "pkgs/id/crates/id-import-notion/tests/recorded_rows.rs",
+        "pkgs/id/crates/id-import-notion/tests/recorded_synced.rs",
+        "pkgs/id/crates/id-store/tests/bucket_locator.rs",
+        "pkgs/id/crates/id-store/tests/graph_gc_fencing.rs",
+        "pkgs/id/crates/id-store/tests/name_lens_model.rs",
+        "pkgs/id/crates/id-store/tests/related_links.rs",
+        "pkgs/id/crates/id-store/tests/talk_page.rs",
+        "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
+        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs"
+      ],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17808],
+      "notes": "Registered by #17808: these 25 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
+    },
+    {
+      "id": "id.rust.hw-shell-tests",
+      "paths": ["pkgs/id/crates/id-hw-shell/tests/suite_session.rs"],
+      "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest run -p id-hw-shell)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17808],
+      "notes": "Registered by #17808: id-hw-shell is a non-default workspace member, so the default-member test-sandbox run never reaches its suite; the dedicated test-hw-shell flake check does. No registry row enumerated it, so the checker flagged it as unwired. Registry-truthing only; no venue change."
     },
     {
       "id": "id.web.build-manifest",
