@@ -226,10 +226,20 @@ test.describe("Offline drafts", () => {
         .toBe(true);
 
       // Back online: reopening the editor syncs the draft through the
-      // store layer and clears the local record.
-      await page.context().setOffline(false);
-      await openEditor(page, filename);
-      await expect.poll(() => readDraft(page, filename), { timeout: 20_000 }).toBeNull();
+      // store layer and clears the local record. The offline page is
+      // closed first: its collab client still holds the typed steps
+      // queued, and if it reconnects first it flushes them through
+      // the collab path — the doc advances past the draft's base
+      // hash, and the store layer (correctly, by its conflict rule)
+      // keeps the draft instead of syncing it. A fresh page in the
+      // same context (same IndexedDB) lets the draft sync run
+      // against the un-advanced doc.
+      const context = page.context();
+      await page.close();
+      const reopened = await context.newPage();
+      await context.setOffline(false);
+      await openEditor(reopened, filename);
+      await expect.poll(() => readDraft(reopened, filename), { timeout: 20_000 }).toBeNull();
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
