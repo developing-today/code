@@ -2,11 +2,11 @@
 
 Source: primary sources are [pkgs/id/src/lib.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/lib.rs), [pkgs/id/Cargo.toml](https://github.com/developing-today/code/blob/main/pkgs/id/Cargo.toml), and [pkgs/id/src/main.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/main.rs). This chapter is complete without following those links; they record provenance only.
 
-The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 26 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
+The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 35 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
 
 Two scope warnings belong at the front. First, the crate's self-description is stale: the root `Cargo.toml` description and the `src/lib.rs` title both read "A peer-to-peer file sharing CLI built with Iroh", and the compiled surface also includes a sandboxed world runtime, a home-server directory, group encryption, and a currency registry (disagreement LIB-13). Second, the `src/lib.rs` doc header still describes the pre-split architecture: its Architecture diagram and Modules list present `cli`, `commands`, `protocol`, `store`, `tags`, and `repl` as this crate's own modules and show no worlds, sync, events, directory, or currency layer at all. Every one of those modules moved out in split steps 2a to 7b; the header was not updated (disagreement LIB-3). A reader who learns the library from the rustdoc front page gets the 2025 single-crate architecture. This chapter documents the code, not the header. The header does carry one load-bearing piece of current documentation: the family-wide signing contract ("sign only what receipt would accept", design #6487, audit #6488) with its four decidability classes — (a) intrinsic, (b) signer-relative, (c) seam-extended, (d) receiver-state.
 
-## The facade's own 26 modules
+## The facade's own 35 modules
 
 These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are noted; unmarked modules are unconditional.
 
@@ -14,6 +14,7 @@ These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are 
 | -------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `artifact`           | `world` | Shim over the split artifact owners                                                                                         |
 | `backup`             | —       | Backup and restore                                                                                                          |
+| `bench_ack_mode`     | —       | Benchmark-only journal ack mode selector (#557); the production default stays `JournalAckMode::Sync`                        |
 | `blob_gate`          | —       | Blob gate at its historical path, over `id-store` / `id-groups` / `id-worlds` owners                                        |
 | `boards`             | `world` | Game posts; runs guest packages through `id::sandbox`                                                                       |
 | `conversion`         | —       | Format conversion                                                                                                           |
@@ -31,11 +32,19 @@ These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are 
 | `groups`             | —       | Group facade: `src/groups/mod.rs` re-exports from `id_events::groups`, `id_groups::groups`, and `id_worlds::groups::worlds` |
 | `hosted_binding`     | —       | Hosted-edition binding ceremony                                                                                             |
 | `hosted_export`      | —       | Hosted export                                                                                                               |
+| `hosted_freeze`      | —       | Source freeze acknowledgement gate: the #3404 write fence — no export without the source's freeze acknowledgement           |
 | `hosted_ingest`      | —       | Hosted ingest                                                                                                               |
-| `input_framing`      | —       | Input framing                                                                                                               |
+| `hosted_migration`   | —       | Fenced jurisdiction migration control plane: the pure phase state machine behind the #3404 runbook                          |
+| `hosted_transfer`    | —       | Verified resumable user-store transfer and safe source cleanup over the migration control plane (#3402)                     |
+| `hosted_world_partition` | —   | Partition-scoped world routing guard: `(jurisdiction, name)` lookup with no cross-partition existence oracle (#3898)       |
 | `pull_policy`        | —       | Pull policy at its historical path, over `id-events`                                                                        |
 | `references`         | —       | References                                                                                                                  |
 | `serve_proxy`        | —       | Serve proxy                                                                                                                 |
+| `serve_proxy_keepalive` | —    | Serve-proxy keepalive and idle timeouts: pure timing state machines over an injected clock (#14918)                         |
+| `serve_proxy_leg`    | —       | Serve-proxy transport leg establishment (#14918)                                                                            |
+| `serve_proxy_mux`    | —       | Serve-proxy mux: per-leg credit accounting over the codec's `CreditWindow` primitive (#8970, #14918)                        |
+| `serve_proxy_route`  | —       | Live per-leg routing joining mux credit accounting to frame scheduling                                                      |
+| `serve_proxy_scheduler` | —    | Priority and round-robin scheduling for serve-proxy DATA frames (#14918)                                                    |
 | `store_traits`       | —       | Store traits at their historical path, over `id-store`                                                                      |
 | `structured_logging` | —       | Structured logging configuration                                                                                            |
 
@@ -57,7 +66,7 @@ From `id-directory`: `keyset`, `invite`, `invites` unconditionally; `directory`,
 
 From `id-caps`: `world_caps` unconditionally; `world_limits` and `world_manifest` under `world`.
 
-From `id-worlds`: `world_compile` and `world_hub` unconditionally; `shell_contract`, `world`, `world_cache`, `world_doctor`, `world_fixture`, `world_native`, `world_net`, `world_records`, `world_replication_net`, `world_session`, `world_store` under `world`; `guest_burn`, `sandbox`, and `world_dev` under `sandbox`; `world_ssh` under `ssh`.
+From `id-worlds`: `world_compile`, `world_hub`, and `input_framing` unconditionally; `shell_contract`, `world`, `world_cache`, `world_doctor`, `world_fixture`, `world_native`, `world_net`, `world_records`, `world_replication_net`, `world_session`, `world_store` under `world`; `guest_burn`, `sandbox`, and `world_dev` under `sandbox`; `world_ssh` under `ssh`.
 
 From `id-cli`, in one block: `aliases`, `app_manifest`, `chat_presence`, `cli`, `commands`, `helpers`, `local`, `match_audit`, `meta_client`, `protocol`, `publications`, `publications_runtime`, `repl`, `server_config`.
 
