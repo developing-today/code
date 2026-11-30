@@ -48,28 +48,59 @@
 //! corruption failure, whose outcome is genuinely unknown) fails
 //! the commit step, leaving the operation resumable in the ledger.
 //!
+//! # Durable construction
+//!
+//! [`EventsAdmission::durable`] builds the adapter's pipeline over
+//! the durable id-store adapters of issue #17179 —
+//! [`FileOperationLedger`] and [`FileOutboxJournal`] under one
+//! directory — so replay/idempotency state and pending outbox
+//! deliveries survive a process restart on the local write path
+//! exactly as they do on the sync path. Commit-time
+//! reauthorization durability composes the same way: wrap the
+//! caller's reauthorizer in id-store's `DurableEpochReauthorizer`
+//! over a [`FilePolicyEpochSource`] before handing it to the
+//! builder.
+//!
+//! # Bodies beside an event
+//!
+//! [`EventsAdmission::admit_with_body`] admits an event together
+//! with the body its header commits to: the commit step presents
+//! both to the store's production path
+//! ([`EventStore::ingest_with_body`]), which verifies the body
+//! against the header commitment before applying either. A body
+//! that is not the committed one is a decided store refusal,
+//! carried in the outcome like any other store decision. This is
+//! the commit half the local producers that write an event and its
+//! body in one call (the talk-page and thread writers) need.
+//!
 //! # What this slice does not do
 //!
 //! The production callers (`EventStore::ingest` from the sync
-//! receiver and the batch path) still take raw event bytes: peers
-//! send raw bytes today, so routing those callers through this
-//! adapter needs the envelope-carrying producer path, which is a
-//! follow-on slice. Bodies travelling beside an event
-//! (`ingest_with_body`) are likewise out of scope: the admitted
-//! object here is the event bytes, and a body arrives through the
-//! store's existing attach path. The inventory
+//! receiver, the batch path, and the `LocalEvents` local
+//! producers) still take raw event bytes: routing a caller
+//! through this adapter needs it to own a configured pipeline
+//! (gate policy, tenant context, reauthorizer) and to mint the
+//! carrier envelope for its own writes, which is the remaining
+//! follow-on slice. The inventory
 //! (`tests/operation-path-inventory.md`, P-WR-02) records the
 //! pipeline-backed entry point and keeps the row `partial` until
 //! the callers migrate.
 //!
+//! [`FileOperationLedger`]: id_store::admission::FileOperationLedger
+//! [`FileOutboxJournal`]: id_store::admission::FileOutboxJournal
+//! [`FilePolicyEpochSource`]: id_store::admission::FilePolicyEpochSource
+//!
 //! [`SignedEnvelope`]: id_core::signed_envelope::Envelope
 //! [`chain::decode`]: id_store::chain::decode
 
-use id_core::admission_gate::{AdmissionContext, AdmissionReceipt, AdmissionRejection};
+use std::path::Path;
+use std::sync::Arc;
+
+use id_core::admission_gate::{AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection};
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, LifecycleRejection, OperationId, PipelineOutcome,
-    QueuedOperation,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
 };
 use id_store::chain::{self, Event};
 
@@ -96,6 +127,39 @@ impl EventsAdmission {
     #[must_use]
     pub fn new(pipeline: AdmissionPipeline) -> Self {
         Self { pipeline }
+    }
+
+    /// Builds an adapter whose pipeline persists under `dir`
+    /// (issue #17198, on the durable adapters of issue #17179):
+    /// the operation ledger at `dir/admission-ledger` and the
+    /// outbox journal at `dir/admission-outbox`, both append-only
+    /// logs that fold on read, so an operation committed before
+    /// a restart resolves as already committed after it — the
+    /// commit step never re-runs, and a pending outbox delivery
+    /// is still pending for retry. The files are created lazily
+    /// on first use; a missing file is the empty state, and a
+    /// corrupt one halts fail-closed (see the adapters' docs).
+    ///
+    /// `gate`'s policy must admit [`EVENTS_DOMAIN`], as with
+    /// [`Self::new`]. For commit-time reauthorization that also
+    /// survives restarts, wrap `reauthorizer` in id-store's
+    /// `DurableEpochReauthorizer` over a `FilePolicyEpochSource`
+    /// (conventionally at `dir/policy-epoch`) before calling
+    /// this builder.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
     }
 
     /// The pipeline this adapter runs operations through, for
@@ -131,6 +195,44 @@ impl EventsAdmission {
         context: &AdmissionContext,
         now_ms: u64,
     ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
+        self.admit_inner(store, operation_id, envelope, None, context, now_ms)
+    }
+
+    /// Admits one retained event together with the body its
+    /// header commits to, through the same fixed pipeline as
+    /// [`Self::admit`]. The commit step presents the event and
+    /// `body` to the store's production path
+    /// ([`EventStore::ingest_with_body`]), which verifies the
+    /// body against the header commitment: a body that is not
+    /// the committed one is a decided store refusal carried in
+    /// the outcome, not a commit failure. `body` is `None` for
+    /// an event that carries no body, exactly as with
+    /// [`Self::admit`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`].
+    pub fn admit_with_body(
+        &self,
+        store: &mut EventStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        body: Option<&[u8]>,
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
+        self.admit_inner(store, operation_id, envelope, body, context, now_ms)
+    }
+
+    fn admit_inner(
+        &self,
+        store: &mut EventStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        body: Option<&[u8]>,
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
         // Carrier gate, part of the fixed gate: the carried
         // object's semantics, checked before any hook runs.
         check_carrier(envelope)?;
@@ -139,7 +241,11 @@ impl EventsAdmission {
         let outcome = self
             .pipeline
             .run(operation_id, envelope, context, |_commit| {
-                match store.ingest(&envelope.payload, now_ms) {
+                let result = match body {
+                    Some(body) => store.ingest_with_body(&envelope.payload, Some(body), now_ms),
+                    None => store.ingest(&envelope.payload, now_ms),
+                };
+                match result {
                     Ok(ingest) => {
                         ingest_slot = Some(ingest);
                         Ok(())
