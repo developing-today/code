@@ -112,7 +112,7 @@ export const HOSTED_DOORS: HostedDoor[] = [
   },
   {
     id: "kv",
-    routes: ["POST /v1/kv/v2/pipeline"],
+    routes: ["POST /v1/kv/v2/pipeline", "POST /v1/kv/groups/:database/v2/pipeline"],
     fillingIssue: "#13316",
     state: "live",
   },

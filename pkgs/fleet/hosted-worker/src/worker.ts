@@ -145,6 +145,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // the credential, the door fails closed (503) per request.
   const bridge = config.bridge && env.BRIDGE ? new BindingBridgeSurface(env.BRIDGE, config.bridge.token) : undefined;
   const kvPrimary = kvPrimaryFor(config);
+  const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
     config,
     sessions: resolvedSessions,
@@ -159,6 +160,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
   };
@@ -180,6 +182,26 @@ export function kvPrimaryFor(config: Pick<HostedConfig, "kvLibsqlUrl" | "kvLibsq
     kvPrimaries.set(key, primary);
   }
   return primary;
+}
+
+const kvGroupPrimariesCache = new Map<string, KvPrimary>();
+
+/** The kv group door's primaries (#13316): one cached client per
+ * configured group database, keyed by database name. Empty when no
+ * group database is configured — the group door then fails closed
+ * with 503 group_db_unprovisioned. */
+export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">): Map<string, KvPrimary> {
+  const primaries = new Map<string, KvPrimary>();
+  for (const [name, group] of Object.entries(config.kvGroupLibsql)) {
+    const key = JSON.stringify([name, group.url, group.authToken]);
+    let primary = kvGroupPrimariesCache.get(key);
+    if (!primary) {
+      primary = new HttpKvPrimary(group.url, group.authToken);
+      kvGroupPrimariesCache.set(key, primary);
+    }
+    primaries.set(name, primary);
+  }
+  return primaries;
 }
 
 /** The scheduled invocation's context slice this module uses. */
