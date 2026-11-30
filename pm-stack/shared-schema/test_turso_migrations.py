@@ -678,6 +678,27 @@ class ConstraintTests(unittest.TestCase):
         )
         self.refused("DELETE FROM agg_coverage_reports WHERE slot = 'weekly'")
 
+    def test_feed_snapshot_round_trip_and_identity(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES (?, 1, ?, ?)"
+        )
+        self.ok(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # The collection instant is the snapshot key: a second row at
+        # the same instant is a duplicate, not a new snapshot.
+        self.refused(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # A later collection is a new snapshot, even with equal content.
+        self.ok(insert, ("2026-11-29T01:00:00Z", HASH, '{"version": 1}'))
+
+    def test_feed_snapshot_contract(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES ('2026-11-29T00:00:00Z', ?, ?, ?)"
+        )
+        self.refused(insert, (2, HASH, '{"version": 2}'))
+        self.refused(insert, (1, "not-a-hash", '{"version": 1}'))
+        self.refused(insert, (1, HASH, "[1, 2]"))
+
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(
             "INSERT INTO agg_roadmap_annotation_aliases"

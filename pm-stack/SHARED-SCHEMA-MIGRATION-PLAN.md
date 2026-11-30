@@ -53,8 +53,13 @@ namespaced-table decision or the #3142 storage choice.
   `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
   step 3's first refreshable cache), and the coverage snapshot
   followed (`migrations/20261129_0006_agg_coverage`:
-  `agg_coverage_reports` + `agg_coverage_repos`). P1 remains open
-  for the other `agg_*` groups (feed, identity registry).
+  `agg_coverage_reports` + `agg_coverage_repos`), and the fleet
+  feed followed the same way (`migrations/20261129_0007_agg_feed`:
+  `agg_feed_snapshots`, Move 1 step 3's third refreshable cache —
+  one row per published snapshot under its (generated_at, hash)
+  identity, the document carried whole as the collector writes
+  it). P1 remains open for the other `agg_*` group (identity
+  registry).
 
 ## Moves (ordered)
 
