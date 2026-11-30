@@ -2626,6 +2626,60 @@
         17773
       ],
       "notes": "Hermetic unittest suite. Wired by #17773 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pm-stack.alignment-handler",
+      "paths": [
+        "pm-stack/alignment-handler/test_handler.py"
+      ],
+      "invocation": "python3 -m unittest test_handler.py (working-directory pm-stack/alignment-handler)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test alignment-handler Python suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17775
+      ],
+      "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pm-stack.fleet-monitor.epic-close",
+      "paths": [
+        "pm-stack/fleet-monitor/test_epic_close_check.py"
+      ],
+      "invocation": "python3 -m unittest test_epic_close_check.py (working-directory pm-stack/fleet-monitor)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fleet-monitor epic-close and review-loop Python suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17775
+      ],
+      "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "pm-stack.fleet-monitor.review-loop",
+      "paths": [
+        "pm-stack/fleet-monitor/test_review_loop_checks.py"
+      ],
+      "invocation": "python3 -m unittest test_review_loop_checks.py (working-directory pm-stack/fleet-monitor)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fleet-monitor epic-close and review-loop Python suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17775
+      ],
+      "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
     }
   ],
   "waivers": []
