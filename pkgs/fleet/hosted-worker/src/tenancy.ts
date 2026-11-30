@@ -19,9 +19,11 @@
 //
 // SKELETON SEAM: component E's tenancy DB does not exist yet, so the
 // directory below is an interface plus a fixture implementation fed
-// from configuration (TENANCY_FIXTURE_JSON — tests and local dev).
-// When E lands, a DB-backed TenancyDirectory replaces the fixture
-// behind this same interface; no caller changes.
+// from configuration (TENANCY_FIXTURE_JSON — tests and local dev —
+// plus TENANCY_EXTRA_JSON, the additive source described on
+// CompositeTenancyDirectory below). When E lands, a DB-backed
+// TenancyDirectory replaces the fixtures behind this same interface;
+// no caller changes.
 
 /** Minted binding_id shape (component E / #2258 binding contract). */
 export const BINDING_ID_RE = /^[0-9a-f]{32}$/;
@@ -113,4 +115,41 @@ export function parseTenancyFixture(json: string): FixtureTenancyDirectory {
     throw new Error("tenancy fixture: top level is not a JSON object");
   }
   return new FixtureTenancyDirectory(parsed as TenancyFixture);
+}
+
+/** Several directories consulted in order, first hit wins.
+ *
+ * This is how additive tenancy configuration works (#17074): the
+ * primary fixture (TENANCY_FIXTURE_JSON) is the standing record, and
+ * the extra source (TENANCY_EXTRA_JSON, a Worker secret) carries
+ * records issued later — per-caller service tokens above all. The
+ * primary is a secret whose full contents an issuer cannot read
+ * back, so rewriting it to add one caller would risk every record
+ * already in it; the extra source makes issuance and revocation
+ * touch only the records being issued or revoked. Order is
+ * precedence: on a key collision the earlier directory's record
+ * stands, so the extra source can add callers but never silently
+ * override the standing record. */
+export class CompositeTenancyDirectory implements TenancyDirectory {
+  private readonly directories: TenancyDirectory[];
+
+  constructor(directories: TenancyDirectory[]) {
+    this.directories = [...directories];
+  }
+
+  async resolveSubject(issuer: string, subject: string): Promise<SubjectRecord | null> {
+    for (const directory of this.directories) {
+      const record = await directory.resolveSubject(issuer, subject);
+      if (record !== null) return record;
+    }
+    return null;
+  }
+
+  async findServiceToken(tokenSha256Hex: string): Promise<ServiceTokenRecord | null> {
+    for (const directory of this.directories) {
+      const record = await directory.findServiceToken(tokenSha256Hex);
+      if (record !== null) return record;
+    }
+    return null;
+  }
 }
