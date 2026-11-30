@@ -45,7 +45,7 @@ jobs:
   proxy-port-fallbacks:
     name: "basic: proxy port fallbacks"
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Check proxy port fallbacks match their definitions
@@ -58,6 +58,52 @@ jobs:
         run: bash home/common/opencode-deploy.test.sh
       - name: Test the OpenClaw comment-loop pre-filter
         run: home/openclaw/comment-loop/pilot-loop-prefilter.test.sh
+      - name: Test nixos/home atlas-backup.test.sh
+        run: bash nixos/home/atlas-backup.test.sh
+      - name: Test nixos/home laptop-autocommit-deletion-guard.test.sh
+        run: bash nixos/home/laptop-autocommit-deletion-guard.test.sh
+      - name: Test nixos/home laptop-autocommit-in-progress.test.sh
+        run: bash nixos/home/laptop-autocommit-in-progress.test.sh
+      - name: Test nixos/home laptop-autocommit-marker-guard.test.sh
+        run: bash nixos/home/laptop-autocommit-marker-guard.test.sh
+      - name: Test nixos/home laptop-autocommit-merge-abort.test.sh
+        run: bash nixos/home/laptop-autocommit-merge-abort.test.sh
+      - name: Test nixos/home laptop-autocommit-oversized.test.sh
+        run: bash nixos/home/laptop-autocommit-oversized.test.sh
+      - name: Test nixos/home laptop-backups-watchdog.test.sh
+        run: bash nixos/home/laptop-backups-watchdog.test.sh
+      - name: Test nixos/home laptop-repo-keeper.test.sh
+        run: bash nixos/home/laptop-repo-keeper.test.sh
+      - name: Test nixos/home laptop-scratch-sweep.test.sh
+        run: bash nixos/home/laptop-scratch-sweep.test.sh
+      - name: Test nixos/home laptop-state-backup.test.sh
+        run: bash nixos/home/laptop-state-backup.test.sh
+      - name: Test nixos/home laptop-untracked-review.test.sh
+        run: bash nixos/home/laptop-untracked-review.test.sh
+      - name: Test nixos/home oc-password-sync.test.sh
+        run: bash nixos/home/oc-password-sync.test.sh
+      - name: Test nixos/home openclaw-backup.test.sh
+        run: bash nixos/home/openclaw-backup.test.sh
+      - name: Test nixos/home opencode-db-backup.test.sh
+        run: bash nixos/home/opencode-db-backup.test.sh
+      - name: Test nixos/home pm-dashboard-backup-copy.test.sh
+        run: bash nixos/home/pm-dashboard-backup-copy.test.sh
+      - name: Test nixos/home pm-dashboard-backup-date.test.sh
+        run: bash nixos/home/pm-dashboard-backup-date.test.sh
+      - name: Test nixos/home pm-dashboard-backup-manifest.test.sh
+        run: bash nixos/home/pm-dashboard-backup-manifest.test.sh
+      - name: Test nixos/home pm-dashboard-backup-monthly.test.sh
+        run: bash nixos/home/pm-dashboard-backup-monthly.test.sh
+      - name: Test nixos/home pm-dashboard-backup-pmp-links.test.sh
+        run: bash nixos/home/pm-dashboard-backup-pmp-links.test.sh
+      - name: Test nixos/home pm-dashboard-backup-prune.test.sh
+        run: bash nixos/home/pm-dashboard-backup-prune.test.sh
+      - name: Test nixos/home pm-dashboard-backup-record.test.sh
+        run: bash nixos/home/pm-dashboard-backup-record.test.sh
+      - name: Test nixos/home pm-dashboard-backup.test.sh
+        run: bash nixos/home/pm-dashboard-backup.test.sh
+      - name: Test nixos/home stable-entrypoints.test.sh
+        run: bash nixos/home/stable-entrypoints.test.sh
       - name: Test the pm-apps health probe
         run: bash nixos/services/pm-apps/pm-apps-health.test.sh
       - name: Test the pm-apps units shape
@@ -104,6 +150,13 @@ jobs:
         run: |
           nix eval --impure .#nixosConfigurations.amd.config.system.build.toplevel.drvPath
           nix eval --impure .#nixosConfigurations.nixos.config.system.build.toplevel.drvPath
+      # The follow-main timer suite (#17799, split from #17747) evaluates
+      # the amd host's timer fields with nix, so it belongs in this
+      # nix-provided job rather than the stock scripts-test environment.
+      - name: Test the pm-stack follow-main timer shape (#17799)
+        run: |
+          test -f nixos/services/pm-stack/follow-main-timer.test.sh
+          bash nixos/services/pm-stack/follow-main-timer.test.sh
 
   flake-check:
     name: "full (main tier): Nix flake evaluation"

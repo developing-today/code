@@ -1026,6 +1026,20 @@
       "related_issues": [6090]
     },
     {
+      "id": "pm-stack.dispatch-hosted",
+      "paths": ["pm-stack/dispatch-hosted/test/auth.test.ts", "pm-stack/dispatch-hosted/test/jobs.test.ts", "pm-stack/dispatch-hosted/test/worker.test.ts"],
+      "invocation": "cd pm-stack/dispatch-hosted && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test dispatch-hosted suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17804, 16886],
+      "notes": "Wired by #17804: the hosted pm-dispatch control plane's suites (29 tests: fail-closed caller auth, jobs-store Hrana wire contract, Worker surface + cron wiring) were run by no workflow and unregistered — the package's own bun test script was invoked nowhere and the release lane promotes the Worker on a /health marker alone; pm-stack-tests.yml gains a guarded step asserting the three files exist before running bun test in the package directory."
+    },
+    {
       "id": "pm-stack.claimant.poll",
       "paths": ["pm-stack/opencode-claimant/test_poll.py"],
       "invocation": "python3 -m unittest pm-stack/opencode-claimant/test_poll.py",
@@ -1199,6 +1213,20 @@
       "status": "mapped",
       "related_issues": [8026],
       "notes": "Wired by #8026: pm-stack-tests.yml gains a guarded step running the watchdog-state suite (the only verification of the quota watchdog decision layer, pm-stack/exporters/src/watchdog-state.ts) from pm-stack/aggregator per the exporters README invocation; the workflow runs nightly and on workflow_dispatch per .github/ci-policy.md, so no path filters remain to extend."
+    },
+    {
+      "id": "pm-stack.watchdog-siblings",
+      "paths": ["pm-stack/exporters/test/watchdog.test.ts", "pm-stack/exporters/test/watchdog-escalation.test.ts", "pm-stack/exporters/test/watchdog-wedge.test.ts"],
+      "invocation": "bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts (working-directory pm-stack/aggregator)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test watchdog sibling suites (exporters)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17803, 6032, 6033, 10630],
+      "notes": "Wired by #17803: the three exporters watchdog suites beside watchdog-state (oneshot entry #6032, rung-4 escalation hand-off #6033, CDP wedge probe #10630; 42 tests) were run by no workflow and unregistered; pm-stack-tests.yml gains a guarded step running all three from pm-stack/aggregator per the exporters README invocation, each file asserted to exist first."
     },
     {
       "id": "github-backup.python",
@@ -1662,28 +1690,33 @@
       "id": "nixos.home.shell-checks",
       "paths": [
         "nixos/home/atlas-backup.test.sh",
-        "nixos/home/laptop-backups-watchdog.test.sh",
-        "nixos/home/pm-dashboard-backup*.test.sh",
+        "nixos/home/laptop-autocommit-deletion-guard.test.sh",
         "nixos/home/laptop-autocommit-in-progress.test.sh",
+        "nixos/home/laptop-autocommit-marker-guard.test.sh",
         "nixos/home/laptop-autocommit-merge-abort.test.sh",
         "nixos/home/laptop-autocommit-oversized.test.sh",
+        "nixos/home/laptop-backups-watchdog.test.sh",
         "nixos/home/laptop-repo-keeper.test.sh",
+        "nixos/home/laptop-scratch-sweep.test.sh",
+        "nixos/home/laptop-state-backup.test.sh",
         "nixos/home/laptop-untracked-review.test.sh",
-        "nixos/home/openclaw-backup.test.sh",
         "nixos/home/oc-password-sync.test.sh",
+        "nixos/home/openclaw-backup.test.sh",
+        "nixos/home/opencode-db-backup.test.sh",
+        "nixos/home/pm-dashboard-backup*.test.sh",
         "nixos/home/stable-entrypoints.test.sh"
       ],
-      "invocation": "nix flake check (make-laptop-backups-checks)",
+      "invocation": "bash nixos/home/<suite>.test.sh (one step per suite in the basic proxy-port-fallbacks job)",
       "venue": {
-        "kind": "flake-check",
-        "check": "root flake checks from lib/default.nix",
-        "state": "not_run_by_active_workflow",
-        "dispatchable": false
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "proxy-port-fallbacks / Test nixos/home <suite>.test.sh (mirrored in .github/workflows/proxy-port-fallbacks.yml)",
+        "state": "active",
+        "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [6034],
-      "reason": "Root flake check is not invoked by active nix-ci.yml, which evaluates outputs with nix eval."
+      "related_issues": [6034, 17761],
+      "reason": "Was uncovered-in-fact: the make-laptop-backups-checks flake check is not invoked by any active workflow. Wired directly as basic-tier steps by #17761 (all 23 suites). pm-dashboard-backup-copy.test.sh's unreadable-* cases skip with a notice under a root executor (root bypasses their chmod 000 fixtures) and run in full on the non-root basic tier."
     },
     {
       "id": "atlas-search.rust",
@@ -1790,6 +1823,29 @@
       "status": "mapped",
       "notes": "Wired by #17786: the hermetic drift guard for pkgs/fleet/book/operations/backup-inventory.md (every repo path the inventory cites must exist) now runs as an explicit scripts-test step in the sibling explicit-suite style.",
       "related_issues": [17786]
+    },
+    {
+      "id": "nixos.services.follow-main-timer",
+      "paths": ["nixos/services/pm-stack/follow-main-timer.test.sh"],
+      "invocation": "bash nixos/services/pm-stack/follow-main-timer.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "host-eval / Test the pm-stack follow-main timer shape (#17799)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17799 (split from #17747): the suite evaluates the amd host's pm-stack-follow-main timer via nix eval, so it runs in nix-ci's nix-provided host-eval job instead of the stock scripts-test environment.",
+      "related_issues": [17799, 17747]
+    },
+    {
+      "id": "nixos.services.keyring-auto-unlock",
+      "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
+      "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "notes": "Wiring attempted by #17799 (split from #17747): with dbus/keyutils/gnome-keyring installed the suite starts and its addressing leg passes, but leg 1's locked-fresh-default-collection state does not reproduce under Ubuntu's gnome-keyring (run 46531762776). Split to #17824 (locked-login fixture or deployed-package venue); do not wire it red.",
+      "related_issues": [17824, 17799, 17747, 10724]
     },
     {
       "id": "cf.record-worker-deploy",
