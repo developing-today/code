@@ -1286,7 +1286,7 @@ impl TokenProvider for FleetTokenProvider {
     }
 
     fn token_for(&mut self, source: &TokenSource) -> Result<String, String> {
-        match source {
+        let token = match source {
             TokenSource::Personal => {
                 // The `personal` op resolves the hosts.yml SECRET,
                 // not a finished token: the daemon is a dumb secret
@@ -1320,7 +1320,37 @@ impl TokenProvider for FleetTokenProvider {
                 })?;
                 Ok(token)
             }
-        }
+        }?;
+        // The shape gate (code#16826): a resolved value that
+        // cannot travel in an Authorization header is a failed
+        // resolution, not a token — erroring here is what makes
+        // every consumer's walk skip this source and try the
+        // next, instead of handing the value on to gh.
+        ensure_header_safe_token(&token)?;
+        Ok(token)
+    }
+}
+
+/// Whether a resolved credential can travel in an `Authorization`
+/// header at all: GitHub tokens are one line of printable ASCII
+/// with no spaces. Anything else a source resolves to — a
+/// hosts.yml body where a token was expected, an error page, the
+/// wrong secret — is not a bad token but a failed resolution, and
+/// classifying it as one (an `Err` from `token_for`) is what makes
+/// the rotation walk continue to the next source. Without the
+/// check the value reached `gh` as `GH_TOKEN` and Go's net/http
+/// refused it at request construction — outside every failover
+/// classification — so no other source was tried (code#16826,
+/// 0640-ET's 2026-11-29 defect record; the 2026-11-22 instance
+/// was fixed by parsing the personal secret, and this gate
+/// covers every resolution path, tier-3's finished tokens and
+/// App mints included). The error is value-free, like every
+/// provider error.
+fn ensure_header_safe_token(token: &str) -> Result<(), String> {
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err("resolved credential is not a header-safe token (shape check failed)".to_string())
     }
 }
 
@@ -3227,6 +3257,79 @@ mod tests {
             "the timed-out tier is memoised in-walk"
         );
         drop(hold);
+    }
+
+    // Oracle: the header shapes Go's net/http accepts for a
+    // credential — GitHub's real token families are one line of
+    // printable ASCII without spaces; every other shape (empty,
+    // multi-line, spaced, control-bearing, non-ASCII) is the
+    // mis-shaped payload of 0640-ET's defect record, never a
+    // token.
+    #[test]
+    fn header_safe_token_shape() {
+        for good in [
+            "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+            "gho_0123456789abcdefghijklmnopqrstuvwxyz",
+            "ghs_0123456789abcdefghijklmnopqrstuvwxyz",
+            "github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz_0123456789",
+            "tok-tier4",
+        ] {
+            assert!(ensure_header_safe_token(good).is_ok(), "accepts {good}");
+        }
+        for bad in [
+            "",
+            "users:\n    dezren39:\n        oauth_token: <redacted>",
+            "abc def",
+            "abc\ndef",
+            "abc\rdef",
+            "abc\tdef",
+            "tökén",
+            " abc",
+            "abc ",
+        ] {
+            assert!(ensure_header_safe_token(bad).is_err(), "rejects {bad:?}");
+        }
+    }
+
+    /// A daemon backend whose mint returns a hosts.yml-shaped
+    /// body instead of a token — the stale-daemon payload from
+    /// 0640-ET's 2026-11-29 defect record (code#16826).
+    struct BadShapeBackend;
+
+    impl gh_cache::Backend for BadShapeBackend {
+        fn resolve_secret(&self, _name: &str) -> Result<String, String> {
+            Ok("unused".to_string())
+        }
+        fn sign_jwt(&self, _app: &str) -> Result<(String, u64), String> {
+            Ok(("jwt-badshape".to_string(), 400))
+        }
+        fn list_installations(&self, _app: &str) -> Result<Vec<(String, i64)>, String> {
+            Ok(vec![("developing-today".to_string(), 7)])
+        }
+        fn mint_token(&self, _app: &str, _id: i64) -> Result<(String, u64), String> {
+            Ok((
+                "users:\n    dezren39:\n        oauth_token: <redacted>".to_string(),
+                3500,
+            ))
+        }
+    }
+
+    // Oracle: 0640-ET's defect record (code#16826) — a source
+    // resolving to a credential that cannot travel in an
+    // Authorization header is a failed source: token_for errors
+    // (value-free), so the rotation walk moves to the next
+    // source, instead of the value reaching gh as GH_TOKEN and
+    // dying client-side in net/http with no failover attempted.
+    #[test]
+    fn token_for_rejects_a_misshaped_mint() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(BadShapeBackend, listener);
+        let mut provider = walk_provider(vec![chain::CacheTier::Tcp(addr)], "badshape");
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let err = provider.token_for(&source).unwrap_err();
+        assert!(err.contains("header-safe"), "shape failure named: {err}");
+        assert!(!err.contains("oauth_token"), "error is value-free: {err}");
     }
 
     /// Fake identities for the runner tests.
