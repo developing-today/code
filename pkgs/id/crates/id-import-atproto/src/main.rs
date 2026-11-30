@@ -63,6 +63,12 @@ impl From<id_import_atproto::Error> for Failure {
     }
 }
 
+impl From<serde_json::Error> for Failure {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Runtime(id_import_atproto::Error::from(error))
+    }
+}
+
 fn usage() -> &'static str {
     "usage:\n  id-import-atproto apply --store <dir> --car <file.car> (--plc-log <file> | --doc <file> | --did <did> --key <did:key> --pds <url>)\n  id-import-atproto show --store <dir> --did <did>"
 }
