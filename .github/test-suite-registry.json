@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 35,
+  "uncovered_count": 33,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -796,19 +796,29 @@
       "id": "id-mail.deploy",
       "paths": ["nixos/services/id-mail/worker/deploy.test.mjs"],
       "invocation": "cd nixos/services/id-mail/worker && npm test",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6082,
-      "reason": "Package test exists, but no workflow venue was found."
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6082, 17855],
+      "notes": "Truthed by #17855: the deploy-guard suite was already wired in id-mail-worker-tests.yml (step asserts deploy.test.mjs and runtime.test.mjs exist, then runs the package npm test = node --test over both files) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id-mail.runtime",
       "paths": ["nixos/services/id-mail/worker/runtime.test.mjs"],
-      "invocation": "npm test (scope not confirmed)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6082,
-      "reason": "Test file exists; invocation and coverage are unconfirmed."
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6082, 17855],
+      "notes": "Truthed by #17855: the runtime-contract suite runs in the same id-mail-worker-tests.yml step as id-mail.deploy (npm test = node --test deploy.test.mjs runtime.test.mjs, both files asserted to exist first) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "quota-exporters",
