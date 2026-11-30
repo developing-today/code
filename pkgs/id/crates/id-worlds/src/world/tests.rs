@@ -9692,6 +9692,262 @@ mod tests {
         );
     }
 
+    /// The #17197 walkthrough oracle: walk the journal's append stamps
+    /// and assert the exactly-one-writer invariant — every epoch is
+    /// covered by stamps naming exactly one writer, and the stamp
+    /// chain is unbroken (operation IDs are `{writer}:{epoch}:{seq}`
+    /// with `seq` counting the journal's stamps in append order from
+    /// 1). Returns the epoch → writer map for scenario assertions.
+    /// Replay through `WorldCore::restore` is the second half of the
+    /// oracle: restore independently validates that each stamp names
+    /// the holder at its epoch and that mutations sit under coverage.
+    fn assert_exactly_one_writer_per_epoch(
+        journal: &TransferJournal,
+    ) -> std::collections::BTreeMap<u64, String> {
+        let mut writers: std::collections::BTreeMap<u64, Vec<String>> =
+            std::collections::BTreeMap::new();
+        let mut seq: u64 = 0;
+        for entry in journal.entries() {
+            if let JournalEntry::AppendStamp {
+                writer,
+                epoch,
+                operation_id,
+            } = entry
+            {
+                seq += 1;
+                assert_eq!(
+                    operation_id,
+                    format!("{writer}:{epoch}:{seq}"),
+                    "append stamp chain broken at stamp {seq}"
+                );
+                let epoch_writers = writers.entry(epoch).or_default();
+                if !epoch_writers.contains(&writer) {
+                    epoch_writers.push(writer);
+                }
+            }
+        }
+        assert!(seq > 0, "walkthrough journal carries no append stamps");
+        let mut map = std::collections::BTreeMap::new();
+        for (epoch, epoch_writers) in writers {
+            assert_eq!(
+                epoch_writers.len(),
+                1,
+                "epoch {epoch} has {} writers: {epoch_writers:?}",
+                epoch_writers.len()
+            );
+            map.insert(epoch, epoch_writers.into_iter().next().unwrap());
+        }
+        map
+    }
+
+    #[tokio::test]
+    async fn walkthrough_native_crash_holding_the_lease_keeps_exactly_one_writer() {
+        // #17197 scenario 1: native crash holding the lease. Native
+        // transport (item 3 of #13938) has not landed, so the crash is
+        // simulated at the transport seam, as the issue prescribes:
+        // the holder simply never acts again — no renewal, no handoff
+        // back, no further appends — while the authority's clock runs
+        // past its term. Fidelity is named as reduced on the PR.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 1);
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(31_000))
+            .await
+            .unwrap();
+
+        // The crash: the term lapses with the holder silent. Expiry
+        // alone grants nobody the write path — the DO's appends are
+        // fenced under the dead epoch, so the crashed holder's epoch
+        // can never gain a second writer retroactively.
+        w.clock.advance(60_000);
+        let refused = w.handle.input(w.token.clone(), b"0".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 1);
+
+        // Failover fences the dead holder (revoke at epoch 2) and
+        // grants the caught-up pool successor (epoch 3).
+        let mut pool = spill_pool::SpillPool::default();
+        pool.configure("native-2");
+        for cycle in 0..u64::from(spill_pool::READER_OBSERVATION_CYCLES) {
+            assert!(pool.observe("native-2", cycle, true, true, true, 2, 2, 0, 0));
+        }
+        let execution = w
+            .handle
+            .failover_write_lease(pool, 2, 0, 30_000)
+            .await
+            .unwrap();
+        assert_eq!(execution.successor(), "native-2");
+        assert_eq!(execution.grant_epoch(), 3);
+
+        // The invariant over the resulting journal: one writer per
+        // epoch, stamp chain unbroken, and replay rebuilds the
+        // successor holding epoch 3 with the crashed holder fenced at
+        // its own epoch.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 61_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+        // The successor holds: the DO executor stays fenced.
+        let refused = w.handle.input(w.token.clone(), b"0".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 1);
+    }
+
+    #[tokio::test]
+    async fn walkthrough_partition_with_both_sides_alive_fences_the_stale_holder() {
+        // #17197 scenario 2: DO/node partition with both sides alive.
+        // Simulated at the transport seam: native-1 holds a live,
+        // unexpired term on the far side of the partition and still
+        // believes it is the writer; the authority side recalls the
+        // lease through the DO (handoff at epoch 2) and re-grants it
+        // to native-2 (epoch 3). When the partition heals, the stale
+        // holder re-presents at epoch 1 and is fenced by epoch — its
+        // appends never reach the journal.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        // A one-hour term: nothing in this scenario expires; the
+        // partition, not the clock, is what strands the holder.
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(3_601_000))
+            .await
+            .unwrap();
+
+        // The authority side of the partition moves on: recall to the
+        // DO at epoch 2, then grant native-2 at epoch 3.
+        w.handle
+            .handoff_write_lease(DO_WRITE_LEASE_HOLDER, 2, None)
+            .await
+            .unwrap();
+        w.handle
+            .input(w.token.clone(), b"1".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 2);
+        w.handle
+            .handoff_write_lease("native-2", 3, Some(3_601_000))
+            .await
+            .unwrap();
+
+        // The invariant over the resulting journal: epochs 0 and 2
+        // were written by the DO, epoch 1 by native-1, epoch 3's
+        // coverage names native-2 — never two writers in one epoch.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        assert_eq!(writers[&2], DO_WRITE_LEASE_HOLDER);
+
+        // Replay is the oracle for the heal: the journal alone
+        // rebuilds native-2 holding epoch 3, and the partitioned
+        // holder presenting its live-but-stale epoch is refused.
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 1_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+        // The current holder's executor path is the only one fenced
+        // in the live world now: the DO is not the writer at epoch 3.
+        let refused = w.handle.input(w.token.clone(), b"2".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 2);
+    }
+
+    #[tokio::test]
+    async fn walkthrough_lease_expiry_mid_turn_never_lands_post_expiry_appends() {
+        // #17197 scenario 3: lease expiry mid-turn. The holder's turn
+        // begins under a live term; the term lapses before the turn
+        // completes. Appends attempted under the dead epoch — mid-turn
+        // or after — never land: the journal gains no entry at all
+        // for them, the pre-expiry prefix stands untouched, and only
+        // the journaled revoke/grant recovery reopens the write path.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(31_000))
+            .await
+            .unwrap();
+
+        // Mid-turn, term still live (clock 1_000 + 15_000 < 31_000):
+        // the DO is not the writer, and its append is refused without
+        // a journal entry.
+        w.clock.advance(15_000);
+        let entries_before = w.journal.entries().len();
+        let refused = w.handle.input(w.token.clone(), b"x".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(w.journal.entries().len(), entries_before);
+
+        // The term lapses mid-turn (clock now 61_000 > 31_000). The
+        // turn's remaining appends are fenced at the dead epoch:
+        // refused, and again nothing is journaled.
+        w.clock.advance(45_000);
+        let refused = w.handle.input(w.token.clone(), b"x".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(w.journal.entries().len(), entries_before);
+        assert_eq!(committed_inputs(&w.journal), 1);
+
+        // Recovery journals revoke (epoch 2) then grant (epoch 3) and
+        // only then do appends land again, under the DO's epoch 3.
+        assert_eq!(w.handle.recover_expired_lease().await.unwrap(), 3);
+        w.handle
+            .input(w.token.clone(), b"1".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 2);
+
+        // The invariant over the resulting journal: the dead holder's
+        // epoch carries only its own coverage, no stamp names it
+        // after its term, and replay rebuilds the DO holding epoch 3.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        assert_eq!(writers[&3], DO_WRITE_LEASE_HOLDER);
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some(DO_WRITE_LEASE_HOLDER));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 61_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+    }
+
     #[tokio::test]
     async fn failover_measurements_match_the_q2_design_bounds() {
         // Q2 measurements (design #5787 Q2, #7572): the §7

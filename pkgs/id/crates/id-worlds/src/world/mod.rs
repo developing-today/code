@@ -83,7 +83,7 @@ pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
 /// handle/hub portal surface names the same types the kernel checks.
 pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
-    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_BLOB,
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
     JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
     JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION,
     JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
