@@ -144,9 +144,12 @@ Two triggers run that one check:
    signature a 401, both before parsing; out-of-scope events are
    acknowledged 200 as ignored.
 2. **The sweeper.** `POST /v1/ingestion/sweep` behind the normal
-   plumbing, and the Worker's `scheduled` handler on its one cron
-   trigger (`*/15 * * * *`), re-scan the configured repo scope
-   (`INGESTION_REPOS`) to catch listener misses.
+   plumbing re-scans the configured repo scope
+   (`INGESTION_REPOS`) to catch listener misses. A `scheduled`
+   handler used to run the same sweep on a cron trigger
+   (`*/15 * * * *`); it is retired (C2-S4, #17079; design D8 —
+   it ran inert, its scope never populated in production), and
+   the Worker declares no cron trigger now.
 
 The check is idempotent by construction: duplicate deliveries
 converge on one database row and at most one triage task, and a create
@@ -249,8 +252,8 @@ production has replaced so far:
 
 `wrangler.toml` declares the `QUEUE_D1` binding and the bridge
 service binding; it declares no KV, R2, Durable Objects or queues,
-and `INGESTION_REPOS` is commented out, so the scheduled sweep
-currently has nothing to scan. The first production deployment was
+and `INGESTION_REPOS` is commented out, so a scope-less sweep
+call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
 
 Verification is in-package, and deployment runs through GitHub

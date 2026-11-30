@@ -17,7 +17,6 @@ import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
 import { configFromEnv, type HostedConfig, type HostedEnv } from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
-import { ingestionDepsFrom, runIngestionSweep } from "./ingestion.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
@@ -103,7 +102,7 @@ export function queueStoreFor(
 // binding still stamps its queue fields null (not queue-originated).
 const queueRecords = new StoreQueueRecordSource(queueStore, sessions);
 
-/** Assemble the door deps for one invocation (fetch or scheduled),
+/** Assemble the door deps for one invocation (fetch),
  * exactly as the Worker wires them in production. The optional
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
@@ -204,33 +203,16 @@ export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">)
   return primaries;
 }
 
-/** The scheduled invocation's context slice this module uses. */
-interface ScheduledContext {
-  waitUntil(promise: Promise<unknown>): void;
-}
-
 export default {
   async fetch(req: Request, env: HostedEnv): Promise<Response> {
     return dispatch(req, buildDeps(env));
   },
 
-  /** The interval sweeper (#12590; design §7.3): on the cron
-   * trigger (wrangler.toml), re-scan the configured in-scope
-   * repos (INGESTION_REPOS) with the same check the webhook
-   * route runs per delivery. No configured scope → nothing to
-   * scan. A failed sweep is logged, never silent. */
-  scheduled(_controller: unknown, env: HostedEnv, ctx: ScheduledContext): void {
-    const deps = buildDeps(env);
-    if (deps.config.ingestionRepos.length === 0) return;
-    ctx.waitUntil(
-      (async () => {
-        try {
-          const doc = await runIngestionSweep(ingestionDepsFrom(deps), deps.config.ingestionRepos);
-          console.log(`fleet-hosted: ingestion sweep ${JSON.stringify(doc.counts)} over ${doc.repos.join(", ")}`);
-        } catch (e) {
-          console.error("fleet-hosted: ingestion sweep failed", e);
-        }
-      })(),
-    );
-  },
+  // No scheduled handler: the interval ingestion sweep that used
+  // to run here every 15 minutes is retired (C2-S4, #17079;
+  // design D8 — inert: INGESTION_REPOS was never populated in
+  // production and the sweep route was not adopted on a timer).
+  // The sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep, and backfill covers whole-scope
+  // passes; wrangler.toml declares no cron trigger.
 };

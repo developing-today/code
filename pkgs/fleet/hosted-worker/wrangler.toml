@@ -42,15 +42,15 @@ database_name = "fleet-queue"
 database_id = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
 
 # The ingestion sweeper's standing scope (#12590): the in-scope
-# repos the scheduled run re-scans (#9060 §16). Set per environment
-# at deployment; empty here (local only) means the scheduled sweep
-# has nothing to scan.
+# repos a sweep run re-scans (#9060 §16) when the sweep door is
+# called without an explicit scope. Set per environment at
+# deployment; empty here (local only) means a scope-less sweep
+# call fails closed.
 # INGESTION_REPOS = "developing-today/code"
 
-# The ingestion sweeper (#12590; design §7.3): the scheduled Worker
-# half of dual ingestion, running the webhook route's check over
-# the configured scope to catch listener misses. Declared here so
-# the deployed shape carries it; the sweep stays inert while
-# INGESTION_REPOS above is empty.
-[triggers]
-crons = ["*/15 * * * *"]
+# No cron triggers: the scheduled ingestion sweep (the Worker
+# half of dual ingestion, #12590; design §7.3) is retired
+# (C2-S4, #17079; design D8 — it ran inert for its whole life:
+# INGESTION_REPOS was never populated in production). The
+# sweeper survives as the on-demand POST /v1/ingestion/sweep
+# door, and backfill covers whole-scope passes.
