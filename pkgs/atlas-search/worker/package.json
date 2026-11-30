@@ -2,9 +2,9 @@
   "description": "Cross-database search Worker: per-query Durable Object embedding + indefinite result cache over the fleet search fan-out (developing-today/code#6788).",
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.23.0",
-    "@cloudflare/workers-types": "^5.20261125.1",
+    "@cloudflare/workers-types": "^5.20261127.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
+    "vitest": "^4.1.0",
     "wrangler": "4.168.0",
     "cf": "1.0.0-rc.6"
   },

@@ -82,6 +82,11 @@ pub enum Error {
     /// JSON (DID documents, PLC log, XRPC responses) could not be parsed.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// Applying a verified ingest into a record store failed (slice 2):
+    /// the store boundary reported a backend failure, or the caller's
+    /// previous manifest does not belong to the DID being applied.
+    #[error("store error: {0}")]
+    Store(String),
 }
 
 /// Result alias for this crate.
