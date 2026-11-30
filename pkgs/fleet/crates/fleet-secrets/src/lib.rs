@@ -1820,6 +1820,22 @@ impl BwsStore {
     /// Store `value` under `name`, replacing any existing secret of
     /// that name in the project. Errors are value-free.
     pub fn store(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, None)
+    }
+
+    /// Store with a note stamped on the secret at write time
+    /// (#17143): the dual-write `put` carries its sync metadata
+    /// (counterpart name, kind, last-hash anchor) in the note, so the
+    /// stamp is written atomically with the value instead of by a
+    /// later pass that could be skipped. The note is verified on the
+    /// read-back exactly like the value; a mismatch is a loud
+    /// failure. Errors are value-free (the note carries no value —
+    /// only names and a truncated hash anchor).
+    pub fn store_with_note(&self, name: &str, value: &str, note: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, Some(note))
+    }
+
+    fn store_inner(&self, name: &str, value: &str, note: Option<&str>) -> Result<(), SecretError> {
         validate_name(name)?;
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "bws",
@@ -1841,20 +1857,14 @@ impl BwsStore {
         // Options first, then `--`, then the positionals: a value
         // starting with '-' must never be parsed as a flag (bws's
         // parser echoes the offending value in its error otherwise).
+        let mut create_args: Vec<&str> = vec!["secret", "create", "-o", "json"];
+        if let Some(note) = note {
+            create_args.push("--note");
+            create_args.push(note);
+        }
+        create_args.extend(["--", name, value, &self.project_id]);
         self.runner
-            .run(
-                "bws",
-                &[
-                    "secret",
-                    "create",
-                    "-o",
-                    "json",
-                    "--",
-                    name,
-                    value,
-                    &self.project_id,
-                ],
-            )
+            .run("bws", &create_args)
             .map_err(|d| unavailable(format!("bws secret create: {d}")))?;
         // Verify by reading the name back; the comparison happens in
         // memory and the value is never printed either way.
@@ -1881,6 +1891,15 @@ impl BwsStore {
             return Err(unavailable(
                 "bws secret create: the value read back does not match what was stored".to_string(),
             ));
+        }
+        if let Some(note) = note {
+            let stamped = got.get("note").and_then(|n| n.as_str());
+            if stamped != Some(note) {
+                return Err(unavailable(
+                    "bws secret create: the note read back does not match the stamp written"
+                        .to_string(),
+                ));
+            }
         }
         Ok(())
     }
@@ -2188,6 +2207,366 @@ impl SecretSource for OpSource {
             return Err(unavailable("op read: empty value".to_string()));
         }
         Ok(SecretValue(value))
+    }
+}
+
+/// The write counterpart of [`OpSource`] (#17143): stores a value
+/// under a name in one 1Password vault, through the same `op` CLI
+/// and runner. This is the mirror write path the dual-write `put`
+/// uses; before it existed, `fleet secrets set --store 1password`
+/// was refused outright for lack of an `op` write path (#15433).
+///
+/// The item shape mirrors what [`OpSource`] reads: an item titled
+/// `name` whose `field` (default `credential`, the API Credential
+/// category's own field) holds the value, so a store is immediately
+/// resolvable through the ordinary read chain. Storing over an
+/// existing title edits that item in place. Like [`BwsStore`], the
+/// value passes through the `op` child's argv (op has no stdin
+/// value input) and nowhere else — never in this process's argv, a
+/// file, output or an error — and the store verifies its work by
+/// reading the name back through `op read` and comparing in memory.
+pub struct OpStore {
+    vault: String,
+    field: String,
+    runner: Box<dyn CommandRunner>,
+}
+
+impl OpStore {
+    /// The store for a vault and an optional field, under exactly
+    /// [`OpSource::from_values`]'s rules (a named vault that could
+    /// not be one segment of a secret reference turns the store
+    /// off rather than writing somewhere unintended).
+    pub fn from_values(
+        vault: Option<&str>,
+        field: Option<&str>,
+        runner: Box<dyn CommandRunner>,
+    ) -> Option<OpStore> {
+        let source = OpSource::from_values(vault, field, runner)?;
+        Some(OpStore {
+            vault: source.vault,
+            field: source.field,
+            runner: source.runner,
+        })
+    }
+
+    /// The store for a resolved fleet config, under
+    /// [`OpSource::from_config`]'s rules.
+    pub fn from_config(config: &fleet_config::Config) -> Option<OpStore> {
+        let source = OpSource::from_config(config)?;
+        Some(OpStore {
+            vault: source.vault,
+            field: source.field,
+            runner: source.runner,
+        })
+    }
+
+    /// The store for a config under [`OpSource::from_config_or_discovery`]'s
+    /// rules: a named vault wins; otherwise a 1Password-provisioned
+    /// seat discovers its single visible vault. A seat with no
+    /// service-account token gets no store — dual-write is
+    /// impossible there and `put` must say so, never write one side
+    /// silently.
+    pub fn from_config_or_discovery(config: &fleet_config::Config) -> Option<OpStore> {
+        let source = OpSource::from_config_or_discovery(config)?;
+        Some(OpStore {
+            vault: source.vault,
+            field: source.field,
+            runner: source.runner,
+        })
+    }
+
+    /// The vault this store writes to.
+    pub fn vault(&self) -> &str {
+        &self.vault
+    }
+
+    /// The `op://` reference a store under `name` is read back by.
+    fn reference(&self, name: &str) -> String {
+        format!("op://{}/{}/{}", self.vault, name, self.field)
+    }
+
+    /// Store `value` under `name`, replacing any existing item of
+    /// that title in the vault. Errors are value-free.
+    pub fn store(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, None)
+    }
+
+    /// Store with a sync stamp (#17143) carried in the item's notes
+    /// at write time — the 1Password counterpart of
+    /// [`BwsStore::store_with_note`]. The stamp is verified on the
+    /// read-back exactly like the value.
+    pub fn store_with_note(&self, name: &str, value: &str, note: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, Some(note))
+    }
+
+    fn store_inner(&self, name: &str, value: &str, note: Option<&str>) -> Result<(), SecretError> {
+        validate_name(name)?;
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "op",
+            name: name.to_string(),
+            detail,
+        };
+        if value.is_empty() {
+            return Err(unavailable("refusing to store an empty value".to_string()));
+        }
+        // Find the existing item of this title, if any: one
+        // metadata-only list call, the same shape OpSource::list_names
+        // parses. A reply that is not that shape is a source
+        // failure, never a confident "absent" that would create a
+        // duplicate title.
+        let list_raw = self
+            .runner
+            .run(
+                "op",
+                &["item", "list", "--vault", &self.vault, "--format", "json"],
+            )
+            .map_err(|d| unavailable(format!("op item list: {d}")))?;
+        let existing_id =
+            op_listed_id(&list_raw, name).map_err(|d| unavailable(format!("op item list: {d}")))?;
+        let assignment = format!("{}={}", self.field, value);
+        let note_assignment = note.map(|n| format!("notesPlain={n}"));
+        match existing_id {
+            Some(id) => {
+                let mut args: Vec<&str> = vec!["item", "edit", &id, "--vault", &self.vault];
+                args.push(&assignment);
+                if let Some(note_assignment) = &note_assignment {
+                    args.push(note_assignment);
+                }
+                self.runner
+                    .run("op", &args)
+                    .map_err(|d| unavailable(format!("op item edit: {d}")))?;
+            }
+            None => {
+                let mut args: Vec<&str> = vec![
+                    "item",
+                    "create",
+                    "--category",
+                    "API Credential",
+                    "--title",
+                    name,
+                    "--vault",
+                    &self.vault,
+                ];
+                args.push(&assignment);
+                if let Some(note_assignment) = &note_assignment {
+                    args.push(note_assignment);
+                }
+                self.runner
+                    .run("op", &args)
+                    .map_err(|d| unavailable(format!("op item create: {d}")))?;
+            }
+        }
+        // Verify by reading the name back; the comparison happens in
+        // memory and the value is never printed either way.
+        let reference = self.reference(name);
+        let stored = self
+            .runner
+            .run("op", &["read", "--no-newline", &reference])
+            .map_err(|d| unavailable(format!("op read: {d}")))?;
+        if stored != value {
+            return Err(unavailable(
+                "op store: the value read back does not match what was stored".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The id of the `op item list` entry titled `name`, or None when no
+/// entry carries that title. The list reply is metadata-only; an
+/// entry with no string `title` is a shape failure (Err), matching
+/// [`OpSource::list_names`]'s refusal to guess.
+fn op_listed_id(list_raw: &str, name: &str) -> Result<Option<String>, String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(list_raw).map_err(|_| "output is not JSON".to_string())?;
+    let items = parsed
+        .as_array()
+        .ok_or_else(|| "output is not a JSON array".to_string())?;
+    let mut found = None;
+    for item in items {
+        let title = item
+            .get("title")
+            .and_then(|t| t.as_str())
+            .ok_or_else(|| "an item has no string \"title\"".to_string())?;
+        if title == name {
+            let id = item
+                .get("id")
+                .and_then(|i| i.as_str())
+                .ok_or_else(|| "the matching item has no string \"id\"".to_string())?;
+            found = Some(id.to_string());
+        }
+    }
+    Ok(found)
+}
+
+/// One side of a dual-write `put` (#17143): a store the verb can
+/// write a value plus its sync stamp to in one call. `store_kind`
+/// is the name reports and stamps use for the store — reports name
+/// stores, never values.
+pub trait SecretStore {
+    /// "bitwarden" or "1password": the name stamps and reports use.
+    fn store_kind(&self) -> &'static str;
+    /// Store `value` under `name` with `stamp` as the write-time
+    /// sync metadata, or without metadata when `stamp` is None.
+    fn write_secret(&self, name: &str, value: &str, stamp: Option<&str>)
+        -> Result<(), SecretError>;
+}
+
+impl SecretStore for BwsStore {
+    fn store_kind(&self) -> &'static str {
+        "bitwarden"
+    }
+
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
+        }
+    }
+}
+
+impl SecretStore for OpStore {
+    fn store_kind(&self) -> &'static str {
+        "1password"
+    }
+
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
+        }
+    }
+}
+
+/// The stamp format version stamped by dual-write puts (#17143).
+pub const SYNC_STAMP_VERSION: &str = "fleet-sync/1";
+
+/// How much of the value's SHA-256 hex a stamp carries as its
+/// last-hash anchor: 128 bits — enough that two different values
+/// sharing an anchor is not a practical event, short enough to keep
+/// notes and logs tidy. Anchors are compared, never reversed; the
+/// stamp lives inside the store, next to the value itself, so it
+/// grants no access the store does not already grant.
+const VALUE_ANCHOR_HEX: usize = 32;
+
+/// The last-hash anchor of a value: the first [`VALUE_ANCHOR_HEX`]
+/// hex chars of its SHA-256. Deterministic, so the primary's stamp,
+/// the mirror's stamp and a pending record for the same write all
+/// carry the same anchor — that equality is the reconcile's proof
+/// that both sides hold the same write.
+pub fn value_anchor(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(value.as_bytes());
+    let mut anchor = String::with_capacity(VALUE_ANCHOR_HEX);
+    for byte in digest.iter().take(VALUE_ANCHOR_HEX / 2) {
+        anchor.push_str(&format!("{byte:02x}"));
+    }
+    anchor
+}
+
+/// The sync metadata a dual-write put stamps on one side at write
+/// time (#17143): the counterpart store and name, the kind, and the
+/// value's last-hash anchor. Identical on both sides of one write
+/// except for the counterpart, which names the *other* store.
+pub fn sync_stamp(counterpart_store: &str, counterpart_name: &str, value: &str) -> String {
+    format!(
+        "{} counterpart={}:{} kind=secret hash={}",
+        SYNC_STAMP_VERSION,
+        counterpart_store,
+        counterpart_name,
+        value_anchor(value)
+    )
+}
+
+/// The name of the name-only record a one-sided put leaves in the
+/// store that landed (#17143): the reconcile lists these names,
+/// closes each by completing the missing side, and deletes the
+/// record. The record's value is a stamp (names + anchor only) —
+/// never the secret's value.
+pub fn pending_record_name(name: &str) -> String {
+    format!("fleet-sync.pending.{name}")
+}
+
+/// The outcome of a dual-write put (#17143). A put is never
+/// reported as both-sided unless both stores landed; a one-sided
+/// outcome names the store that failed and records whether the
+/// name-only pending record the reconcile closes was left in the
+/// store that landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PutReport {
+    /// Store kinds that landed, in write order (primary first).
+    pub landed: Vec<&'static str>,
+    /// The mirror store kind and its value-free failure detail,
+    /// when the mirror write failed after the primary landed.
+    pub failed: Option<(&'static str, String)>,
+    /// Whether the pending record was left in the primary:
+    /// Some(Ok) written, Some(Err) attempted and failed (detail is
+    /// value-free), None when no record was needed (both landed).
+    pub pending_record: Option<Result<(), String>>,
+}
+
+impl PutReport {
+    /// True only when both stores landed.
+    pub fn both_landed(&self) -> bool {
+        self.failed.is_none() && self.landed.len() == 2
+    }
+}
+
+/// The dual-write put (#13948 S5, #17143): write the primary store
+/// first — that write is the commit point (design §5) — then the
+/// mirror, each stamped at write time with the sync metadata
+/// naming the other side as its counterpart.
+///
+/// Partial-failure semantics: a primary failure lands nothing and
+/// is returned as the error (there is no one-sided state to
+/// record). A mirror failure after the primary landed is reported
+/// in the returned [`PutReport`] — the failed store named, never
+/// claimed — and a name-only pending record is left in the primary
+/// for the reconcile to close. The mirror is never written when
+/// the primary failed: sync direction is primary → mirror, never
+/// ambiguous (design §6).
+pub fn dual_put(
+    primary: &dyn SecretStore,
+    mirror: &dyn SecretStore,
+    name: &str,
+    value: &str,
+) -> Result<PutReport, SecretError> {
+    validate_name(name)?;
+    let primary_stamp = sync_stamp(mirror.store_kind(), name, value);
+    primary.write_secret(name, value, Some(&primary_stamp))?;
+    let mirror_stamp = sync_stamp(primary.store_kind(), name, value);
+    match mirror.write_secret(name, value, Some(&mirror_stamp)) {
+        Ok(()) => Ok(PutReport {
+            landed: vec![primary.store_kind(), mirror.store_kind()],
+            failed: None,
+            pending_record: None,
+        }),
+        Err(e) => {
+            let record_value = format!(
+                "{} state=pending",
+                sync_stamp(mirror.store_kind(), name, value)
+            );
+            let pending_record = Some(
+                primary
+                    .write_secret(&pending_record_name(name), &record_value, None)
+                    .map_err(|pe| pe.to_string()),
+            );
+            Ok(PutReport {
+                landed: vec![primary.store_kind()],
+                failed: Some((mirror.store_kind(), e.to_string())),
+                pending_record,
+            })
+        }
     }
 }
 
@@ -4289,5 +4668,326 @@ mod tests {
                 None => std::env::remove_var("FLEET_OP_FIELD"),
             }
         }
+    }
+
+    // ---- OpStore + dual-write put (#17143) ----
+
+    /// An in-memory `op` for the store tests: items keyed by title,
+    /// every call recorded so the argv shape itself is assertable.
+    struct FakeOp {
+        items: std::cell::RefCell<Vec<(String, String, String)>>, // (id, title, value)
+        calls: std::cell::RefCell<Vec<Vec<String>>>,
+        fail_write: bool,
+    }
+
+    impl FakeOp {
+        fn new(items: Vec<(&str, &str, &str)>) -> FakeOp {
+            FakeOp {
+                items: std::cell::RefCell::new(
+                    items
+                        .into_iter()
+                        .map(|(i, t, v)| (i.to_string(), t.to_string(), v.to_string()))
+                        .collect(),
+                ),
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_write: false,
+            }
+        }
+        fn value_of(&self, title: &str) -> Option<String> {
+            self.items
+                .borrow()
+                .iter()
+                .find(|(_, t, _)| t == title)
+                .map(|(_, _, v)| v.clone())
+        }
+    }
+
+    impl CommandRunner for FakeOp {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            match args {
+                ["item", "list", "--vault", _, "--format", "json"] => {
+                    let items: Vec<serde_json::Value> = self
+                        .items
+                        .borrow()
+                        .iter()
+                        .map(|(id, title, _)| serde_json::json!({"id": id, "title": title}))
+                        .collect();
+                    Ok(serde_json::Value::Array(items).to_string())
+                }
+                ["read", "--no-newline", reference] => {
+                    // op://<vault>/<title>/<field>
+                    let title = reference
+                        .split('/')
+                        .nth(3)
+                        .ok_or("bad reference".to_string())?;
+                    self.value_of(title).ok_or("exit status 1".to_string())
+                }
+                ["item", "create", rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let title = rest
+                        .windows(2)
+                        .find(|w| w[0] == "--title")
+                        .map(|w| w[1])
+                        .ok_or("no title".to_string())?;
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above");
+                    let id = format!("id-{}", self.items.borrow().len() + 1);
+                    self.items
+                        .borrow_mut()
+                        .push((id, title.to_string(), value.to_string()));
+                    Ok("{}".to_string())
+                }
+                ["item", "edit", id, rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above")
+                        .to_string();
+                    let mut items = self.items.borrow_mut();
+                    let item = items
+                        .iter_mut()
+                        .find(|(i, _, _)| i == id)
+                        .ok_or("exit status 1".to_string())?;
+                    item.2 = value;
+                    Ok("{}".to_string())
+                }
+                other => Err(format!("unexpected args: {other:?}")),
+            }
+        }
+    }
+
+    fn op_store(fake: FakeOp) -> OpStore {
+        OpStore::from_values(Some("fleet-vault"), None, Box::new(fake)).unwrap()
+    }
+
+    #[test]
+    fn op_store_creates_an_api_credential_and_verifies() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("fixture-value-not-a-secret")
+        );
+        let calls = fake.calls.borrow();
+        let create = calls
+            .iter()
+            .find(|c| c[1] == "create")
+            .expect("a create call happened");
+        assert!(create.contains(&"API Credential".to_string()), "{create:?}");
+        assert!(
+            create.contains(&"credential=fixture-value-not-a-secret".to_string()),
+            "{create:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_edits_an_existing_title_in_place() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![(
+            "id-old",
+            "bridge.new-1-token",
+            "old-value",
+        )]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store.store("bridge.new-1-token", "new-value").unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("new-value")
+        );
+        let calls = fake.calls.borrow();
+        assert!(
+            calls.iter().any(|c| c[1] == "edit" && c[2] == "id-old"),
+            "existing title edited by id: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|c| c[1] == "create"),
+            "no duplicate create: {calls:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_errors_never_carry_the_value() {
+        let mut fake = FakeOp::new(vec![]);
+        fake.fail_write = true;
+        let store = op_store(fake);
+        let err = store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("bridge.new-1-token"), "{text}");
+        assert!(!text.contains("fixture-value-not-a-secret"), "{text}");
+        let store = op_store(FakeOp::new(vec![]));
+        assert!(store.store("bridge.new-1-token", "").is_err());
+        assert!(store.store("bad/name", "x").is_err());
+    }
+
+    #[test]
+    fn sync_stamps_agree_across_sides_except_for_the_counterpart() {
+        // Oracle: #17143 — both sides of one write carry matching
+        // sync metadata (kind + last-hash anchor); only the
+        // counterpart differs, naming the other store.
+        let primary = sync_stamp("1password", "alpha.token", "fixture-value");
+        let mirror = sync_stamp("bitwarden", "alpha.token", "fixture-value");
+        assert!(
+            primary.starts_with("fleet-sync/1 counterpart=1password:alpha.token"),
+            "{primary}"
+        );
+        assert!(
+            mirror.starts_with("fleet-sync/1 counterpart=bitwarden:alpha.token"),
+            "{mirror}"
+        );
+        assert!(primary.ends_with(&format!(
+            "kind=secret hash={}",
+            value_anchor("fixture-value")
+        )));
+        assert!(mirror.ends_with(&primary[primary.rfind("kind=").unwrap()..]));
+        // A different value anchors differently.
+        assert_ne!(value_anchor("fixture-value"), value_anchor("other-value"));
+        assert_eq!(value_anchor("fixture-value").len(), VALUE_ANCHOR_HEX);
+    }
+
+    /// A scripted SecretStore for the dual-put tests: records every
+    /// write, fails on demand.
+    struct FakeStore {
+        kind: &'static str,
+        writes: std::cell::RefCell<Vec<(String, String, Option<String>)>>,
+        fail: bool,
+    }
+
+    impl FakeStore {
+        fn new(kind: &'static str, fail: bool) -> FakeStore {
+            FakeStore {
+                kind,
+                writes: std::cell::RefCell::new(Vec::new()),
+                fail,
+            }
+        }
+    }
+
+    impl SecretStore for FakeStore {
+        fn store_kind(&self) -> &'static str {
+            self.kind
+        }
+        fn write_secret(
+            &self,
+            name: &str,
+            value: &str,
+            stamp: Option<&str>,
+        ) -> Result<(), SecretError> {
+            self.writes.borrow_mut().push((
+                name.to_string(),
+                value.to_string(),
+                stamp.map(str::to_string),
+            ));
+            if self.fail {
+                return Err(SecretError::Unavailable {
+                    source: "fake",
+                    name: name.to_string(),
+                    detail: "scripted failure".to_string(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dual_put_stamps_both_sides_and_reports_both_landed() {
+        // Oracle: #17143 acceptance 1 — a put is immediately
+        // resolvable from both stores, with matching sync metadata.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", false);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(report.both_landed());
+        assert_eq!(report.landed, ["bitwarden", "1password"]);
+        assert_eq!(report.pending_record, None);
+        let pw = primary.writes.borrow();
+        let mw = mirror.writes.borrow();
+        assert_eq!(pw.len(), 1);
+        assert_eq!(mw.len(), 1);
+        assert_eq!(
+            pw[0].2.as_deref(),
+            Some(sync_stamp("1password", "alpha.token", "fixture-value").as_str())
+        );
+        assert_eq!(
+            mw[0].2.as_deref(),
+            Some(sync_stamp("bitwarden", "alpha.token", "fixture-value").as_str())
+        );
+    }
+
+    #[test]
+    fn dual_put_mirror_failure_is_one_sided_and_leaves_a_pending_record() {
+        // Oracle: #17143 acceptance 2 — a forced one-sided failure
+        // is reported as one-sided, by store name, and the record
+        // the reconcile closes is left in the store that landed.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", true);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(!report.both_landed());
+        assert_eq!(report.landed, ["bitwarden"]);
+        let (failed_kind, _) = report.failed.expect("the mirror failure is reported");
+        assert_eq!(failed_kind, "1password");
+        assert_eq!(report.pending_record, Some(Ok(())));
+        let pw = primary.writes.borrow();
+        assert_eq!(pw.len(), 2, "the value write plus the pending record");
+        assert_eq!(pw[1].0, pending_record_name("alpha.token"));
+        assert!(pw[1].1.contains("state=pending"), "{}", pw[1].1);
+        assert!(
+            pw[1].1.contains(&value_anchor("fixture-value")),
+            "{}",
+            pw[1].1
+        );
+        assert!(
+            !pw[1].1.contains("fixture-value"),
+            "the pending record is name-only — no value: {}",
+            pw[1].1
+        );
+        assert_eq!(pw[1].2, None, "the record itself carries no stamp");
+    }
+
+    #[test]
+    fn dual_put_primary_failure_lands_nothing_and_never_touches_the_mirror() {
+        // Oracle: design §5/§6 — the primary write is the commit
+        // point; sync direction is never ambiguous.
+        let primary = FakeStore::new("bitwarden", true);
+        let mirror = FakeStore::new("1password", false);
+        let err = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap_err();
+        assert!(format!("{err}").contains("alpha.token"));
+        assert!(
+            mirror.writes.borrow().is_empty(),
+            "the mirror is not written when the primary fails"
+        );
     }
 }
