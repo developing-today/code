@@ -54,6 +54,7 @@ import lib.Key
 
 Model : {
     phase : Str,
+    winner : Str,
     board : Str,
     cursor : U64,
     selected : U64,
@@ -155,10 +156,14 @@ set_cell = |board, index, value| {
         Ok(updated) =>
             match Str.from_utf8(updated) {
                 Ok(text) => text
-                Err(_) => board
+                Err(_) => start_board
             }
 
-        Err(_) => board
+        Err(_) =>
+            match Str.from_utf8(cells) {
+                Ok(text) => text
+                Err(_) => start_board
+            }
     }
 }
 
@@ -601,6 +606,7 @@ init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
     {
         phase: "playing",
+        winner: "",
         board: start_board,
         cursor: 52,
         selected: 0,
@@ -644,12 +650,11 @@ update = |model, pid, ev|
         Err(_) => input(model, pid, ev)
     }
 
-## Participant input: raw terminal bytes, decoded into keys. The host
+## Participant input: supports UCI algebraic moves (e.g. "e2e4", "e7e8q"),
+## "reset", and raw terminal keystrokes decoded into cursor controls. The host
 ## (participant 0) never plays. A participant without a seat takes the
-## first open one; with both seats held their keys change nothing, and
-## so do keys from the side not to move. A key that ends the player's
-## turn ends their input: the rest of the event cannot move for the
-## other side.
+## first open one; with both seats held their inputs change nothing, and
+## so do inputs from the side not to move.
 input : Model, U64, Str -> Model
 input = |model, pid, ev|
     if pid == 0 {
@@ -662,14 +667,111 @@ input = |model, pid, ev|
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
-            List.fold(Key.parse(ev), seated, |current, key|
-                if current.phase == "playing" and current.turn != side {
-                    current
-                } else {
-                    apply_key(current, key)
-                })
+            trimmed = trim_ascii(ev)
+            if trimmed == "reset" or trimmed == "RESET" {
+                restart(seated)
+            } else {
+                match parse_uci_move(trimmed, side) {
+                    Ok(uci) =>
+                        if seated.phase == "playing" {
+                            apply_uci_move(seated, side, uci)
+                        } else {
+                            seated
+                        }
+
+                    Err(_) =>
+                        List.fold(Key.parse(ev), seated, |current, key|
+                            if current.phase == "playing" and current.turn != side {
+                                current
+                            } else {
+                                apply_key(current, key)
+                            })
+                }
+            }
         }
     }
+
+apply_uci_move : Model, Str, Move -> Model
+apply_uci_move = |model, side, uci| {
+    legal = legal_moves(model_pos(model), side)
+    exact = List.keep_if(legal, |m| m.from == uci.from and m.to == uci.to and (uci.promo == 0 or m.promo == uci.promo))
+    chosen_opt =
+        if uci.promo == 0 {
+            queen_byte = if side == "white" { 81 } else { 113 }
+            match List.first(List.keep_if(exact, |m| m.promo == 0 or m.promo == queen_byte)) {
+                Ok(m) => Ok(m)
+                Err(_) => List.first(exact)
+            }
+        } else {
+            List.first(exact)
+        }
+    match chosen_opt {
+        Ok(chosen) => {
+            after = apply_move(model_pos(model), chosen)
+            complete_turn_uci({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 })
+        }
+
+        Err(_) => model
+    }
+}
+
+parse_uci_move : Str, Str -> Try(Move, {})
+parse_uci_move = |text, side| {
+    bytes = Str.to_utf8(text)
+    n = List.len(bytes)
+    if n == 4 or n == 5 {
+        f1 = List.get(bytes, 0) ?? 0
+        r1 = List.get(bytes, 1) ?? 0
+        f2 = List.get(bytes, 2) ?? 0
+        r2 = List.get(bytes, 3) ?? 0
+        if is_file(f1) and is_rank(r1) and is_file(f2) and is_rank(r2) {
+            from_sq = (56 - r1).to_u64() * 8 + (f1 - 97).to_u64()
+            to_sq = (56 - r2).to_u64() * 8 + (f2 - 97).to_u64()
+            if n == 4 {
+                Ok({ from: from_sq, to: to_sq, promo: 0 })
+            } else {
+                p = List.get(bytes, 4) ?? 0
+                match parse_promo_char(p, side) {
+                    Ok(pb) => Ok({ from: from_sq, to: to_sq, promo: pb })
+                    Err(_) => Err({})
+                }
+            }
+        } else {
+            Err({})
+        }
+    } else {
+        Err({})
+    }
+}
+
+is_file : U8 -> Bool
+is_file = |b| b >= 97 and b <= 104
+
+is_rank : U8 -> Bool
+is_rank = |b| b >= 49 and b <= 56
+
+parse_promo_char : U8, Str -> Try(U8, {})
+parse_promo_char = |b, side| {
+    white_b =
+        if b == 113 or b == 81 {
+            81
+        } else if b == 114 or b == 82 {
+            82
+        } else if b == 98 or b == 66 {
+            66
+        } else if b == 110 or b == 78 {
+            78
+        } else {
+            0
+        }
+    if white_b == 0 {
+        Err({})
+    } else if side == "white" {
+        Ok(white_b)
+    } else {
+        Ok(white_b + 32)
+    }
+}
 
 ## Seat a participant in the first open seat, white before black. A
 ## participant already seated, or arriving with both seats held, leaves
@@ -726,18 +828,20 @@ presence = |model, event| {
     }
 }
 
-## Remember the participant's name; a seat they already hold shows it.
+## Remember the participant's name and seat them in the first open seat
+## (white before black) if not already seated.
 joined : Model, U64, Str -> Model
 joined = |model, pid, name| {
     shown = if name == "" { "p${pid.to_str()}" } else { name }
     others = List.keep_if(model.roster, |entry| entry.pid != pid)
     kept = if List.len(others) >= max_roster { List.drop_first(others, 1) } else { others }
-    {
+    with_roster = {
         ..model,
         roster: List.append(kept, { pid: pid, name: shown }),
         white: rename(model.white, pid, shown),
         black: rename(model.black, pid, shown),
     }
+    claim(with_roster, pid)
 }
 
 rename : Seat, U64, Str -> Seat
@@ -891,9 +995,9 @@ complete_turn = |model| {
     passed = { ..model, turn: enemy_of(mover), note: "" }
     status = position_status(model_pos(passed), passed.turn)
     if status == "checkmate" {
-        { ..passed, phase: win_phase(mover) }
+        { ..passed, phase: "checkmate", winner: mover }
     } else if status == "stalemate" {
-        { ..passed, phase: "draw" }
+        { ..passed, phase: "draw", winner: "" }
     } else if seat_of(passed, passed.turn).pid == 0 {
         ai_turn(passed)
     } else {
@@ -901,8 +1005,19 @@ complete_turn = |model| {
     }
 }
 
-win_phase : Str -> Str
-win_phase = |side| if side == "white" { "won" } else { "lost" }
+complete_turn_uci : Model -> Model
+complete_turn_uci = |model| {
+    mover = model.turn
+    passed = { ..model, turn: enemy_of(mover), note: "" }
+    status = position_status(model_pos(passed), passed.turn)
+    if status == "checkmate" {
+        { ..passed, phase: "checkmate", winner: mover }
+    } else if status == "stalemate" {
+        { ..passed, phase: "draw", winner: "" }
+    } else {
+        passed
+    }
+}
 
 ## The weak AI moves for the side to move.
 ai_turn : Model -> Model
@@ -916,9 +1031,9 @@ ai_turn = |model| {
         settled = { ..model, board: after.board, castling: after.castling, ep: after.ep, rng: choice.rng, plies: model.plies + 1, turn: enemy_of(side), selected: 0, promo: 0 }
         status = position_status(model_pos(settled), settled.turn)
         if status == "checkmate" {
-            { ..settled, phase: win_phase(side) }
+            { ..settled, phase: "checkmate", winner: side }
         } else if status == "stalemate" {
-            { ..settled, phase: "draw" }
+            { ..settled, phase: "draw", winner: "" }
         } else {
             settled
         }
@@ -1067,11 +1182,7 @@ seat_label : Seat -> Str
 seat_label = |seat| if seat.pid == 0 { "AI" } else { seat.name }
 
 short : Str -> Str
-short = |text|
-    match Str.from_utf8(List.take_first(Str.to_utf8(text), 9)) {
-        Ok(cut) => cut
-        Err(_) => ""
-    }
+short = |text| Screen.fit(text, 9).text
 
 ## Uppercase letters are white (the human), lowercase are black (the
 ## AI). A dot marks an empty dark square.
@@ -1131,9 +1242,9 @@ status_text : Model -> Str
 status_text = |model| {
     versus = model.white.pid != 0 and model.black.pid != 0
     black_solo = model.black.pid != 0 and model.white.pid == 0
-    if model.phase == "won" {
+    if model.phase == "checkmate" and model.winner == "white" {
         if versus { "WHITE WINS BY CHECKMATE!" } else if black_solo { "CHECKMATE - AI WINS" } else { "YOU WIN BY CHECKMATE!" }
-    } else if model.phase == "lost" {
+    } else if model.phase == "checkmate" and model.winner == "black" {
         if versus { "BLACK WINS BY CHECKMATE!" } else if black_solo { "YOU WIN BY CHECKMATE!" } else { "CHECKMATE - AI WINS" }
     } else if model.phase == "draw" {
         "STALEMATE - DRAW"
@@ -1158,6 +1269,30 @@ help_text = |model|
 
 # --- records, wants, snapshot --------------------------------------------------
 
+result_outcome : Model -> Str
+result_outcome = |model|
+    if model.phase == "checkmate" and model.winner == "white" {
+        "white_wins"
+    } else if model.phase == "checkmate" and model.winner == "black" {
+        "black_wins"
+    } else if model.phase == "draw" {
+        "draw"
+    } else {
+        "in_progress"
+    }
+
+result_summary : Model -> Str
+result_summary = |model|
+    if model.phase == "checkmate" and model.winner == "white" {
+        "White wins by checkmate in ${model.plies.to_str()} plies"
+    } else if model.phase == "checkmate" and model.winner == "black" {
+        "Black wins by checkmate in ${model.plies.to_str()} plies"
+    } else if model.phase == "draw" {
+        "Draw by stalemate in ${model.plies.to_str()} plies"
+    } else {
+        "Chess in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
@@ -1169,6 +1304,16 @@ records = |model| encode_or_crash(
         { key: "board", value: RocJson.String(model.board) },
         { key: "white_player", value: RocJson.String(seat_label(model.white)) },
         { key: "black_player", value: RocJson.String(seat_label(model.black)) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("chess") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String(seat_label(model.white)), RocJson.String(seat_label(model.black))]) },
+                { key: "outcome", value: RocJson.String(result_outcome(model)) },
+                { key: "summary", value: RocJson.String(result_summary(model)) },
+            ]),
+        },
     ]),
 )
 
@@ -1185,6 +1330,7 @@ snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
         { key: "phase", value: RocJson.String(model.phase) },
+        { key: "winner", value: RocJson.String(model.winner) },
         { key: "board", value: RocJson.String(model.board) },
         { key: "cursor", value: RocJson.Number(model.cursor.to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
@@ -1209,9 +1355,32 @@ restore = |text|
         Err(_) => init(0)
         Ok(event) => {
             fresh = init(0)
-            phase = string_field(event, "phase")
+            raw_phase = string_field(event, "phase")
+            raw_winner = string_field(event, "winner")
+            turn = if string_field(event, "turn") == "black" { "black" } else { "white" }
+            phase =
+                if raw_phase == "checkmate" or raw_phase == "won" or raw_phase == "lost" {
+                    "checkmate"
+                } else if raw_phase == "draw" {
+                    "draw"
+                } else {
+                    "playing"
+                }
+            winner =
+                if phase != "checkmate" {
+                    ""
+                } else if raw_winner == "white" or raw_winner == "black" {
+                    raw_winner
+                } else if raw_phase == "won" {
+                    "white"
+                } else if raw_phase == "lost" {
+                    "black"
+                } else {
+                    enemy_of(turn)
+                }
             {
-                phase: if phase == "won" or phase == "lost" or phase == "draw" { phase } else { "playing" },
+                phase: phase,
+                winner: winner,
                 board: board_field(event),
                 cursor: clamp(num_field(event, "cursor", fresh.cursor), 0, 63),
                 selected: if num_field(event, "selected", fresh.selected) == 1 { 1 } else { 0 },
@@ -1222,7 +1391,7 @@ restore = |text|
                 ep: clamp(num_field(event, "ep", fresh.ep), 0, 64),
                 rng: num_field(event, "rng", fresh.rng),
                 plies: num_field(event, "plies", fresh.plies),
-                turn: if string_field(event, "turn") == "black" { "black" } else { "white" },
+                turn: turn,
                 white: restored_seat(event, "white_pid", "white_name"),
                 black: restored_seat(event, "black_pid", "black_name"),
                 roster: [],
@@ -1239,7 +1408,10 @@ board_field = |event| {
     valid = List.fold(bytes, Bool.True, |acc, byte|
         acc and (byte == empty_cell or is_white(byte) or is_black(byte)))
     if List.len(bytes) == 64 and valid {
-        text
+        match Str.from_utf8(bytes) {
+            Ok(clean) => clean
+            Err(_) => start_board
+        }
     } else {
         start_board
     }
@@ -1252,18 +1424,38 @@ restored_seat = |event, pid_key, name_key| {
     if pid == 0 { open_seat } else { { pid: pid, name: sanitize(string_field(event, name_key)) } }
 }
 
-## Names are drawn on the board and written into records, so only plain
-## name bytes survive, at most 16 of them.
+## Preserve valid UTF-8 names while stripping control characters (including ESC)
+## and capping to 64 Unicode scalar values without splitting multi-byte chars.
 sanitize : Str -> Str
-sanitize = |name|
-    match Str.from_utf8(List.take_first(List.keep_if(Str.to_utf8(name), is_name_byte), 16)) {
-        Ok(text) => text
+sanitize = |name| {
+    filtered = List.keep_if(Str.to_utf8(name), |b| b >= 32 and b != 127 and b != 34)
+    match Str.from_utf8(filtered) {
+        Ok(text) => Screen.fit(text, 64).text
         Err(_) => ""
     }
+}
 
-is_name_byte : U8 -> Bool
-is_name_byte = |b|
-    (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 95
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    match Str.from_utf8(trimmed) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
 
 ## Clamp a restored scalar into the range the game can render and
 ## step without underflowing; snapshots are self-produced, but
@@ -1562,10 +1754,10 @@ left_event : U64 -> Str
 left_event = |pid| "{\"cap\":\"players\",\"event\":\"left\",\"participant\":{\"id\":${pid.to_str()},\"name\":\"x\"}}"
 
 lobby = update(update(init(0), 0, joined_event(7, "ann")), 0, joined_event(9, "bo"))
-white_seated = update(lobby, 7, "x")
-both_seated = update(white_seated, 9, "x")
+white_seated = update(init(0), 0, joined_event(7, "ann"))
+both_seated = lobby
 
-expect List.len(lobby.roster) == 2 and lobby.white.pid == 0
+expect List.len(lobby.roster) == 2 and lobby.white == { pid: 7, name: "ann" } and lobby.black == { pid: 9, name: "bo" }
 expect white_seated.white == { pid: 7, name: "ann" } and white_seated.black.pid == 0
 expect both_seated.black == { pid: 9, name: "bo" } and both_seated.board == start_board and both_seated.turn == "white"
 
@@ -1609,8 +1801,8 @@ white_gone = update(black_moved, 0, left_event(7))
 
 expect white_gone.white == open_seat and white_gone.turn == "black" and white_gone.plies == 3
 
-# A returning player takes the open seat with their first key.
-white_back = update(update(white_gone, 0, joined_event(12, "cy")), 12, "x")
+# A returning player takes the open seat on join.
+white_back = update(white_gone, 0, joined_event(12, "cy"))
 
 expect white_back.white == { pid: 12, name: "cy" } and white_back.turn == "black"
 
@@ -1623,8 +1815,18 @@ expect solo.turn == "white" and solo.plies == 2 and solo.black.pid == 0
 # board names the winner rather than "you".
 versus_mate = confirm({ ..both_seated, board: mate6.board, castling: mate6.castling, ep: mate6.ep, selected: 1, sel: 31, cursor: 13 })
 
-expect versus_mate.phase == "won" and versus_mate.turn == "black"
+expect versus_mate.phase == "checkmate" and versus_mate.winner == "white" and versus_mate.turn == "black"
 expect status_text(versus_mate) == "WHITE WINS BY CHECKMATE!"
+
+# Fool's mate via UCI algebraic coordinates reaches checkmate with black_wins app_result.
+fools_mate = update(update(update(update(both_seated, 7, "f2f3"), 9, "e7e5"), 7, "g2g4"), 9, "d8h4")
+
+expect fools_mate.phase == "checkmate" and fools_mate.winner == "black" and fools_mate.plies == 4
+expect Str.contains(records(fools_mate), "\"outcome\":\"black_wins\"")
+expect Str.contains(records(fools_mate), "\"result_kind\":\"match\"")
+
+# Illegal UCI move refused without mutating board, plies, or turn.
+expect update(both_seated, 7, "e2e5") == both_seated
 
 # A black pawn promotes to black's own queen.
 black_promo = confirm_promo({ ..both_seated, board: board_from_rows(["....k...", "........", "........", "........", "........", "........", "p.......", "....K..."]), castling: 0, ep: 64, turn: "black", selected: 1, sel: 48, cursor: 56, promo: 1 })
@@ -1641,3 +1843,4 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 # Seats survive a snapshot; the roster is rebuilt from presence.
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, white: { pid: 7, name: "a\"b" } })).white == { pid: 7, name: "ab" }
+

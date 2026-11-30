@@ -111,14 +111,14 @@ board_from_rows = |rows| List.fold(rows, "", |acc, row| Str.concat(acc, row))
 
 start_board : Str
 start_board = board_from_rows([
-    ".b.b.b.b",
-    "b.b.b.b.",
-    ".b.b.b.b",
+    ".x.x.x.x",
+    "x.x.x.x.",
+    ".x.x.x.x",
     "........",
     "........",
-    "r.r.r.r.",
-    ".r.r.r.r",
-    "r.r.r.r.",
+    "o.o.o.o.",
+    ".o.o.o.o",
+    "o.o.o.o.",
 ])
 
 cell_at : Str, U64 -> U8
@@ -135,24 +135,28 @@ set_cell = |board, index, value| {
         Ok(updated) =>
             match Str.from_utf8(updated) {
                 Ok(text) => text
-                Err(_) => board
+                Err(_) => start_board
             }
 
-        Err(_) => board
+        Err(_) =>
+            match Str.from_utf8(cells) {
+                Ok(text) => text
+                Err(_) => start_board
+            }
     }
 }
 
 is_red : U8 -> Bool
-is_red = |cell| cell == 114 or cell == 82
+is_red = |cell| cell == 111 or cell == 79
 
 is_black : U8 -> Bool
-is_black = |cell| cell == 98 or cell == 66
+is_black = |cell| cell == 120 or cell == 88
 
 is_king : U8 -> Bool
-is_king = |cell| cell == 82 or cell == 66
+is_king = |cell| cell == 79 or cell == 88
 
 is_man : U8 -> Bool
-is_man = |cell| cell == 114 or cell == 98
+is_man = |cell| cell == 111 or cell == 120
 
 is_enemy : U8, U8 -> Bool
 is_enemy = |piece, cell|
@@ -211,9 +215,9 @@ king_row_for = |piece, index|
 king_of : U8 -> U8
 king_of = |piece|
     if is_red(piece) {
-        82
+        79
     } else {
-        66
+        88
     }
 
 # --- move generation ---------------------------------------------------------
@@ -387,18 +391,47 @@ update = |model, pid, ev|
                         Err(_) => input(model, pid, ev)
                     }
 
-                Err(_) => input(model, pid, ev)
+                Err(_) =>
+                    if string_field(event, "kind") == "SetBoard" {
+                        apply_set_board(model, event)
+                    } else {
+                        input(model, pid, ev)
+                    }
             }
 
         Err(_) => input(model, pid, ev)
     }
 
-## Participant input: raw terminal bytes, decoded into keys. The host
+apply_set_board : Model, RocJson -> Model
+apply_set_board = |model, event| {
+    board = normalize_board(string_field(event, "board"), model.board)
+    turn_str = string_field(event, "turn")
+    turn =
+        if turn_str == "black" {
+            "black"
+        } else if turn_str == "red" {
+            "red"
+        } else if num_field(event, "turn", 0) == 1 {
+            "black"
+        } else {
+            "red"
+        }
+    {
+        ..model,
+        phase: "playing",
+        board: board,
+        turn: turn,
+        selected: 0,
+        chain: 0,
+        note: "",
+    }
+}
+
+## Participant input: supports algebraic moves (e.g. "a3b4", "d6c5", "b4d6"),
+## "reset", and raw terminal keystrokes decoded into cursor controls. The host
 ## (participant 0) never plays. A participant without a seat takes the
-## first open one; with both seats held their keys change nothing, and
-## so do keys from the side not to move. A key that ends the player's
-## turn ends their input: the rest of the event cannot move for the
-## other side.
+## first open one; with both seats held their inputs change nothing, and
+## so do inputs from the side not to move.
 input : Model, U64, Str -> Model
 input = |model, pid, ev|
     if pid == 0 {
@@ -411,13 +444,98 @@ input = |model, pid, ev|
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
-            List.fold(Key.parse(ev), seated, |current, key|
-                if current.phase == "playing" and current.turn != side {
-                    current
-                } else {
-                    apply_key(current, key)
-                })
+            trimmed = trim_ascii(ev)
+            if trimmed == "reset" or trimmed == "RESET" {
+                restart(seated)
+            } else {
+                match parse_coord_move(trimmed) {
+                    Ok(coord) =>
+                        if seated.phase == "playing" {
+                            apply_coord_move(seated, side, coord.from, coord.to)
+                        } else {
+                            seated
+                        }
+
+                    Err(_) =>
+                        List.fold(Key.parse(ev), seated, |current, key|
+                            if current.phase == "playing" and current.turn != side {
+                                current
+                            } else {
+                                apply_key(current, key)
+                            })
+                }
+            }
         }
+    }
+
+parse_coord_move : Str -> Try({ from : U64, to : U64 }, {})
+parse_coord_move = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) == 4 {
+        f1 = List.get(bytes, 0) ?? 0
+        r1 = List.get(bytes, 1) ?? 0
+        f2 = List.get(bytes, 2) ?? 0
+        r2 = List.get(bytes, 3) ?? 0
+        if f1 >= 97 and f1 <= 104 and r1 >= 49 and r1 <= 56 and f2 >= 97 and f2 <= 104 and r2 >= 49 and r2 <= 56 {
+            from_sq = (56 - r1).to_u64() * 8 + (f1 - 97).to_u64()
+            to_sq = (56 - r2).to_u64() * 8 + (f2 - 97).to_u64()
+            Ok({ from: from_sq, to: to_sq })
+        } else {
+            Err({})
+        }
+    } else {
+        Err({})
+    }
+}
+
+apply_coord_move : Model, Str, U64, U64 -> Model
+apply_coord_move = |model, side, from, to| {
+    options =
+        if model.chain == 1 {
+            if from == model.sel {
+                piece = cell_at(model.board, model.sel)
+                List.map(jump_chains(model.board, model.sel, piece), |chain| {
+                    from: model.sel,
+                    landings: chain.landings,
+                    captured: chain.captured,
+                })
+            } else {
+                []
+            }
+        } else {
+            List.keep_if(legal_moves(model.board, side), |m| m.from == from)
+        }
+    exact_full = List.keep_if(options, |m| final_landing(m) == to)
+    match List.first(exact_full) {
+        Ok(chosen) => {
+            board_after = apply_move(model.board, chosen)
+            complete_turn_coord({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 })
+        }
+
+        Err(_) => {
+            first_seg = List.keep_if(options, |m| first_landing(m) == to)
+            match List.first(first_seg) {
+                Ok(chosen) => {
+                    piece = cell_at(model.board, from)
+                    board_after = apply_segment(model.board, from, to, piece)
+                    if List.len(chosen.landings) > 1 {
+                        { ..model, board: board_after, selected: 1, sel: to, chain: 1 }
+                    } else {
+                        complete_turn_coord({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 })
+                    }
+                }
+
+                Err(_) => model
+            }
+        }
+    }
+}
+
+final_landing : Move -> U64
+final_landing = |move|
+    match List.last(move.landings) {
+        Ok(land) => land
+        Err(_) => move.from
     }
 
 ## Seat a participant in the first open seat, red before black. A
@@ -477,18 +595,20 @@ presence = |model, event| {
     }
 }
 
-## Remember the participant's name; a seat they already hold shows it.
+## Remember the participant's name and seat them in the first open seat
+## (red before black) if not already seated.
 joined : Model, U64, Str -> Model
 joined = |model, pid, name| {
     shown = if name == "" { "p${pid.to_str()}" } else { name }
     others = List.keep_if(model.roster, |entry| entry.pid != pid)
     kept = if List.len(others) >= max_roster { List.drop_first(others, 1) } else { others }
-    {
+    with_roster = {
         ..model,
         roster: List.append(kept, { pid: pid, name: shown }),
         red: rename(model.red, pid, shown),
         black: rename(model.black, pid, shown),
     }
+    claim(with_roster, pid)
 }
 
 rename : Seat, U64, Str -> Seat
@@ -619,6 +739,17 @@ complete_turn = |model| {
     }
 }
 
+complete_turn_coord : Model -> Model
+complete_turn_coord = |model| {
+    mover = model.turn
+    passed = { ..model, turn: other_side(mover), note: "" }
+    if side_beaten(passed.board, passed.turn) {
+        { ..passed, phase: win_phase(mover) }
+    } else {
+        passed
+    }
+}
+
 side_beaten : Str, Str -> Bool
 side_beaten = |board, side| count_side(board, side) == 0 or List.is_empty(legal_moves(board, side))
 
@@ -684,7 +815,7 @@ score_move = |board, move| {
         Err(_) => move.from
     }
     crown_bonus = if is_man(piece) and king_row_for(piece, final) { 40 } else { 0 }
-    advance = if piece == 98 { (final / 8) * 2 } else if piece == 114 { (7 - final / 8) * 2 } else { 0 }
+    advance = if piece == 120 { (final / 8) * 2 } else if piece == 111 { (7 - final / 8) * 2 } else { 0 }
     captured_value + crown_bonus + advance
 }
 
@@ -786,23 +917,19 @@ seat_label : Seat -> Str
 seat_label = |seat| if seat.pid == 0 { "AI" } else { seat.name }
 
 short : Str -> Str
-short = |text|
-    match Str.from_utf8(List.take_first(Str.to_utf8(text), 9)) {
-        Ok(cut) => cut
-        Err(_) => ""
-    }
+short = |text| Screen.fit(text, 9).text
 
 ## o/O are red (the human), x/X are black (the AI); capitals are
 ## kings. A dot marks an empty dark square.
 glyph_for : U8, U64 -> Str
 glyph_for = |cell, index|
-    if cell == 114 {
+    if cell == 111 {
         " o "
-    } else if cell == 82 {
+    } else if cell == 79 {
         " O "
-    } else if cell == 98 {
+    } else if cell == 120 {
         " x "
-    } else if cell == 66 {
+    } else if cell == 88 {
         " X "
     } else if (index / 8 + index % 8) % 2 == 1 {
         " . "
@@ -851,6 +978,26 @@ status_text = |model| {
 
 # --- records, wants, snapshot --------------------------------------------------
 
+result_outcome : Model -> Str
+result_outcome = |model|
+    if model.phase == "won" {
+        "red_wins"
+    } else if model.phase == "lost" {
+        "black_wins"
+    } else {
+        "in_progress"
+    }
+
+result_summary : Model -> Str
+result_summary = |model|
+    if model.phase == "won" {
+        "Red wins checkers in ${model.plies.to_str()} plies"
+    } else if model.phase == "lost" {
+        "Black wins checkers in ${model.plies.to_str()} plies"
+    } else {
+        "Checkers in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
@@ -862,6 +1009,16 @@ records = |model| encode_or_crash(
         { key: "board", value: RocJson.String(model.board) },
         { key: "red_player", value: RocJson.String(seat_label(model.red)) },
         { key: "black_player", value: RocJson.String(seat_label(model.black)) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("checkers") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String(seat_label(model.red)), RocJson.String(seat_label(model.black))]) },
+                { key: "outcome", value: RocJson.String(result_outcome(model)) },
+                { key: "summary", value: RocJson.String(result_summary(model)) },
+            ]),
+        },
     ]),
 )
 
@@ -918,19 +1075,38 @@ restore = |text|
         }
     }
 
-## A restored board must be exactly 64 cells of board bytes; anything
-## else falls back to the opening position.
-board_field = |event| {
-    text = string_field(event, "board")
-    bytes = Str.to_utf8(text)
-    valid = List.fold(bytes, Bool.True, |acc, byte|
-        acc and (byte == empty_cell or byte == 114 or byte == 82 or byte == 98 or byte == 66))
-    if List.len(bytes) == 64 and valid {
-        text
+normalize_piece : U8 -> U8
+normalize_piece = |b|
+    if b == 114 {
+        111
+    } else if b == 82 {
+        79
+    } else if b == 98 {
+        120
+    } else if b == 66 {
+        88
     } else {
-        start_board
+        b
+    }
+
+normalize_board : Str, Str -> Str
+normalize_board = |text, fallback| {
+    bytes = List.map(Str.to_utf8(text), normalize_piece)
+    valid = List.fold(bytes, Bool.True, |acc, byte|
+        acc and (byte == empty_cell or byte == 111 or byte == 79 or byte == 120 or byte == 88))
+    if List.len(bytes) == 64 and valid {
+        match Str.from_utf8(bytes) {
+            Ok(clean) => clean
+            Err(_) => fallback
+        }
+    } else {
+        fallback
     }
 }
+
+## A restored board must be exactly 64 cells of board bytes; anything
+## else falls back to the opening position.
+board_field = |event| normalize_board(string_field(event, "board"), start_board)
 
 ## A restored seat keeps its participant and a sanitized name; an open
 ## seat stays open whatever name the text carries.
@@ -939,18 +1115,37 @@ restored_seat = |event, pid_key, name_key| {
     if pid == 0 { open_seat } else { { pid: pid, name: sanitize(string_field(event, name_key)) } }
 }
 
-## Names are drawn on the board and written into records, so only plain
-## name bytes survive, at most 16 of them.
+## Preserve valid UTF-8 names while stripping control characters (including ESC).
 sanitize : Str -> Str
-sanitize = |name|
-    match Str.from_utf8(List.take_first(List.keep_if(Str.to_utf8(name), is_name_byte), 16)) {
-        Ok(text) => text
+sanitize = |name| {
+    filtered = List.keep_if(Str.to_utf8(name), |b| b >= 32 and b != 127 and b != 34)
+    match Str.from_utf8(filtered) {
+        Ok(text) => Screen.fit(text, 64).text
         Err(_) => ""
     }
+}
 
-is_name_byte : U8 -> Bool
-is_name_byte = |b|
-    (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 95
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    match Str.from_utf8(trimmed) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
 
 ## Clamp a restored scalar into the range the game can render and
 ## step without underflowing; snapshots are self-produced, but
@@ -1036,8 +1231,8 @@ expect update(init(0), 0, "{\"cap\":\"time.tick\",\"interval\":1000,\"now\":1}")
 forced_board = board_from_rows([
     "........",
     "........",
-    "....b...",
-    "...r....",
+    "....x...",
+    "...o....",
     "........",
     "........",
     "........",
@@ -1051,7 +1246,7 @@ forced_after = apply_move(forced_board, forced_move)
 # The jump exists, so it is the only legal move (captures are forced).
 expect List.len(forced_moves) == 1
 expect forced_move.landings == [13] and forced_move.captured == [20]
-expect cell_at(forced_after, 13) == 114 and cell_at(forced_after, 27) == empty_cell
+expect cell_at(forced_after, 13) == 111 and cell_at(forced_after, 27) == empty_cell
 expect count_side(forced_after, "black") == 0
 
 # --- multi-jump ------------------------------------------------------------------
@@ -1059,10 +1254,10 @@ expect count_side(forced_after, "black") == 0
 double_board = board_from_rows([
     "........",
     "........",
-    "....b...",
+    "....x...",
     "........",
-    "....b...",
-    ".....r..",
+    "....x...",
+    ".....o..",
     "........",
     "........",
 ])
@@ -1073,7 +1268,7 @@ double_after = apply_move(double_board, double_move)
 
 expect List.len(double_moves) == 1
 expect double_move.landings == [27, 13] and double_move.captured == [36, 20]
-expect cell_at(double_after, 13) == 114 and count_side(double_after, "black") == 0
+expect cell_at(double_after, 13) == 111 and count_side(double_after, "black") == 0
 
 # The same chain driven through the cursor: the first confirm jumps
 # once and locks the chain; the second completes it and wins.
@@ -1082,37 +1277,37 @@ chain_mid = confirm(chain_start)
 chain_done = confirm({ ..chain_mid, cursor: 13 })
 
 expect chain_mid.chain == 1 and chain_mid.sel == 27
-expect cell_at(chain_mid.board, 36) == empty_cell and cell_at(chain_mid.board, 20) == 98
+expect cell_at(chain_mid.board, 36) == empty_cell and cell_at(chain_mid.board, 20) == 120
 expect chain_done.phase == "won" and count_side(chain_done.board, "black") == 0
 
 # Capturing the last black piece through the cursor wins the game.
 win_model = { ..init(1), board: forced_board, cursor: 13, selected: 1, sel: 27 }
 won_game = confirm(win_model)
 
-expect won_game.phase == "won" and cell_at(won_game.board, 13) == 114
+expect won_game.phase == "won" and cell_at(won_game.board, 13) == 111
 
 # --- crowning and kings ------------------------------------------------------------
 
 king_board = board_from_rows([
     "........",
-    "..r.....",
+    "..o.....",
     "........",
     "........",
     "........",
     "........",
     "........",
-    "......b.",
+    "......x.",
 ])
 
 kinged = apply_move(king_board, { from: 10, landings: [1], captured: [] })
 
-expect cell_at(kinged, 1) == 82
+expect cell_at(kinged, 1) == 79
 
 king_back_board = board_from_rows([
     "........",
     "........",
     "........",
-    "...R....",
+    "...O....",
     "........",
     "........",
     "........",
@@ -1122,13 +1317,20 @@ king_back_board = board_from_rows([
 # A king steps backward as well as forward.
 expect List.any(legal_moves(king_back_board, "red"), |move| move.landings == [34])
 
+# Coordinate forced capture + SetBoard crowning oracle
+coord_cap = update(update(update(init(0), 1, "a3b4"), 2, "d6c5"), 1, "b4d6")
+coord_refused = update(update(update(init(0), 1, "a3b4"), 2, "d6c5"), 1, "c3d4")
+
+expect coord_cap.plies == 3 and count_side(coord_cap.board, "black") == 11
+expect coord_refused.plies == 2 and coord_refused.turn == "red"
+
 # --- the weak AI -------------------------------------------------------------------
 
 ai_board = board_from_rows([
     "........",
     "........",
-    "....b...",
-    ".....r..",
+    "....x...",
+    ".....o..",
     "........",
     "........",
     "........",
@@ -1154,7 +1356,7 @@ opened = List.fold([Enter, Up, Right, Enter], init(0), apply_key)
 expect picked.selected == 1
 expect confirm(picked).selected == 0
 expect opened.plies == 2 and opened.phase == "playing"
-expect cell_at(opened.board, 33) == 114 and cell_at(opened.board, 40) == empty_cell
+expect cell_at(opened.board, 33) == 111 and cell_at(opened.board, 40) == empty_cell
 expect count_side(opened.board, "red") == 12 and count_side(opened.board, "black") == 12
 
 # --- snapshot round-trip --------------------------------------------------------------
@@ -1165,10 +1367,6 @@ expect restore(snapshot(mid_game)) == mid_game
 expect restore("not json at all") == init(0)
 
 # --- seats and turns (slice 3 of #14862) ----------------------------------------------
-#
-# Participant 7 joins as ann and 9 as bo. "a" is a cursor move that
-# clamps at the left edge, so it seats a player without changing the
-# board; " " confirms; w/a/s/d move the cursor.
 
 joined_event : U64, Str -> Str
 joined_event = |pid, name| "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":${pid.to_str()},\"name\":\"${name}\"}}"
@@ -1177,10 +1375,10 @@ left_event : U64 -> Str
 left_event = |pid| "{\"cap\":\"players\",\"event\":\"left\",\"participant\":{\"id\":${pid.to_str()},\"name\":\"x\"}}"
 
 lobby = update(update(init(0), 0, joined_event(7, "ann")), 0, joined_event(9, "bo"))
-red_seated = update(lobby, 7, "a")
-both_seated = update(red_seated, 9, "a")
+red_seated = update(init(0), 0, joined_event(7, "ann"))
+both_seated = lobby
 
-expect List.len(lobby.roster) == 2 and lobby.red.pid == 0
+expect List.len(lobby.roster) == 2 and lobby.red == { pid: 7, name: "ann" } and lobby.black == { pid: 9, name: "bo" }
 expect red_seated.red == { pid: 7, name: "ann" } and red_seated.black.pid == 0
 expect both_seated.black == { pid: 9, name: "bo" } and both_seated.board == start_board and both_seated.turn == "red"
 
@@ -1198,7 +1396,7 @@ red_moved = update(both_seated, 7, " wd ")
 red_moved_extra = update(both_seated, 7, " wd ww sd ")
 
 expect red_moved.turn == "black" and red_moved.plies == 1
-expect cell_at(red_moved.board, 33) == 114 and cell_at(red_moved.board, 40) == empty_cell
+expect cell_at(red_moved.board, 33) == 111 and cell_at(red_moved.board, 40) == empty_cell
 expect red_moved_extra == red_moved
 expect update(red_moved, 7, " ") == red_moved
 
@@ -1206,7 +1404,7 @@ expect update(red_moved, 7, " ") == red_moved
 black_moved = update(red_moved, 9, "ww sd ")
 
 expect black_moved.turn == "red" and black_moved.plies == 2
-expect cell_at(black_moved.board, 26) == 98 and cell_at(black_moved.board, 17) == empty_cell
+expect cell_at(black_moved.board, 26) == 120 and cell_at(black_moved.board, 17) == empty_cell
 
 # A third participant still only watches once both seats are held.
 expect update(black_moved, 11, "a") == black_moved
@@ -1224,8 +1422,8 @@ red_gone = update(black_moved, 0, left_event(7))
 
 expect red_gone.red == open_seat and red_gone.turn == "black" and red_gone.plies == 3
 
-# A returning player takes the open seat with their first key.
-red_back = update(update(red_gone, 0, joined_event(12, "cy")), 12, "a")
+# A returning player takes the open seat on join.
+red_back = update(red_gone, 0, joined_event(12, "cy"))
 
 expect red_back.red == { pid: 12, name: "cy" } and red_back.turn == "black"
 
@@ -1244,3 +1442,4 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 # Seats survive a snapshot; the roster is rebuilt from presence.
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, red: { pid: 7, name: "a\"b" } })).red == { pid: 7, name: "ab" }
+

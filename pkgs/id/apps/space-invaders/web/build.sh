@@ -29,7 +29,9 @@ if [ -z "${WASM_OPT:-}" ]; then
   fi
 fi
 
-(cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
+if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
+  (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
+fi
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=space-invaders-web.wasm
 
 $WASM_OPT -Os --all-features space-invaders-web.wasm -o space-invaders-web.wasm.opt

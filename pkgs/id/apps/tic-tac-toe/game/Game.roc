@@ -5,8 +5,8 @@ import lib.RocJson
 # State is a 9-character board string, the ply count, and the winner. The
 # turn is the ply parity, so `update` is a pure function of (model, event)
 # and any host replays it identically. Players send the cell they want
-# (a digit 0-8 as a string); occupied cells, moves after a win, and moves
-# outside the board are ignored.
+# (a digit 0-8 as a string) or "reset"; occupied cells, moves after a win,
+# and moves outside the board are ignored.
 
 Model : {
     board : Str,
@@ -35,31 +35,41 @@ init = |_seed| { board: "---------", plays: 0, winner: "" }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    cells = Str.to_utf8(model.board)
-    cell = parse_cell(ev)
-
-    if model.winner != "" or cell > 8 or cell_at(cells, cell) != empty_cell {
-        model
+    trimmed = trim_ascii(ev)
+    if trimmed == "reset" or trimmed == "RESET" {
+        init(0)
     } else {
-        mark = if model.plays % 2 == 0 x_mark else o_mark
-        board = match List.set(cells, cell, mark) {
-            Ok(updated) => match Str.from_utf8(updated) {
-                Ok(text) => text
-                Err(_) => model.board
+        cell = parse_cell(trimmed)
+        if model.winner != "" or cell > 8 {
+            model
+        } else {
+            cells = Str.to_utf8(model.board)
+            if cell_at(cells, cell) != empty_cell {
+                model
+            } else {
+                mark = if model.plays % 2 == 0 x_mark else o_mark
+                match List.set(cells, cell, mark) {
+                    Ok(updated) => {
+                        next_winner = winner_of(updated)
+                        next_board = bytes_to_str(updated, "---------")
+                        { board: next_board, plays: model.plays + 1, winner: next_winner }
+                    }
+                    Err(_) => model
+                }
             }
-            Err(_) => model.board
         }
-        { board: board, plays: model.plays + 1, winner: winner_of(Str.to_utf8(board)) }
     }
 }
 
 view : Model -> Str
 view = |model| {
-    state = if model.winner == "" {
+    state = if model.winner != "" {
+        "winner=${model.winner}"
+    } else if model.plays >= 9 {
+        "draw"
+    } else {
         turn = if model.plays % 2 == 0 "X" else "O"
         "next=${turn}"
-    } else {
-        "winner=${model.winner}"
     }
     "${model.board}  plays=${model.plays.to_str()} ${state}"
 }
@@ -72,12 +82,42 @@ wants = |_model| "{}"
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
+result_outcome : Model -> Str
+result_outcome = |model|
+    if model.winner != "" {
+        model.winner
+    } else if model.plays >= 9 {
+        "draw"
+    } else {
+        "in_progress"
+    }
+
+result_summary : Model -> Str
+result_summary = |model|
+    if model.winner != "" {
+        "${model.winner} wins in ${model.plays.to_str()} plays"
+    } else if model.plays >= 9 {
+        "Draw after 9 plays"
+    } else {
+        "In progress (${model.plays.to_str()} plays)"
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
         { key: "board", value: RocJson.String(model.board) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },
         { key: "winner", value: RocJson.String(model.winner) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("tic-tac-toe") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String("X"), RocJson.String("O")]) },
+                { key: "outcome", value: RocJson.String(result_outcome(model)) },
+                { key: "summary", value: RocJson.String(result_summary(model)) },
+            ]),
+        },
     ]),
 )
 
@@ -89,11 +129,14 @@ snapshot = |model| model.board
 restore : Str -> Model
 restore = |board| {
     cells = Str.to_utf8(board)
-    if List.len(cells) != 9 {
-        { board: "---------", plays: 0, winner: "" }
+    valid = List.len(cells) == 9 and List.all(cells, |c| c == empty_cell or c == x_mark or c == o_mark)
+    if !valid {
+        init(0)
     } else {
         marks = List.keep_if(cells, |cell| cell != empty_cell)
-        { board: board, plays: List.len(marks), winner: winner_of(cells) }
+        win = winner_of(cells)
+        restored_board = bytes_to_str(cells, "---------")
+        { board: restored_board, plays: List.len(marks), winner: win }
     }
 }
 
@@ -102,6 +145,31 @@ restore = |board| {
 encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "tic-tac-toe attempted to encode an invalid or oversized JSON value"
+}
+
+bytes_to_str : List(U8), Str -> Str
+bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
+    Ok(text) => text
+    Err(_) => fallback
+}
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    bytes_to_str(trimmed, "")
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
 }
 
 empty_cell : U8
@@ -155,3 +223,13 @@ winner_of = |cells|
 expect init(0).board == "---------"
 expect update(init(0), 1, "0").board == "X--------"
 expect restore(snapshot(update(init(0), 1, "4"))).plays == 1
+
+win_seq : Model
+win_seq = List.fold(["0", "3", "1", "4", "2"], init(0), |m, mv| update(m, 1, mv))
+
+expect win_seq.winner == "X" and win_seq.plays == 5 and win_seq.board == "XXXOO----"
+expect update(win_seq, 1, "5").plays == 5
+expect update(win_seq, 1, "reset") == init(0)
+expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
+expect Str.contains(records(win_seq), "\"result_kind\":\"match\"")
+expect Str.contains(records(win_seq), "\"outcome\":\"X\"")
