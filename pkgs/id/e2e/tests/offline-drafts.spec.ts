@@ -130,22 +130,27 @@ async function createFile(page: Page, name: string): Promise<string> {
   return saved.hash;
 }
 
-async function openEditor(page: Page, name: string): Promise<void> {
+async function openEditor(page: Page, name: string, routePoll = true): Promise<void> {
   // The /edit route renders the editor container with a doc-id only
   // once the server's file registry has the doc — after a restart that
   // can lag the /files health answer, and the not-found render never
   // recovers on its own (no doc-id, no editor). Poll the route itself
-  // for the precondition this helper needs before navigating.
-  await expect
-    .poll(
-      async () => {
-        const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
-        if (!resp.ok()) return false;
-        return (await resp.text()).includes(`data-doc-id="${name}"`);
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(true);
+  // for the precondition this helper needs before navigating. The
+  // fresh-context open at the end of the test skips the poll: its
+  // request context is not the one the route render tracks, and the
+  // page-level readiness waits below are its oracle.
+  if (routePoll) {
+    await expect
+      .poll(
+        async () => {
+          const resp = await page.request.get(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
+          if (!resp.ok()) return false;
+          return (await resp.text()).includes(`data-doc-id="${name}"`);
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  }
   await page.goto(`${OWN_ORIGIN}/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   // The save button enables when the collab Init round-trip completes.
@@ -223,15 +228,10 @@ test.describe("Offline drafts", () => {
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
-      // The main page closes first — while its session holds the doc,
-      // the /edit route renders the container without a doc-id (the
-      // document is open elsewhere), so a concurrent second editor
-      // can never become ready.
-      await page.close();
       const fresh = await browser.newContext();
       try {
         const freshPage = await fresh.newPage();
-        await openEditor(freshPage, filename);
+        await openEditor(freshPage, filename, false);
         await expect(freshPage.locator(".ProseMirror")).toContainText(marker, { timeout: 10_000 });
       } finally {
         await fresh.close();
