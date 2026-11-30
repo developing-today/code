@@ -116,10 +116,11 @@ it is trigger-driven: every verb runs only when a caller invokes it, and
 The identity-scoped SQLite storage core (#13362) that other fleet
 surfaces build on — and, since the `kv` domain was wired behind its
 fail-closed launch identity (#14912, 2026-11-25), the library under
-that domain: `get`, `set`, `list`, `delete`, `clear-override`,
-`revert`, `snapshot`, and `restore` in the registry inventory, with
-the namespace, blob, and central-plane verbs of the operations
-chapters riding the same crate.
+that domain: the registry inventory is fourteen subcommands — the
+local-store verbs `get`, `set`, `list`, `delete`, `clear-override`,
+`rebase` and `revert`, the whole-store `snapshot` and `restore`, and
+the central-plane verbs `sync`, `backup`, `namespace`, `grant` and
+`blob` — with the operations chapters' verbs riding the same crate.
 
 ### `fleet-laptop-agent`
 
