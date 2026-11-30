@@ -92,6 +92,8 @@ jobs:
         run: |
           test -f scripts/test_fleet_binding_history.py
           python3 -I -m unittest discover -s scripts -p 'test_fleet_binding_history.py' -v
+      - name: Install PyYAML for root scripts suites (#17748)
+        run: python3 -m pip install pyyaml
       - name: Run ainventory gather tests (#17748)
         run: |
           test -f scripts/test_ainventory_gather.py
