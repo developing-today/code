@@ -119,13 +119,17 @@ use startup::{
     serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
 };
 pub use worlds::{
-    DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, WORLDS_DIR, build_access_policy,
-    resolve_world_idle_secs, world_dir,
+    DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, build_access_policy, resolve_world_idle_secs,
 };
+// `worlds` gates its world-hosting items behind `feature = "world"`; these
+// imports split the same way so the no-world build compiles (#13843).
+#[cfg(feature = "world")]
+pub use worlds::{WORLDS_DIR, world_dir};
+use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
+#[cfg(feature = "world")]
 use worlds::{
-    OUTBOX_FLUSH_SECS, ServeWorlds, ad_now, ad_transports, allowed_caps, discover_platform_dir,
-    mail_sink, partition_create_refused, resolve_compiler, resolve_network_overrides,
-    serve_groups_log_path, visible_worlds, world_visible,
+    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
+    partition_create_refused, resolve_compiler, visible_worlds, world_visible,
 };
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
