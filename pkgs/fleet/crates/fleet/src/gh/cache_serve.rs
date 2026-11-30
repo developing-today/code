@@ -66,8 +66,11 @@ pub(crate) fn split_cache_flags(args: &[String]) -> Result<CacheFlags, String> {
 /// tier-3 Cloudflare endpoint and list position is chain
 /// position; `http://` is a hard parse error. When the list
 /// comes from config/defaults, a configured
-/// `[gh] cache_cf_url` appends the CF tier after the TCP
-/// daemons — Drew's order: local → laptop → Cloudflare.
+/// `[gh] cache_cf_url` inserts the CF tier after the local
+/// daemons — Drew's order (2026-11-30, #17141 item 3 /
+/// slice #17174): local → Cloudflare → laptop. An explicit
+/// `https://` entry in the list itself keeps its list
+/// position (operator-ordered) and suppresses the insert.
 /// `--no-cache` empties the chain: in-process resolution only.
 pub(crate) fn cache_addrs(
     config: &Config,
@@ -92,7 +95,19 @@ pub(crate) fn cache_addrs(
         }
     }
     if let Some(url) = config.gh_cache_cf_url() {
-        tiers.push(chain::parse_tier_entry(&url)?);
+        let cf = chain::parse_tier_entry(&url)?;
+        if tiers.iter().any(|t| matches!(t, chain::CacheTier::Https(_))) {
+            // An explicit list entry already placed a CF tier;
+            // list position is chain position — do not add a
+            // second one.
+        } else if tiers.is_empty() {
+            tiers.push(cf);
+        } else {
+            // Drew's order (#17141 item 3): the config CF tier
+            // sits after the local daemon and ahead of every
+            // later TCP leg (the laptop daemon).
+            tiers.insert(1, cf);
+        }
     }
     Ok(tiers)
 }
@@ -323,12 +338,13 @@ mod tests {
         assert!(cache_addrs(&config, &flags(&[], true)).unwrap().is_empty());
     }
 
-    // Oracle: design §3/§8 — with no flag override, the chain
-    // is local daemon → laptop daemon → CF, the CF tier
-    // appended from `[gh] cache_cf_url` when configured, and
-    // absent (skipped instantly) when it is not.
+    // Oracle: #17141 item 3 / slice #17174 — with no flag
+    // override, the chain is local daemon → CF → laptop
+    // daemon (Drew's 2026-11-30 order), the CF tier inserted
+    // from `[gh] cache_cf_url` when configured, and absent
+    // (skipped instantly) when it is not.
     #[test]
-    fn chain_config_appends_cf_after_tcp_tiers() {
+    fn chain_config_inserts_cf_after_local_before_laptop() {
         let mut config = Config::default();
         let tiers = cache_addrs(&config, &flags(&[], false)).unwrap();
         assert_eq!(tiers.len(), 2, "no CF tier without configuration");
@@ -337,9 +353,13 @@ mod tests {
         let tiers = cache_addrs(&config, &flags(&[], false)).unwrap();
         assert_eq!(tiers.len(), 3);
         assert_eq!(
-            tiers[2],
+            tiers[1],
             chain::CacheTier::Https("https://cf.example.workers.dev".to_string()),
-            "CF is the last chain tier by construction"
+            "CF sits between the local and laptop daemons by construction"
+        );
+        assert!(
+            matches!(tiers[2], chain::CacheTier::Tcp(_)),
+            "the laptop daemon remains in the chain, after CF"
         );
     }
 

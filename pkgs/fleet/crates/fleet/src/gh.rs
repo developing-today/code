@@ -56,9 +56,10 @@
 //! probes the configured tiers.
 //!
 //! The fallback chain (code#16826): every normal call walks the
-//! tiers in order — T1 localhost daemon, T2 laptop daemon
-//! (TCP), T3 the Cloudflare token endpoint (HTTPS, when
-//! `[gh] cache_cf_url` is configured), T4 in-process resolution —
+//! tiers in order — T1 localhost daemon, T2 the Cloudflare
+//! token endpoint (HTTPS, when `[gh] cache_cf_url` is
+//! configured), T3 laptop daemon (TCP), T4 in-process
+//! resolution —
 //! failing over immediately under a bounded per-tier budget
 //! (connect 2s, daemon request 5s, CF request 8s, mint upstream
 //! 15s; the daemon bounds a single-flight wait at 10s and caches
@@ -257,11 +258,12 @@ the caller's ambient credentials, no token injected. See code#8887.
 
 Credential cache (code#10742, chain code#16826): token resolution
 walks the fallback chain — the localhost daemon first, then the
+Cloudflare token endpoint when `[gh] cache_cf_url` is configured
+(Drew's order, #17141 item 3; an `https://` entry in the
+FLEET_GH_CACHE list itself keeps its list position), then the
 laptop daemon (fleet config `[gh] cache_local` / `cache_laptop`, or
 FLEET_GH_CACHE as a comma list; an address without a port gets port
-4802), then the Cloudflare token endpoint when `[gh] cache_cf_url`
-is configured (an `https://` entry in the same lists is that tier,
-in list position), then in-process resolution. Each tier is
+4802), then in-process resolution. Each tier is
 bounded (connect 2s, daemon request 5s, CF request 8s) and a
 failed tier is left immediately for the next. `fleet gh
 cache-serve` runs the daemon (default bind 127.0.0.1:4802,
@@ -1065,8 +1067,8 @@ impl gh_cache::Backend for RawMinter {
 
 /// The production provider: a process-local [`gh_cache::Cache`]
 /// over [`RawMinter`], fronted by the fallback chain
-/// (code#16826): the cache tiers in order — local daemon, laptop
-/// daemon (TCP), Cloudflare token endpoint (HTTPS) — then the
+/// (code#16826): the cache tiers in order — local daemon,
+/// Cloudflare token endpoint (HTTPS), laptop daemon (TCP) — then the
 /// process-local cache as tier 4 (direct, in-process). The first
 /// tier that answers wins per request; a tier that fails is left
 /// immediately for the next, and the fallthrough to in-process
