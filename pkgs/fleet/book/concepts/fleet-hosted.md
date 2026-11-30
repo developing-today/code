@@ -67,7 +67,11 @@ is refused with its own code, `data_plane_credential_refused` — design
 Configuration is by name only. The environment names are verified in
 `src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (the one
 `[vars]` entry in `wrangler.toml`, value `fleet-hosted`), `RP_JWKS_URI`,
-`TENANCY_FIXTURE_JSON`, `STAMP_SIGNING_KEY_PKCS8`,
+`TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
+source: records issued after the primary fixture — per-caller service
+tokens above all — consulted after it, the primary winning on a key
+collision, so issuance and revocation never rewrite the primary),
+`STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
 `GITHUB_WEBHOOK_SECRET`, `INGESTION_REPOS`, `METADATA_DB_ID`,
@@ -248,7 +252,7 @@ production has replaced so far:
 | `FixtureSessionRegistry`                               | The session registry's production store                                                                                                                                    |
 | `FixtureMetadataStore`                                 | The #9074 metadata database                                                                                                                                                |
 | `FixtureQueueStore`                                    | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`) | Component E's tenancy database, which does not exist yet                                                                                                                   |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` source for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
 `wrangler.toml` declares the `QUEUE_D1` binding and the bridge
 service binding; it declares no KV, R2, Durable Objects or queues,

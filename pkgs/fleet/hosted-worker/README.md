@@ -265,8 +265,12 @@ so it does not appear in the capabilities `doors` list.
 
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
-  (`TENANCY_FIXTURE_JSON`, tests/local dev only). A DB-backed
-  implementation replaces it behind the same interface.
+  (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus an additive
+  second fixture source (`TENANCY_EXTRA_JSON`, a secret) whose
+  records — per-caller service tokens issued after the primary was
+  set — are consulted after the primary, which wins on a key
+  collision (#17074). A DB-backed implementation replaces both
+  behind the same interface.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).

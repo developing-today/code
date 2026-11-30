@@ -19,7 +19,11 @@
 
 import type { RpValidationConfig } from "./jwt.ts";
 import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
-import { parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
+import {
+  CompositeTenancyDirectory,
+  parseTenancyFixture,
+  type TenancyDirectory,
+} from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
@@ -39,6 +43,13 @@ export interface HostedEnv {
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
   TENANCY_FIXTURE_JSON?: string;
+  /** Additive tenancy records (#17074): the same fixture shape as
+   * TENANCY_FIXTURE_JSON, consulted after it (the primary wins on a
+   * key collision). A secret, set per issuance, so a per-caller
+   * service token is recorded — and later revoked — without
+   * rewriting the primary fixture, whose contents are not readable
+   * back from the Worker. Never logged; health reports booleans. */
+  TENANCY_EXTRA_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -348,17 +359,26 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
       }
     : null;
 
-  let tenancy: TenancyDirectory | null = null;
-  if (env.TENANCY_FIXTURE_JSON) {
+  // Tenancy sources in precedence order: the primary fixture, then
+  // the additive extra source (#17074). A malformed source is a
+  // configuration failure for that source only — it contributes no
+  // records; if no source parses, tenancy stays null so auth fails
+  // closed and health shows tenancy unconfigured.
+  const tenancyDirs: TenancyDirectory[] = [];
+  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON]) {
+    if (!raw) continue;
     try {
-      tenancy = parseTenancyFixture(env.TENANCY_FIXTURE_JSON);
+      tenancyDirs.push(parseTenancyFixture(raw));
     } catch {
-      // A malformed tenancy fixture is a configuration failure, not a
-      // per-request one: leave tenancy null so auth fails closed and
-      // health shows tenancy unconfigured.
-      tenancy = null;
+      // See the note above: this source contributes nothing.
     }
   }
+  const tenancy: TenancyDirectory | null =
+    tenancyDirs.length === 0
+      ? null
+      : tenancyDirs.length === 1
+        ? tenancyDirs[0]
+        : new CompositeTenancyDirectory(tenancyDirs);
 
   return {
     version: HOSTED_VERSION,
