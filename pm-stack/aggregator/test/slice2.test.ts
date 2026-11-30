@@ -396,13 +396,19 @@ describe("today view (#898 §4)", () => {
         new Date(NOW),
       ).objectives.map((objective) => objective.title);
 
+    // The known-priority anchor is "critical" (rank 0 in the ratified
+    // four-band vocabulary, doc/agents/priority-model.md). This test
+    // previously anchored on "urgent", which #16860 removed as a band:
+    // priorityRank now ranks it as an unrecognized value (normal), so
+    // it can no longer outrank an unknown priority and the old
+    // expectations could never hold (#17532).
     for (const key of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
-      const prototypeOrder = derivedOrder([key, "urgent"]);
-      const unknownOrder = derivedOrder(["unknown-a", "urgent"]).map((title) => (title === "unknown-a" ? key : title));
+      const prototypeOrder = derivedOrder([key, "critical"]);
+      const unknownOrder = derivedOrder(["unknown-a", "critical"]).map((title) => (title === "unknown-a" ? key : title));
       expect(prototypeOrder).toEqual(unknownOrder);
-      expect(prototypeOrder).toEqual(["urgent", key]);
+      expect(prototypeOrder).toEqual(["critical", key]);
     }
-    expect(derivedOrder(["normal", "urgent"])).toEqual(["urgent", "normal"]);
+    expect(derivedOrder(["normal", "critical"])).toEqual(["critical", "normal"]);
   });
 });
 
