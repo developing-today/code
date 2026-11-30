@@ -2308,6 +2308,7 @@ fn oversized_journal_compaction_error(
 mod replication_feed_tests {
     use super::*;
     use std::io::Cursor;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tempfile::TempDir;
@@ -2373,6 +2374,88 @@ mod replication_feed_tests {
             }
             Ok(())
         }
+    }
+
+    struct CapturingJournal {
+        entries: Arc<Mutex<Vec<JournalEntry>>>,
+    }
+
+    impl WorldJournal for CapturingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.entries.lock().unwrap().push(entry.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn persist_stamps_every_append_with_the_lease_in_force() {
+        // #13938 item 1: the funnel journals an append stamp ahead of
+        // every mutation append — one per persist, one per batch —
+        // naming the write-lease holder at its epoch, and the stamped
+        // journal replays clean through restore validation.
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: captured.clone(),
+            })),
+        );
+        actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap();
+        actor
+            .persist_batch(&[
+                JournalEntry::KvSet {
+                    key: "k2".to_owned(),
+                    value: "\"v2\"".to_owned(),
+                },
+                JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                },
+            ])
+            .unwrap();
+        let entries = captured.lock().unwrap().clone();
+        assert_eq!(
+            entries,
+            vec![
+                JournalEntry::AppendStamp {
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 0,
+                    operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:1"),
+                },
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+                JournalEntry::AppendStamp {
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 0,
+                    operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:2"),
+                },
+                JournalEntry::KvSet {
+                    key: "k2".to_owned(),
+                    value: "\"v2\"".to_owned(),
+                },
+                JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(actor.core.append_stamp_seq, 2);
+        // The funnel's own output passes replay validation end to end.
+        let mut journal = vec![JournalEntry::Created {
+            world_id: "lobby".to_owned(),
+            version: JOURNAL_VERSION_APPEND_STAMP,
+        }];
+        journal.extend(entries);
+        let restored = WorldCore::restore("lobby", WorldLimits::default(), journal).unwrap();
+        assert_eq!(restored.core.append_stamp_seq, 2);
+        assert_eq!(restored.core.kv.len(), 1);
     }
 
     fn legacy_oversized_checkpoint() -> Vec<JournalEntry> {
