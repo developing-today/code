@@ -8,10 +8,11 @@ md = open(root + "/book/reference/service-api.md").read()
 rs = open(root + "/crates/atlas-search/src/server.rs").read()
 
 # 1. dispatch arms: ("GET", ["v1", "content", canonical_hash]) =>
-arm_re = re.compile(r'\("(GET|POST|DELETE|PUT)", \[([^\]]+)\]\) =>')
+arm_re = re.compile(r'\("(GET|POST|DELETE|PUT)", \[([^\]]+)\]\)')
 seg_names = {"canonical_hash": "<hash>", "job_id": "<job_id>", "chunk_id": "<chunk_id>"}
 dispatch = set()
-for method, segs in arm_re.findall(rs):
+region = rs[rs.index("fn dispatch(&self"):][:16000]
+for method, segs in arm_re.findall(region):
     parts = []
     for s in segs.split(","):
         s = s.strip()
