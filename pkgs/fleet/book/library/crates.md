@@ -288,16 +288,24 @@ variant unconditionally.
 | `shell`                                          | `agent`            | `fleet-agent`                                   | `fleet_agent::run_shell`                                             |
 | `search`                                         | `search`           | `fleet-search`                                  | `fleet_search::run`                                                  |
 | `laptop-agent`                                   | `laptop-agent`     | `fleet-laptop-agent`                            | `fleet_laptop_agent::cli::run`                                       |
+| `commander`                                      | `commander`        | bin crate, over `fleet-secrets`                 | `crates/fleet/src/commander.rs`                                      |
+| `http`                                           | `laptop-http`      | bin crate, over `fleet-laptop-agent`            | `crates/fleet/src/http.rs`                                           |
+| `ssh`                                            | `laptop-ssh`       | bin crate                                       | `crates/fleet/src/ssh.rs`                                            |
+| `laptop`                                         | `laptop`           | bin crate, over `fleet-pool`                    | `crates/fleet/src/laptop.rs`                                         |
 | `orgs`                                           | `orgs`             | `fleet-orgs`                                    | `fleet_orgs::run`                                                    |
 | `kv`                                             | `kv`               | `fleet-kv` (bin-crate glue routes it)           | `crates/fleet/src/kv.rs`, over `fleet-kv`                            |
 | `id`                                             | `id`               | bin crate                                       | `crates/fleet/src/id_key.rs`                                         |
 | `host`                                           | `laptop`           | bin crate, over `fleet-pool`                    | `crates/fleet/src/host.rs`                                           |
+| `actions`                                        | `actions`          | bin crate, over `fleet-secrets` + `fleet-queue` | `crates/fleet/src/actions.rs`                                        |
 | `cert`                                           | `cert`             | `fleet-cert`                                    | `fleet_cert::run`                                                    |
 
 Note the irregular rows, because embedders trip on them: `shell`
 has **no capability atom of its own** — it rides the `agent` capability
 — `host` likewise rides the `laptop` capability, and `secrets` and `gh` are domains without library crates, living as
 modules in the bin crate (over `fleet-secrets`, in the `secrets` case).
+The four laptop route forms (`commander`, `http`, `ssh` and the tiered
+`laptop` itself) and `actions` likewise live as bin-crate modules,
+riding on the library crates named in their rows.
 
 ## Example: depending on the platform layer
 
