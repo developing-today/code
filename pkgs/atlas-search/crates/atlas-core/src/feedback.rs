@@ -49,7 +49,27 @@ pub const MAX_COMMENT_BYTES: usize = 256 * 1024;
 
 /// Requester kinds the aggregation weights know (§6.3), plus
 /// `anonymous` (accepted, weighted 0.1 by `requester_weight`).
-pub const REQUESTER_KINDS: [&str; 4] = ["drew", "agent", "user", "anonymous"];
+/// #13507 A7: the person-name kind `drew` is renamed to the role
+/// term `owner` (`user` is a distinct kind with the same weight,
+/// so the new term cannot be `user`).
+pub const REQUESTER_KINDS: [&str; 4] = ["owner", "agent", "user", "anonymous"];
+
+/// The pre-rename requester kind. Stored feedback and trace
+/// records carry it; reads accept it and normalise it to
+/// `owner` via [`normalise_requester_kind`], and new writes
+/// never emit it.
+pub const LEGACY_REQUESTER_KIND: &str = "drew";
+
+/// Map a requester kind read from a stored record or a surface
+/// submission to the kind new writes use: the legacy `drew`
+/// becomes `owner`; every other kind passes through unchanged.
+pub fn normalise_requester_kind(kind: &str) -> &str {
+    if kind == LEGACY_REQUESTER_KIND {
+        "owner"
+    } else {
+        kind
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vote {
@@ -123,7 +143,7 @@ impl FeedbackInput {
             )));
         }
         if !self.requester_kind.is_empty()
-            && !REQUESTER_KINDS.contains(&self.requester_kind.as_str())
+            && !REQUESTER_KINDS.contains(&normalise_requester_kind(&self.requester_kind))
         {
             return Err(Error::fatal(format!(
                 "feedback requester kind must be one of {}, got {:?}",
@@ -205,10 +225,10 @@ impl FeedbackRecord {
         let vote = Vote::parse(rec.get("vote").and_then(Json::as_str)?).ok()?;
         let (kind, id) = match rec.get("requester") {
             Some(r) => (
-                r.get("kind")
-                    .and_then(Json::as_str)
-                    .unwrap_or("anonymous")
-                    .to_string(),
+                normalise_requester_kind(
+                    r.get("kind").and_then(Json::as_str).unwrap_or("anonymous"),
+                )
+                .to_string(),
                 r.get("id").and_then(Json::as_str).unwrap_or("").to_string(),
             ),
             None => ("anonymous".to_string(), String::new()),
@@ -323,7 +343,7 @@ pub fn record_feedback(sink: &dyn FeedbackSink, input: &FeedbackInput) -> Result
         chunk_id: input.chunk_id,
         vote: input.vote,
         comment: input.comment.clone(),
-        requester_kind: input.requester_kind_or_anonymous().to_string(),
+        requester_kind: normalise_requester_kind(input.requester_kind_or_anonymous()).to_string(),
         requester_id: input.requester_id.clone(),
         ts: rfc3339_utc(now_ms),
         opened: input.opened,
@@ -584,6 +604,28 @@ mod tests {
         let mut big = input("q-5", Some(1), Vote::Up);
         big.comment = Some("x".repeat(MAX_COMMENT_BYTES + 1));
         assert!(record_feedback(&sink, &big).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_drew_kind_normalises_to_owner_on_write_and_read() {
+        // #13507 A7 oracle: the inventory rule — accept `drew` on
+        // read and normalise it to `owner`; write `owner`.
+        let dir = temp_dir("kind-rename");
+        let sink = JsonlFeedbackSink::new(dir.clone());
+        let mut legacy = input("q-7", Some(1), Vote::Up);
+        legacy.requester_kind = "drew".to_string();
+        let record = record_feedback(&sink, &legacy).expect("legacy kind accepted");
+        assert_eq!(record.requester_kind, "owner");
+        // A stored line carrying the legacy kind reads back as owner.
+        let stored = json!({
+            "query_id": "q-8",
+            "vote": "up",
+            "requester": {"kind": "drew", "id": "seat-1"},
+        });
+        let parsed = FeedbackRecord::from_json(&stored).expect("stored record parses");
+        assert_eq!(parsed.requester_kind, "owner");
+        assert_eq!(normalise_requester_kind("agent"), "agent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
