@@ -33,9 +33,9 @@ Four applications the stack did not write provide its boards, tables, planning s
 | Worker                     | State in `workers.json`      | Job                                                                                                                                                                             |
 | -------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pm-console-edge`          | Deployed from Actions        | Serves the console when the laptop is away; holds actions and answers for replay                                                                                                |
-| `decision-events`          | In service, deployed by hand | Decision-set activity events to Turso, to its own D1, and to a per-set Durable Object that fans out live to WebSocket subscribers                                               |
+| `decision-events`          | In service, deployed from Actions | Decision-set activity events to Turso, to its own D1, and to a per-set Durable Object that fans out live to WebSocket subscribers                                               |
 | `voice-line`               | In service                   | Push-to-talk over a WebSocket in a Durable Object; Workers AI speech-to-text and text-to-speech; answers are template-built from intent and a Turso queue snapshot, with no LLM |
-| `pm-notify` (notify relay) | Not deployed, address null   | The dead-man's switch design: heartbeat in, one silence push out. Step 1 only in code; the event-mirror and edge answer-intake routes are not routed (D5)                       |
+| `pm-notify` (notify relay) | In service, deployed by hand | The dead-man's switch design: heartbeat in, one silence push out. Step 1 only in code; the event-mirror and edge answer-intake routes are not routed (D5)                       |
 
 The other 19 Workers in the registry belong to the wider estate and are covered by their own books; the registry is the shared list, not a claim that this stack operates them.
 

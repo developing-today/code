@@ -2,7 +2,7 @@
 
 This tutorial traces one push from the event that caused it to the answer that closes it. Work the trace in order. Each step names the file that owns the step, so a break in the chain has an address.
 
-The shape, in one line: the aggregator on the laptop is the only detector and decider for the ordinary classes; it sends Web Push (VAPID) directly to subscribed phones and browsers; the Cloudflare notify relay is a dead-man's switch for total laptop silence, and it is not deployed (D5).
+The shape, in one line: the aggregator on the laptop is the only detector and decider for the ordinary classes; it sends Web Push (VAPID) directly to subscribed phones and browsers; the Cloudflare notify relay is a dead-man's switch for total laptop silence, deployed by hand on 2026-11-26 (#14950; D5 resolved as to deployment, with its step-2/3 routes still unrouted).
 
 ## Step 1: Start at the event
 
@@ -88,7 +88,7 @@ The relay leg exists in code:
 - Client: `aggregator/src/notify-relay.ts`, `NotifyRelayClient`. The aggregator sends a heartbeat every 60 seconds (`NOTIFY_RELAY_HEARTBEAT_MS`) and mirrors push subscriptions to the relay.
 - Relay: `pm-stack/notify-relay/src/index.ts`, `relay.ts`, and `push.ts`. A singleton Durable Object re-arms an alarm at last-beat plus 150 seconds. On silence it sends exactly one `stack.silent` Web Push, riding the `incident` preference class. On recovery it sends exactly one recovered push.
 
-The leg ends there today. `pm-stack/platform/workers.json` records the `pm-notify` Worker as "not deployed", with a null address (D5). With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert. With no heartbeats, the relay side is inert.
+The leg ends there today. `pm-stack/platform/workers.json` records the `pm-notify` Worker as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert. With no heartbeats, the relay side is inert.
 
 Two relay routes in its README's route table are not routed in code: `POST /mirror/event` arrives with step 2 of the relay build, and `GET /answer/&lt;ledgerId&gt;` and `POST /api/needs-drew/&lt;ledgerId&gt;/answer` arrive with step 3. Everything else in the relay returns 404. Phone answers therefore go to the laptop aggregator, as in Step 6. Any document that presents edge answering as available is ahead of the code.
 

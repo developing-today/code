@@ -87,7 +87,7 @@ The original survey verifies these environment names in detail. The full verifie
 
 - **What it is:** The aggregator's notify-relay URL (`aggregator/src/notify-relay.ts`).
 - **Default:** Unset.
-- **Behaviour:** With no `PM_AGG_NOTIFY_RELAY_URL`, the aggregator side of the dead-man's switch is inert: no heartbeats are posted. D5 — the relay itself is not deployed.
+- **Behaviour:** With no `PM_AGG_NOTIFY_RELAY_URL`, the aggregator side of the dead-man's switch is inert: no heartbeats are posted. D5 — the relay itself is deployed (in service, by hand, 2026-11-26, #14950); the inertness here is the unset URL, not the deployment.
 
 ### `ATLAS_SEARCH_MODEL` and `ATLAS_VEC_TABLE`
 
