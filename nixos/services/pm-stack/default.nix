@@ -441,7 +441,7 @@ in
               # JSON per day, rendered verbatim by /digest?date=<date>.
               "PM_AGG_DIGESTS_DIR=${aggState}/digests"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
@@ -504,7 +504,7 @@ in
               "${stackDir}/dispatch/.env"
               "-${home}/secrets/dispatch.env"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
