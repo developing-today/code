@@ -43,17 +43,22 @@ jobs:
 
       - name: Build Nix-owned application images
         run: |
-          # Bounded retry (#17390, pattern from #14859 in fleet-smoke.yml):
-          # a GitHub Actions cache rate limit throttles Magic Nix Cache
-          # (HTTP 418), which disables the magic-nix-cache substituter
-          # mid-build; that attempt then fails on paths no remaining
-          # substituter can supply. A fresh attempt re-queries the
-          # substituter once the short rate-limit window passes and
-          # reuses whatever the failed attempt already fetched or built
-          # into the local store. Three attempts bound the cost of a
-          # genuinely broken build.
+          # Bounded retry + source fallback (#17390, pattern from
+          # #14859 in fleet-smoke.yml): a GitHub Actions cache rate
+          # limit throttles Magic Nix Cache (HTTP 418) and the
+          # magic-nix-cache substituter is disabled mid-build; the
+          # attempt then fails on paths only that cache holds (run
+          # 46477086438: go-1.27.4, "no substituter that can build
+          # it"). Retries re-query the substituter once the short
+          # rate-limit window passes and reuse whatever earlier
+          # attempts fetched or built into the local store; retries
+          # also pass --fallback so a substitution error builds the
+          # derivation from source instead of aborting the build.
+          # Three attempts bound the cost of a genuinely broken build.
           for attempt in 1 2 3; do
-            if nix build \
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" \
               .#packages.x86_64-linux.mcpx-container \
               .#packages.x86_64-linux.identity-image \
               .#packages.x86_64-linux.identity-provider-image \
@@ -72,7 +77,9 @@ jobs:
         run: |
           # Bounded retry (#17390): see the first build step's note.
           for attempt in 1 2 3; do
-            if nix build \
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" \
               .#packages.x86_64-linux.generic-runtime \
               .#packages.x86_64-linux.generic-js-runtime \
               .#packages.x86_64-linux.generic-python-runtime \
@@ -92,7 +99,9 @@ jobs:
         run: |
           # Bounded retry (#17390): see the first build step's note.
           for attempt in 1 2 3; do
-            if nix build -f container-image.nix --print-build-logs; then
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" -f container-image.nix --print-build-logs; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -138,7 +147,9 @@ jobs:
         run: |
           # Bounded retry (#17390): see the build job's first step note.
           for attempt in 1 2 3; do
-            if nix build \
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" \
               .#packages.x86_64-linux.generic-runtime \
               --out-link generic-runtime.tar.gz \
               --print-build-logs; then
@@ -156,7 +167,9 @@ jobs:
         run: |
           # Bounded retry (#17390): see the build job's first step note.
           for attempt in 1 2 3; do
-            if nix build \
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" \
               .#packages.x86_64-linux.generic-js-runtime \
               --out-link generic-js-runtime.tar.gz \
               --print-build-logs; then
@@ -174,7 +187,9 @@ jobs:
         run: |
           # Bounded retry (#17390): see the build job's first step note.
           for attempt in 1 2 3; do
-            if nix build \
+            fallback_args=()
+            if [ "$attempt" -gt 1 ]; then fallback_args=(--fallback); fi
+            if nix build "${fallback_args[@]}" \
               .#packages.x86_64-linux.generic-python-runtime \
               --out-link generic-python-runtime.tar.gz \
               --print-build-logs; then
