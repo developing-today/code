@@ -289,6 +289,33 @@ jobs:
           fi
           echo "pm-stack Python suites: test_poll.py + test_claimant.py + test/test_claimant.py (#7670) + grist discovery passed."
 
+      # Python suites for #17776: the claimant's hermetic runner
+      # (run_hermetic_tests.py — offline audit-hook guard over
+      # test_claimant, test_babysitter (27), test_nudges (26),
+      # test_poll, test/test_claimant, test_prompt_constants (11))
+      # was invoked by no workflow, and three further claimant
+      # suites were in no runner at all: test_claimant_args.py (5,
+      # the #3352 argument contract), test_harness_safety.py (6),
+      # and test_poll_transport.py (10, run separately from the
+      # hermetic runner per its header). Files are named explicitly
+      # and asserted to exist first, so a green run cannot be a
+      # silently skipped suite; any failure fails the job.
+      - name: Test claimant hermetic runner and standalone suites
+        working-directory: pm-stack/opencode-claimant
+        run: |
+          set -euo pipefail
+          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/opencode-claimant/$t — the claimant suites were not run in full."
+              exit 1
+            fi
+          done
+          python3 -I run_hermetic_tests.py
+          python3 -m unittest test_claimant_args.py
+          python3 -m unittest test_harness_safety.py
+          python3 -m unittest test_poll_transport.py
+          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport suites passed."
+
       # Python suite for #10423: pm-stack/scheduled-history/
       # test_collect.py (19 checks, the regression suite for the
       # scheduled-history reconciler/collector from #2174 Gap 1) was
