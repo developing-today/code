@@ -703,7 +703,7 @@ registered. The primary user's repos are maintained by git's own
 per-user launchd agents, which `git maintenance start` installs outside
 Nix; they are not recorded here until a review reads them on the Mac.
 
-## Surface 6 — PM-stack process intervals (7 entries)
+## Surface 6 — PM-stack process intervals (14 entries)
 
 Recurring loops owned by PM-stack processes (aggregator, console, dispatch). These are not
 external scheduler surfaces; this inventory records timers that run only
@@ -718,6 +718,22 @@ while the service is alive.
 | Console report to the edge            | developing-today/code | 5 to 30 seconds                                       | live console process only    | PR #12505     | `pm-stack/console/src/sync.ts` (`EdgeLink.start`)                                                                                                                               | not recorded | Runs only when PM_CONSOLE_EDGE_URL is set; remove if the app is no longer served from the edge                                                      | 2026-11-22 | 2026-11-22  |
 | PM-core quota refresh (#8570)         | developing-today/code | every 15 minutes + immediate refresh at process start | live aggregator process only | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`QUOTA_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only      | not recorded | Remove if the in-process scheduler is retired; the legacy `quota-gatherer.timer` row (§2b) stays until its live disablement is verified             | 2026-11-24 | 2026-11-27  |
 | PM-core fleet-feed collection (#8570) | developing-today/code | every 5 minutes + immediate refresh at process start  | live aggregator process only | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`FLEET_FEED_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only | not recorded | Remove if the in-process scheduler is retired; the legacy `fleet-feed-collector.timer` row (§2b) stays until its live disablement is verified       | 2026-11-24 | 2026-11-27  |
+| Freshness reconciler (#3976) | developing-today/code | every 5 minutes + one pass at process start | live aggregator process only (live mode) | issue #3976 | `pm-stack/aggregator/src/freshness-reconcile.ts` (`RECONCILE_INTERVAL_MS`); started in `src/server.ts` live mode only | not recorded | Remove if the anti-entropy loop is retired; interval is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
+| Snapshot ingest | developing-today/code | every 5 minutes + immediate ingest at process start | live aggregator process only | — | `pm-stack/aggregator/src/server.ts` (`SNAPSHOT_INGEST_INTERVAL_MS`) | not recorded | Remove if collector feeds stop landing snapshots through the server-owned writer tick | not recorded | 2026-11-30 |
+| GitHub hot-list sync | developing-today/code | every 60 seconds + immediate sync at process start | live aggregator process only | — | `pm-stack/aggregator/src/server.ts` (`GITHUB_HOT_LIST_INTERVAL_MS`); the GitHub outcome sync rides the same tick | not recorded | Remove if the hot-list consumer is retired; timer is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
+| Watchdog derivation (#9991 escalation rides this tick) | developing-today/code | every 5 minutes + immediate run at process start | live aggregator process only (live mode) | — | `pm-stack/aggregator/src/server.ts` (`WATCHDOG_RUN_INTERVAL_MS`) | not recorded | Remove if watchdog derivation moves to another scheduler; timer is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
+| Alert engine tick (#3676) | developing-today/code | `cfg.alerts.tickMs` (default 60 seconds) | live aggregator process only (live mode) | issue #3676 | `pm-stack/aggregator/src/alerts.ts` (`startAlertEngine`); started in `src/server.ts` live mode only | not recorded | Remove if the alert throat's delivery/escalation engine is retired | not recorded | 2026-11-30 |
+| Actions-exec applier (#14043 S3) | developing-today/code | every 60 seconds (first pass 10 seconds after start) | live aggregator process only (live mode) | issue #14043 | `pm-stack/aggregator/src/actions-exec-apply.ts` (`startActionsExecApplier`); started in `src/server.ts` live mode only | not recorded | Remove if broker answers stop being applied in-process; timer is unref'd and does not keep the process alive | not recorded | 2026-11-30 |
+| Notify-relay heartbeat (#8569) | developing-today/code | every 60 seconds | live aggregator process only; a no-op until `PM_AGG_NOTIFY_RELAY_URL` is set | issue #8569 | `pm-stack/aggregator/src/notify-relay.ts` (`NOTIFY_RELAY_HEARTBEAT_MS`); started by `startNotifyRelay` in `src/server.ts` | not recorded | Remove if the pm-notify relay mirror is retired | not recorded | 2026-11-30 |
+
+Surface 6 amended 2026-11-30 by lane 0900-CN for issue #17393:
+seven rows (freshness reconciler, snapshot ingest, GitHub hot-list
+sync, watchdog derivation, alert engine tick, actions-exec applier,
+notify-relay heartbeat) were backfilled from a scripted census of
+the aggregator's live-mode interval loops at main `56da0dbdf0`
+(every `setInterval` loop started from
+`pm-stack/aggregator/src/server.ts` in live mode, diffed against
+this table — zero missing after this amendment).
 
 PM-core coexistence note (2026-11-27, issue #16056): the two PM-core rows
 above run the quota (15m) and fleet-feed (5m) cadences in-process in the
