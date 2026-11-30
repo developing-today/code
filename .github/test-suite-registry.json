@@ -1795,6 +1795,46 @@
       "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot)."
     },
     {
+      "id": "atlas-search.worker",
+      "paths": [
+        "pkgs/atlas-search/worker/test/admission.test.ts",
+        "pkgs/atlas-search/worker/test/audit_report.test.ts",
+        "pkgs/atlas-search/worker/test/body.test.ts",
+        "pkgs/atlas-search/worker/test/class_a_content.test.ts",
+        "pkgs/atlas-search/worker/test/do_shape.test.ts",
+        "pkgs/atlas-search/worker/test/freshness.test.ts",
+        "pkgs/atlas-search/worker/test/hot_cache.test.ts",
+        "pkgs/atlas-search/worker/test/hot_snapshot.test.ts",
+        "pkgs/atlas-search/worker/test/invalidation.test.ts",
+        "pkgs/atlas-search/worker/test/key.test.ts",
+        "pkgs/atlas-search/worker/test/mcp.test.ts",
+        "pkgs/atlas-search/worker/test/mcp_auth.test.ts",
+        "pkgs/atlas-search/worker/test/mcp_policy.test.ts",
+        "pkgs/atlas-search/worker/test/measurement.test.ts",
+        "pkgs/atlas-search/worker/test/read_path.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_do.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_history.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_state.test.ts",
+        "pkgs/atlas-search/worker/test/retained_object.test.ts",
+        "pkgs/atlas-search/worker/test/retention_report.test.ts",
+        "pkgs/atlas-search/worker/test/search_history.test.ts",
+        "pkgs/atlas-search/worker/test/service_scope.test.ts",
+        "pkgs/atlas-search/worker/test/space.test.ts",
+        "pkgs/atlas-search/worker/test/version.test.ts",
+        "pkgs/atlas-search/worker/test/worker.test.ts"
+      ],
+      "invocation": "cd pkgs/atlas-search/worker && npm ci && npm test",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-worker-tests.yml",
+        "job_step": "worker-tests / Run the atlas-search worker vitest suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [7683, 17890],
+      "notes": "Registered by #17890: the atlas-search cache Worker's vitest suite (25 test files under pkgs/atlas-search/worker/test/) was wired in atlas-search-worker-tests.yml (#7683) but had no registry entry in any status — only atlas-search.rust was registered — so the suite was invisible to the registry while check-suite-registry.sh read clean. The workflow asserts five suite files plus package.json/package-lock.json exist, then runs npm ci + npm test (vitest run; vitest.config.ts sets no include restriction, so all 25 test files execute). fetch-mock.ts and sql-raw.d.ts in the same directory are helpers, not suites. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "fleet.rust",
       "paths": ["pkgs/fleet/crates/**/src/**", "pkgs/fleet/crates/*/tests/*.rs"],
       "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked",
