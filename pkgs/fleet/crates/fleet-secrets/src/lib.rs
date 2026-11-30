@@ -624,6 +624,13 @@ fn resolve_with_retry(
                 if is_initial_refresh_unavailable(&err) {
                     return Err(err);
                 }
+                // The session broker's own dead-upstream frame
+                // (#17223) likewise names a leg that cannot answer
+                // at all — no upstream is listening — so retrying
+                // this leg only delays the chain's next source.
+                if is_dead_upstream_unavailable(&err) {
+                    return Err(err);
+                }
                 let elapsed = started.elapsed();
                 if elapsed >= policy.budget {
                     return Err(err);
@@ -649,6 +656,29 @@ fn resolve_with_retry(
 fn is_initial_refresh_unavailable(error: &SecretError) -> bool {
     matches!(error, SecretError::Unavailable { source: "secrets-broker", detail, .. }
         if detail.contains("secrets not loaded yet"))
+}
+
+/// The session broker answering for a dead upstream (#17223,
+/// the #17165 remainder lane 0212-CW diagnosed): when the
+/// secrets broker behind it is not listening at all, the
+/// session broker's `handle_request` cannot pass any upstream
+/// answer through and instead returns its own frame — HTTP 502
+/// with body `{"error": "broker: <why>"}` — which
+/// `broker_error_detail` renders into the detail as
+/// `secrets-broker answered HTTP 502: broker: …`. That shape is
+/// the session broker speaking, never the secrets broker: an
+/// upstream-generated 502 (e.g. `{"error": "bad gateway"}` from
+/// a live but failing secrets broker) passes through without
+/// the `broker:` prefix and stays retryable, because a live
+/// upstream mid-restart is exactly what the budget rides out.
+/// A dead upstream, by contrast, will not revive inside this
+/// leg's budget on its own — the 2026-11-30 wedge burned the
+/// full 120 s here before the `bws` fallback served the value —
+/// so fail over at once and let the chain's failure pacing
+/// govern re-probes.
+fn is_dead_upstream_unavailable(error: &SecretError) -> bool {
+    matches!(error, SecretError::Unavailable { source: "secrets-broker", detail, .. }
+        if detail.contains("answered HTTP 502: broker:"))
 }
 
 /// The ordered chain: broker protocol first, `bws` fallback (§1).
@@ -4150,6 +4180,53 @@ mod tests {
             "one prompt request reaches the broker"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn broker_dead_upstream_frame_returns_within_client_bound() {
+        // Oracle (#17223): the session broker's own dead-upstream
+        // frame — the production shape fleet-proxy's
+        // `handle_request` emits when no upstream answers — must
+        // not consume the restart retry budget before the
+        // resolver tries its next source. Exactly one request
+        // reaches the fake session broker.
+        let (source, handle, dir) = scripted_broker_replies(vec![(
+            502,
+            serde_json::json!({"error": "broker: connect to 127.0.0.1:4800: connection refused"}),
+        )]);
+        let started = Instant::now();
+        let result = source.resolve("wanted.name");
+        assert!(
+            matches!(result, Err(SecretError::Unavailable { .. })),
+            "got {result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            handle.join().unwrap(),
+            1,
+            "one prompt request reaches the broker"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dead_upstream_unavailable_fails_over_without_spending_restart_budget() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let out = resolve_with_retry(&test_retry_policy(), || {
+            calls.set(calls.get() + 1);
+            Err(SecretError::Unavailable {
+                source: "secrets-broker",
+                name: "x".to_string(),
+                detail: "secrets-broker answered HTTP 502: broker: connect to 127.0.0.1:4800: connection refused".to_string(),
+            })
+        });
+        assert!(matches!(out, Err(SecretError::Unavailable { .. })));
+        assert_eq!(
+            calls.get(),
+            1,
+            "dead-upstream frame should fall through immediately"
+        );
     }
 
     #[test]
