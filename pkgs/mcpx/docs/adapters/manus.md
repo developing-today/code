@@ -85,17 +85,76 @@ Manus runs no mcpx code. The entire compatibility surface is the MCP
 HTTP protocol between Manus's cloud and the exposed endpoint, plus the
 identity and scope absences in the capability map.
 
+## Authentication design (2026-11-29, #1861)
+
+Part one of the design-and-probe slice below, recorded against #1861's
+deferred security/auth tracker. The daemon's own auth design already
+exists (`docs/daemon-auth.md`, #13659); this section decides only what
+a Manus-facing exposure uses from it, and what it must not use.
+
+**Credential: a dedicated per-user key, `auth.mode=required`.** The
+exposed endpoint runs with `auth.mode=required`, and Manus holds one
+per-user key minted for that Manus account (label it for the account,
+e.g. `manus-<account>`), presented as a Bearer credential on every
+request — the shape Manus's key-based connector setup already stores.
+A presented key that is unknown or revoked is refused; there is no
+anonymous path. Two alternatives are rejected:
+
+- `transport.bearerToken` alone: it is a single shared token that
+  identifies nobody and grants everything to whoever holds it
+  (`docs/daemon-auth.md`, "Current ground"). A credential stored in a
+  third-party hosted account must be individually revocable, which a
+  shared token is not.
+- OAuth sign-in: the MCP authorization-server side is not implemented
+  (#1950; the conformance matrix records the server-side authz rows as
+  addressing the other side). Manus's sign-in route has nothing to
+  sign in against today. If #1950 lands, re-decide this paragraph;
+  until then the key is the only credential form with both ends real.
+
+**Transport: TLS in front, never plain HTTP.** The daemon serves no
+TLS of its own; its listeners are a unix socket and loopback TCP. A
+Manus-reachable endpoint is therefore the loopback daemon behind a
+TLS-terminating tunnel or reverse proxy that forwards to loopback —
+the daemon itself is never bound directly to a public interface for
+this. The key travels only inside that TLS leg and the loopback hop.
+
+**Exposure: a capability ceiling, not the whole daemon.** The Manus
+key carries a capability ceiling naming exactly the namespaces the
+connector is meant to reach (the `selected` shape in daemon-auth
+terms), never `full` and never `*`. Whoever can reach the daemon can
+run tools as its user, so the ceiling is the blast-radius control if
+the stored key leaks. Elicitation-dependent and write flows degrade
+as the capability map records: Manus offers no channel to answer an
+elicitation, so a flow that would ask simply cannot complete through
+this connector, and the ceiling should not pretend otherwise.
+
+**Identity consequence, unchanged.** The key identifies the
+credential — the principal the daemon's authorisation funnel records
+(#1968) — not a Manus task. It buys authentication and audit of the
+connector, not session attribution: requests still carry no Manus
+session identity, so `session`-scoped upstreams resolve per the
+unnamed-request row of `docs/spec/identity.md` (each request its own
+scope), and `cwd`/`repo`/`worktree` scopes degrade rather than
+inheriting the endpoint host's directories.
+
+**Rotation and revocation.** One key per Manus account; rotate by
+minting a replacement, updating the connector's stored credential,
+then revoking the old key. Revoke first and ask questions later on
+any suspected leak — revocation is per-key and immediate, which is
+the property the shared bearer token could not offer.
+
 ## Next implementation slice
 
 Before any endpoint is exposed: a two-part design-and-probe slice.
 First, the authentication design for a remotely reachable mcpx daemon
-endpoint, recorded against #1861's deferred security/auth tracker.
-Second, with that design in place, a single Manus task probe against a
-test endpoint: discover and call one tool, and capture exactly what
-identity, headers, and `_meta` the endpoint receives, so the
-attribution no-go above is either confirmed with evidence or replaced
-by what the probe actually observes. No connector recommendation for
-real use precedes that probe.
+endpoint, recorded against #1861's deferred security/auth tracker —
+**done, in the section above**. Second, with that design in place, a
+single Manus task probe against a test endpoint: discover and call
+one tool, and capture exactly what identity, headers, and `_meta`
+the endpoint receives, so the attribution no-go above is either
+confirmed with evidence or replaced by what the probe actually
+observes. No connector recommendation for real use precedes that
+probe.
 
 ## Evidence and sources
 
