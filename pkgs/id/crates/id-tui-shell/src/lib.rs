@@ -21,6 +21,7 @@
 //! pinning tests grow with them — the same progression the
 //! hardware shell (#10929) and the native shell (#10928) followed.
 
+pub mod default_view;
 pub mod frames;
 pub mod keys;
 pub mod present;
