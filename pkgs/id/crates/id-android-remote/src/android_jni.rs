@@ -15,9 +15,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{
-    RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr,
-};
+use crate::{RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr};
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<jlong, Arc<SessionControl>>>> =
@@ -262,11 +260,9 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTap(
     held_ms: jlong,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Ok(x), Ok(y), Ok(held_ms)) = (
-            u16::try_from(x),
-            u16::try_from(y),
-            u64::try_from(held_ms),
-        ) else {
+        let (Ok(x), Ok(y), Ok(held_ms)) =
+            (u16::try_from(x), u16::try_from(y), u64::try_from(held_ms))
+        else {
             return 0;
         };
         let queued = SESSIONS
