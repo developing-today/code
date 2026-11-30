@@ -617,24 +617,30 @@ impl Engine {
     /// made it, or the successor a transfer removal in that position reissued it to (design
     /// §4 D2). A grant re-anchored at the group has no grantor and matches no author.
     fn is_grantor_of_record(
-        &self,
+        &mut self,
         by_id: &BTreeMap<Hash, &Event>,
         grant: Hash,
         author: Key,
         seen: &BTreeSet<Hash>,
     ) -> bool {
-        let Some(target) = self.grants.get(&grant) else {
+        // Copied out of the grant before the loop: `successors_of` borrows the engine
+        // mutably.
+        let Some((target_group, target_from)) = self
+            .grants
+            .get(&grant)
+            .map(|target| (target.group, target.from))
+        else {
             return false;
         };
-        if target.from == Some(author) {
+        if target_from == Some(author) {
             return true;
         }
-        let Some(original) = target.from else {
+        let Some(original) = target_from else {
             return false;
         };
         let grant_past = causal_past(by_id, &[grant]);
         self.removals.values().any(|removal| {
-            removal.group == target.group
+            removal.group == target_group
                 && removal.member == original
                 && seen.contains(&removal.id)
                 && self.settled.contains(&removal.id)
@@ -642,7 +648,7 @@ impl Engine {
                 && causal_past(by_id, &[removal.id]).contains(&grant)
                 && match removal.mode {
                     RemoveMode::Transfer(opts) => self
-                        .successors_of(by_id, target.group, removal, opts.successor)
+                        .successors_of(by_id, target_group, removal, opts.successor)
                         .contains(&author),
                     _ => false,
                 }
@@ -651,7 +657,7 @@ impl Engine {
 
     /// The accounts a transfer names as the successor that reissues the removed member's grants.
     fn successors_of(
-        &self,
+        &mut self,
         by_id: &BTreeMap<Hash, &Event>,
         group: Hash,
         removal: &Removal,
