@@ -12,9 +12,9 @@ Default members are 19 packages: the root plus 18 crates. Six crates —
 the three shell crates (`id-native-shell`, `id-hw-shell`, `id-tui-shell`),
 `id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` — are
 workspace members but not default members, so a plain `cargo build` in
-`pkgs/id/` never acquires the Bevy desktop or shell dependencies. Two vendored
-crates, `vendor/p2panda-sync` and `vendor/p2panda-encryption`, are
-excluded from the workspace.
+`pkgs/id/` never acquires the Bevy desktop or shell dependencies. Three vendored
+crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
+`vendor/kdl` fork — are excluded from the workspace.
 
 The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
