@@ -28,7 +28,6 @@ import (
 //	exitchild                                         (one frame, exit 3)
 //	floodchild                                        (flood > any socket buffer, then exit)
 //	burstchild                                        (numbered burst, then echo)
-//	echochild                                         (echo stdin to stdout)
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -45,9 +44,6 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case "burstchild":
 			runBurstChild()
-			os.Exit(0)
-		case "echochild":
-			_, _ = io.Copy(os.Stdout, os.Stdin)
 			os.Exit(0)
 		}
 	}
