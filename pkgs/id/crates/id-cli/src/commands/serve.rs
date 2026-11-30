@@ -108,15 +108,6 @@ use gossip::{
     run_gossip_loop, select_stale_probe_batch, unix_now,
 };
 
-use worlds::{
-    OUTBOX_FLUSH_SECS, ServeWorlds, ad_now, ad_transports, allowed_caps, discover_platform_dir,
-    mail_sink, partition_create_refused, resolve_compiler, resolve_network_overrides,
-    serve_groups_log_path, visible_worlds, world_visible,
-};
-pub use worlds::{
-    DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, WORLDS_DIR, build_access_policy,
-    resolve_world_idle_secs, world_dir,
-};
 #[cfg(feature = "web")]
 use startup::build_blob_gate;
 #[cfg(feature = "world")]
@@ -126,6 +117,15 @@ pub use startup::{
 #[cfg(feature = "world")]
 use startup::{
     serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
+};
+pub use worlds::{
+    DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, WORLDS_DIR, build_access_policy,
+    resolve_world_idle_secs, world_dir,
+};
+use worlds::{
+    OUTBOX_FLUSH_SECS, ServeWorlds, ad_now, ad_transports, allowed_caps, discover_platform_dir,
+    mail_sink, partition_create_refused, resolve_compiler, resolve_network_overrides,
+    serve_groups_log_path, visible_worlds, world_visible,
 };
 
 /// Print a status line to stdout **without panicking** if stdout is gone.

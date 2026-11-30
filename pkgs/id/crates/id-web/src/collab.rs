@@ -376,8 +376,8 @@ impl Document {
                 doc_model.1 = DocModel::from_doc(&base, self.mode);
                 doc_model.0 = base;
             }
-            let model = check_steps_in_doc(schema, &doc_model.1, steps)
-                .map_err(StepsRejected::Invalid)?;
+            let model =
+                check_steps_in_doc(schema, &doc_model.1, steps).map_err(StepsRejected::Invalid)?;
             let size = model.content_size();
             doc_model.1 = model;
             size

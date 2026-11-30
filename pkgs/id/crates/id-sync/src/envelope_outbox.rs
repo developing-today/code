@@ -697,10 +697,7 @@ fn commit_with_parent_sync(
     let mut line = serde_json::to_string(record)?;
     line.push('\n');
     let created = !path.exists();
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(line.as_bytes())?;
     file.sync_data()?;
     if created {

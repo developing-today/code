@@ -116,9 +116,10 @@ pub fn resolve_did_plc(
     plc_base: &str,
 ) -> Result<ResolvedIdentity> {
     let url = format!("{}/{did}/log", plc_base.trim_end_matches('/'));
-    let body = fetcher
-        .get(&url)
-        .map_err(|message| Error::Fetch { url: url.clone(), message })?;
+    let body = fetcher.get(&url).map_err(|message| Error::Fetch {
+        url: url.clone(),
+        message,
+    })?;
     let log_json: serde_json::Value = serde_json::from_slice(&body)?;
     let verified = plc::verify_log(&log_json)?;
     if verified.did != did {
@@ -142,16 +143,19 @@ pub fn resolve_did_web(fetcher: &mut dyn Fetcher, did: &str) -> Result<ResolvedI
     let parts: Vec<&str> = rest.split(':').collect();
     let host = parts[0].replace("%3A", ":");
     if host.is_empty() {
-        return Err(Error::InvalidDid(format!("did:web with empty host: {did:?}")));
+        return Err(Error::InvalidDid(format!(
+            "did:web with empty host: {did:?}"
+        )));
     }
     let url = if parts.len() == 1 {
         format!("https://{host}/.well-known/did.json")
     } else {
         format!("https://{host}/{}/did.json", parts[1..].join("/"))
     };
-    let body = fetcher
-        .get(&url)
-        .map_err(|message| Error::Fetch { url: url.clone(), message })?;
+    let body = fetcher.get(&url).map_err(|message| Error::Fetch {
+        url: url.clone(),
+        message,
+    })?;
     let doc_json: serde_json::Value = serde_json::from_slice(&body)?;
     let document = DidDocument::from_json(&doc_json)?;
     identity_from_document(did, document)
@@ -179,9 +183,10 @@ pub fn resolve_handle(
         }
     }
     let url = format!("https://{handle}/.well-known/atproto-did");
-    let body = fetcher
-        .get(&url)
-        .map_err(|message| Error::Fetch { url: url.clone(), message })?;
+    let body = fetcher.get(&url).map_err(|message| Error::Fetch {
+        url: url.clone(),
+        message,
+    })?;
     let text = String::from_utf8_lossy(&body);
     let did = text.trim().to_string();
     if !did.starts_with("did:") || did.contains(char::is_whitespace) {

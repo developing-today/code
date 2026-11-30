@@ -40,10 +40,10 @@ impl<'a> PdsClient<'a> {
 
     fn get_json(&mut self, path_and_query: &str) -> Result<Json> {
         let url = format!("{}{path_and_query}", self.endpoint);
-        let body = self
-            .fetcher
-            .get(&url)
-            .map_err(|message| Error::Fetch { url: url.clone(), message })?;
+        let body = self.fetcher.get(&url).map_err(|message| Error::Fetch {
+            url: url.clone(),
+            message,
+        })?;
         Ok(serde_json::from_slice(&body)?)
     }
 

@@ -241,7 +241,10 @@ mod tests {
         let mut records = BTreeMap::new();
         for key in &keys {
             let record = Value::Map(vec![
-                ("$type".to_string(), Value::Text("app.bsky.feed.post".to_string())),
+                (
+                    "$type".to_string(),
+                    Value::Text("app.bsky.feed.post".to_string()),
+                ),
                 ("text".to_string(), Value::Text(format!("post for {key}"))),
             ]);
             let record_bytes = record.encode_canonical().unwrap();
@@ -295,10 +298,7 @@ mod tests {
             ("did".to_string(), Value::Text(DID.to_string())),
             ("prev".to_string(), Value::Null),
             ("rev".to_string(), Value::Text(REV.to_string())),
-            (
-                "sig".to_string(),
-                Value::Bytes(sig.to_bytes().to_vec()),
-            ),
+            ("sig".to_string(), Value::Bytes(sig.to_bytes().to_vec())),
             ("version".to_string(), Value::Int(3)),
         ]);
         let commit_bytes = commit.encode_canonical().unwrap();

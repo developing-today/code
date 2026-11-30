@@ -779,7 +779,10 @@ fn push_tokens(tokens: &mut Vec<Token>, node: &Value, schema: StepSchema, depth:
     };
     let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
     if kind == "text" {
-        let len = node.get("text").and_then(Value::as_str).map_or(0, utf16_len);
+        let len = node
+            .get("text")
+            .and_then(Value::as_str)
+            .map_or(0, utf16_len);
         if len > 0 {
             tokens.push(Token::Text {
                 len,
@@ -1219,10 +1222,7 @@ fn nfa_closure(terms: &[ExprTerm], states: &mut std::collections::BTreeSet<NfaSt
         let mut added = false;
         let snapshot: Vec<NfaState> = states.iter().copied().collect();
         for (index, count) in snapshot {
-            if index < terms.len()
-                && count >= terms[index].min
-                && states.insert((index + 1, 0))
-            {
+            if index < terms.len() && count >= terms[index].min && states.insert((index + 1, 0)) {
                 added = true;
             }
         }
@@ -1275,9 +1275,9 @@ fn nfa_accepts(terms: &[ExprTerm], states: &std::collections::BTreeSet<NfaState>
 /// (`ContentMatch` matching a whole fragment, minimum counts and
 /// ordering included).
 fn expr_matches(terms: &[ExprTerm], kinds: &[&str]) -> bool {
-    let states = kinds
-        .iter()
-        .fold(nfa_start(terms), |states, kind| nfa_feed(terms, &states, kind));
+    let states = kinds.iter().fold(nfa_start(terms), |states, kind| {
+        nfa_feed(terms, &states, kind)
+    });
     nfa_accepts(terms, &states)
 }
 
@@ -1590,8 +1590,8 @@ fn apply_replace(
 
     // The replacement itself: the slice's fragment minus the
     // boundary tokens its open depths cut through, spliced in.
-    let Some(middle) = frag_tokens
-        .get(open_start as usize..frag_tokens.len().saturating_sub(open_end as usize))
+    let Some(middle) =
+        frag_tokens.get(open_start as usize..frag_tokens.len().saturating_sub(open_end as usize))
     else {
         return Err("the slice's open depths are inconsistent with the replaced range".to_owned());
     };
@@ -1613,10 +1613,7 @@ fn apply_replace(
     // from the shallower of the join depth and the shared depth
     // down. (Shallower ancestors keep the child they had, whose own
     // check below covers the change.)
-    let inserted = middle
-        .iter()
-        .map(Token::size)
-        .fold(0, u64::saturating_add);
+    let inserted = middle.iter().map(Token::size).fold(0, u64::saturating_add);
     let forest = parse_forest(&result);
     let shallowest = shared.min(join_depth) as usize;
     let mut paths = ancestor_paths(&forest, from);
@@ -1983,8 +1980,7 @@ fn apply_step_in_doc_inner(
                 ("image", "src") => {
                     if !value.is_some_and(Value::is_string) {
                         return Err(
-                            "attribute step sets a non-string `src` on an `image` node"
-                                .to_owned(),
+                            "attribute step sets a non-string `src` on an `image` node".to_owned()
                         );
                     }
                 }
@@ -2800,7 +2796,10 @@ mod tests {
                               {"type": "text", "text": "x",
                                "marks": [{"type": "strong"}]}]}});
         let reason = refused_in_doc(&doc, step);
-        assert!(reason.contains("Invalid content for node code_block"), "{reason}");
+        assert!(
+            reason.contains("Invalid content for node code_block"),
+            "{reason}"
+        );
         // A list item rebuilt without its leading paragraph:
         // `paragraph block*` is a full match, counts included.
         let doc = json!({"type": "doc", "content": [
@@ -2809,7 +2808,10 @@ mod tests {
         let step = json!({"stepType": "replace", "from": 2, "to": 4,
                           "slice": {"content": [{"type": "blockquote"}]}});
         let reason = refused_in_doc(&doc, step);
-        assert!(reason.contains("Invalid content for node list_item"), "{reason}");
+        assert!(
+            reason.contains("Invalid content for node list_item"),
+            "{reason}"
+        );
         // Emptying a table cell: `paragraph+` admits no empty cell.
         let doc = json!({"type": "doc", "content": [
             {"type": "table", "content": [
@@ -2819,7 +2821,10 @@ mod tests {
                             {"type": "text", "text": "x"}]}]}]}]}]});
         let step = json!({"stepType": "replace", "from": 3, "to": 6, "slice": {}});
         let reason = refused_in_doc(&doc, step);
-        assert!(reason.contains("Invalid content for node table_cell"), "{reason}");
+        assert!(
+            reason.contains("Invalid content for node table_cell"),
+            "{reason}"
+        );
     }
 
     #[test]
