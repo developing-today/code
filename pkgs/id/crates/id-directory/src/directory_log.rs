@@ -382,7 +382,14 @@ mod tests {
 
     #[test]
     fn merge_is_commutative_associative_and_idempotent() {
-        for seed in 1..=25_u64 {
+        // #15142: 10 seeds, not 25 — each seed signs a fresh 60-record
+        // log and verifies ~90 inserts across its three samples, all
+        // to re-check the same three algebraic identities (measured
+        // 19.450s at 25 seeds in isolation, run 46465560826). Ten
+        // independent random logs keep the conflict mix (four authors,
+        // colliding Lamport steps) at the instance count this module's
+        // other algebraic tests use.
+        for seed in 1..=10_u64 {
             let mut rng = Draw(seed * 0x9E37_79B9 + 1);
             let all = records(&mut rng);
             let a = sample(&mut rng, &all);
