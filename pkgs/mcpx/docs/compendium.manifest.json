@@ -1096,6 +1096,13 @@
       "note": "docs-history change fragment for #14072 (generated public-client table); history metadata consumed by the docs-history tooling, not a compendium page"
     },
     {
+      "path": "docs/changes/doc-01-contract.md",
+      "chapter": null,
+      "role": "not-compendium",
+      "lines": 3,
+      "note": "docs-history change fragment for DOC-01 operator and contributor contract in docs/story.md; consumed by the docs-history tooling, not a compendium page"
+    },
+    {
       "path": "docs/index.md",
       "chapter": null,
       "role": "not-compendium",

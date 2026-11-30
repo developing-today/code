@@ -3102,6 +3102,46 @@ The walk above is the whole interface: `ls` to see what exists, `search` to
 find a tool, `types` to load one namespace, `run` to do the work. Everything
 else in this document is detail underneath those four verbs.
 
+## Operator and contributor contract (DOC-01)
+<!-- id: operator-and-contributor-contract-doc-01 since: unreleased -->
+
+The contract with the humans and agents who operate and change mcpx, in the
+shape of the fleet package's DOC-01 (#10728):
+
+- **The surface is the code.** The CLI dispatch table, the settings registry
+  (`mcpx config --schema --plumbing`), the generated `/v1` OpenAPI document
+  (`mcpx openapi`), and `pkg/client` are the authority on what mcpx can do.
+  Documentation — this README (`docs/story.md`, symlinked from `README.md`),
+  the book under `docs/`, and [`docs/coverage.md`](./coverage.md) — must not
+  present a designed spelling as shipped. Where a doc and the code disagree,
+  the code wins and the disagreement is fixed or filed as an issue in the
+  same pass it is found.
+- **The book is part of the same change.** Any change to a command, flag,
+  setting, default, `/v1` route, MCP protocol obligation, or operational
+  procedure updates the matching chapter of `docs/` in the same change.
+  Automated gates hold this true: `TestCommittedRegionsAreCurrent`
+  (`internal/refdoc`), `TestTheDocumentationListsEverySetting` and
+  `TestEveryDocumentHasAChapter` (`internal/settings`),
+  `TestEveryDispatchedCommandIsDeclared` and `TestStoryDocumentIsCurrent`
+  (`internal/cli`), and `TestEveryDocumentationLinkResolves`
+  (`internal/defaults`). Prose edits to `docs/*.md` also require a
+  `docs/changes/` fragment (or trivial marker) checked by `tools/docs-history`
+  in `mcpx.yml`.
+- **The build and symlink contract are mechanical.** `create-missing = false`
+  in `book.toml` makes a missing `SUMMARY.md` chapter a build
+  failure, never a stub; `.#mcpx-docs` (`mcpx-docs.yml`) gates on
+  `tools/docs-twins` twin currency and publishes at the repository Pages root
+  (`https://developing-today.github.io/code/`). `README.md` must remain a
+  symlink (git mode `120000`) to `docs/story.md` — see
+  [`docs/release-runbook.md`](./release-runbook.md) for the story vs.
+  feature-list split.
+- **Policy ceilings and isolation are boundaries, not conventions.**
+  Capability ceilings, session-scoped process isolation, and credential
+  boundaries are enforced by the daemon and supervisor, never by client
+  goodwill or documentation notes. Live programme state and dependency
+  tracking live in [`docs/program/issue-map.md`](./program/issue-map.md) and
+  [`docs/program/high-level-roadmap.md`](./program/high-level-roadmap.md).
+
 ## Notes and links
 
 - [`AGENTS.md`](../AGENTS.md) — the instruction file abridged above. This is
