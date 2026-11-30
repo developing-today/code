@@ -9,12 +9,12 @@ acceptance 5 and the v1 operational integration. Design:
 
 ## Wire the door
 
-| Setting                | Where                  | What it is                                                                                     |
-| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
-| `KV_LIBSQL_URL`        | `[vars]` of the Worker | The shared primary, `libsql://…` or `https://…`. When it is unset, the door answers 503.       |
-| `KV_LIBSQL_AUTH_TOKEN` | Worker secret          | The primary's Turso token. Only the Worker holds it, and it is never given to hosts or agents. |
-| `KV_GROUP_LIBSQL_URLS` | `[vars]` of the Worker | Granted group databases, as a JSON object mapping database name to its `libsql://…` or `https://…` URL. Unset means no group databases: the group door answers 503. |
-| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret   | The group databases' Turso tokens, as a JSON object mapping database name to token. A database with no entry is reached without one. Only the Worker holds them. |
+| Setting                       | Where                  | What it is                                                                                                                                                          |
+| ----------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KV_LIBSQL_URL`               | `[vars]` of the Worker | The shared primary, `libsql://…` or `https://…`. When it is unset, the door answers 503.                                                                            |
+| `KV_LIBSQL_AUTH_TOKEN`        | Worker secret          | The primary's Turso token. Only the Worker holds it, and it is never given to hosts or agents.                                                                      |
+| `KV_GROUP_LIBSQL_URLS`        | `[vars]` of the Worker | Granted group databases, as a JSON object mapping database name to its `libsql://…` or `https://…` URL. Unset means no group databases: the group door answers 503. |
+| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret          | The group databases' Turso tokens, as a JSON object mapping database name to token. A database with no entry is reached without one. Only the Worker holds them.    |
 
 The door runs the schema migrations itself, from the catalogue, the first
 time an isolate serves a request. A failed migration is retried on the next

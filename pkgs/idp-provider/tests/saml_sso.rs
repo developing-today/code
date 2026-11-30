@@ -1,6 +1,7 @@
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use flate2::{write::DeflateEncoder, Compression};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use flate2::{Compression, write::DeflateEncoder};
 use idp_provider::{
+    Config, Jwk, Jwks,
     audit::AuditLog,
     build_app_with_saml_metadata,
     flow::FlowState,
@@ -8,10 +9,9 @@ use idp_provider::{
     registry::{Account, Client, Identity, ProviderConfig, SamlSp},
     saml::MetadataSigner,
     signing::TokenSigner,
-    Config, Jwk, Jwks,
 };
 use rand_core::OsRng;
-use rsa::{pkcs1::DecodeRsaPrivateKey, traits::PublicKeyParts, RsaPrivateKey, RsaPublicKey};
+use rsa::{RsaPrivateKey, RsaPublicKey, pkcs1::DecodeRsaPrivateKey, traits::PublicKeyParts};
 use samael::{
     idp::{IdentityProvider, KeyType, Rsa as SamaelRsa},
     metadata::EntityDescriptor,
@@ -242,7 +242,9 @@ async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
         Some("Example User")
     );
     let events = audit.entries().unwrap();
-    assert!(events
-        .iter()
-        .any(|entry| entry.endpoint == "saml" && entry.reason == "assertion_issued"));
+    assert!(
+        events
+            .iter()
+            .any(|entry| entry.endpoint == "saml" && entry.reason == "assertion_issued")
+    );
 }

@@ -47,7 +47,7 @@ machine, same upstream set:
 
 ## 3. Pre-registered decision thresholds
 
-Decided from the numbers, per the spec — registered here *before* any
+Decided from the numbers, per the spec — registered here _before_ any
 measurement exists, so they cannot be fitted to a result:
 
 - **Adopt (pilot succeeds):** the Rust slice delivers ≥ 2× throughput

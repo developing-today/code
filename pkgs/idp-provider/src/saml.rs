@@ -14,7 +14,7 @@ use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
 use samael::{
     attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},
-    idp::response_builder::{build_response_template, ResponseAttribute},
+    idp::response_builder::{ResponseAttribute, build_response_template},
     schema::{Assertion, AttributeStatement, AudienceRestriction, Conditions},
     signature::{DigestAlgorithm, Signature},
     traits::ToXml,

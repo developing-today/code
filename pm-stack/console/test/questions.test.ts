@@ -299,7 +299,10 @@ describe("the edge, with the laptop away", () => {
 describe("submitQuestionAnswers", () => {
   test("the submissions go to the Worker's answers endpoint, secret in hand, and its outcomes come back", async () => {
     const asked: { url: string; method?: string; authorization?: string; body?: string }[] = [];
-    const fetchImpl = (async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    const fetchImpl = (async (
+      url: string,
+      init?: { method?: string; headers?: Record<string, string>; body?: string },
+    ) => {
       asked.push({ url, method: init?.method, authorization: init?.headers?.Authorization, body: init?.body });
       return {
         ok: true,
@@ -347,7 +350,12 @@ describe("submitQuestionAnswers", () => {
       json: async () => ({ error: "no definitions stored for this set" }),
     })) as never;
     await expect(
-      submitQuestionAnswers(SOURCE, "set-b", [{ ledgerId: "ledger-1", qid: "ledger-1#1", kind: "answered", optionId: "yes" }], fetchImpl),
+      submitQuestionAnswers(
+        SOURCE,
+        "set-b",
+        [{ ledgerId: "ledger-1", qid: "ledger-1#1", kind: "answered", optionId: "yes" }],
+        fetchImpl,
+      ),
     ).rejects.toThrow(/answered 404/);
   });
 });

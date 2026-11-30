@@ -206,7 +206,8 @@ export async function appendDecisionEventsVerbatim(eventsFile: string, events: D
   if (events.length === 0) return;
   await serializeAppend(eventsFile, async () => {
     await mkdir(dirname(eventsFile), { recursive: true });
-    const lines = events.map((e) => JSON.stringify({ ...e, payload: sanitizePayload(e.payload ?? {}) })).join("\n") + "\n";
+    const lines =
+      events.map((e) => JSON.stringify({ ...e, payload: sanitizePayload(e.payload ?? {}) })).join("\n") + "\n";
     await appendFile(eventsFile, lines, "utf8");
   });
 }

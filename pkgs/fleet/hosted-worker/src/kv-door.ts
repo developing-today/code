@@ -500,11 +500,7 @@ export function assertKvGroupStatements(statements: KvStatement[]): void {
  * `kv_grants` row on the shared primary naming this database, the
  * address's registry and the address's namespace. One pipeline,
  * read-only. */
-export async function checkKvGrants(
-  primary: KvPrimary,
-  database: string,
-  addresses: ScopedAddress[],
-): Promise<void> {
+export async function checkKvGrants(primary: KvPrimary, database: string, addresses: ScopedAddress[]): Promise<void> {
   const requests: unknown[] = addresses.map((a) => ({
     type: "execute",
     stmt: {
@@ -568,11 +564,7 @@ export async function handleKvGroupPipeline(
   const addresses = authorizeKvStatements(statements, ctx);
   assertKvGroupStatements(statements);
   if (addresses.length === 0) {
-    throw new FailClosed(
-      403,
-      "namespace_not_granted",
-      "the batch names no namespace a grant could authorize",
-    );
+    throw new FailClosed(403, "namespace_not_granted", "the batch names no namespace a grant could authorize");
   }
   await ensureKvMigrated(primary);
   await checkKvGrants(primary, database, addresses);

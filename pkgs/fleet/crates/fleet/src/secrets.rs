@@ -39,8 +39,8 @@
 
 use fleet_config::Config;
 use fleet_secrets::{
-    dual_put, pending_record_name, BrokerSource, BwsStore, DirectBrokerSource, OpSource, OpStore,
-    OpTokenRunner, Resolver, Scope, SecretError, SecretStore, StoreKind, StoreSelection,
+    BrokerSource, BwsStore, DirectBrokerSource, OpSource, OpStore, OpTokenRunner, Resolver, Scope,
+    SecretError, SecretStore, StoreKind, StoreSelection, dual_put, pending_record_name,
 };
 
 const EXIT_OK: i32 = 0;

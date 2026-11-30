@@ -121,7 +121,7 @@ if [ "${dg_deleted_files:-0}" -gt "$dg_max_files" ]; then
   echo "autocommit: MASS DELETION staged in $d: $dg_deleted_files files deleted (limit $dg_max_files), $dg_deleted_lines lines deleted vs $dg_added_lines added — refusing to commit; if this deletion is deliberate, commit it by hand or via PR (code#17173)" >&2
   exit 1
 fi
-if [ "${dg_deleted_lines:-0}" -gt "$dg_max_lines" ] && [ "${dg_deleted_lines:-0}" -gt $(( (dg_added_lines + 1) * dg_ratio )) ]; then
+if [ "${dg_deleted_lines:-0}" -gt "$dg_max_lines" ] && [ "${dg_deleted_lines:-0}" -gt $(((dg_added_lines + 1) * dg_ratio)) ]; then
   echo "autocommit: MASS DELETION staged in $d: $dg_deleted_lines lines deleted vs $dg_added_lines added (>${dg_ratio}x and >$dg_max_lines lines), $dg_deleted_files files deleted — refusing to commit; if this deletion is deliberate, commit it by hand or via PR (code#17173)" >&2
   exit 1
 fi

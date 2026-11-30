@@ -31,7 +31,17 @@ test("health answers publicly with the hosted door's identity", async () => {
   };
   assert.equal(body.status, "ok");
   assert.equal(body.service, "fleet-hosted");
-  assert.deepEqual(body.doors, ["stamping", "query", "queue", "ingestion", "sync", "bridge", "kv", "kv-upload", "secrets"]);
+  assert.deepEqual(body.doors, [
+    "stamping",
+    "query",
+    "queue",
+    "ingestion",
+    "sync",
+    "bridge",
+    "kv",
+    "kv-upload",
+    "secrets",
+  ]);
   assert.deepEqual(body.auth, { rp_configured: true, tenancy_configured: true, service_auth_configured: true });
 });
 

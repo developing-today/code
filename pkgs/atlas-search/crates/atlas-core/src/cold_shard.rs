@@ -736,13 +736,14 @@ pub fn compact_shard(
     let mut vectors: Vec<(String, Vec<f32>)> = Vec::new();
     for e in &manifest.vector_table {
         if live_refs.contains(e.span_ref.as_str()) {
-            let v = read_vector(&unpacked, &e.span_ref, manifest.vector_dimensions)
-                .ok_or_else(|| {
+            let v = read_vector(&unpacked, &e.span_ref, manifest.vector_dimensions).ok_or_else(
+                || {
                     ColdShardError::Packing(format!(
                         "vector for span {} is unreadable in shard {}",
                         e.span_ref, manifest.shard_id
                     ))
-                })?;
+                },
+            )?;
             vectors.push((e.span_ref.clone(), v));
         }
     }
@@ -785,7 +786,6 @@ pub fn compact_shard(
         surviving_versions,
     })
 }
-
 
 // ---------------------------------------------------------------- tests
 
@@ -1025,8 +1025,7 @@ mod tests {
     fn compaction_partial_retirement_successor_roundtrips() {
         let req = crate::cold_roundtrip::sample_pack_request("none");
         let source = pack(&req).expect("sample packs");
-        let retired: std::collections::BTreeSet<(u64, u64)> =
-            [(7, 1)].into_iter().collect();
+        let retired: std::collections::BTreeSet<(u64, u64)> = [(7, 1)].into_iter().collect();
         let outcome = compact_shard(&source, &retired, &compaction_req())
             .expect("partial retirement compacts");
         let CompactionOutcome::Successor {
@@ -1124,8 +1123,7 @@ mod tests {
     fn compaction_rejects_unknown_and_empty_retirement() {
         let req = crate::cold_roundtrip::sample_pack_request("none");
         let source = pack(&req).expect("sample packs");
-        let unknown: std::collections::BTreeSet<(u64, u64)> =
-            [(42, 1)].into_iter().collect();
+        let unknown: std::collections::BTreeSet<(u64, u64)> = [(42, 1)].into_iter().collect();
         assert!(compact_shard(&source, &unknown, &compaction_req()).is_err());
         let empty: std::collections::BTreeSet<(u64, u64)> = Default::default();
         assert!(compact_shard(&source, &empty, &compaction_req()).is_err());
@@ -1139,8 +1137,7 @@ mod tests {
     fn compaction_zstd_successor_roundtrips() {
         let req = crate::cold_roundtrip::sample_pack_request("zstd");
         let source = pack(&req).expect("sample packs");
-        let retired: std::collections::BTreeSet<(u64, u64)> =
-            [(9, 1)].into_iter().collect();
+        let retired: std::collections::BTreeSet<(u64, u64)> = [(9, 1)].into_iter().collect();
         let outcome = compact_shard(&source, &retired, &compaction_req())
             .expect("zstd partial retirement compacts");
         let CompactionOutcome::Successor { bytes, .. } = outcome else {
@@ -1153,5 +1150,4 @@ mod tests {
             assert_eq!(hex(Sha256::digest(&recon)), v.content_hash);
         }
     }
-
 }

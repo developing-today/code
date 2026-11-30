@@ -63,7 +63,10 @@ const O = (globalThis as unknown as { PMOutbox: Record<string, unknown> }).PMOut
   seal(entry: Entry, key: CryptoKey): Promise<{ id: string; sealed: number }>;
   unseal(record: unknown, key: CryptoKey | null): Promise<Entry | null>;
   sealBytes(bytes: BufferSource, key: CryptoKey): Promise<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }>;
-  unsealBytes(sealed: { iv: BufferSource; data: BufferSource } | null, key: CryptoKey | null): Promise<ArrayBuffer | null>;
+  unsealBytes(
+    sealed: { iv: BufferSource; data: BufferSource } | null,
+    key: CryptoKey | null,
+  ): Promise<ArrayBuffer | null>;
   sealedStore(records: Store, keyOf: () => Promise<CryptoKey | null>): Store;
   TIMELY: string[];
   STALE_NOTE: string;

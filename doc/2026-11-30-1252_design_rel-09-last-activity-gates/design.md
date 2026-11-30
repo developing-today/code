@@ -21,7 +21,7 @@ edge behaviours decide whether that merge is safe:
 ## 2. Definitions
 
 - **Activity watermark** `W(entity)`: the greatest `(source_ts, source_seq)`
-  pair the reconciler has *applied* for an entity, where `source_ts` is the
+  pair the reconciler has _applied_ for an entity, where `source_ts` is the
   producer's event timestamp and `source_seq` is a per-producer monotonic
   sequence when one exists (delivery GUID order is not a sequence; see §4).
 - **Invalidating activity**: any applied event that changes an entity's
@@ -29,9 +29,9 @@ edge behaviours decide whether that merge is safe:
   - A1 state transitions (open/close/reopen, label/assignee changes that alter routing),
   - A2 lease events (acquire, heartbeat, release, expiry),
   - A3 content mutations (body/comment edits that change acceptance criteria or blockers),
-  - A4 external signals (webhook redeliveries with a *newer* payload hash).
-  Pure reads, reactions, and duplicate deliveries with an identical payload
-  hash are **not** invalidating.
+  - A4 external signals (webhook redeliveries with a _newer_ payload hash).
+    Pure reads, reactions, and duplicate deliveries with an identical payload
+    hash are **not** invalidating.
 - **Gate snapshot** `G(entity) = (W, lease_holder, lease_expiry, status)` taken
   atomically from the authority store at decision time.
 
@@ -40,7 +40,7 @@ edge behaviours decide whether that merge is safe:
 - A completion or lease-revocation decision MUST re-read `G(entity)`
   immediately before committing and MUST abort if `W` advanced past the
   snapshot's watermark or the lease holder changed. The compare-and-swap is on
-  `(entity_id, W, status)`; a failed CAS is a *stale decision*, logged and
+  `(entity_id, W, status)`; a failed CAS is a _stale decision_, logged and
   re-queued, never retried blindly.
 - **Refresh→merge residual race**: between the final refresh and the merge
   commit there is an irreducible window. The design bounds it rather than
@@ -66,7 +66,7 @@ edge behaviours decide whether that merge is safe:
   tombstones).
 - **Out-of-order**: an event whose `(source_ts, source_seq)` is below
   `W(entity)` and whose payload hash differs from the applied event at that
-  position is a *conflict*, not a duplicate: it is journalled and surfaced to
+  position is a _conflict_, not a duplicate: it is journalled and surfaced to
   the reconciler as A4 activity; it never overwrites newer applied state.
 - Redelivery of an already-applied event is a no-op that returns the original
   application result (idempotent receiver), satisfying C-R140/C-R145-class
@@ -79,7 +79,7 @@ reaches a terminal state:
 
 - **Late duplicates** (dedupe hit): no-op, as §4.
 - **Late new activity** (A1–A4 with a newer watermark): does NOT mutate the
-  terminal entity. It creates a *post-completion journal entry* linked to the
+  terminal entity. It creates a _post-completion journal entry_ linked to the
   entity, and:
   - A1 reopen-class activity files/follows a reopen proposal (a new issue or a
     status proposal on the existing one) — resurrection is always an explicit,
@@ -96,19 +96,19 @@ reaches a terminal state:
 
 ## 6. Invariants (test oracles)
 
-1. *No stale completion*: if invalidating activity is applied between gate
+1. _No stale completion_: if invalidating activity is applied between gate
    snapshot and commit, the commit does not land. Oracle: interleaving test
    injecting A1–A4 at each point of the decision path; expected = CAS abort
    with the matching reason code.
-2. *Duplicate safety*: applying the same delivery twice yields the same store
+2. _Duplicate safety_: applying the same delivery twice yields the same store
    state as applying it once. Oracle: property test over generated event
    streams with duplication/reordering; expected = state equality after
    dedupe, journal equality modulo dedupe no-ops.
-3. *Terminal monotonicity*: no delivery sequence moves an entity out of a
+3. _Terminal monotonicity_: no delivery sequence moves an entity out of a
    terminal state. Oracle: model-based test over the state machine; expected =
    terminal states absorbing for all A1–A4 inputs, with journal entries for
    each non-duplicate late event.
-4. *No silent loss*: every received delivery has exactly one recorded outcome.
+4. _No silent loss_: every received delivery has exactly one recorded outcome.
    Oracle: delivery/outcome ledger reconciliation count in the property tests
    above.
 

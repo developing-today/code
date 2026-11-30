@@ -2122,7 +2122,9 @@ impl OpSource {
     /// chain error. Once built, the source's own reads stay loud
     /// (`Unavailable`, never a fabricated `NotFound`).
     pub fn discover(runner: Box<dyn CommandRunner>, field: Option<&str>) -> Option<OpSource> {
-        let raw = runner.run("op", &["vault", "list", "--format", "json"]).ok()?;
+        let raw = runner
+            .run("op", &["vault", "list", "--format", "json"])
+            .ok()?;
         let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
         let vaults = parsed.as_array()?;
         let mut names = Vec::with_capacity(vaults.len());
@@ -2409,7 +2411,7 @@ pub trait SecretStore {
     /// Store `value` under `name` with `stamp` as the write-time
     /// sync metadata, or without metadata when `stamp` is None.
     fn write_secret(&self, name: &str, value: &str, stamp: Option<&str>)
-        -> Result<(), SecretError>;
+    -> Result<(), SecretError>;
 }
 
 impl SecretStore for BwsStore {
@@ -2940,7 +2942,10 @@ mod tests {
 
     fn vault_list_runner(
         body: Result<String, String>,
-    ) -> (Box<dyn CommandRunner>, std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
+    ) -> (
+        Box<dyn CommandRunner>,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    ) {
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         (
             Box::new(FakeVaultList {
@@ -2961,7 +2966,10 @@ mod tests {
         ));
         let source = OpSource::discover(runner, None).unwrap();
         assert_eq!(source.vault(), "fleet-backup");
-        assert_eq!(source.reference("some-name"), "op://fleet-backup/some-name/credential");
+        assert_eq!(
+            source.reference("some-name"),
+            "op://fleet-backup/some-name/credential"
+        );
         let calls = calls.lock().unwrap();
         assert_eq!(calls[0], ["vault", "list", "--format", "json"]);
     }
@@ -2974,7 +2982,7 @@ mod tests {
         // Several visible vaults: never guess — the vault must be
         // named explicitly.
         let (runner, _) = vault_list_runner(Ok(
-            serde_json::json!([{"name": "a"}, {"name": "b"}]).to_string(),
+            serde_json::json!([{"name": "a"}, {"name": "b"}]).to_string()
         ));
         assert!(OpSource::discover(runner, None).is_none());
     }
@@ -2988,8 +2996,7 @@ mod tests {
         assert!(OpSource::discover(runner, None).is_none());
         let (runner, _) = vault_list_runner(Ok("not json".to_string()));
         assert!(OpSource::discover(runner, None).is_none());
-        let (runner, _) =
-            vault_list_runner(Ok(serde_json::json!([{"id": "v1"}]).to_string()));
+        let (runner, _) = vault_list_runner(Ok(serde_json::json!([{"id": "v1"}]).to_string()));
         assert!(OpSource::discover(runner, None).is_none());
     }
 

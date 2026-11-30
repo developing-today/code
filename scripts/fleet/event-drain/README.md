@@ -44,7 +44,7 @@ Design record: `doc/2026-11-26T07-52-58Z_design_c2_event_pipeline/`
 
 ## Running the drain
 
-Observe-only is the default (reports what it *would* ensure,
+Observe-only is the default (reports what it _would_ ensure,
 writes nothing):
 
 ```

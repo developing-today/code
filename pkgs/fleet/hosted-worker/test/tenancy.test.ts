@@ -115,14 +115,10 @@ test("composite: on a key collision the primary record stands (#17074)", async (
   // recorded in both sources resolves to the primary's record.
   const sha = await sha256Hex("shared-token");
   const primary = new FixtureTenancyDirectory({
-    service_tokens: [
-      { sha256: sha, binding_id: BINDING_A, routes: ["stamping"], active: true },
-    ],
+    service_tokens: [{ sha256: sha, binding_id: BINDING_A, routes: ["stamping"], active: true }],
   });
   const extra = new FixtureTenancyDirectory({
-    service_tokens: [
-      { sha256: sha, binding_id: BINDING_B, routes: ["queue"], active: true },
-    ],
+    service_tokens: [{ sha256: sha, binding_id: BINDING_B, routes: ["queue"], active: true }],
   });
   const dir = new CompositeTenancyDirectory([primary, extra]);
   const hit = await dir.findServiceToken(sha);

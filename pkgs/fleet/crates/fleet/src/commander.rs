@@ -61,8 +61,9 @@ struct Client {
 /// the bare token, mode 0600). An unreadable or empty file is an
 /// error naming the path — never the value.
 fn bearer_from_provisioned_file(path: &str) -> Result<String, String> {
-    let raw = std::fs::read_to_string(path)
-        .map_err(|e| format!("commander bearer file {path} (from {BEARER_FILE_ENV}) unreadable: {e}"))?;
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        format!("commander bearer file {path} (from {BEARER_FILE_ENV}) unreadable: {e}")
+    })?;
     let bearer = raw.trim().to_string();
     if bearer.is_empty() {
         return Err(format!(
@@ -547,8 +548,7 @@ mod tests {
     #[test]
     fn provisioned_bearer_file_contents_are_the_bearer() {
         // Oracle: the provisioned file's trimmed contents.
-        let dir = std::env::temp_dir()
-            .join(format!("fleet-commander-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fleet-commander-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bearer");
         std::fs::write(&path, "  token-abc\n").unwrap();
@@ -565,8 +565,8 @@ mod tests {
         // yields a bearer.
         let missing = std::env::temp_dir().join("fleet-commander-no-such-file-uc");
         assert!(bearer_from_provisioned_file(missing.to_str().unwrap()).is_err());
-        let dir = std::env::temp_dir()
-            .join(format!("fleet-commander-test-empty-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("fleet-commander-test-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bearer");
         std::fs::write(&path, "  \n").unwrap();

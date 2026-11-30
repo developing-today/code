@@ -313,7 +313,9 @@ export function taskPageSql(filter: TaskPageFilter): { where: string; args: SqlP
     args.push(filter.dedupeKey);
   }
   if (filter.depDueBefore !== undefined) {
-    conds.push("status = 'blocked' AND blocked_deps IS NOT NULL AND (dep_next_recheck_at IS NULL OR dep_next_recheck_at <= ?)");
+    conds.push(
+      "status = 'blocked' AND blocked_deps IS NOT NULL AND (dep_next_recheck_at IS NULL OR dep_next_recheck_at <= ?)",
+    );
     args.push(filter.depDueBefore);
   }
   const orderBy =

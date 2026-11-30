@@ -395,7 +395,10 @@ export async function submitQuestionAnswers(
   return {
     setId,
     outcomes,
-    applied: typeof body.applied === "number" && Number.isFinite(body.applied) ? body.applied : outcomes.filter((o) => o.applied).length,
+    applied:
+      typeof body.applied === "number" && Number.isFinite(body.applied)
+        ? body.applied
+        : outcomes.filter((o) => o.applied).length,
     eventIds,
   };
 }

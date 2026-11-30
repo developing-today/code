@@ -96,7 +96,10 @@ pub(crate) fn cache_addrs(
     }
     if let Some(url) = config.gh_cache_cf_url() {
         let cf = chain::parse_tier_entry(&url)?;
-        if tiers.iter().any(|t| matches!(t, chain::CacheTier::Https(_))) {
+        if tiers
+            .iter()
+            .any(|t| matches!(t, chain::CacheTier::Https(_)))
+        {
             // An explicit list entry already placed a CF tier;
             // list position is chain position — do not add a
             // second one.
