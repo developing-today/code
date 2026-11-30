@@ -62,7 +62,7 @@ An unknown `--max-sensitivity` is likewise never silently clamped: on the standa
 
 ## `search`: flag table
 
-All 44 flags of `search` are listed below, in three groups: the verb's own flags, the flattened backend group (shared with `get-chunk`), and the flattened vector group (`search` only). Defaults stated here are the literal defaults; the query-parameter defaults derive from the shared contract file `query-parameters-v1.json`.
+All 47 flags of `search` are listed below, in three groups: the verb's own flags, the flattened backend group (shared with `get-chunk`), and the flattened vector group (`search` only). Defaults stated here are the literal defaults; the query-parameter defaults derive from the shared contract file `query-parameters-v1.json`.
 
 ### Search flags
 
