@@ -88,7 +88,7 @@ impl SamlRuntime {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct SsoParams {
+pub struct SsoParams {
     #[serde(rename = "SAMLRequest")]
     saml_request: Option<String>,
     #[serde(rename = "RelayState")]
