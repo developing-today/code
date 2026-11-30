@@ -92,6 +92,38 @@ jobs:
         run: |
           test -f scripts/test_fleet_binding_history.py
           python3 -I -m unittest discover -s scripts -p 'test_fleet_binding_history.py' -v
+      - name: Run ainventory gather tests (#17748)
+        run: |
+          test -f scripts/test_ainventory_gather.py
+          python3 -I -m unittest discover -s scripts -p 'test_ainventory_gather.py' -v
+      - name: Run change ledger tests (#17748)
+        run: |
+          test -f scripts/test_change_ledger.py
+          python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v
+      - name: Run fleet DNS cold-start tests (#17748)
+        run: |
+          test -f scripts/test_fleet_dns_cold_start.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_dns_cold_start.py' -v
+      - name: Run fleet machine placement tests (#17748)
+        run: |
+          test -f scripts/test_fleet_machine_placement.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_placement.py' -v
+      - name: Run fleet machine watchdog tests (#17748)
+        run: |
+          test -f scripts/test_fleet_machine_watchdog.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_watchdog.py' -v
+      - name: Run fleet schedule registry roster tests (#17748)
+        run: |
+          test -f scripts/test_fleet_schedule_registry_roster.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_schedule_registry_roster.py' -v
+      - name: Run validate fleet machine registry tests (#17748)
+        run: |
+          test -f scripts/test_validate_fleet_machine_registry.py
+          python3 -I -m unittest discover -s scripts -p 'test_validate_fleet_machine_registry.py' -v
+      - name: Run world bench profile tests (#17748)
+        run: |
+          test -f scripts/test_world_bench_profile.py
+          python3 -I -m unittest discover -s scripts -p 'test_world_bench_profile.py' -v
       - name: Run graph encoding bake-off report check (#10219)
         run: |
           test -f doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/test_validate_real_encoding_bakeoff.py
