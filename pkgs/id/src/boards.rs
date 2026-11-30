@@ -2772,6 +2772,11 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // #15142: 64 cases, not the 256 default — each case signs and
+        // inserts ~8 board objects (measured 22.6s at 256 cases in
+        // isolation, run 46325434537); same trade-off as the other
+        // crypto-heavy proptests in this workspace.
         #[test]
         fn rules_resolution_is_independent_of_insertion_order(
             additional in prop::collection::vec((1_u64..=3, "[a-z0-9]{0,8}"), 0..6)
