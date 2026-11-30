@@ -76,17 +76,28 @@ traffic.
 
 Cloudflare does not generate Version URLs for Workers with Durable Objects.
 This Worker uses `BUNDLE_FLIGHT`, so the upload workflow does not assign a
-preview alias, send requests to a purported preview URL, enable public
-preview access, or use production refresh secrets for test traffic. No
-independent isolated private staging workflow exists yet. As a result,
-`cold-store-rehydrator-promote` fails closed unless given a successful trusted
-run of `.github/workflows/cold-store-rehydrator-private-staging.yml` with an
-`cold-store-rehydrator-private-staging-evidence` artifact. That evidence must
-identify the exact upload run, version ID, and source SHA, report
-`result: "passed"`, and assert isolated private staging with no production
-secrets or production-resource access. Do not add such a workflow until its
-isolation and runtime bindings can be independently verified. Until then,
-production promotion is unavailable through Actions.
+preview alias or use production secrets for test traffic. After upload, dispatch
+`.github/workflows/cold-store-rehydrator-private-staging.yml` with the successful
+upload run ID. It validates that run against GitHub, downloads its exact version
+record and `cold-store-rehydrator-bundle` artifact, checks out that run's
+`head_sha`, and deploys the bundle only to `cold-store-rehydrator-staging` with
+the separate `cold-store-manifest-staging` D1 database. The staging-only
+credentials are synthetic; the smoke checks exercise `/health`, unauthenticated
+fetch, unknown-hash handling, and the expected fail-closed Google token-exchange
+failure for a synthetic manifest row. The workflow publishes the exact
+`cold-store-rehydrator-private-staging-evidence` artifact required by promote.
+
+The evidence binds `upload_run_id`, `version_id`, and `worker_sha` and asserts
+`result: "passed"`, isolated private staging, no production secrets, and no
+production resources touched. `.github/workflows/cold-store-rehydrator-promote.yml`
+continues to fail closed unless this trusted evidence is present and matches the
+upload. Promotion also compares the current serving deployment fingerprint
+with the exact baseline captured by the successful upload run. It refuses a
+stale or malformed artifact and refuses to promote a version unless its tag
+matches the uploaded source SHA and required secret binding names. A local
+operator invocation cannot bypass this gate. The D1 and Durable Object bindings,
+the existing SQLite `BundleFlight` class, the original `workers.dev` route, and
+production storage remain unchanged.
 
 If private staging is later implemented, promotion also compares the current
 serving deployment fingerprint with the exact baseline captured by the
