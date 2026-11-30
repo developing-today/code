@@ -513,6 +513,13 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 /// Plumbing refusals keep the Worker's idiom: a 401 is a rejected
 /// token and other >= 400 statuses name their error — both die
 /// with exit 3, exactly as the direct legs treat them.
+///
+/// A served envelope gains one additive key, `hosted_door`, naming
+/// the door that answered (#17074 item 3 — the same additive-key
+/// pattern as the mode line): consumers read the fields they know,
+/// and route-reporting callers (`fleet queue health`, and through
+/// it `fleet agent doctor`) can name the route instead of a bare
+/// "answers".
 pub(super) fn finish_hosted_response(
     status: u64,
     text: &str,
@@ -532,9 +539,13 @@ pub(super) fn finish_hosted_response(
             .to_string();
         die(3, &format!("hosted queue door at {base} answered HTTP {status}: {msg}"));
     }
-    parsed.map_err(|e| {
+    let mut parsed = parsed.map_err(|e| {
         format!("hosted queue door answered HTTP {status} with invalid JSON body: {e}")
-    })
+    })?;
+    if let Some(obj) = parsed.as_object_mut() {
+        obj.insert("hosted_door".to_string(), json!(base));
+    }
+    Ok(parsed)
 }
 
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
@@ -1153,11 +1164,16 @@ mod bounded_tests {
     fn hosted_response_passes_the_envelope_through_at_200() {
         // Oracle (#17074): the door answers every verb outcome at
         // HTTP 200 with the broker envelope as the body — success
-        // and {ok:false} alike pass through untouched, because
-        // callers branch on the envelope, not the status.
+        // and {ok:false} alike pass through, because callers branch
+        // on the envelope, not the status. The one addition is the
+        // `hosted_door` marker naming the door that answered
+        // (item 3: route reporting for health/doctor).
         let out = finish_hosted_response(200, "{\"ok\":true,\"row\":{}}", "https://door.example")
             .unwrap();
-        assert_eq!(out, json!({"ok": true, "row": {}}));
+        assert_eq!(
+            out,
+            json!({"ok": true, "row": {}, "hosted_door": "https://door.example"})
+        );
         let out = finish_hosted_response(
             200,
             "{\"ok\":false,\"exit\":4,\"error\":\"no eligible task\"}",
@@ -1165,6 +1181,7 @@ mod bounded_tests {
         )
         .unwrap();
         assert_eq!(out.get("ok"), Some(&json!(false)));
+        assert_eq!(out.get("hosted_door"), Some(&json!("https://door.example")));
         // A malformed successful body is an Err, never a Null the
         // caller could mistake for an empty result.
         assert!(finish_hosted_response(200, "not json", "https://door.example").is_err());
