@@ -1,0 +1,149 @@
+{
+  "repo": "developing-today/code",
+  "captured_at_utc": "2026-11-30T08:00:00Z",
+  "labels": [
+    {"id": "LA_blocked", "name": "status/blocked"},
+    {"id": "LA_waitdep", "name": "status/waiting-dependency"},
+    {"id": "LA_inprog", "name": "status/in-progress"},
+    {"id": "LA_inprog_us", "name": "status/in_progress"},
+    {"id": "LA_inrev", "name": "status/in-review"},
+    {"id": "LA_triaged", "name": "status/triaged"},
+    {"id": "LA_triage", "name": "status/needs-triage"},
+    {"id": "LA_ready", "name": "status/ready"},
+    {"id": "LA_parked", "name": "status/parked"},
+    {"id": "LA_done", "name": "status/done"},
+    {"id": "LA_c_inrev", "name": "status:in-review"},
+    {"id": "LA_c_todo", "name": "status:to-do"},
+    {"id": "LA_c_blocked", "name": "status:blocked"},
+    {"id": "LA_c_done", "name": "status:done"},
+    {"id": "LA_q_blocked", "name": "queue/blocked"},
+    {"id": "LA_q_queued", "name": "queue/queued"},
+    {"id": "LA_q_parked", "name": "queue/parked"},
+    {"id": "LA_held", "name": "held"},
+    {"id": "LA_u_owned", "name": "user/owned"},
+    {"id": "LA_dnm", "name": "do-not-merge"},
+    {"id": "LA_dnae", "name": "do-not-auto-edit"},
+    {"id": "LA_u_esc", "name": "user/escalated"},
+    {"id": "LA_u_rev", "name": "user/review"},
+    {"id": "LA_p_high", "name": "priority/high"},
+    {"id": "LA_expedite", "name": "expedite"}
+  ],
+  "pull_requests": [
+    {"id": "PR_16943", "number": 16943, "title": "draft: ref #13793", "state": "OPEN", "is_draft": true, "updated_at": "2026-11-30T06:03:00Z"},
+    {"id": "PR_14826", "number": 14826, "title": "draft: targets #14665", "state": "OPEN", "is_draft": true, "updated_at": "2026-11-29T02:46:00Z"},
+    {"id": "PR_13371", "number": 13371, "title": "draft: targets #13349", "state": "OPEN", "is_draft": true, "updated_at": "2026-11-30T04:52:00Z"},
+    {"id": "PR_16878", "number": 16878, "title": "DO NOT MERGE until gateway token lands", "state": "OPEN", "is_draft": false, "updated_at": "2026-11-29T10:00:00Z"}
+  ],
+  "issues": [
+    {"id": "I_1086", "number": 1086, "title": "TALM + Talos bootstrap", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_1097", "number": 1097, "title": "NIC verification", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/parked"]},
+    {"id": "I_1184", "number": 1184, "title": "Parent at 100-cap", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/parked", "queue/parked"],
+      "sub_issues": [
+        {"id": "I_1182", "number": 1182, "state": "OPEN", "title": "Open child 1"},
+        {"id": "I_1224", "number": 1224, "state": "OPEN", "title": "Open child 2"},
+        {"id": "I_2001", "number": 2001, "state": "CLOSED", "title": "Closed child 1"},
+        {"id": "I_2002", "number": 2002, "state": "CLOSED", "title": "Closed child 2"}
+      ],
+      "sub_issues_total": 4, "sub_issues_completed": 2
+    },
+    {"id": "I_1241", "number": 1241, "title": "D5-c stale blocked", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked", "queue/blocked"]},
+    {"id": "I_1248", "number": 1248, "title": "Umbrella blocker", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_1400", "number": 1400, "title": "Active umbrella", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress"],
+      "blocked_by": [{"id": "I_1248", "number": 1248, "state": "OPEN"}]
+    },
+    {"id": "I_4825", "number": 4825, "title": "Recently touched D5-c", "state": "OPEN", "updated_at": "2026-11-30T07:55:00Z", "labels": ["status/waiting-dependency"]},
+    {"id": "I_5030", "number": 5030, "title": "Design review", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_5203", "number": 5203, "title": "In progress but blocked", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress"],
+      "blocked_by": [{"id": "I_1097", "number": 1097, "state": "OPEN"}]
+    },
+    {"id": "I_6067", "number": 6067, "title": "Lab prep 1", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked"],
+      "blocked_by": [
+        {"id": "I_6073", "number": 6073, "state": "OPEN"},
+        {"id": "I_6074", "number": 6074, "state": "OPEN"},
+        {"id": "I_6075", "number": 6075, "state": "OPEN"}
+      ],
+      "blocking": [{"id": "I_6068", "number": 6068, "state": "OPEN"}]
+    },
+    {"id": "I_6068", "number": 6068, "title": "Lab prep 2", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"],
+      "blocked_by": [{"id": "I_6067", "number": 6067, "state": "OPEN"}]
+    },
+    {"id": "I_6073", "number": 6073, "title": "Dell switch 1", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["user/escalated", "status/triaged"],
+      "blocking": [{"id": "I_6067", "number": 6067, "state": "OPEN"}, {"id": "I_6077", "number": 6077, "state": "OPEN"}]
+    },
+    {"id": "I_6074", "number": 6074, "title": "Dell switch 2", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["user/escalated", "status/triaged"],
+      "blocking": [{"id": "I_6067", "number": 6067, "state": "OPEN"}, {"id": "I_6077", "number": 6077, "state": "OPEN"}]
+    },
+    {"id": "I_6075", "number": 6075, "title": "Dell switch 3", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["user/escalated", "status/triaged"],
+      "blocking": [{"id": "I_6067", "number": 6067, "state": "OPEN"}, {"id": "I_6077", "number": 6077, "state": "OPEN"}]
+    },
+    {"id": "I_6077", "number": 6077, "title": "Switch post-rack", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked"],
+      "blocked_by": [
+        {"id": "I_6073", "number": 6073, "state": "OPEN"},
+        {"id": "I_6074", "number": 6074, "state": "OPEN"},
+        {"id": "I_6075", "number": 6075, "state": "OPEN"}
+      ]
+    },
+    {"id": "I_6276", "number": 6276, "title": "Silently unblocked D2", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["queue/queued", "status/waiting-dependency"],
+      "blocked_by": [{"id": "I_1067", "number": 1067, "state": "CLOSED"}]
+    },
+    {"id": "I_6284", "number": 6284, "title": "Safe probe target", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/needs-triage"],
+      "blocked_by": [{"id": "I_10695", "number": 10695, "state": "CLOSED", "closed_at": "2026-11-26T08:07:11Z"}]
+    },
+    {"id": "I_8581", "number": 8581, "title": "Parked root", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/parked", "queue/parked"],
+      "blocking": [{"id": "I_8583", "number": 8583, "state": "OPEN"}]
+    },
+    {"id": "I_8583", "number": 8583, "title": "Blocked by #8581", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked"],
+      "blocked_by": [{"id": "I_8581", "number": 8581, "state": "OPEN"}],
+      "blocking": [{"id": "I_8585", "number": 8585, "state": "OPEN"}]
+    },
+    {"id": "I_8585", "number": 8585, "title": "Transitive dependent of #8581", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked"],
+      "blocked_by": [{"id": "I_8583", "number": 8583, "state": "OPEN"}]
+    },
+    {"id": "I_9155", "number": 9155, "title": "Production rollout gate", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_9365", "number": 9365, "title": "Blocker A for #9366", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_9366", "number": 9366, "title": "Open blocked missing status/blocked", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"],
+      "blocked_by": [{"id": "I_9365", "number": 9365, "state": "OPEN"}]
+    },
+    {"id": "I_9434", "number": 9434, "title": "CEN-04 landed root", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status:in-review"],
+      "blocking": [{"id": "I_9448", "number": 9448, "state": "OPEN"}]
+    },
+    {"id": "I_9443", "number": 9443, "title": "DEP-03 landed root", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["queue/queued"]},
+    {"id": "I_9448", "number": 9448, "title": "user/review blocked in-progress", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress", "user/review", "status:to-do"],
+      "blocked_by": [{"id": "I_9434", "number": 9434, "state": "OPEN"}]
+    },
+    {"id": "I_9491", "number": 9491, "title": "SEL-01 landed root", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status:to-do"]},
+    {"id": "I_10155", "number": 10155, "title": "Unblocked by closed #9084", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked", "queue/blocked"],
+      "blocked_by": [{"id": "I_9084", "number": 9084, "state": "CLOSED"}],
+      "parent": {"id": "I_9136", "number": 9136, "state": "CLOSED", "title": "Closed parent"}
+    },
+    {"id": "I_10389", "number": 10389, "title": "Design Mill umbrella", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_10390", "number": 10390, "title": "Design Mill child", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"],
+      "parent": {"id": "I_8986", "number": 8986, "state": "OPEN", "title": "Old parent"}
+    },
+    {"id": "I_10697", "number": 10697, "title": "Hosted worlds deployment pack", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_11754", "number": 11754, "title": "Guest claim & sign-in", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_11757", "number": 11757, "title": "Negative-test suite", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_13105", "number": 13105, "title": "Atlas D1 read-path", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_13107", "number": 13107, "title": "Atlas D1 measurement", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_13685", "number": 13685, "title": "Rollout design gate", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged"]},
+    {"id": "I_14403", "number": 14403, "title": "Prose rollout gated issue", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/blocked"],
+      "blocked_by": [{"id": "I_14400", "number": 14400, "state": "CLOSED"}]
+    },
+    {"id": "I_14866", "number": 14866, "title": "Workers + D1 umbrella", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["priority/critical", "status:in-review"]},
+    {"id": "I_14942", "number": 14942, "title": "CF-2 unblocked", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress"]},
+    {"id": "I_14943", "number": 14943, "title": "CF-3 blocked user/review", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress", "user/review"],
+      "blocked_by": [{"id": "I_14942", "number": 14942, "state": "OPEN"}]
+    },
+    {"id": "I_14944", "number": 14944, "title": "CF-4 unblocked", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress"]},
+    {"id": "I_14946", "number": 14946, "title": "CF-6 blocked in-progress", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/in-progress"],
+      "blocked_by": [{"id": "I_14944", "number": 14944, "state": "OPEN"}]
+    },
+    {"id": "I_14952", "number": 14952, "title": "CF-12 blocked needs-triage", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/needs-triage"],
+      "blocked_by": [{"id": "I_14944", "number": 14944, "state": "OPEN"}]
+    },
+    {"id": "I_16050", "number": 16050, "title": "External R2 secret sync", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["priority/high", "status/needs-triage"]},
+    {"id": "I_20001", "number": 20001, "title": "Multi-status collision + legacy", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["status/triaged", "status/ready", "status:to-do"]},
+    {"id": "I_20002", "number": 20002, "title": "Queue vs status contradiction", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["queue/blocked", "status/ready"]},
+    {"id": "I_20003", "number": 20003, "title": "Held safety stop issue", "state": "OPEN", "updated_at": "2026-11-29T12:00:00Z", "labels": ["held", "status:to-do"]}
+  ]
+}
