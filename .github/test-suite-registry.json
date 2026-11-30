@@ -170,6 +170,20 @@
       "status": "mapped"
     },
     {
+      "id": "id.browser.conformance",
+      "paths": ["pkgs/id/browser/test/indexeddb_conformance.test.ts"],
+      "invocation": "cd pkgs/id/browser && npm test (node --experimental-transform-types --test test/indexeddb_conformance.test.ts; requires a Chromium/Chrome binary on PATH or CHROMIUM_BIN)",
+      "venue": {
+        "workflow": ".github/workflows/id-browser-tests.yml",
+        "job_step": "browser-tests / Run the id browser IndexedDB conformance suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17818, 9082, 17808],
+      "notes": "Wired by #17818: the IndexedDB adapter conformance suite (#9082) was run by no workflow and unregistered. Its verdict requires a real browser engine (headless Chromium over CDP); the dedicated id-browser-tests.yml runs on ubuntu-latest, whose image ships google-chrome — an accepted findChromium candidate — and the step asserts the suite file and a browser binary exist before running, so a browser-less runner fails loudly instead of passing silently."
+    },
+    {
       "id": "id.roc.library",
       "paths": ["pkgs/id/examples/roc-world/**", "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh"],
       "invocation": "bash scripts/roc-test.sh (roc-test flake check)",
