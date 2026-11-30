@@ -356,15 +356,16 @@ func TestStateDirectoryIsReachableAsASetting(t *testing.T) {
 	// The daemon's supervisor and its fake server are the other half of
 	// the leak: supervisors are built to outlive the daemon, and this
 	// daemon's supervisor did not register under paths.state at all —
-	// the daemon's registry handoff keys supervisor sockets by the
-	// state directory the mcpclient layer derives from the environment
-	// (MCPX_STATE_DIR, which this test removed, so for this env:
-	// $HOME/.local/state/mcpx, with HOME=<dir>/home). Every reap keyed
-	// on paths.state — stop's included — therefore misses it, and so
-	// does the StopSupervisors in newEnv's cleanup, which aims at the
-	// env's original MCPX_STATE_DIR. Retire it here, under the
-	// directory it actually registered under.
-	supervisorState := filepath.Join(e.dir, "home", ".local", "state", "mcpx")
+	// the supervised transport keys supervisor sockets by the state
+	// directory the mcpclient layer derives from the environment
+	// (MCPX_STATE_DIR first, which this test removed; then
+	// $XDG_STATE_HOME/mcpx — and the harness sets XDG_STATE_HOME to
+	// <dir>/.local/state for every child). Every reap keyed on
+	// paths.state — stop's included — therefore misses it, and so does
+	// the StopSupervisors in newEnv's cleanup, which aims at the env's
+	// MCPX_STATE_DIR. Retire it here, under the directory it actually
+	// registered under.
+	supervisorState := filepath.Join(e.dir, ".local", "state", "mcpx")
 	if err := testsupport.StopSupervisors(supervisorState); err != nil {
 		t.Fatalf("stop the supervisors this test's daemon started: %v", err)
 	}
