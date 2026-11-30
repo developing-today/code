@@ -7,9 +7,10 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts five front doors — **stamping, query, queue, ingestion,
-sync** — plus a session registry over one shared auth/tenancy plumbing
-layer. Work enqueued at the hosted queue door is claimed at the native
+Worker puts nine front doors — the five component-C doors of the
+design, **stamping, query, queue, ingestion, sync**, and the four
+doors added after them, **bridge, kv, kv-upload, secrets** — plus a
+session registry over one shared auth/tenancy plumbing layer. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
 
@@ -32,7 +33,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all five doors
+is true of the code — `/capabilities` reports all nine doors
 `state: "live"` and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
@@ -81,7 +82,16 @@ collision, so issuance and revocation never rewrite the primary),
 parses to null and the dependent path fails closed; it never falls
 open.
 
-## The five doors
+## The doors
+
+The first five doors below are the component-C design set of #9081
+§3.1. Four more doors were added after them by their own slices —
+bridge (#14373), kv (#13316), kv-upload (#13318) and secrets
+(#17180) — and `/capabilities` and `/health` now report all nine.
+Each door is a section here except where a door has its own chapter:
+the bridge door is covered with the bridge itself in
+[The bridge: fleet messaging](bridge.md), and the two kv doors with
+the kv reference ([fleet kv](../reference/kv.md)).
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -190,11 +200,36 @@ disagrees — `src/capabilities.ts` marks the door live and
 `src/routes/sync.ts` implements it — and this chapter follows the
 code (disagreement D31).
 
+### Bridge
+
+The bridge door (#14373, `src/routes/bridge.ts`) wires the `bridge`
+domain to the message bridge over its service binding, with the PM
+stack's own credential: `POST /v1/bridge/send` sends, and
+`GET /v1/bridge/agents` and `GET /v1/bridge/messages` read the
+registry and the fleet message log. The PM service API and the
+console's edge share this one send path. The bridge itself — the
+mailbox model, registration and groups — has its own chapter,
+[The bridge: fleet messaging](bridge.md).
+
+### KV and KV-upload
+
+The kv door (#13316, `src/routes/kv.ts`) is the hosted front door
+for the fleet-kv store: it answers the libsql pipeline shape at
+`POST /v1/kv/v2/pipeline` and
+`POST /v1/kv/groups/:database/v2/pipeline`. Its companion, the
+kv-upload door (#13318, same route module), carries the blob side —
+`PUT /v1/kv/blobs` uploads, `POST /v1/kv/blobs/capability` mints the
+upload capability, `GET /v1/kv/blobs/read` reads back and
+`POST /v1/kv/blobs/purge` purges — and has its own service-token
+scope: a token needs the `kv-upload` door in its route scope to use
+the blob routes. Both doors are covered with the store itself in
+[fleet kv](../reference/kv.md).
+
 ## The secrets door
 
 The secrets door (#17180, `src/secrets-door.ts`,
 `src/routes/secrets.ts`) is the `secrets` domain's hosted front door,
-added after the five doors above. `GET /v1/secrets/lookup?name=<name>`
+added after the doors above. `GET /v1/secrets/lookup?name=<name>`
 answers a by-name lookup from the Cloudflare-side store and names its
 route (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
 is the sync path's write side, keeping that store current from the
