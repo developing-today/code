@@ -220,6 +220,14 @@ jobs:
         run: |
           test -f infra/laptop-db-backup/tests/test_restore_drill.py
           python3 -I infra/laptop-db-backup/tests/test_restore_drill.py
+      - name: Run dot-bridge chatgpt server regression tests (#17745)
+        run: |
+          test -f pkgs/dot-bridge/chatgpt/test_server.py
+          python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v
+      - name: Run dot-bridge slack bridge regression tests (#17745)
+        run: |
+          test -f pkgs/dot-bridge/slack/test_bridge.py
+          python3 -I -m unittest discover -s pkgs/dot-bridge/slack -p 'test_bridge.py' -v
 
       - name: Run fleet ci-silence checker tests (#17716)
         run: |
