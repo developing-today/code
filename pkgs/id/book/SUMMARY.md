@@ -114,7 +114,5 @@
   - [Design archive review](research/archive-review.md)
   - [ID design history and decisions carried forward](research/research-archive.md)
   - [Design review of the 41 open design-labeled ID issues](research/design-review.md)
-  - [ID issue map](research/issue-map.md)
   - [Route each open issue to its next proof](research/roadmap-routing.md)
-  - [ID issue census update, November 23, 2026](research/issue-map-delta.md)
   - [Maintaining and publishing the ID book](research/landing.md)
