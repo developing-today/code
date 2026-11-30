@@ -13784,10 +13784,11 @@ mod schedule_tests {
         );
         // Version 17 (#14731, the presentation policy) is no longer the
         // newest: version 18 (#8282 slice 6, template role definitions)
-        // superseded it, and version 19 (#13938 item 1, append stamps)
-        // is the newest version this binary reads.
+        // superseded it, version 19 (#13938 item 1, append stamps)
+        // superseded that, and version 20 (#13938 item 2, mirror
+        // position receipts) is the newest version this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
     }
 
     #[tokio::test]
