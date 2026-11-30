@@ -599,6 +599,194 @@ pub fn read_vector(
     Some(v)
 }
 
+// ---------------------------------------------------------------- compaction
+
+/// A compaction request (design §8): the retention engine (#6041)
+/// names the versions of one shard it has retired; compaction
+/// produces the shard's successor. Identity fields for the
+/// successor are supplied by the caller (the mover / catalog
+/// writer), never invented here.
+#[derive(Clone, Debug)]
+pub struct CompactionRequest {
+    /// shard_id minted for the successor shard.
+    pub new_shard_id: String,
+    /// RFC 3339 pack time of the successor.
+    pub created_at: String,
+    /// Writer identity for the successor.
+    pub created_by: String,
+    /// Compaction run id, recorded in the successor's provenance
+    /// and retention trigger.
+    pub run_id: String,
+}
+
+/// The outcome of a §8 compaction. The caller (catalog writer)
+/// applies it as: on `Successor`, store the successor object,
+/// point the cold-catalog row at it, and delete the source object;
+/// on `WholeShardRetired`, delete the source object and its
+/// catalog row. In both cases the retired versions' tombstones
+/// stay in hot metadata (#6026 §4.4) — they are named in
+/// `retired_versions` so the caller can confirm them.
+#[derive(Debug)]
+pub enum CompactionOutcome {
+    Successor {
+        /// The re-packed successor shard object.
+        bytes: Vec<u8>,
+        source_shard_id: String,
+        successor_shard_id: String,
+        retired_versions: Vec<(u64, u64)>,
+        surviving_versions: Vec<(u64, u64)>,
+    },
+    WholeShardRetired {
+        source_shard_id: String,
+        retired_versions: Vec<(u64, u64)>,
+    },
+}
+
+/// Compact a cold shard per design §8: retiring some of a shard's
+/// versions produces a successor shard — a re-pack of the survivors
+/// under the §4 rules, with a new `shard_id` — and a shard whose
+/// every version is retired has no successor (it is deleted whole).
+/// Shards are never edited in place: the source object is verified
+/// (footer + section checksums, via `unpack`) and read, never
+/// modified.
+///
+/// Only spans still referenced by a surviving version's occurrence
+/// list are carried into the successor, and only vectors for those
+/// spans; a span shared by a retired and a surviving version is
+/// retained (§3.2 dedupe is recomputed by `pack`).
+///
+/// Retention state carries over from the source shard: the
+/// survivors' `cold_since` and `retire_not_before` do not move —
+/// compaction is a re-pack, not a new cold entry, so it must never
+/// extend a version's path to retirement. The successor's retention
+/// trigger wraps the source trigger with the compaction record.
+///
+/// Errors: a retired `(file_id, version_seq)` that the shard does
+/// not hold is a `Packing` error (the engine drives compaction from
+/// the catalog; an unknown version means the two disagree, and
+/// silently dropping it would strand a version the engine believes
+/// retired). An empty `retired` set is likewise a `Packing` error —
+/// compaction with nothing retired is a no-op the caller should
+/// not have requested.
+pub fn compact_shard(
+    bytes: &[u8],
+    retired: &std::collections::BTreeSet<(u64, u64)>,
+    req: &CompactionRequest,
+) -> ColdResult<CompactionOutcome> {
+    if retired.is_empty() {
+        return Err(ColdShardError::Packing(
+            "compaction requested with an empty retired set".into(),
+        ));
+    }
+    let unpacked = unpack(bytes)?;
+    let manifest = &unpacked.manifest;
+
+    let held: std::collections::BTreeSet<(u64, u64)> = manifest
+        .versions
+        .iter()
+        .map(|v| (v.file_id, v.version_seq))
+        .collect();
+    for key in retired {
+        if !held.contains(key) {
+            return Err(ColdShardError::Packing(format!(
+                "retired version ({},{}) is not held by shard {}",
+                key.0, key.1, manifest.shard_id
+            )));
+        }
+    }
+
+    let surviving: Vec<VersionEntry> = manifest
+        .versions
+        .iter()
+        .filter(|v| !retired.contains(&(v.file_id, v.version_seq)))
+        .cloned()
+        .collect();
+    let retired_versions: Vec<(u64, u64)> = retired.iter().copied().collect();
+
+    if surviving.is_empty() {
+        return Ok(CompactionOutcome::WholeShardRetired {
+            source_shard_id: manifest.shard_id.clone(),
+            retired_versions,
+        });
+    }
+    let surviving_versions: Vec<(u64, u64)> = surviving
+        .iter()
+        .map(|v| (v.file_id, v.version_seq))
+        .collect();
+
+    // Spans the survivors still reference, in source span-table order.
+    let live_refs: std::collections::BTreeSet<&str> = surviving
+        .iter()
+        .flat_map(|v| v.occurrences.iter().map(|(r, _, _)| r.as_str()))
+        .collect();
+    let mut spans: Vec<SpanInput> = Vec::new();
+    for e in &manifest.span_table {
+        if live_refs.contains(e.span_ref.as_str()) {
+            let end = e.offset + e.length;
+            if end > unpacked.span_section.len() {
+                return Err(ColdShardError::Truncated);
+            }
+            spans.push(SpanInput {
+                span_ref: e.span_ref.clone(),
+                bytes: unpacked.span_section[e.offset..end].to_vec(),
+            });
+        }
+    }
+    // Vectors only for spans that survive.
+    let mut vectors: Vec<(String, Vec<f32>)> = Vec::new();
+    for e in &manifest.vector_table {
+        if live_refs.contains(e.span_ref.as_str()) {
+            let v = read_vector(&unpacked, &e.span_ref, manifest.vector_dimensions)
+                .ok_or_else(|| {
+                    ColdShardError::Packing(format!(
+                        "vector for span {} is unreadable in shard {}",
+                        e.span_ref, manifest.shard_id
+                    ))
+                })?;
+            vectors.push((e.span_ref.clone(), v));
+        }
+    }
+
+    let successor_req = PackRequest {
+        corpus: manifest.corpus.clone(),
+        corpus_class: manifest.retention.corpus_class.clone(),
+        created_at: req.created_at.clone(),
+        created_by: req.created_by.clone(),
+        shard_id: Some(req.new_shard_id.clone()),
+        source_marks: manifest.source_marks.clone(),
+        versions: surviving,
+        spans,
+        vectors,
+        span_codec: manifest.span_codec.clone(),
+        vector_model: manifest.vector_model.clone(),
+        vector_dimensions: manifest.vector_dimensions,
+        retention_cold_since: manifest.retention.cold_since.clone(),
+        retention_retire_not_before: manifest.retention.retire_not_before.clone(),
+        retention_trigger: serde_json::json!({
+            "pack_trigger": manifest.retention.trigger,
+            "compaction": {
+                "source_shard_id": manifest.shard_id,
+                "run_id": req.run_id,
+                "retired": retired_versions
+                    .iter()
+                    .map(|(f, s)| serde_json::json!([f, s]))
+                    .collect::<Vec<_>>(),
+            },
+        }),
+        provenance_hot_shard_id: manifest.provenance.hot_shard_id.clone(),
+        provenance_export_run_id: req.run_id.clone(),
+    };
+    let successor_bytes = pack(&successor_req)?;
+    Ok(CompactionOutcome::Successor {
+        bytes: successor_bytes,
+        source_shard_id: manifest.shard_id.clone(),
+        successor_shard_id: req.new_shard_id.clone(),
+        retired_versions,
+        surviving_versions,
+    })
+}
+
+
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
@@ -815,4 +1003,155 @@ mod tests {
         assert_eq!(report.versions.len(), req.versions.len());
         assert!(report.spans_checked() > 0);
     }
+    // ------------------------------------------------------------ compaction
+
+    fn compaction_req() -> CompactionRequest {
+        CompactionRequest {
+            new_shard_id: "shard-successor-1".into(),
+            created_at: "2026-11-30T00:00:00Z".into(),
+            created_by: "test-compaction".into(),
+            run_id: "compact-run-1".into(),
+        }
+    }
+
+    // Oracle: design §8 — retiring some of a shard's versions
+    // produces a successor shard holding exactly the survivors;
+    // surviving versions restore byte-identically from the
+    // successor (the #8231 acceptance, checked through the same
+    // reconstruct path the §7 verifier uses), spans referenced
+    // only by retired versions are gone, and a span shared with a
+    // survivor is retained.
+    #[test]
+    fn compaction_partial_retirement_successor_roundtrips() {
+        let req = crate::cold_roundtrip::sample_pack_request("none");
+        let source = pack(&req).expect("sample packs");
+        let retired: std::collections::BTreeSet<(u64, u64)> =
+            [(7, 1)].into_iter().collect();
+        let outcome = compact_shard(&source, &retired, &compaction_req())
+            .expect("partial retirement compacts");
+        let CompactionOutcome::Successor {
+            bytes,
+            source_shard_id,
+            successor_shard_id,
+            retired_versions,
+            surviving_versions,
+        } = outcome
+        else {
+            panic!("partial retirement must produce a successor");
+        };
+        assert_eq!(source_shard_id, "shard-roundtrip-verify");
+        assert_eq!(successor_shard_id, "shard-successor-1");
+        assert_eq!(retired_versions, vec![(7, 1)]);
+        assert_eq!(surviving_versions, vec![(7, 2), (9, 1), (11, 1)]);
+
+        let unpacked = unpack(&bytes).expect("successor unpacks");
+        // The retired version is absent; survivors keep their order.
+        let held: Vec<(u64, u64)> = unpacked
+            .manifest
+            .versions
+            .iter()
+            .map(|v| (v.file_id, v.version_seq))
+            .collect();
+        assert_eq!(held, surviving_versions);
+        // Span b ("world") was referenced only by the retired
+        // version and must be dropped; shared span a stays.
+        let span_b_ref = hex(Sha256::digest(b"world"));
+        let span_a_ref = hex(Sha256::digest(b"hello "));
+        assert!(
+            !unpacked
+                .manifest
+                .span_table
+                .iter()
+                .any(|e| e.span_ref == span_b_ref),
+            "retired-only span must not be carried into the successor"
+        );
+        assert!(
+            unpacked
+                .manifest
+                .span_table
+                .iter()
+                .any(|e| e.span_ref == span_a_ref),
+            "span shared with a survivor must be retained"
+        );
+        // The retired version's vector is dropped with its span.
+        assert!(read_vector(&unpacked, &span_b_ref, 2).is_none());
+        // Every survivor restores byte-identically from the
+        // successor and matches its recorded content hash.
+        for v in &unpacked.manifest.versions {
+            let recon = reconstruct_version(&unpacked, v).expect("reconstruct survivor");
+            assert_eq!(hex(Sha256::digest(&recon)), v.content_hash);
+        }
+        // Retention state carries over: compaction must not move
+        // cold_since or retire_not_before.
+        assert_eq!(
+            unpacked.manifest.retention.cold_since,
+            req.retention_cold_since
+        );
+        assert_eq!(
+            unpacked.manifest.retention.retire_not_before,
+            req.retention_retire_not_before
+        );
+        assert_eq!(unpacked.manifest.retention.corpus_class, req.corpus_class);
+    }
+
+    // Oracle: design §8 — a shard is deleted whole only when every
+    // version it holds is retired; that case has no successor.
+    #[test]
+    fn compaction_whole_shard_retired_has_no_successor() {
+        let req = crate::cold_roundtrip::sample_pack_request("none");
+        let source = pack(&req).expect("sample packs");
+        let retired: std::collections::BTreeSet<(u64, u64)> =
+            [(7, 1), (7, 2), (9, 1), (11, 1)].into_iter().collect();
+        let outcome = compact_shard(&source, &retired, &compaction_req())
+            .expect("whole-shard retirement compacts");
+        match outcome {
+            CompactionOutcome::WholeShardRetired {
+                source_shard_id,
+                retired_versions,
+            } => {
+                assert_eq!(source_shard_id, "shard-roundtrip-verify");
+                assert_eq!(retired_versions.len(), 4);
+            }
+            other => panic!("expected WholeShardRetired, got {other:?}"),
+        }
+    }
+
+    // Oracle: design §8 boundary — compaction is driven by the
+    // retention engine's retirement output for this shard; naming
+    // a version the shard does not hold, or nothing at all, is an
+    // error, never a silent no-op.
+    #[test]
+    fn compaction_rejects_unknown_and_empty_retirement() {
+        let req = crate::cold_roundtrip::sample_pack_request("none");
+        let source = pack(&req).expect("sample packs");
+        let unknown: std::collections::BTreeSet<(u64, u64)> =
+            [(42, 1)].into_iter().collect();
+        assert!(compact_shard(&source, &unknown, &compaction_req()).is_err());
+        let empty: std::collections::BTreeSet<(u64, u64)> = Default::default();
+        assert!(compact_shard(&source, &empty, &compaction_req()).is_err());
+    }
+
+    // Oracle: design §2/§8 — compaction under the zstd span codec
+    // produces a successor in the same codec whose survivors still
+    // restore byte-identically (span offsets name decompressed
+    // positions, so the re-pack is codec-independent).
+    #[test]
+    fn compaction_zstd_successor_roundtrips() {
+        let req = crate::cold_roundtrip::sample_pack_request("zstd");
+        let source = pack(&req).expect("sample packs");
+        let retired: std::collections::BTreeSet<(u64, u64)> =
+            [(9, 1)].into_iter().collect();
+        let outcome = compact_shard(&source, &retired, &compaction_req())
+            .expect("zstd partial retirement compacts");
+        let CompactionOutcome::Successor { bytes, .. } = outcome else {
+            panic!("partial retirement must produce a successor");
+        };
+        let unpacked = unpack(&bytes).expect("successor unpacks");
+        assert_eq!(unpacked.manifest.span_codec, "zstd");
+        for v in &unpacked.manifest.versions {
+            let recon = reconstruct_version(&unpacked, v).expect("reconstruct survivor");
+            assert_eq!(hex(Sha256::digest(&recon)), v.content_hash);
+        }
+    }
+
 }
