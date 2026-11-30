@@ -1,4 +1,4 @@
-# Event drain (C2 — #9570, slice C2-S2 #17077)
+# Event drain (C2 — #9570, slices C2-S2 #17077, C2-S3 #17078)
 
 The drain half of the C2 event pipeline. The github-ci Worker
 (slice C2-S1, #15834) appends raw events and derived per-kind queue
@@ -28,7 +28,11 @@ Design record: `doc/2026-11-26T07-52-58Z_design_c2_event_pipeline/`
 - `test_drain_events.py` — the design §6 drain-runner oracles
   (high-water stop, failure resume, replay dedupe) plus the
   signal-clearing, key-form, log-only-kind, and thresholds drift
-  guards. Run: `python3 -m unittest test_drain_events -v`.
+  guards, and the C2-S3 oracles: a drain over each of pr_open,
+  ci_failure, mention and pr_review ensures exactly one task per
+  item against a fake log, pr_open/pr_review share the PR's one
+  task (the review packet names its review), and multi-kind
+  reports carry the quota lines. Run: `python3 -m unittest test_drain_events -v`.
 - `detector/event-drain-detect.sh` — the Muse host detector,
   following the enrolment wake pattern: it polls the
   `drain-due:*` watermark keys and wakes Muse naming the due
