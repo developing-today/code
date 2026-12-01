@@ -1500,11 +1500,15 @@ mod tests {
     // so signer and receiver never disagree. Key seeds are drawn from
     // a small set so self-rotations and reused keys occur often.
     proptest::proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
-        // #15142: 64 cases, not the 256 default — each case pays a
+        #![proptest_config(ProptestConfig::with_cases(32))]
+        // #15142: 32 cases, not the 256 default — each case pays a
         // sign + verify bundle per rotation in a debug build
-        // (measured 22.9s at 256 cases in isolation, run 46325434537);
-        // the workspace's crypto-heavy proptests use 64 for this reason.
+        // (measured 22.9s at 256 cases in isolation, run 46325434537;
+        // 39.0s at 64 cases in the full-suite profile, run
+        // 46321452856). The seed space is only 4 values (0..4 below),
+        // so 32 cases still exercise the self-rotation, key-reuse and
+        // multi-generation paths repeatedly; the per-case oracle
+        // (decode, validate, fold advancement) is unchanged.
         // Chains are capped at 4 rotations (2..5 keys), not 6: the case
         // re-folds after every rotation, so the sign + verify bundle is
         // paid quadratically in chain length, and a 4-rotation chain
