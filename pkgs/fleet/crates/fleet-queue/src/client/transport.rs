@@ -396,9 +396,12 @@ pub(super) fn direct_uds_roundtrip(
 // front door onto the same queue (POST /v1/queue/<verb>, Bearer
 // service token), for seats with no tailnet route to the laptop
 // broker. Selected only when explicitly configured —
-// REPO_QUEUE_HOSTED_URL or ~/.config/repo-queue/hosted-url — and
-// only as the last leg: the direct and session-proxy transports
-// keep priority where they answer. The door token is resolved by
+// REPO_QUEUE_HOSTED_URL or ~/.config/repo-queue/hosted-url. Route
+// order (#18230): a seat with a direct broker route keeps native
+// priority, as designed here; a seat whose only native route is
+// the session proxy asks the door FIRST for door-served verbs
+// (see door_first_from) and keeps the proxy as its fallback, so a
+// dead laptop leg costs it nothing per call. The door token is resolved by
 // name from the secrets plane (fleet.hosted-queue-token), like
 // every other fleet credential; REPO_QUEUE_HOSTED_TOKEN is the
 // env override, mirroring the env-first convention elsewhere.
@@ -528,8 +531,9 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 /// a 200 is returned as-is — {ok:false} envelopes included; the
 /// caller branches on the envelope, not the transport status.
 /// Plumbing refusals keep the Worker's idiom: a 401 is a rejected
-/// token and other >= 400 statuses name their error — both die
-/// with exit 3, exactly as the direct legs treat them.
+/// token and other >= 400 statuses name their error — both come
+/// back as Err, which the last-leg caller surfaces at exit 3,
+/// exactly as the direct legs treat them (#18230).
 ///
 /// A served envelope gains one additive key, `hosted_door`, naming
 /// the door that answered (#17074 item 3 — the same additive-key
@@ -540,7 +544,12 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Result<Value, String> {
     let parsed: Result<Value, _> = serde_json::from_str(text);
     if status == 401 {
-        die(3, "hosted queue door rejected the service token (HTTP 401)");
+        // An Err, not a die (#18230): in the door's last-leg
+        // position this propagates to the same exit-3 surface it
+        // always had, and in the door-first position it lets the
+        // caller fall back to the native legs instead of dying on
+        // a door-side plumbing refusal.
+        return Err("hosted queue door rejected the service token (HTTP 401)".to_string());
     }
     if status >= 400 {
         let msg = parsed
@@ -550,10 +559,9 @@ pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Res
             .and_then(|e| e.as_str())
             .unwrap_or("hosted queue door error")
             .to_string();
-        die(
-            3,
-            &format!("hosted queue door at {base} answered HTTP {status}: {msg}"),
-        );
+        return Err(format!(
+            "hosted queue door at {base} answered HTTP {status}: {msg}"
+        ));
     }
     let mut parsed = parsed.map_err(|e| {
         format!("hosted queue door answered HTTP {status} with invalid JSON body: {e}")
@@ -564,10 +572,43 @@ pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Res
     Ok(parsed)
 }
 
+/// Door-first selection (#18230), pure over the three inputs so it
+/// is testable: a seat with a hosted door configured and NO direct
+/// broker route reaches the broker only through the session proxy,
+/// whose far end is the laptop. When that leg is down, native-first
+/// ordering makes every queue call pay the proxy timeout before
+/// the door answers (measured 25–60 s per call on 2026-12-01), and
+/// the work-loop doctor gate reads the queue as down. Such a seat
+/// asks the door first for verbs the door serves. Seats WITH a
+/// direct route (the broker's own host and its configured peers)
+/// keep native priority, exactly as #17074 designed.
+pub(super) fn door_first_from(verb: &str, has_direct_route: bool, door: Option<&str>) -> bool {
+    door.is_some() && !has_direct_route && HOSTED_QUEUE_VERBS.contains(&verb)
+}
+
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
+    let door = hosted_queue_url();
+    // #18230: door-first for proxy-only seats. A door ANSWER — a
+    // success or an {ok:false} broker refusal — is authoritative:
+    // the door is a peer front door onto the same store, so its
+    // envelope means what a native envelope means. Only a door
+    // TRANSPORT failure (unreachable, token unresolved, plumbing
+    // refusal) falls through to the native legs, which remain the
+    // last resort in both orders.
+    if let Some(base) = door.as_deref() {
+        if door_first_from(
+            path.trim_start_matches('/'),
+            direct_route().is_some(),
+            Some(base),
+        ) {
+            if let Ok(v) = hosted_roundtrip(base, path, body) {
+                return Ok(v);
+            }
+        }
+    }
     match broker_roundtrip_native(path, body) {
         Ok(v) => Ok(v),
-        Err(e) => match hosted_queue_url() {
+        Err(e) => match door {
             // #17074: the hosted door is the last leg — consulted
             // only when the native routes did not answer and a
             // door is configured.
@@ -1169,6 +1210,46 @@ mod bounded_tests {
         );
         assert_eq!(hosted_queue_url_from(Some("  "), Some("")), None);
         assert_eq!(hosted_queue_url_from(None, None), None);
+    }
+
+    #[test]
+    fn door_first_only_for_proxy_only_seats_and_door_verbs() {
+        // Oracle (#18230): door-first holds exactly when a door is
+        // configured, the seat has no direct broker route (its only
+        // native leg is the session proxy to the laptop), and the
+        // verb is one the door serves. A direct-route seat keeps
+        // native priority; a native-only verb never goes door-first
+        // (the door would refuse it by name and the native legs are
+        // its only route anyway).
+        let door = Some("https://door.example");
+        assert!(door_first_from("claim", false, door));
+        assert!(door_first_from("health", false, door));
+        assert!(!door_first_from("claim", true, door));
+        assert!(!door_first_from("claim-flow", false, door));
+        assert!(!door_first_from("meta", false, door));
+        assert!(!door_first_from("claim", false, None));
+    }
+
+    #[test]
+    fn hosted_response_plumbing_refusals_are_errs() {
+        // Oracle (#18230): a 401 and a >= 400 plumbing refusal come
+        // back as Err carrying the same text the pre-#18230 code
+        // died with, so the last-leg surface is unchanged while the
+        // door-first caller can fall back to the native legs.
+        let out = finish_hosted_response(401, "{}", "https://door.example");
+        assert!(
+            matches!(&out, Err(e) if e.contains("rejected the service token")),
+            "{out:?}"
+        );
+        let out = finish_hosted_response(
+            503,
+            "{\"error\":\"queue_store_not_configured\"}",
+            "https://door.example",
+        );
+        assert!(
+            matches!(&out, Err(e) if e.contains("HTTP 503") && e.contains("queue_store_not_configured")),
+            "{out:?}"
+        );
     }
 
     #[test]

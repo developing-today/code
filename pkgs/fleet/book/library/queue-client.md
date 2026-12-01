@@ -216,14 +216,21 @@ sibling `fleet` binary (`fleet proxy serve`) always wins; the Python
 `~/tools/laptop-agent-broker.py` is the fallback for standalone rollback
 builds — waits up to about 5 seconds for the socket, and retries once.
 
-### 3. The hosted-door route (the last leg)
+### 3. The hosted-door route
 
 For seats with no tailnet route to the laptop broker, the fleet-hosted
 Worker is a peer front door onto the same queue (`POST /v1/queue/<verb>`,
 Bearer service token). It is selected only when explicitly configured —
 `REPO_QUEUE_HOSTED_URL`, else the file `~/.config/repo-queue/hosted-url`
-(the env value wins) — and only as the last leg: the direct and
-session-proxy transports keep priority where they answer (#17074). The
+(the env value wins). Route order depends on the seat (#18230): a seat
+with a direct broker route keeps the #17074 order — native first, the
+door as the last leg. A seat whose only native route is the
+session-proxy asks the door FIRST for door-served verbs and keeps the
+proxy as its fallback, so a dead laptop leg costs it nothing per call
+(native-first ordering made every call pay the proxy timeout — 25–60 s
+measured — before the door answered). A door answer, success or
+`{ok: false}` refusal, is authoritative in either order; only a door
+transport failure falls through to the next leg. The
 door token is resolved by name from the secrets plane
 (`fleet.hosted-queue-token`); `REPO_QUEUE_HOSTED_TOKEN` is the env
 override. The door serves 25 verbs (the `HOSTED_QUEUE_VERBS` mirror of
@@ -231,8 +238,8 @@ the Worker's queue routes); native-only routes — the `/claim-flow`
 composite, the sweep and merge-intent stacks — are refused by name
 rather than sent to a door that would 404. The door answers every verb
 outcome at HTTP 200 with the broker envelope as the body, `{ok: false}`
-envelopes included; a 401 (a rejected token) or another ≥ 400 dies with
-exit `3`, exactly as the direct legs treat them.
+envelopes included; a 401 (a rejected token) or another ≥ 400 surfaces
+as an error at exit `3`, exactly as the direct legs treat them.
 
 Broker-unavailable on any route is exit `3`, or the fallback switch
 (exit `6`) for the work verbs.
