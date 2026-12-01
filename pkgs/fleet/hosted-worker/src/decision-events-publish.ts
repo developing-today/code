@@ -232,6 +232,128 @@ export interface DecisionEventsPublisherConfig {
   fetchFn?: FetchFn;
 }
 
+/** The wire shape of one decision-set event as the decision-events
+ * Worker accepts it (the aggregator's DecisionSetEvent contract,
+ * pm-stack/aggregator/src/decision-events-sync.ts): the sync leg
+ * POSTs batches of these to the configured webhook URL and the
+ * Worker dedupes on eventId. */
+export interface DecisionSetWireEvent {
+  eventId: string;
+  setId: string;
+  questionRef: string | null;
+  type: string;
+  payload: Record<string, unknown>;
+  ts: string;
+}
+
+/** Project a fresh door set into its `set.created` push event
+ * (#18231 item 3). The aggregator records exactly one set.created
+ * per raised set and its alert tick candidated a phone push from
+ * that raise — one push per set, fingerprinted by the raise time.
+ * A door-raised set records its set.created only in the door's own
+ * store, where no push path can see it; this projection is what
+ * carries it onto the shared decision-events pipeline, where the
+ * push consumer reads it the same way.
+ *
+ * The projection is the security boundary, exactly as for the
+ * definitions document: the payload carries the set's title, its
+ * source, and item/question COUNTS — never the set's page token
+ * (not a field of the projection at all) and never question or
+ * resolution free text. The eventId is minted by the caller (the
+ * HTTP notifier below) so this stays pure. */
+export function toSetCreatedEvent(
+  set: PublishableSet & { source?: string },
+  eventId: string,
+  ts: string,
+): DecisionSetWireEvent {
+  const questions = set.items.reduce((n, i) => n + i.questions.length, 0);
+  return {
+    eventId,
+    setId: set.setId,
+    questionRef: null,
+    type: "set.created",
+    payload: {
+      title: set.title,
+      ...(set.source ? { source: set.source } : {}),
+      items: set.items.length,
+      questions,
+    },
+    ts,
+  };
+}
+
+export interface PushSetCreatedResult {
+  setId: string;
+  inserted: number;
+}
+
+/** The push seam the decisions door calls on a fresh create: one
+ * method, so a test stands in without touching the door.
+ * Implementations throw on failure; the door treats the push as
+ * fail-soft (the set is already durably stored — a push outage
+ * must not fail a raise, it is recorded as a door event instead). */
+export interface DecisionEventsPushNotifier {
+  notifySetCreated(set: PublishableSet & { source?: string }): Promise<PushSetCreatedResult>;
+}
+
+export interface DecisionEventsPushNotifierConfig extends DecisionEventsPublisherConfig {
+  /** Event-id minter; injectable for tests. Defaults to
+   * crypto.randomUUID, the aggregator producer's own minter. */
+  eventIdFn?: () => string;
+  /** Clock for the event timestamp; injectable for tests. */
+  nowFn?: () => string;
+}
+
+/** The production push notifier: POST the set's set.created event
+ * to the decision-events Worker webhook, the aggregator sync leg's
+ * own push (postDecisionEventsWebhook) with the same wire contract
+ * — the configured webhook URL as-is, Bearer shared secret, body
+ * {events:[event]}, a 200 answer of {inserted, errors?}; a
+ * per-event rejection is a failure, never a silent success. */
+export function httpDecisionEventsPushNotifier(
+  config: DecisionEventsPushNotifierConfig,
+): DecisionEventsPushNotifier {
+  const fetchFn = config.fetchFn ?? fetch;
+  const eventIdFn = config.eventIdFn ?? (() => crypto.randomUUID());
+  const nowFn = config.nowFn ?? (() => new Date().toISOString());
+  return {
+    async notifySetCreated(set: PublishableSet & { source?: string }): Promise<PushSetCreatedResult> {
+      if (!config.webhookUrl || !config.webhookSecret) throw new Error("decision-events webhook url/secret unset");
+      const event = toSetCreatedEvent(set, eventIdFn(), nowFn());
+      const res = await fetchFn(config.webhookUrl, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${config.webhookSecret}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ events: [event] }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => "")).slice(0, 200);
+        throw new Error(`set.created push failed: HTTP ${res.status}${detail ? ` ${detail}` : ""}`);
+      }
+      const out = (await res.json().catch(() => null)) as {
+        inserted?: unknown;
+        errors?: unknown;
+      } | null;
+      if (!out || typeof out.inserted !== "number") {
+        throw new Error("set.created push failed: malformed response");
+      }
+      if (Array.isArray(out.errors)) {
+        for (const entry of out.errors) {
+          if (
+            entry &&
+            typeof entry === "object" &&
+            (entry as { index?: unknown }).index === 0 &&
+            typeof (entry as { error?: unknown }).error === "string"
+          ) {
+            throw new Error(`set.created push rejected: ${(entry as { error: string }).error}`);
+          }
+        }
+      }
+      return { setId: set.setId, inserted: out.inserted };
+    },
+  };
+}
+
 /** The production publisher: PUT the set's definitions document to
  * the decision-events Worker, the aggregator's own push
  * (pushSetDefinitions) with the same response contract. */

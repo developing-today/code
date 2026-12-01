@@ -36,7 +36,7 @@ import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
 import type { DecisionsStore } from "./decisions-door.ts";
-import type { DecisionEventsPublisher } from "./decision-events-publish.ts";
+import type { DecisionEventsPublisher, DecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import type { FeedStore } from "./feed-door.ts";
 import { FailClosed } from "./errors.ts";
 import type {
@@ -162,6 +162,7 @@ export interface AuthDeps {
    * serves as before, publishing nothing (the local/dev posture);
    * publishing itself is fail-soft at the door. */
   decisionEvents?: DecisionEventsPublisher;
+  decisionEventsPush?: DecisionEventsPushNotifier;
   /** The feed door's store (#18229, src/feed-door.ts): the one
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */

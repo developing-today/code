@@ -47,7 +47,9 @@ export interface HostedEnv {
    * and installed as a Worker secret at deploy time; it never lives
    * in this repo and is never logged. Both must be present for the
    * decisions door to publish definitions; absent either, it
-   * publishes nothing. */
+   * publishes nothing. The same pair also wires the set.created
+   * push notifier (#18231 item 3), which POSTs to the webhook URL
+   * as-is. */
   DECISION_EVENTS_WEBHOOK_URL?: string;
   DECISION_EVENTS_WEBHOOK_SECRET?: string;
   TENANCY_FIXTURE_JSON?: string;
