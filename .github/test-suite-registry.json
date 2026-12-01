@@ -1877,9 +1877,7 @@
     {
       "id": "cold-store-reaper.python",
       "paths": [
-        "pkgs/cold-store-reaper/tests/test_cold_store.py",
-        "pkgs/cold-store-reaper/tests/test_nightly_backup.py",
-        "pkgs/cold-store-reaper/tests/test_export_turso.py"
+        "pkgs/cold-store-reaper/tests/test_*.py"
       ],
       "invocation": "python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v",
       "venue": {
@@ -1890,7 +1888,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18003],
+      "notes": "Paths truthed up by #18003: the entry previously named only 3 files (test_cold_store.py, test_nightly_backup.py, test_export_turso.py), but the venue's unittest discover step runs every test_*.py in pkgs/cold-store-reaper/tests — 12 files at truth-up (adding test_dedupe_dump.py, test_dump_line_report.py, test_embedding_store_inventory.py, test_repair_dump_property.py, test_turso_mesh_class_a.py, test_turso_mesh_cohort.py, test_turso_mesh_export_pass.py, test_turso_mesh_restic_runner.py, test_vector_index_dump.py). The glob mirrors the discover semantics so future files in the directory are covered as the venue runs them."
     },
     {
       "id": "cold-store-reaper.worker",
@@ -3640,6 +3639,48 @@
       "notes": "Registered by #17972: the drift-issue finder suite (stubbed gh, no credentials) was already wired in the bws-freshness.yml fixture-tests job (nightly schedule + dispatch; scheduled main run green 2026-11-30T19:29:37Z, run 46495796990, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this lib/ family. The workflow's live-check job stays deliberately disabled pending a BWS-holding runner (#5451) and is not part of this entry. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.claimant.hermetic",
+      "paths": [
+        "pm-stack/opencode-claimant/run_hermetic_tests.py",
+        "pm-stack/opencode-claimant/test_claimant_args.py",
+        "pm-stack/opencode-claimant/test_harness_safety.py",
+        "pm-stack/opencode-claimant/test_poll_transport.py"
+      ],
+      "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test claimant hermetic runner and standalone suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17976
+      ],
+      "notes": "Added by #17976: the claimant hermetic runner and its three standalone unittest suites run in the pm-stack-tests.yml step 'Test claimant hermetic runner and standalone suites' (the step asserts each file exists before running it, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch). Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) this step concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "ci.nix-ci-shell-checks",
+      "paths": [
+        ".github/scripts/check-openclaw-unit-wants.test.sh",
+        "home/common/opencode-deploy.test.sh",
+        "home/openclaw/comment-loop/pilot-loop-prefilter.test.sh"
+      ],
+      "invocation": ".github/scripts/check-openclaw-unit-wants.test.sh && bash home/common/opencode-deploy.test.sh && home/openclaw/comment-loop/pilot-loop-prefilter.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "basic: proxy port fallbacks / Self-test the openclaw unit Wants guard + Test OpenCode unchanged-build deployment + Test the OpenClaw comment-loop pre-filter",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17973,
+        2581
+      ],
+      "notes": "Added by #17973: the three shell suites run as steps of the nix-ci.yml proxy-port-fallbacks job (the job's nixos/home steps are registered as nixos.home.shell-checks; these three were never entered in any status) — the openclaw unit-Wants guard self-test (#2581), the OpenCode unchanged-build deployment test, and the OpenClaw comment-loop pre-filter test; the same steps also run in the PR-event copy proxy-port-fallbacks.yml. Workflow state active and latest main run 46516317889 (2026-11-30T21:23:59Z) concluded success, read firsthand from the Actions API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.private-laptop-bridge.bootstrap-smoke",
       "paths": ["pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs"],
       "invocation": "node --test --test-reporter=spec pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs",
@@ -3727,6 +3768,34 @@
         17986
       ],
       "notes": "Boundary-external suite: wired in voice-line-worker-deploy.yml (Voice line Worker upload) — the upload job stages a release copy, runs bun test plus the three node contract suites (deployment-config.test.mjs is installed from ci/deployment-config.check.mjs), and typechecks before building/uploading the Worker — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #17986 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "fleet.placement",
+      "paths": [
+        "pkgs/fleet/placement/audit_test.go",
+        "pkgs/fleet/placement/evaluate_test.go",
+        "pkgs/fleet/placement/hard_stops_test.go",
+        "pkgs/fleet/placement/hard_stops_writer_test.go",
+        "pkgs/fleet/placement/monthly_guard_test.go",
+        "pkgs/fleet/placement/quota_current_test.go",
+        "pkgs/fleet/placement/quota_current_retained_test.go",
+        "pkgs/fleet/placement/cmd/placement-hard-stop/main_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/main_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/hard_stops_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/quota_fallback_test.go"
+      ],
+      "invocation": "go test ./... (working-directory pkgs/fleet/placement)",
+      "venue": {
+        "workflow": ".github/workflows/placement-build.yml",
+        "job_step": "build / Test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18011
+      ],
+      "notes": "Boundary-external suite: wired in placement-build.yml (job 'basic: go build + test (placement)') — the Test step asserts all 11 suite files exist before running go test ./..., after the build and vet steps — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Distinct from scripts.fleet-machine-placement (a Python suite). Registered by #18011 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "scripts.recovery",
