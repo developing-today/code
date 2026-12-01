@@ -60,6 +60,10 @@
     {
       "path": "pkgs/id/vendor/p2panda-sync/**",
       "reason": "Vendored dependency; its test/dev dependencies were removed and no runnable suite is retained."
+    },
+    {
+      "path": "test-android-connectivity.sh",
+      "reason": "Manual host diagnostic, not a product test suite (dispositioned by #17956, answering the #6185 Phase 2 question): it checks a NixOS operator host's installed packages (adb, jmtpfs, go-mtpfs, simple-mtpfs, libmtp, usbutils), the operator's adbusers group, loaded kernel modules, live systemd services, and a physically attached Android device over USB/OTG, and prints troubleshooting tips for a human. It makes no assertion about this repository and no CI venue can satisfy its preconditions; run by hand on the target host."
     }
   ],
   "status_legend": {
@@ -71,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 14,
+  "uncovered_count": 12,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -2324,15 +2328,6 @@
         "dispatchable": true
       },
       "status": "mapped"
-    },
-    {
-      "id": "android-connectivity.manual-probe",
-      "paths": ["test-android-connectivity.sh"],
-      "invocation": "bash test-android-connectivity.sh (manual device probe)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6185,
-      "reason": "Root-level device/connectivity probe has no venue; confirm whether it is a product test suite or a manual diagnostic in Phase 2."
     },
     {
       "id": "id.android-shell.structure",
