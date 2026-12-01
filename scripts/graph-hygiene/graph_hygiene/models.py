@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +19,13 @@ def parse_iso_utc(raw: str) -> datetime:
         cleaned = cleaned[:-1] + "+00:00"
     dt = datetime.fromisoformat(cleaned)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _require_dict(value: Any, context: str) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError(f"{context} must be a JSON object, got {type(value).__name__}")
+        raise ValueError(f"{context} must be a JSON object, got {type(value).__name__}")  # noqa: TRY004
     return value
 
 
@@ -34,7 +34,7 @@ def _require_int_field(data: dict[str, Any], field_name: str, context: str) -> i
         raise ValueError(f"{context} missing required integer field {field_name!r}")
     raw = data[field_name]
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"{context} field {field_name!r} must be an integer, got {raw!r}")
+        raise ValueError(f"{context} field {field_name!r} must be an integer, got {raw!r}")  # noqa: TRY004
     return raw
 
 
@@ -42,14 +42,14 @@ def _require_list(value: Any, context: str) -> list[Any]:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ValueError(f"{context} must be a list, got {type(value).__name__}")
+        raise ValueError(f"{context} must be a list, got {type(value).__name__}")  # noqa: TRY004
     return value
 
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
     """Return an ISO-8601 UTC string formatted with trailing Z."""
-    dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    dt = (now or datetime.now(UTC)).astimezone(UTC)
     return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 

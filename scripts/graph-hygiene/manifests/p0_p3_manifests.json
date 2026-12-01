@@ -188,5 +188,37 @@
       {"pr": 14826, "target_closed_issue": 14665, "reason": "Draft PR targeting closed issue #14665"},
       {"pr": 13371, "target_closed_issue": 13349, "reason": "Draft PR targeting closed issue #13349 (refs closed #3016)"}
     ]
+  },
+  "live_census_baseline": {
+    "captured_at_utc": "2026-12-01T15:06:00Z",
+    "post_pr": 18154,
+    "open_issues": 713,
+    "open_to_open_blocked_by_edges": 294,
+    "tarjan_scc_cycles": 0,
+    "open_closed_parents": 0,
+    "stale_closed_blocked_by_edges": 39,
+    "stale_closed_blocked_by_issues": 30,
+    "missing_status_blocked": 25,
+    "legacy_colon_status_to_do": 55,
+    "strict_multi_status_collisions": 3,
+    "in_progress_with_open_blockers": 1,
+    "issue_1184_sub_issues_total": 100,
+    "issue_1184_sub_issues_closed": 95,
+    "issue_1184_blocks_issue": 9060,
+    "remaining_class_b_mutations": 238,
+    "remaining_class_b_breakdown": {
+      "p0_blockers": 6,
+      "p1_edges": 84,
+      "p3_hierarchy": 148
+    },
+    "class_c_audit_only_entries": 91,
+    "safety_stop_issues_total": 35,
+    "safety_stop_breakdown": {
+      "user/escalated": 29,
+      "user/owned": 6,
+      "held": 0,
+      "do-not-merge": 0,
+      "do-not-auto-edit": 0
+    }
   }
 }

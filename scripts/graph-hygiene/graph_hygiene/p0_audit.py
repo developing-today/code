@@ -11,10 +11,10 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-import subprocess
 from typing import Any
 
 from .models import GraphSnapshot, PlannedAction

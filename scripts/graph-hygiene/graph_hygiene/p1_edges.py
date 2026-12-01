@@ -15,7 +15,11 @@ from datetime import datetime
 from typing import Any
 
 from .models import GraphSnapshot, PlannedAction
-from .safety import BLOCKED_EQUIVALENT_LABELS, combine_safety_decisions, evaluate_issue_safety
+from .safety import (
+    BLOCKED_EQUIVALENT_LABELS,
+    combine_safety_decisions,
+    evaluate_issue_safety,
+)
 from .tarjan import InversionGuardError, check_lab_inversion_guard, simulate_edge_batch
 
 

@@ -9,7 +9,8 @@ Policy sources:
 
 from __future__ import annotations
 
-from collections.abc import Sequence, Set as AbstractSet
+from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from datetime import datetime, timedelta
 
 from .models import IssueNode, SafetyDecision
@@ -120,7 +121,7 @@ class ProjectsV2ForbiddenError(SafetyStopError):
 def validate_batch_size(batch_size: int) -> int:
     """Enforce hard batch-size cap 1 <= batch_size <= 25."""
     if not isinstance(batch_size, int) or isinstance(batch_size, bool):
-        raise ValueError(f"batch-size must be an integer, got {batch_size!r}")
+        raise ValueError(f"batch-size must be an integer, got {batch_size!r}")  # noqa: TRY004
     if batch_size < MIN_BATCH_SIZE or batch_size > MAX_BATCH_SIZE:
         raise ValueError(
             f"batch-size must be between {MIN_BATCH_SIZE} and {MAX_BATCH_SIZE}, got {batch_size}"
@@ -131,7 +132,7 @@ def validate_batch_size(batch_size: int) -> int:
 def validate_cooldown_minutes(cooldown_minutes: int) -> int:
     """Validate non-negative active-lane cooldown in minutes."""
     if not isinstance(cooldown_minutes, int) or isinstance(cooldown_minutes, bool):
-        raise ValueError(f"cooldown-minutes must be an integer, got {cooldown_minutes!r}")
+        raise ValueError(f"cooldown-minutes must be an integer, got {cooldown_minutes!r}")  # noqa: TRY004
     if cooldown_minutes < 0:
         raise ValueError(f"cooldown-minutes must be >= 0, got {cooldown_minutes}")
     return cooldown_minutes
