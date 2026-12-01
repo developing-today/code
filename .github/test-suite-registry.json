@@ -3157,6 +3157,34 @@
         17921
       ],
       "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "bws.to-sops-check",
+      "paths": ["lib/bws-to-sops-check.test.sh"],
+      "invocation": "bash lib/bws-to-sops-check.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/bws-freshness.yml",
+        "job_step": "basic: bws freshness fixture tests / Run the --check fixture tests (stubbed bws/sops, no credentials)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17972, 5451],
+      "notes": "Registered by #17972: the bws-to-sops --check contract suite (stubbed bws/sops, no credentials) was already wired in the bws-freshness.yml fixture-tests job (nightly schedule + dispatch; scheduled main run green 2026-11-30T19:29:37Z, run 46495796990, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this lib/ family. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "bws.freshness-drift-issue",
+      "paths": ["lib/bws-freshness-drift-issue.test.sh"],
+      "invocation": "bash lib/bws-freshness-drift-issue.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/bws-freshness.yml",
+        "job_step": "basic: bws freshness fixture tests / Run the drift-issue finder tests (stubbed gh, no credentials)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17972, 5451],
+      "notes": "Registered by #17972: the drift-issue finder suite (stubbed gh, no credentials) was already wired in the bws-freshness.yml fixture-tests job (nightly schedule + dispatch; scheduled main run green 2026-11-30T19:29:37Z, run 46495796990, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this lib/ family. The workflow's live-check job stays deliberately disabled pending a BWS-holding runner (#5451) and is not part of this entry. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
