@@ -46,4 +46,4 @@ Both `check_books.py` and `issue_map_gen.py` parse all arguments strictly via `a
 
 ## CI Workflow Wiring
 
-All 7 documentation workflows in `.github/workflows/{atlas,code-book,fleet,id,lab,mcpx,pm}-docs.yml` run the `docs-check` unit tests and `check_books.py` immediately after `actions/checkout@v7` on `push` (`branches: [main]`), path-filtered `pull_request` (`branches: [main]`), nightly `schedule` (`17 7 * * *`), and `workflow_dispatch`, while keeping `mcpx-docs.yml`'s Pages `deploy` and `publish` jobs strictly restricted to `refs/heads/main` pushes and manual dispatches.
+All 7 documentation workflows in `.github/workflows/{atlas,code-book,fleet,id,lab,mcpx,pm}-docs.yml` run the `docs-check` unit tests and `check_books.py` immediately after `actions/checkout@v7` on `push` (`branches: [main]`), nightly `schedule` (`17 7 * * *`), and `workflow_dispatch` — no `pull_request` trigger, per the house CI policy in `.github/ci-policy.md`, while keeping `mcpx-docs.yml`'s Pages `deploy` and `publish` jobs strictly restricted to `refs/heads/main` pushes and manual dispatches.
