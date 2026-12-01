@@ -154,7 +154,26 @@ The resolution chain (`Resolver::default_chain`):
    transits fleet's own memory on this leg. Exactly one broker leg owns the
    retry budget; when a direct leg exists, the session-broker leg behind it
    gets no retries.
-2. **`bws` fallback.** `bws secret list` + `get` for the one name (the
+2. **Cloudflare door (when configured).** Between the local broker leg
+   and the laptop broker leg sits the secrets door of the fleet-hosted
+   Worker (#17180, wired in #17181): an HTTPS `GET
+   /v1/secrets/lookup?name=<name>` answered from the door's
+   Cloudflare-side store, which the sync path keeps current from the
+   vaults. The leg joins the chain only when `[secrets]
+   cloudflare_door_token_file` names a token file — the door has no
+   broker to read a file for it, so fleet-secrets reads that file
+   itself and sends the door-scoped service token as a Bearer token,
+   in memory only. The door's base URL is `[secrets]
+   cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
+   full order is therefore: local broker -> Cloudflare door -> laptop
+   broker -> `bws` -> `op`. A door answer of `found: false` is a
+   fall-through, not a definitive absence — the Cloudflare store is a
+   synced copy and the sync may lag — and a refused or unreachable
+   door fails the leg in seconds (a 10 s per-attempt ceiling, no
+   retry budget) so the chain moves on. The leg reports its name as
+   `cloudflare-secrets-door`, the route name the door's own answer
+   carries.
+3. **`bws` fallback.** `bws secret list` + `get` for the one name (the
    broker's own refresh, by contrast, fills its cache from the list call
    alone, because the list carries the values). The fallback carries its
    own credential: the `BWS_ACCESS_TOKEN` environment variable when
@@ -166,7 +185,7 @@ The resolution chain (`Resolver::default_chain`):
    and `op` tiers, plus a 5 s probe bound (`PROGRAM_PROBE_TIMEOUT`) on the
    `bws --version` check that gates program resolution (PR #14362). A
    wedged child therefore fails its tier instead of hanging the client.
-3. **1Password (`op`) backup.** The `op` source closes the chain, so the
+4. **1Password (`op`) backup.** The `op` source closes the chain, so the
    Bitwarden legs stay primary and 1Password is the backup path (#17140).
    Where a vault is named (`FLEET_OP_VAULT` or `[secrets] op_vault`) that
    vault is read. Where no vault is named but the seat is

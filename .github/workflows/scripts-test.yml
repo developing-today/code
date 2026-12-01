@@ -66,10 +66,18 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
           bash .github/scripts/main-broken-find-existing.test.sh
+      - name: Run just-recipes root drift-guard tests (#18080)
+        run: |
+          test -f scripts/just-recipes-root-check-test.sh
+          bash scripts/just-recipes-root-check-test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
           bash .github/scripts/check-fork-schedule-stall.test.sh
+      - name: Run sigterm-witness behavioural checks (#18081)
+        run: |
+          test -f pkgs/sigterm-witness/check.sh
+          bash pkgs/sigterm-witness/check.sh
       - name: Run bitwarden-load-secrets multiline contract tests (#5650)
         run: python3 -m unittest discover -s scripts/tests -p 'test_bitwarden_load_secrets.py' -v
       - name: Run hardware-doc-init branch-routing regression tests (#7597)
@@ -239,6 +247,11 @@ jobs:
         run: |
           test -f pkgs/dot-bridge/site/scripts/test-helpers.sh
           bash pkgs/dot-bridge/site/scripts/test-helpers.sh
+      - name: Run bedside-and-away package tests (#18070)
+        working-directory: pkgs/bedside-and-away
+        run: |
+          test -f scripts/test.mjs
+          npm test
       - name: Run fleet book backup-inventory drift guard tests (#17786)
         run: |
           test -f pkgs/fleet/book/operations/backup-inventory.test.sh
