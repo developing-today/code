@@ -34,8 +34,10 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - [`decentralized-systems-stats.md`](decentralized-systems-stats.md) — verified quantitative dataset for decentralized-systems projects.
 - [`iroh/`](iroh/) — iroh ecosystem catalogues maintained by the weekly iroh digest (blog catalogue; talks and announcements).
 - [`roc/`](roc/) — Roc ecosystem catalogues maintained by the weekly Roc digest and media sweep (talks and announcements).
+- [`service-catalogue/`](service-catalogue/) — services, platforms, model labs, agents, and benchmarks: offerings, free/trial/eval terms, and value-today assessments, with a master free-tiers table.
 
 ## Change log
 
 - r1 (2026-11-23): Folder created under the DOCS-MIGRATION programme (#5983) with the header contract and the first living documents (flag-observations; iroh and roc catalogues follow in their own PRs).
 - r2 (2026-11-24): Added the decentralized-systems quantitative stats dataset migrated under #13877.
+- r3 (2026-11-30): Added the service catalogue (132 services, 10 groups, master free/trial/eval table).

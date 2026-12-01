@@ -1,0 +1,10 @@
+# ElevenLabs
+
+- **Org:** ElevenLabs, Inc.
+- **Group:** ai-inference-and-apis
+- **What it is:** A voice AI platform: text-to-speech with a large voice library and voice cloning, speech-to-text (Scribe), dubbing, sound effects, music, and conversational voice agents — sold as a creator web app plus a developer API, all drawing on one monthly credit pool (about 1 credit per TTS character).
+- **Offerings:** Free $0; Starter $6/mo (30,000 credits); Creator $22/mo (121,000 credits); Pro $99/mo (600,000); Scale $299/mo (1.8M); Business $990/mo (custom above that, Enterprise). Annual billing roughly two months free. Pay-as-you-go API also exists (TTS from about $0.04-$0.05 per 1,000 characters). Startup Grants program: eligible early-stage startups get about 33M characters free for 12 months.
+- **Free / trial / eval:** Free plan: 10,000 credits per month (about 10 minutes of standard TTS; 20,000 characters on the half-price Flash/Turbo models via API), 3 Studio projects, basic instant voice cloning, no rollover. Critically: NO commercial license on Free — output needs attribution and cannot be monetised or used for client work. Commercial rights start at Starter ($6/mo).
+- **Value today:** Mixed — the voice quality is the reference standard and the free 10k credits are enough to properly evaluate voices and the API, but 10 minutes a month is a demo, not a workload, and the no-commercial-use rule blocks shipping anything from the free tier. High value if you land a Startup Grant or only need short clips; otherwise budget for Creator as the realistic entry point. Cheaper TTS rivals (Cartesia, Deepgram) undercut it for high-volume API use.
+- **Watch / caveats:** Credits are one pool across TTS, STT, music, SFX and agents, and some tools burn it fast (music about 900 credits/minute, voice changer about 1,000/minute). Retakes cost credits too. Free-plan credits do not roll over; paid-plan rollover is limited. Voice cloning raises consent/impersonation policy checks.
+- **Sources:** https://www.stork.ai/blog/is-elevenlabs-free-2026 ; https://www.nocode.mba/articles/elevenlabs-pricing ; https://www.layer3labs.io/guides/elevenlabs-pricing

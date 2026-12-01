@@ -1,0 +1,1 @@
+../model-labs/kimi.md
