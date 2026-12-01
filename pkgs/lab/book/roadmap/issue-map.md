@@ -337,3 +337,14 @@ chapters do not report them as active:
 | [#6554](https://github.com/developing-today/code/issues/6554) | Closed | Talos `save-secrets` atomic encrypt fix (PR `#8000`). |
 | [#12236](https://github.com/developing-today/code/issues/12236) | `2026-11-29` | Fleet agent enrolment family issue closed `COMPLETED`. |
 | [#13905](https://github.com/developing-today/code/issues/13905) | `2026-11-26` | Code Book + Lab Book programme tracker closed `COMPLETED`. |
+
+## Keeping this map current
+
+Re-run the census before relying on this chapter: query each of
+the seven membership labels above against open issues, take the
+distinct set, and re-derive the tables. Issue numbers persist
+across editions. When a Lab issue is filed, give it the
+membership label that fits (`epic/lab-cluster` for programme
+work, `app/lab-ops-hub` for the ops hub surface) so the next
+census picks it up; an unlabelled Lab issue is invisible to
+this map.

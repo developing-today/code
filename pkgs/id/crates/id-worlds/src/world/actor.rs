@@ -105,6 +105,15 @@ pub(crate) fn compact_journal(
     let entries = core.checkpoint_entries(snapshot)?;
     journal.compact(&entries)?;
     core.since_checkpoint = 0;
+    // The checkpoint stands in for the append stamps it compacted, so
+    // the stamp sequence restarts with the compacted journal
+    // (#13938 item 1; see the `append_stamp_seq` field contract):
+    // without this reset the live funnel keeps the pre-compaction
+    // count, and the first stamp journaled after the trim carries an
+    // operation ID the restore validator — which restarts the
+    // sequence at the checkpoint — refuses, leaving the world
+    // unrestorable (#17600).
+    core.append_stamp_seq = 0;
     tracing::info!(
         "world {}: journal trimmed at sequence {}",
         core.world_id,
@@ -566,6 +575,7 @@ impl WorldActor {
             );
         }
 
+        let outgoing_epoch = self.core.write_lease().epoch;
         // The handoff's journal position is the ownership boundary
         // (#13711): stamp the next position on the entry and on the
         // lease history in the same step, before the durable append.
@@ -583,6 +593,10 @@ impl WorldActor {
             position,
         })?;
         self.core.write_lease = next_lease;
+        // The incoming writer appends only past the replay barrier
+        // (#13938 item 2): arm it at the mirror-confirmed position
+        // for the outgoing epoch.
+        self.core.arm_replay_barrier(outgoing_epoch);
         self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
         Ok(epoch)
     }
@@ -660,6 +674,10 @@ impl WorldActor {
             position: grant_position,
         })?;
         self.core.write_lease = granted;
+        // Recovery is a writer takeover (#13938 item 2): the DO
+        // appends only past the replay barrier for the expired
+        // holder's epoch.
+        self.core.arm_replay_barrier(lease.epoch);
         self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
         Ok(grant_epoch)
     }
@@ -2458,6 +2476,90 @@ mod replication_feed_tests {
         assert_eq!(restored.core.kv.len(), 1);
     }
 
+    #[test]
+    fn persist_refuses_mutations_while_the_replay_barrier_stands() {
+        // #13938 item 2: the persist funnel is the append boundary —
+        // while the replay barrier stands, a mutation append is
+        // refused with the typed `ReplayBarrierError` and nothing is
+        // journaled (not even a stamp); a control entry lands; and
+        // once replay notes the receipt position, appends resume.
+        let restored = WorldCore::restore(
+            "lobby",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "lobby".to_owned(),
+                    version: JOURNAL_VERSION_MIRROR_RECEIPT,
+                },
+                JournalEntry::MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 0,
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                },
+                JournalEntry::LeaseHandedOff {
+                    from: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    to: "native-1".to_owned(),
+                    epoch: 1,
+                    expires_at_ms: Some(30_000),
+                    position: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut actor = WorldActor::for_test(
+            restored.core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: captured.clone(),
+            })),
+        );
+        let error = actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<ReplayBarrierError>(),
+            Some(&ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A batch carrying a mutation is refused whole, too.
+        assert!(
+            actor
+                .persist_batch(&[JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                }])
+                .is_err()
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A mirror receipt is control metadata: it lands (stamped,
+        // like every funnel append) while the barrier stands.
+        actor
+            .persist(JournalEntry::MirrorPositionReceipt {
+                position: 5,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        // Replay reaching the receipt position clears the barrier and
+        // the funnel admits mutations again.
+        actor.core.note_replayed_position(5);
+        actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 4);
+    }
+
     fn legacy_oversized_checkpoint() -> Vec<JournalEntry> {
         vec![
             JournalEntry::Created {
@@ -2797,7 +2899,18 @@ mod replication_feed_tests {
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect();
-        assert_eq!(written.last(), Some(&unconfirmed));
+        // #13938 item 1: the funnel journals the append stamp ahead of
+        // the mutation entry, so with a sync-failing journal the stamp
+        // is the last complete line and the mutation entry never lands.
+        assert_eq!(
+            written.last(),
+            Some(&JournalEntry::AppendStamp {
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                epoch: 0,
+                operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:1"),
+            })
+        );
+        assert!(!written.contains(&unconfirmed));
 
         let (reply, response) = oneshot::channel();
         actor.handle(WorldCommand::ReplicationFeed { reply }).await;
@@ -2822,9 +2935,12 @@ mod replication_feed_tests {
         let result = actor.persist(JournalEntry::ExecutionProfile { profile });
 
         assert!(result.is_err());
+        // The header bump now lands on the append-stamp journal
+        // version (#13938 item 1): a journal carrying stamps is
+        // version 19, not the execution-profile version 2.
         assert_eq!(
             actor.journal.as_ref().unwrap().replication_header_version(),
-            Some(2)
+            Some(JOURNAL_VERSION_APPEND_STAMP)
         );
         assert!(matches!(
             updates.try_recv().unwrap(),
@@ -3418,9 +3534,30 @@ mod authority_boundary_tests {
         // a fail-closed gap, not a bypass, but the audit pins it
         // here so registry growth without an executor fails loudly
         // instead of silently returning `unknown_cap` to a granted
-        // world. The two speech request providers are the
-        // documented exception (audit finding F-1): registered but
-        // with no executor, so a granted request fails closed.
+        // world. The two speech request providers (audit finding F-1) plus
+        // the 15 staged multi-platform / layout-introspection / composition
+        // host Request providers registered in M1 PR-03 ahead of M2/M6 host
+        // execution wiring are documented exceptions that fail closed with
+        // `unknown_cap` until their runtime executors land.
+        const STAGED_NO_EXECUTOR: &[&str] = &[
+            "speech.transcribe",
+            "speech.synthesize",
+            "layout.self",
+            "embed.slot",
+            "layout.inspect.page",
+            "layout.inspect.pages",
+            "layout.inspect.background",
+            "net.connect",
+            "exec.python",
+            "ipc.call",
+            "layout.integrate",
+            "portal.send",
+            "stream.post",
+            "clipboard.read",
+            "clipboard.write",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
+        ];
         let mut actor = boundary_actor();
         let mut served = 0;
         for entry in CATALOG_ENTRIES {
@@ -3429,7 +3566,7 @@ mod authority_boundary_tests {
             }
             match actor.execute(&request(entry.name)) {
                 Ok(_) => served += 1,
-                Err(error) if matches!(entry.name, "speech.transcribe" | "speech.synthesize") => {
+                Err(error) if STAGED_NO_EXECUTOR.contains(&entry.name) => {
                     assert_eq!(
                         error.code(),
                         CapError::unknown().code(),
@@ -3452,10 +3589,10 @@ mod authority_boundary_tests {
             .iter()
             .filter(|entry| entry.kind == ProviderKind::Request && entry.side == ProviderSide::Host)
             .count()
-            - 2;
+            - STAGED_NO_EXECUTOR.len();
         assert_eq!(
             served, expected,
-            "every host request provider except the two documented speech exceptions must dispatch"
+            "every host request provider except the documented staged exceptions must dispatch"
         );
     }
 

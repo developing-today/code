@@ -64,16 +64,19 @@ no support is claimed before an adapter exists.
 | --------------------- | -------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | opencode v1 (1.18.31) | yes, `plugin/opencode/`    | plugin, or shell + `AGENTS.md`                                    | injected by the `shell.env` hook                                                   | `plugin/opencode/README.md`; `docs/opencode-plugin.md` §2, §6                     |
 | opencode v2 (2.0.3)   | no: v1 plugins do not load | shell + `AGENTS.md`, or mcpx as an MCP server in its `mcp` config | not injected; needs the v2 session environment API                                 | `docs/opencode-plugin.md` §4; see [opencode v2 plugin](#opencode-v2-plugin) below |
-| codex                 | no                         | shell + `AGENTS.md`; MCP                                          | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| claude code           | no                         | shell + `AGENTS.md`; MCP                                          | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| pi                    | no                         | unknown                                                           | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| manus                 | no                         | unknown                                                           | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
+| codex                 | no                         | MCP stdio (`codex mcp add` or `config.toml`), or remote Streamable HTTP | no Codex session id documented in request `_meta`; stdio uses mcpx's per-process identity (`mcp-<pid>`) | adapter record: `docs/adapters/codex.md`                                          |
+| claude code           | no                         | MCP stdio (`.mcp.json` or `claude mcp add`), or remote Streamable HTTP | no Claude session id documented in request `_meta` (hooks see one; MCP calls do not carry it); stdio uses mcpx's per-process identity (`mcp-<pid>`) | adapter record: `docs/adapters/claude-code.md`; two-session stdio probe: `internal/e2e/stdio_probe_test.go` |
+| pi                    | no                         | MCP stdio or Streamable HTTP (`mcp.json` / `pi mcp add`); exposure `codemode` (default), `deferred`, `direct` or `hidden` | no Pi session id documented in request `_meta`; stdio uses mcpx's per-process identity (`mcp-<pid>`); extension-side session stamping is unprobed | adapter record: `docs/adapters/pi.md`                                             |
+| manus                 | no                         | remote MCP only: a deliberately exposed daemon HTTP endpoint, registered by URL in Manus Connectors; no local daemon or stdio reach | no Manus task/session id documented in request `_meta`, and no per-process fallback on a shared endpoint | adapter record: `docs/adapters/manus.md` (incl. the authentication design for the exposed endpoint) |
 | any MCP host          | not needed                 | `/mcp` or stdio                                                   | no harness session; mcpx derives its own transport session (`mcp-<pid>` for stdio) | `internal/cli/serve.go`                                                           |
 
-One runtime note: the portable core dials the socket with Bun's
-`fetch(url, {unix})`. A Node-based harness cannot use that option, so it
-uses `MCPX_DAEMON_ENDPOINT` and the daemon's TCP listener instead.
-Everything else in the core is runtime-neutral.
+One runtime note: the portable core's socket client sits behind the
+transport interface in `plugin/core/transport.ts`. Under Bun it dials
+the unix socket with `fetch(url, {unix})`; anywhere else (Node included)
+it uses `node:http` with `socketPath`, its answer re-wrapped as a fetch
+`Response`, so a Node-hosted harness needs no TCP endpoint to use the
+core. `MCPX_DAEMON_ENDPOINT` remains available to point the core at a
+URL endpoint instead. Everything else in the core is runtime-neutral.
 
 ## Plugin interface and config
 

@@ -17,7 +17,7 @@ the promised ten. Content block types are in the content-types register, the inv
 `isError`; 2026 prose and schema disagree) in the errors register, `ttlMs`/`cacheScope` and per-connection stability in
 the pagination-caching register, and `Mcp-Param-*` header encoding in the transports register.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

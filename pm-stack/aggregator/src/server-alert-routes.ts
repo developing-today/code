@@ -3,7 +3,7 @@
 // Split out of server.ts (#13052).
 import { healthHookAuditEvent } from "./health-hook-audit-event.ts";
 import { selectNeedsUserExtension } from "./alert-extension-compat.ts";
-import { raiseNeedsDrew, validateNeedsDrew } from "./needs-drew.ts";
+import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
@@ -165,10 +165,10 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         return json({ error: "healthHook extension may only co-ride with stackHealth" }, 400);
       }
       if (needsUserExtension.kind === "selected") {
-        const v = validateNeedsDrew(needsUserExtension.value);
+        const v = validateNeedsUser(needsUserExtension.value);
         if (!v.ok) return json({ error: v.error }, 400);
         try {
-          const item = await raiseNeedsDrew(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
+          const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
           // #14084 S1: the question enters the staged pipeline at
           // needs-user. Best-effort: a store failure never fails the raise.
           try {

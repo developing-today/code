@@ -18,12 +18,20 @@ import json
 import sys
 
 REQUIRED_CANDIDATES = {"redb", "D1", "Litestream", "Turso Sync"}
-REQUIRED_FIELDS = ("authority", "conflict", "recovery_restore", "limits", "evidence_sources")
+REQUIRED_FIELDS = (
+    "authority",
+    "conflict",
+    "recovery_restore",
+    "limits",
+    "evidence_sources",
+)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, help="path to sqlite-sync-research-report.json")
+    parser.add_argument(
+        "--input", required=True, help="path to sqlite-sync-research-report.json"
+    )
     args = parser.parse_args()
 
     with open(args.input, encoding="utf-8") as fh:
@@ -49,27 +57,45 @@ def main() -> int:
         for field in REQUIRED_FIELDS:
             value = cand.get(field)
             if field == "evidence_sources":
-                if not (isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)):
-                    errors.append(f"{name}.{field}: must be a non-empty list of source refs")
+                if not (
+                    isinstance(value, list)
+                    and value
+                    and all(isinstance(v, str) and v for v in value)
+                ):
+                    errors.append(
+                        f"{name}.{field}: must be a non-empty list of source refs"
+                    )
             elif not (isinstance(value, str) and value.strip()):
                 errors.append(f"{name}.{field}: must be a non-empty string")
 
-    measured = [c.get("name") for c in candidates if isinstance(c, dict) and c.get("measurements") != "not measured"]
+    measured = [
+        c.get("name")
+        for c in candidates
+        if isinstance(c, dict) and c.get("measurements") != "not measured"
+    ]
     if measured:
         if report.get("status") == "not measured":
-            errors.append(f"status says not measured but candidates claim measurements: {measured}")
+            errors.append(
+                f"status says not measured but candidates claim measurements: {measured}"
+            )
     else:
         if report.get("status") != "not measured":
-            errors.append("no comparable measurements present, so status must be 'not measured'")
+            errors.append(
+                "no comparable measurements present, so status must be 'not measured'"
+            )
         if report.get("placement_winner") is not None:
-            errors.append("no comparable measurements present, so placement_winner must be null")
+            errors.append(
+                "no comparable measurements present, so placement_winner must be null"
+            )
 
     if errors:
         for err in errors:
             print(f"FAIL: {err}")
         return 1
-    print("OK: research matrix complete for redb, D1, Litestream, Turso Sync; "
-          "status=not measured; no placement winner")
+    print(
+        "OK: research matrix complete for redb, D1, Litestream, Turso Sync; "
+        "status=not measured; no placement winner"
+    )
     return 0
 
 

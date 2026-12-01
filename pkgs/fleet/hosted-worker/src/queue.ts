@@ -3873,12 +3873,9 @@ async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promi
   const kind = str(req["kind"]);
   const since = str(req["since"]);
   // Bounded event page in the store (#17168), never an allEvents load.
-  const rows = (
-    await store.listEvents(
-      { taskId: taskId !== null ? taskId : undefined, kind, since },
-      limit,
-    )
-  ).map(eventRowJson);
+  const rows = (await store.listEvents({ taskId: taskId !== null ? taskId : undefined, kind, since }, limit)).map(
+    eventRowJson,
+  );
   return ok({ row: { rows, task_id: taskId } });
 }
 

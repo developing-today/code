@@ -30,7 +30,9 @@ pub mod b21_result_dedup;
 pub mod b22_loop_inform;
 pub mod b23_routing_state;
 pub mod b24_topology_probe;
+pub mod b27_claim_log;
 pub mod b28_takeover_response;
+pub mod b29_receipt_contradiction;
 pub mod b31_peer_classes;
 pub mod b32_ingest_gate;
 

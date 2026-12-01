@@ -66,7 +66,7 @@ import {
 import { mergeChargeRows } from "../charges-collect.ts";
 import type { CloudflareExportDoc } from "../saas-extract.ts";
 import { poolItemToGhItem } from "../projects.ts";
-import { createNeedsDrewSweeper, needsDrewSweepTtlMs, type NeedsDrewCensus } from "../needs-drew.ts";
+import { createNeedsUserSweeper, needsUserSweepTtlMs, type NeedsUserCensus } from "../needs-drew.ts";
 import { INITIAL_STANDING_AUTO, sanitizeTierItemExtensions, withUserFallbacks } from "../tier-items.ts";
 import { assembleWorkItems } from "../work-items.ts";
 import {
@@ -974,7 +974,7 @@ export function liveSource(
   // sweeper caches for 5 minutes and shares one in-flight sweep between
   // concurrent callers, so the three attention fragments rendering
   // together do not each pay that cost (#3970).
-  const needsDrewSweep = createNeedsDrewSweeper(
+  const needsUserSweep = createNeedsUserSweeper(
     (url) => {
       const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
       const headers: Record<string, string> = {
@@ -985,8 +985,8 @@ export function liveSource(
       return getJson(url, headers);
     },
     {},
-    // Half as often with no token: see needsDrewSweepTtlMs.
-    { ttlMs: needsDrewSweepTtlMs(Boolean(process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN)) },
+    // Half as often with no token: see needsUserSweepTtlMs.
+    { ttlMs: needsUserSweepTtlMs(Boolean(process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN)) },
   );
   // #9922: the Path to Phase 12 body feed — one GraphQL read of
   // #1235's body, cached for 5 minutes and shared in-flight (same
@@ -1667,8 +1667,8 @@ export function liveSource(
       const feed = await getFeed();
       return projectAuditFromFeed(feed);
     },
-    async needsDrew(): Promise<NeedsDrewCensus | null> {
-      return needsDrewSweep();
+    async needsDrew(): Promise<NeedsUserCensus | null> {
+      return needsUserSweep();
     },
     async phase12(): Promise<Phase12Snapshot | null> {
       return phase12Snapshot();
@@ -2047,14 +2047,6 @@ export function liveSource(
             ? await opts.hasEvent("orchestration-published", publishRef).catch(() => false)
             : false;
           if (opts?.onEvent && section.runId !== lastOrchEventRunId && !alreadyRecorded) {
-            opts.onEvent({
-              actor: "orchestrator",
-              kind: "orchestration-published",
-              ref: `orchestration:${section.runId}`,
-              summary:
-                `orchestration run ${section.runId} published: ` +
-                `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
-            });
             for (const action of section.actions) {
               opts.onEvent({
                 at: action.at,
@@ -2079,10 +2071,69 @@ export function liveSource(
                 }
               }
             }
+            // #17453: the publish marker is emitted LAST. EventsStore
+            // serializes record() calls, so a durable marker now proves
+            // the run's action/tier-change siblings were recorded before
+            // it — a crash mid-publish loses the marker, not a sibling,
+            // and the replay guard below can trust the marker again.
+            opts.onEvent({
+              actor: "orchestrator",
+              kind: "orchestration-published",
+              ref: `orchestration:${section.runId}`,
+              summary:
+                `orchestration run ${section.runId} published: ` +
+                `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
+            });
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           } else if (alreadyRecorded) {
-            // The durable publication event proves this run was already emitted.
+            // #17453: a durable marker alone does not prove this run was
+            // FULLY emitted — under the pre-#17453 marker-first order a
+            // crash (or a sibling write dropped by validation) after the
+            // marker persisted left a marker-only store, and treating it
+            // as complete lost the run's action/tier-change events
+            // permanently: the tier baseline advanced past them, so no
+            // later diff could regenerate them. Reconcile instead:
+            // re-emit exactly the action siblings whose durable identity
+            // is absent, and — when any sibling proves the publish was
+            // partial (or there are no actions to prove it complete) —
+            // the tier changes computed from this process's baseline.
+            // hasEvent failures stay fail-open (catch → false: emit,
+            // preferring a visible duplicate over silent loss).
+            if (opts?.onEvent && section.runId !== lastOrchEventRunId) {
+              let anyActionMissing = false;
+              for (const action of section.actions) {
+                const ref = orchestrationActionRef(action.target);
+                const recorded = opts.hasEvent
+                  ? await opts.hasEvent(action.kind, ref).catch(() => false)
+                  : false;
+                if (!recorded) {
+                  anyActionMissing = true;
+                  opts.onEvent({
+                    at: action.at,
+                    actor: "orchestrator",
+                    kind: action.kind,
+                    ref,
+                    summary: capUnits(action.summary, 500),
+                  });
+                }
+              }
+              if (lastOrchEventRunId !== null && (anyActionMissing || section.actions.length === 0)) {
+                const allIds = new Set([...lastOrchTierById.keys(), ...tierById.keys()]);
+                for (const id of allIds) {
+                  const prev = lastOrchTierById.get(id);
+                  const tier = tierById.get(id);
+                  if (prev !== tier) {
+                    opts.onEvent({
+                      actor: "orchestrator",
+                      kind: "tier-change",
+                      ref: id,
+                      summary: capUnits(`tier ${prev ?? "—"} → ${tier ?? "—"} (run ${section.runId})`, 500),
+                    });
+                  }
+                }
+              }
+            }
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           }

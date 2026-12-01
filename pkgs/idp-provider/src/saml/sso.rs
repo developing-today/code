@@ -6,16 +6,16 @@
 
 use super::MetadataSigner;
 use crate::{
-    flow::{err_json, FlowState},
-    registry::{self, LOCAL_DOOR_PROVIDER},
     AppState,
+    flow::{FlowState, err_json},
+    registry::{self, LOCAL_DOOR_PROVIDER},
 };
 use axum::{
     extract::{Form, OriginalUri, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chrono::{Duration, Utc};
 use flate2::read::DeflateDecoder;
 use samael::{
@@ -294,14 +294,14 @@ fn challenge(flow: &FlowState, runtime: &SamlRuntime, request: ParsedRequest) ->
     let handle = match runtime.park(pending) {
         Ok(handle) => handle,
         Err("replayed AuthnRequest") => {
-            return denied(flow, "bad_request_signature", &request.entity_id, "")
+            return denied(flow, "bad_request_signature", &request.entity_id, "");
         }
         Err(_) => {
             return err_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
                 "SAML request store unavailable",
-            )
+            );
         }
     };
     let _ = flow.audit.record(
@@ -512,7 +512,7 @@ fn response_attributes(
 mod tests {
     use super::*;
     use crate::saml::MetadataSigner;
-    use rsa::pkcs1::DecodeRsaPrivateKey;
+    use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
     use samael::{
         idp::{IdentityProvider, KeyType, Rsa},
         metadata::EntityDescriptor,
@@ -587,9 +587,10 @@ mod tests {
             "</saml2p:Response>",
             "<saml2:Assertion ID=\"_wrapped\" Version=\"2.0\" IssueInstant=\"2026-01-01T00:00:00Z\"><saml2:Issuer>https://idp.example</saml2:Issuer></saml2:Assertion></saml2p:Response>",
         );
-        assert!(sp
-            .parse_xml_response(&tampered, Some(&request_ids))
-            .is_err());
+        assert!(
+            sp.parse_xml_response(&tampered, Some(&request_ids))
+                .is_err()
+        );
     }
 
     #[test]

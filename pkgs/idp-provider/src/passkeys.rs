@@ -14,16 +14,18 @@
 //!   provider. A path-bound passkey starts attached to its bound
 //!   provider; a standalone passkey's set is empty.
 //! - `passkey_events` — append-only history (`passkey_register` |
-//!   `passkey_rebind` | `passkey_attach` | `passkey_revoke` |
-//!   `passkey_auth` | `passkey_auth_denied`), protected by the same
-//!   no-UPDATE / no-DELETE triggers as `identity_events`.
+//!   `passkey_rebind` | `passkey_attach` | `passkey_detach` |
+//!   `passkey_rename` | `passkey_revoke` | `passkey_auth` |
+//!   `passkey_auth_denied`), protected by the same no-UPDATE /
+//!   no-DELETE triggers as `identity_events`.
 //!
 //! The ceremony core wraps webauthn-rs (no hand-rolled
 //! attestation/assertion crypto): registration and assertion
 //! verification, sign-count clone detection, and revocation
-//! enforcement at authentication time. The HTTP surface and the
-//! account-session integration are slice 2/3 of #13973 and
-//! deliberately not here.
+//! enforcement at authentication time. The account-session HTTP
+//! surface (slice 2 of #13973, #17188) lives in `account.rs` and
+//! calls the store operations here; session establishment from a
+//! passkey assertion is slice 3 and deliberately not here.
 
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -68,7 +70,8 @@ pub struct PasskeyRow {
 pub struct PasskeyEvent {
     pub ts_unix: i64,
     /// passkey_register | passkey_rebind | passkey_attach |
-    /// passkey_revoke | passkey_auth | passkey_auth_denied
+    /// passkey_detach | passkey_rename | passkey_revoke |
+    /// passkey_auth | passkey_auth_denied
     pub event: String,
     pub credential_id: String,
     pub account_id: String,
@@ -554,6 +557,84 @@ impl PasskeyStore {
         tx.commit()
             .map_err(|e| format!("passkey attach commit failed: {e}"))?;
         Ok(inserted == 1)
+    }
+
+    /// Detach a credential from one provider (its attachment set
+    /// shrinks; the binding is unchanged). Audited as
+    /// `passkey_detach`. Returns false when the credential was not
+    /// attached to that provider.
+    pub fn detach_provider(
+        &self,
+        credential_id: &str,
+        provider: &str,
+        actor: &str,
+    ) -> Result<bool, String> {
+        let mut conn = self.conn.lock().map_err(|_| "passkey lock poisoned")?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("passkey detach transaction failed: {e}"))?;
+        let account_id: Option<String> = tx
+            .query_row(
+                "SELECT account_id FROM passkeys WHERE credential_id = ?1",
+                rusqlite::params![credential_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("passkey detach lookup failed: {e}"))?;
+        let Some(account_id) = account_id else {
+            return Err(format!("unknown credential {credential_id}"));
+        };
+        let deleted = tx
+            .execute(
+                "DELETE FROM passkey_providers
+                 WHERE credential_id = ?1 AND provider = ?2",
+                rusqlite::params![credential_id, provider],
+            )
+            .map_err(|e| format!("passkey detach failed: {e}"))?;
+        if deleted == 1 {
+            Self::record_event(&tx, "passkey_detach", credential_id, &account_id, actor)?;
+        }
+        tx.commit()
+            .map_err(|e| format!("passkey detach commit failed: {e}"))?;
+        Ok(deleted == 1)
+    }
+
+    /// Rename a credential (the user-given name shown in the
+    /// account surface's listing). Audited as `passkey_rename`.
+    /// Returns false when the credential does not exist.
+    pub fn rename(
+        &self,
+        credential_id: &str,
+        name: &str,
+        actor: &str,
+    ) -> Result<bool, String> {
+        if name.trim().is_empty() {
+            return Err("a passkey name must not be empty".to_string());
+        }
+        let mut conn = self.conn.lock().map_err(|_| "passkey lock poisoned")?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("passkey rename transaction failed: {e}"))?;
+        let account_id: Option<String> = tx
+            .query_row(
+                "SELECT account_id FROM passkeys WHERE credential_id = ?1",
+                rusqlite::params![credential_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("passkey rename lookup failed: {e}"))?;
+        let Some(account_id) = account_id else {
+            return Ok(false);
+        };
+        tx.execute(
+            "UPDATE passkeys SET name = ?1 WHERE credential_id = ?2",
+            rusqlite::params![name, credential_id],
+        )
+        .map_err(|e| format!("passkey rename failed: {e}"))?;
+        Self::record_event(&tx, "passkey_rename", credential_id, &account_id, actor)?;
+        tx.commit()
+            .map_err(|e| format!("passkey rename commit failed: {e}"))?;
+        Ok(true)
     }
 
     /// The full append-only passkey history, in order.

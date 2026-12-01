@@ -35,9 +35,7 @@ export function costAnomalyEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 }
 
 /** The alert-tick evidence loader over the given producer deps. */
-export function buildCostAnomalyEvidenceLoader(
-  deps: CostAnomalyProducerDeps,
-): () => Promise<CostEvidence[]> {
+export function buildCostAnomalyEvidenceLoader(deps: CostAnomalyProducerDeps): () => Promise<CostEvidence[]> {
   return () => loadCostAnomalyEvidence(deps);
 }
 

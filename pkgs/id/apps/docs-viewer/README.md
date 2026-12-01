@@ -1,0 +1,32 @@
+# Docs Viewer (Markdown, PDF 1.4 & EPUB)
+
+Pure multi-platform document viewer built on `pkgs/id/packages/id-pdf` (`Pdf`),
+`Ui`, `Line`, and `RocJson`. Compiles to `roc-world` (`program/docs-viewer.wasm`),
+`roc-web-wasm` (`web/docs-viewer-web.wasm`), and `roc-stdio`
+(`stdio/docs-viewer-stdio`) with zero WASM host imports and zero `0x1B` escape
+bytes on stdio.
+
+## Features
+
+- Multi-section Markdown document parsing (headings `#`/`##`/`###`, paragraphs,
+  bullet lists, numbered lists) and automatic Table of Contents extraction.
+- Section-based pagination (`page <n>`, `next`, `prev`) with safe clamping.
+- Case-insensitive full-document search (`search <query>`).
+- Dynamic Markdown loading (`load <markdown>`).
+- Byte-for-byte deterministic PDF 1.4 export (`export_pdf` / `pdf`) powered by
+  `id-pdf` (`%PDF-1.4\n` header, standard Type 1 fonts `/F1`..`/F3`, exact
+  20-byte `xref` table, exact `startxref` offset, `%%EOF\n`).
+- Container validation for PDF (`parse_pdf <raw>` -> `corrupt_pdf` on
+  truncated/invalid input) and EPUB (`parse_epub <raw>` -> `corrupt_epub` on
+  invalid zip/mimetype input).
+
+## Commands
+
+- `next` / `prev` / `page <1..N>` — navigate document pages
+- `toc` — focus/toggle Table of Contents
+- `search <query>` / `clear_search` — search across all document sections
+- `load <markdown>` — load Markdown content (supports real newlines or `\n`)
+- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`
+- `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
+- `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
+- `status` / `quit` — inspect state or exit session

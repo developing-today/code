@@ -19,7 +19,7 @@ from older docs:
   registry, public and internal, with types, defaults, flag
   names and environment names;
 - `mcpx openapi` — the /v1 document the binary prints with no
-  daemon running (94 paths, 109 operations);
+  daemon running (96 paths, 111 operations);
 - `go doc` for the public library package, and the source tree
   for the settings registry, the internal packages and the
   design records.
@@ -35,13 +35,13 @@ are stated with the numbers.
 
 ## Commands and verbs
 
-The binary declares **75 top-level commands** in six groups
+The binary declares **77 top-level commands** in six groups
 (running code, finding tools, the daemon, configuration,
-inspection, daemon operations). All 75 are in the generated
+inspection, daemon operations). All 77 are in the generated
 command table in [Parity](./parity.md), and the equality of
 the declaration list with the binary's dispatch table is a
 test: `TestEveryDispatchedCommandIsDeclared`. The prose group
-tables in [The CLI](./cli.md) now also name all 75 — the audit
+tables in [The CLI](./cli.md) now also name all 77 — the audit
 found five missing there (`cache` and `stdio-proxy` from the
 daemon group, `plugin` from configuration, `hook` and `want`
 from inspection) and they are added.
@@ -123,8 +123,8 @@ another machine](./remote.md).
 
 ## The /v1 API
 
-The printed OpenAPI document has **94 paths and 109
-operations**. 82 paths appear literally in the book (in
+The printed OpenAPI document has **96 paths and 111
+operations**. 84 paths appear literally in the book (in
 [The /v1 HTTP API](./http-api.md) and the parity table). The
 other 12 are the instances of the one templated family the
 API chapter names, `POST /v1/tools/{tool}` — one path per
@@ -160,9 +160,13 @@ entry with a chapter or a stated reason — a test
 (`TestEveryDocumentHasAChapter`) walks the tree and fails on
 an unplaced file.
 
-Every file under `docs/` is in `SUMMARY.md` except the eight
-`changes/` fragments, which are docs-history metadata —
-consumed by the build's preprocessor, not chapters. Before
+Every file under `docs/` is in `SUMMARY.md` except two
+families that are not chapters by design: the nine `changes/`
+fragments, which are docs-history metadata — consumed by the
+build's preprocessor, not chapters — and the four `adapters/`
+records, which are compendium chapter-sources for the
+research-and-findings chapter (manifest role `chapter-source`),
+not chapters themselves. Before
 this run, six placed chapters were missing from the summary
 and so never rendered: the testing set (4 files), the public
 client chapter, and decision record 0007. All are listed now.

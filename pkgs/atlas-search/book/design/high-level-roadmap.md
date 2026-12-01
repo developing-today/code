@@ -80,6 +80,29 @@ Types used below: a _capability set_ is a capability set to reach; a _problem_ i
 - **Timing:** `#12900` closed 2026-11-26 (superseded by `#5350`), `#6805` closed 2026-11-24, `#16880` closed 2026-11-30T06:02Z, and `#17146` opened 2026-11-30 to track the remaining four-surface MCP credential gate.
 - **Ordering rationale:** the decision gates real investment in identity, caching and ceilings; it sits after item 12 because ID-as-consumer is the strongest evidence for the multi-client answer.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 8:** the recurring ingestion sweep runner landed — #7969 closed
+  2026-11-30. Full automation acceptance is still unmet (#9097 open).
+- **Item 9:** the memory-corpus connector slices 1, 2 and 4 closed
+  (#8622, #8623, #8626); the external-content ingestion questions
+  (#6024, #6052) remain open with no ruling recorded.
+- **Item 11:** the D1 hot-cache freshness (#13101) and admission (#13103)
+  slices closed 2026-11-24, clearing the read path's gate; #13105 itself
+  remains open.
+- **Item 12:** implementation has started — the publication-format
+  decision (#6062) closed 2026-11-27, the projector (#11182) closed
+  2026-11-26 and the conformance audit (#11186) closed 2026-11-27. The
+  epic (#9109) and consumer wiring (#5755) remain open.
+- **Item 14:** the item's named trackers closed (#12900 on 2026-11-26,
+  #6805 on 2026-11-24) without the product answer recorded on either;
+  the multi-client epic (#5350) remains open. The next census should
+  record the decision where it was taken or re-file the question.
+
 ## Cross-links: items Atlas touches but does not own
 
 One line each. The full treatment lives in the primary book's high-level roadmap chapter.

@@ -1602,6 +1602,64 @@ const designatedPurposes = (cfg, leaf) => {
   return null;
 };
 
+// A model's designated capabilities, by the same lookup as
+// designatedPurposes (bare model id, falling back to the provider
+// catalog's resolved id). Returns null when the model carries no
+// designation entry at all (legacy unrestricted, as for purposes —
+// the checker's coverage-as-error mode keeps that case out of the
+// tracked config); a designation entry with no capabilities field
+// asserts NO capabilities, so it gates modality requests out.
+const designatedCapabilities = (cfg, leaf) => {
+  const byKey = ownEntry(cfg.designations, leaf.modelKey);
+  if (byKey && typeof byKey === "object")
+    return Array.isArray(byKey.capabilities) ? byKey.capabilities : [];
+  const modelId = providerDef(cfg, leaf.providerId)?.models?.[leaf.modelKey]?.id;
+  if (typeof modelId === "string" && modelId !== leaf.modelKey) {
+    const byId = ownEntry(cfg.designations, modelId);
+    if (byId && typeof byId === "object")
+      return Array.isArray(byId.capabilities) ? byId.capabilities : [];
+  }
+  return null;
+};
+
+// Request-side gating (code#17199 scope 3; design
+// doc/2026-11-30-1253 §3): a request's required capability set is
+// derived from its inputs — an image part requires `visual`, a PDF
+// file part requires `pdf`, an audio part requires `audio-in`. A
+// text-only request requires nothing and is never gated. (A realtime
+// session would require voice + audio-bidir; voice is a purpose, so
+// that requirement is enforced by the purpose guard, not here.)
+const requiredCapabilitiesForChatBody = (body) => {
+  const required = new Set();
+  const scanPart = (part) => {
+    if (!part || typeof part !== "object") return;
+    const type = typeof part.type === "string" ? part.type : "";
+    if (type === "image_url" || type === "input_image" || type === "image")
+      required.add("visual");
+    else if (type === "input_audio" || type === "audio")
+      required.add("audio-in");
+    else if (type === "file" || type === "input_file" || type === "document") {
+      const name = String(
+        part.filename || part.file?.filename || part.file?.name || "",
+      ).toLowerCase();
+      const media = String(
+        part.media_type || part.file?.media_type || part.mime_type || "",
+      ).toLowerCase();
+      const data = String(part.file_data || part.file?.file_data || "");
+      if (media.includes("pdf") || name.endsWith(".pdf") || data.startsWith("data:application/pdf"))
+        required.add("pdf");
+      else if (media.startsWith("image/")) required.add("visual");
+      else if (media.startsWith("audio/")) required.add("audio-in");
+    }
+    if (part.image_url || part.input_image) required.add("visual");
+    if (part.audio || part.input_audio) required.add("audio-in");
+  };
+  if (Array.isArray(body?.messages))
+    for (const m of body.messages)
+      if (Array.isArray(m?.content)) for (const part of m.content) scanPart(part);
+  return [...required];
+};
+
 // Pool-level purpose guard. Returns null when the route may serve
 // the endpoint, else { status, message }. Unknown routes 404 here;
 // the chat handler keeps its legacy 502 for unknown routes and uses
@@ -1620,10 +1678,17 @@ const checkEndpointAccess = (cfg, routeId, purpose) => {
 
 // Shared candidate prep for every endpoint: unknown route, pool
 // purpose, resolution, demotion, the known-exhausted gate, runtime
-// designation enforcement, credential filter. Message-identical to
+// designation enforcement, request-side capability gating
+// (code#17199 scope 3), credential filter. Message-identical to
 // the chat walk's former inline prep, with the designation refusal
 // added between the gate and the credential filter.
-const prepareCandidates = (cfg, routeId, variantIn, requiredPurpose = null) => {
+const prepareCandidates = (
+  cfg,
+  routeId,
+  variantIn,
+  requiredPurpose = null,
+  requiredCapabilities = [],
+) => {
   if (!cfg.routes[routeId])
     throw new LeafError(`unknown route: ${routeId}`, {
       tag: "InvalidRequest",
@@ -1652,6 +1717,30 @@ const prepareCandidates = (cfg, routeId, variantIn, requiredPurpose = null) => {
       `route ${routeId} has no members designated for purpose "${poolPurpose}"`,
       { tag: "UnknownProvider", retryable: 0 },
     );
+  // Request-side capability gating (code#17199 scope 3): after
+  // purpose filtering and BEFORE the credential filter, a leg is
+  // eligible only if its model's designated capabilities cover the
+  // request's required set. This runs on the fully expanded
+  // candidate list — nested-route (class-fallback) expansion happens
+  // inside resolveRoute — so the gate holds at every selection step
+  // including fallback boundaries, and the failover walk, which
+  // iterates this filtered list, stays inside the capability set.
+  // The gate is an independent axis from per-target eligibility
+  // (windows / `limited`-style caps in targetEligible): a leg must
+  // pass both, and neither substitutes for the other. Fail closed:
+  // when no leg covers the set, name the no-capable-leg error
+  // instead of degrading to a leg that would drop the input.
+  if (requiredCapabilities.length) {
+    candidates = candidates.filter((c) => {
+      const caps = designatedCapabilities(cfg, c);
+      return !caps || requiredCapabilities.every((r) => caps.includes(r));
+    });
+    if (!candidates.length)
+      throw new LeafError(
+        `route ${routeId} has no-capable-leg for required capabilities [${requiredCapabilities.join(", ")}]: no member's designated capabilities cover the request's required capability set`,
+        { tag: "UnknownProvider", retryable: 0 },
+      );
+  }
   candidates = candidates.filter((c) => hasCredential(cfg, c.providerId));
   if (!candidates.length)
     throw new LeafError(`route ${routeId} has no credentialed members`, {
@@ -2420,6 +2509,7 @@ const runCompletion = async (routeId, body, clientSignal, hooks = {}) => {
     routeId,
     hooks.variantIn ?? null,
     hooks.requiredPurpose ?? "chat",
+    requiredCapabilitiesForChatBody(body),
   );
   const wantStream = Boolean(body.stream);
   const deadlineCtl = new AbortController();
@@ -2804,7 +2894,16 @@ const runAudioPassthrough = async (
   variantIn = null,
 ) => {
   const cfg = loadConfig();
-  const { candidates } = prepareCandidates(cfg, routeId, variantIn, purpose);
+  // Transcription is an audio-input request by definition, so its
+  // walk is capability-gated on `audio-in` (code#17199 scope 3);
+  // speech synthesis takes text in, so it carries no input gate.
+  const { candidates } = prepareCandidates(
+    cfg,
+    routeId,
+    variantIn,
+    purpose,
+    purpose === "transcribe" ? ["audio-in"] : [],
+  );
   const usable = candidates.filter((leaf) => {
     try {
       return buildLeafRequest(cfg, leaf, purpose, rawBody, "probe") !== null;

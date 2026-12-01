@@ -19,7 +19,7 @@
 //!   [`CapabilityClass::Optional`] (additive; negotiating one is
 //!   minor-compatible). [`NegotiationPolicy::from_resolved_config`]
 //!   seeds the required set from the config contract's fixed gates
-//!   ([`id_config::FIXED_GATE_IDS`]): the gates are mechanism, so a
+//!   ([`crate::FIXED_GATE_IDS`]): the gates are mechanism, so a
 //!   negotiation that drops one is a downgrade by definition.
 //! - The peer's side is a [`PeerOffer`]: the peer identity it claims,
 //!   the protocol versions it supports, the capabilities it offers, and
@@ -255,7 +255,7 @@ impl NegotiationPolicy {
     /// definition; relabeling it optional is a policy bug, not a
     /// choice), plus every error [`NegotiationPolicy::new`] returns.
     pub fn from_resolved_config(
-        resolved: &id_config::ResolvedConfig,
+        resolved: &crate::ResolvedConfig,
         local_identity: &str,
         floor: &str,
         optional_capabilities: &[&str],
@@ -265,7 +265,7 @@ impl NegotiationPolicy {
             allowlist.insert(ProtocolVersion::parse(raw)?);
         }
         let mut capabilities: BTreeMap<String, CapabilityClass> = BTreeMap::new();
-        for gate in id_config::FIXED_GATE_IDS {
+        for gate in crate::FIXED_GATE_IDS {
             capabilities.insert(gate.to_owned(), CapabilityClass::Required);
         }
         for name in optional_capabilities {

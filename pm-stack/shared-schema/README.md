@@ -197,6 +197,17 @@ adds, after those:
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `public.agg_identity_sessions` | session identity registry records, one row per SessionRecord under its (source, id) identity, merged in place, never deleted |
 
+`migrations/20261130_0001_orchestration_tier_needs_user.up.sql` (#13507
+slice A10) rebuilds `public.orch_items` with the tier check widened to
+`needsDrew`, `needsUser`, `needsOrchestrator` and data-updates stored
+`needsDrew` rows to `needsUser` during the copy (SQLite has no
+`ALTER ... ADD CONSTRAINT`, so the widen is a rebuild in both
+dialects). Its paired down rebuilds back, mapping `needsUser` rows to
+`needsDrew`; it is data-preserving and so does not refuse non-empty
+tables. The orchestration writer is dual-key during the window: a
+document's user tier may arrive under `needsDrew` or `needsUser` and
+is stored as `needsUser`.
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.

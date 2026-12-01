@@ -2,7 +2,7 @@
 
 ## The shape
 
-The aggregator on the laptop is the only detector and decider for ordinary notification classes. It sends Web Push (VAPID) directly to subscribed browsers and phones. A Cloudflare relay exists in code as a dead-man's switch for the case where the laptop itself is silent; the relay is not deployed (§5, D5). The phone-side receivers are two service workers: the aggregator PWA worker (`aggregator/src/sw-source.ts`, served as `/sw.js`) and the console Android app's worker (`console/public/sw.js`, inside a TWA). Which of the two workers owns a given phone's subscription in production is UNVERIFIED from code alone.
+The aggregator on the laptop is the only detector and decider for ordinary notification classes. It sends Web Push (VAPID) directly to subscribed browsers and phones. A Cloudflare relay exists as a dead-man's switch for the case where the laptop itself is silent; the relay Worker is deployed (by hand, 2026-11-26, #14950) and its routes are routed in code, but its aggregator leg is inert without a configured relay URL (§5, D5). The phone-side receivers are two service workers: the aggregator PWA worker (`aggregator/src/sw-source.ts`, served as `/sw.js`) and the console Android app's worker (`console/public/sw.js`, inside a TWA). Which of the two workers owns a given phone's subscription in production is UNVERIFIED from code alone.
 
 ## Detect
 
@@ -55,16 +55,16 @@ Implementation, in `aggregator/src/notifications.ts` with the join in `server.ts
 - One candidate is raised per section per state, with object reference `section:\<name\>`. The body is the compact form from the issue: walled pools with soonest resets first, then pending pools with percent and reset, soonest first. The landing URL is `/quota`. Recovery uses the engine's disappearance and recovery semantics; no second mechanism exists.
 - The issue records a subscription flip for Drew's phone: `section-risk` on, `quota-wall` and `quota-near-wall` off. Whether that flip was applied to the live subscription is UNVERIFIED: subscription state lives in the Turso alerts store, not in the repo.
 
-## Send: the laptop path, and the relay that is not deployed
+## Send: the laptop path, and the deployed-but-unrouted relay
 
 The normal send path is `aggregator/src/push.ts` `sendPush`: Web Push with VAPID, direct from the laptop aggregator to the subscription endpoint. The VAPID public key is a constant in code; the private key is resolved by secret name; the subject is a `mailto:` value in code.
 
-The relay path does not exist in production (D5). The facts, in order:
+The relay is deployed and routed, but the relay path is not live end-to-end in production (D5): the aggregator leg is inert without a configured relay URL. The facts, in order:
 
 - `pm-stack/notify-relay/` holds a Cloudflare Worker (`pm-notify`) built as a dead-man's switch. The aggregator client (`aggregator/src/notify-relay.ts`) posts a heartbeat every 60 seconds (`NOTIFY_RELAY_HEARTBEAT_MS`) and mirrors push subscriptions to the relay. The relay re-arms an alarm at last-beat plus 150 seconds; on silence it sends one `stack.silent` push, and on recovery one recovered push.
-- `pm-stack/platform/workers.json` records `pm-notify` as "not deployed", with a null address. The relay README's deploy section is the step-1 remainder, not done by the build PR.
+- `pm-stack/platform/workers.json` records `pm-notify` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment; the pre-deployment record — not deployed, null address — is superseded).
 - With no relay URL configured, the aggregator side is inert. With no heartbeats arriving, the relay side is inert.
-- The relay's event-mirror route (`POST /mirror/event`) and its answer routes (`GET /answer/:ledgerId`, `POST /api/needs-drew/:ledgerId/answer`) are **not routed**. The relay source header states it directly: those routes arrive with steps 2 and 3 and "are not routed yet"; every other path returns 404. The relay README's route table lists them alongside the live routes, separated only by a "Lands in" column. The code wins (D5): today the edge answer-intake and the dead-man's switch do not exist in production, and phone answers go to the laptop aggregator (§6).
+- The relay's event-mirror route (`POST /mirror/event`) and its answer routes (`GET /answer/:ledgerId`, `POST /api/needs-drew/:ledgerId/answer`) **are routed**: the relay source header lists them in its closed route list, and every other path returns 404. The code wins (D5, resolved as to deployment and routing): what does not exist in production today is the live end-to-end path — with no relay URL configured the aggregator posts no heartbeats, so phone answers go to the laptop aggregator (§6) until the laptop-side wiring lands.
 
 One consequence is stated plainly: if the laptop dies, the heartbeat leg sends nothing today. Whether any other watchdog covers total laptop silence is UNVERIFIED.
 

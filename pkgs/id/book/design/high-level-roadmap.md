@@ -89,6 +89,37 @@ Types used below: a _capability set_ is a capability set to reach; a _problem_ i
 - **Timing:** #13918 closed 2026-11-25; #14774 closed 2026-11-30 (PR #17053); #17070 tracks the remaining offline-drafts E2E fix.
 - **Ordering rationale:** last in the ID tier by dependency (it composes items 16, 17 and 21), not by value — local-first is a stated principle, and this is its web proof.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 15:** the parent expansion epic (#2056) closed 2026-11-26; the
+  unifying epic (#13880) remains open.
+- **Item 17:** the chain head landed — host mode (#10693) closed
+  2026-11-25 and the hosted/local parity suite (#10698) closed
+  2026-11-26. The basement-cluster deployment pack (#10697) remains,
+  waiting on item 6, as does the core topic (#6276).
+- **Item 18:** the head slices landed — publish-to-pkarr (#10706) and
+  the discovery resolver (#10708) both closed 2026-11-25, discharging
+  the census's unverified-blocker gap. The v2 design (#10712), delete
+  propagation (#2091) and the core topic (#6277) remain open.
+- **Item 19:** the first 10× stress run (#13087) closed 2026-11-26 —
+  all five 1×/10× measurement slices are now closed; only the 100×
+  feasibility run (#13088) remains open.
+- **Item 20:** the reconciliation half of v1 closed (#2320, 2026-11-23),
+  as did the RateAuthorisation design (#2290) and the scaling design
+  (#5676); the v1 remainder (#10070) and the grant-service and
+  TigerBeetle builds (#2294, #2292) remain open.
+- **Item 22:** the notification capability (#10930), conformance
+  packaging (#10931), second native target (#12817) and
+  presentation-surfaces contract (#12657) slices closed; the Android v1
+  build (#7938) and the shell v2 outline (#6297) remain open.
+- **Item 23:** the owning issue (#13918) closed 2026-11-25 with its
+  design and first slice landed — the item is started; production wiring
+  remains, shared with item 21.
+
 ## Cross-links: items ID touches but does not own
 
 One line each. The full treatment lives in the primary book's high-level roadmap chapter.

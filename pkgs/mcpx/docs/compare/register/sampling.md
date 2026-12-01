@@ -16,7 +16,7 @@ its own, so sampling is a relay: upstream requests become broker rows for an age
 sampling only when a request handler exists (SMP-09); host-bound relays check `sampling.tools` and
 `sampling.context` (SMP-11).
 
-Status column: SMP-03/09/11 are current (audited at `2a93f3f64`); other rows retain the **mcpx @ 05c78b2** snapshot. Legend and citation conventions: [../README.md](../README.md).
+Status column: SMP-03/09/11 are current (audited at `2a93f3f64`); other rows retain the **mcpx @ 05c78b2** snapshot. Legend and citation conventions: [../README.md](../).
 
 | ID     | Difference                                                              | Labels                                                            | Where it exists                                                                   | mcpx @ 05c78b2                                                                                                                            | Value        | Effort | Risk |
 | ------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ------ | ---- |

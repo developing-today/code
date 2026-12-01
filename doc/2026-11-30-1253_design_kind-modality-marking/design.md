@@ -36,7 +36,7 @@ rather than replacing it:
    requires the positive.
 2. **No provider-level kind.** Endpoint protocol kinds exist
    (`options.endpoints` entries such as `google-decisions` /
-   `google-embed`) but nothing declares what a *provider route* serves,
+   `google-embed`) but nothing declares what a _provider route_ serves,
    so a pool cannot state "this provider only carries decision traffic"
    ahead of model resolution.
 3. **No voice kind.** gpt-live-1 (Zen, per-minute realtime voice) still

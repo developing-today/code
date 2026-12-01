@@ -173,6 +173,15 @@ are invented anywhere in it.
   shell contract (item 22) and the lab's physical readiness
   (items 4–6), and blocks nothing.
 
+## Census B2 note (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code
+Book). This chapter's four items (4, 5, 6, 24) were re-read and are
+unchanged: their trackers (#13920, #1086, #1817, #10697, #5783) all
+remain open with no status movement since Census B. The Lab book's
+issue-map chapter, missing at census, landed 2026-11-30 alongside this
+note.
+
 ## Cross-links
 
 One line each, by the census's completeness rule — the full text

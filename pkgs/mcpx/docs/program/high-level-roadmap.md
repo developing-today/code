@@ -30,6 +30,21 @@ flowchart LR
 
 See [MCPX issue map](issue-map.md) for the complete 44-issue open register, native parent-child hierarchy, and closed-since-census ledger.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+Item 25 changed as follows; the canonical record is the merged list
+itself.
+
+- The supervisor programme completed: #1384 and #9963 both closed
+  2026-11-30. Session resume (#1414) closed 2026-11-25. The
+  settings-effect-probe exemption tail burned further: #8472 closed
+  2026-11-26 and #8473 closed 2026-11-23.
+- The item now also carries the mcpx main-broken chain, #16561
+  (priority/critical): its root-cause fix merged 2026-11-30 (PR #17138)
+  and the issue stays open until the first clean post-merge mcpx main
+  run is recorded.
+
 ## Cross-linked items — primary in another book
 
 Each entry is one line: the item as this book consumes it, linking to the primary book's high-level roadmap chapter (or book root), where the item is given in full.

@@ -8,17 +8,23 @@ certificates, chains, bundles and read-only inventory. The built surface is:
 fleet cert <group> <verb> [options]
 fleet pki  <group> <verb> [options]
 
-root       create | inspect | list | validate
-issuer     create | inspect | list
-leaf       issue | inspect | list
+root       create | renew | rotate | replace | inspect | list | validate
+issuer     create | renew | rotate | replace | inspect | list
+leaf       issue | renew | rotate | inspect | list
 ocsp       sign | inspect | test
+revoke     leaf | issuer | root
+crl        generate | inspect | verify
 chain      build | test
 bundle     inspect
+format     convert | verify
 inventory  list | show | search | audit
-key        generate | inspect
-publish    plan | verify
-profile    list | show
-algorithms list | describe
+key        generate | inspect | import | export | rotate
+publish    plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
+dns        plan | render | verify (offline CAA + TLSA/DANE change-sets)
+batch      validate | plan | apply | status (reviewed, all-or-nothing)
+trust      export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
+profile    list | show | validate | scaffold
+algorithms list | describe | benchmark | doctor
 explain    [topic]
 doctor
 ```
@@ -44,26 +50,46 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
 
 ## Group guide
 
-- **`root`** creates, inspects, lists and validates root sets, including their
-  cross-signing graph.
-- **`issuer`** creates, inspects and lists issuer sets under a named root.
-- **`leaf`** issues, inspects and lists leaves for the built-in `server`,
-  `client`, `saml-signing` and `oidc-signing` profiles.
+- **`root`** creates, renews, rotates, replaces, inspects, lists and validates
+  root sets, including their cross-signing graph.
+- **`issuer`** creates, renews, rotates, replaces, inspects and lists issuer
+  sets under a named root.
+- **`leaf`** issues, renews, rotates, inspects and lists leaves for the
+  built-in `server`, `client`, `saml-signing` and `oidc-signing` profiles.
 - **`ocsp`** signs, inspects and tests RFC 6960 responses. Signing can use an
   issuer directly or a delegated `ocsp-responder` leaf.
+- **`revoke`** revokes a `leaf`, `issuer` or `root`.
+- **`crl`** generates, inspects and verifies certificate revocation lists for
+  an issuer bundle.
 - **`chain`** builds and tests signature-verified certificate paths under
   selected trust sets.
 - **`bundle inspect`** verifies and reads a bundle manifest and its indexed
   artifacts.
+- **`format`** converts and verifies certificate/key formats (PEM/DER,
+  PKCS#12 identity archives, and public JWK for Ed25519 and P-256).
 - **`inventory`** provides read-only `list`, `show`, `search` and `audit`
   across certificate bundles. Audit reports drift, missing/orphaned material
   and upcoming expiries; it exits 1 when expired material or drift is found.
-- **`key`** generates or inspects keys. Import/export, escrow, restore and
-  rotation are not part of the currently built surface.
-- **`publish plan|verify`** are read-only publication planning and
-  verification. `apply` and `status` remain production-gated/deferred.
-- **`profile`** and **`algorithms`** list/show profiles and list/describe
-  supported signature algorithms.
+- **`key`** generates, inspects, imports, exports and rotates keys. Import
+  takes an unencrypted PKCS#8 key (DER or PEM) and refuses it unless it loads
+  under the named algorithm, before anything is written. Export is the
+  public half only (SubjectPublicKeyInfo, PEM or DER) — private-key export
+  stays behind the #9155 custody gates. Rotate mints a fresh successor key
+  in a new owner-only file and leaves the previous key in place; retiring it
+  is a separate, explicit step. Escrow and restore are not part of the
+  currently built surface.
+- **`publish plan|apply|verify`** plans, applies and verifies publication.
+  `apply` takes `--bundle <dir> --staging-dir <dir>`; only `status` remains
+  deferred (production-gated).
+- **`dns`** plans, renders and verifies offline CAA + TLSA/DANE change-sets.
+- **`batch`** validates, plans, applies and reports status for reviewed,
+  all-or-nothing batches.
+- **`trust`** works over a root set: export, stage, ack, activate, retire,
+  status, inspect, pin, verify and install-plan. It is documentation/output
+  only; nothing installs trust.
+- **`profile`** lists, shows, validates and scaffolds profiles.
+- **`algorithms`** lists, describes, benchmarks and doctor-checks supported
+  signature algorithms.
 
 Validity uses RFC 3339 instants and Gregorian calendar arithmetic. The crate
 clamps issuer/leaf validity to the signer's validity window and records the

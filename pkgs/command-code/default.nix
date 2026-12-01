@@ -64,6 +64,11 @@ buildNpmPackage {
   };
 
   postPatch = ''
+    # The vendored manifest carries the glob ^14 bump (Dependabot #735):
+    # npm ci --offline must see it, otherwise it re-resolves glob against
+    # the registry and fails with ENOTCACHED (same class as
+    # desktop-commander / grok-cli c5be2b83).
+    cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
     chmod +w package.json package-lock.json
 
@@ -77,7 +82,7 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-vJq5ePBP0hDS2UD+oRlu5jvwPhw75yANouOL7i0m0N4=";
+  npmDepsHash = "sha256-s4RvI7SALeUNrUFdn8hYnZ35Zwf0jL/7emzu3TDT75g=";
 
   npmFlags = [
     "--ignore-scripts"

@@ -344,713 +344,19 @@ pub struct ProviderManifest {
     pub class: &'static str,
 }
 
-/// Existing catalog entries as full manifests. The macro generates the
-/// compatibility [`CATALOG`] view from this one source of truth.
-macro_rules! define_provider_registry {
-    ($(
-        $name:literal => {
-            version: $version:expr,
-            kind: $kind:expr,
-            argument_schema: $argument_schema:expr,
-            bounds: $bounds:expr,
-            required_scope: $required_scope:expr,
-            default_ceiling: $default_ceiling:expr,
-            class: $class:expr,
-        },
-    )+) => {
-        /// All statically registered production providers, in stable catalog
-        /// order. The registry assembles [`CATALOG_ENTRIES`] from this list so
-        /// feature-gated, registry-only providers can join without touching
-        /// the production entries.
-        pub const PRODUCTION_CATALOG_ENTRIES: &[ProviderManifest] = &[
-            $(ProviderManifest {
-                name: $name,
-                version: $version,
-                kind: $kind,
-                argument_schema: $argument_schema,
-                bounds: $bounds,
-                required_scope: $required_scope,
-                default_ceiling: $default_ceiling,
-                side: ProviderSide::Host,
-                class: $class,
-            }),+
-        ];
-
-        /// Compatibility view of the provider registry's ordered names.
-        pub const CATALOG: &[&str] = &[$($name),+];
-    };
-}
-
-/// Argument schema for providers that take no arguments.
-const NO_ARGUMENTS: &[ProviderArgument] = &[];
-/// Argument schema for `chat.say`: one required `text` string.
-const CHAT_SAY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "text",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `chat.history`: an optional `count`.
-const CHAT_HISTORY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "count",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// Argument schema for `records.read`: optional `prefix` and `after`.
-const RECORDS_READ_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "prefix",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-    ProviderArgument {
-        name: "after",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-];
-/// Argument schema for `schedule.at`: a required `id` and `at`, plus the
-/// optional recurrence pair `interval_ms` / `count` (#1355): a recurring
-/// schedule names both, a one-shot schedule names neither.
-const SCHEDULE_AT_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "id",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "at",
-        value_type: ArgumentType::UnsignedInteger,
-        required: true,
-    },
-    ProviderArgument {
-        name: "interval_ms",
-        value_type: ArgumentType::UnsignedInteger,
-        required: false,
-    },
-    ProviderArgument {
-        name: "count",
-        value_type: ArgumentType::UnsignedInteger,
-        required: false,
-    },
-    ProviderArgument {
-        name: "world",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-];
-/// Argument schema for `schedule.cancel`: one required `id` string.
-const SCHEDULE_CANCEL_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "id",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-
-/// Bounds shared by simple request providers: the argument byte cap.
-const COMMON_REQUEST_BOUNDS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
-/// Bounds for `chat.say`: argument bytes plus the world chat byte limit.
-const CHAT_SAY_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::WorldLimit("chat_bytes"),
-];
-/// Bounds for `chat.history`: argument bytes plus the history line cap.
-const CHAT_HISTORY_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_CHAT_HISTORY_LINES),
-];
-/// Bounds for `records.read`: argument bytes plus the page byte cap.
-const RECORDS_READ_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::ResponseBytes(MAX_RECORDS_RESULT_PAGE_BYTES),
-];
-/// Argument schema for `kv.get` and `kv.delete`: one required `key`.
-const KV_KEY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "key",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `kv.set`: a required `key` and `value`. Values
-/// are arbitrary JSON; the schema's `Object` kind names the
-/// structured-payload slot, and the executor accepts any JSON value
-/// while bounding its serialized size ([`MAX_KV_VALUE_BYTES`]).
-const KV_SET_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "key",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "value",
-        value_type: ArgumentType::Object,
-        required: true,
-    },
-];
-/// Bounds for `kv.get`: argument bytes, the key cap, and the value cap
-/// the single returned value must fit.
-const KV_GET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-    ProviderBound::ResponseBytes(MAX_KV_VALUE_BYTES),
-];
-/// Bounds for `kv.set`: argument bytes, the key cap, and the entry cap.
-const KV_SET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-    ProviderBound::Items(MAX_KV_ENTRIES),
-];
-/// Bounds for `kv.delete`: argument bytes plus the key cap.
-const KV_DELETE_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-];
-/// Argument schema for `blob.get` and `blob.delete`: one required
-/// `hash`, the blob's content address.
-const BLOB_HASH_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "hash",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `blob.put`: a required `data`, the content as
-/// a base64 string. The executor decodes it and bounds the decoded
-/// size ([`MAX_BLOB_BYTES`]).
-const BLOB_PUT_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "data",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `blob.put`: argument bytes and the blob-count cap. The
-/// content cap is on the decoded bytes, which the argument byte cap
-/// already over-bounds (base64 is longer than the content).
-const BLOB_PUT_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_BLOBS),
-];
-/// Bounds for `blob.get`: argument bytes, the address cap, and the
-/// encoded-content cap the single returned blob must fit.
-const BLOB_GET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_BLOB_ID_BYTES),
-    ProviderBound::ResponseBytes(MAX_BLOB_ENCODED_BYTES),
-];
-/// Bounds for `blob.delete`: argument bytes plus the address cap.
-const BLOB_DELETE_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_BLOB_ID_BYTES),
-];
-/// Argument schema for `http.fetch`: one required `url`. A fetch
-/// names no method and sends no body — GET only — so the URL is
-/// the whole request.
-const HTTP_FETCH_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "url",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `http.fetch`: argument bytes, the URL cap as the
-/// identifier bound, and the response body cap.
-const HTTP_FETCH_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_HTTP_FETCH_URL_BYTES),
-    ProviderBound::ResponseBytes(MAX_HTTP_FETCH_RESPONSE_BYTES),
-];
-/// Argument schema for `notify`: one required `text` — the
-/// `chat.say` argument. A notification is one bounded line; a
-/// title or level is not part of the v1 shape.
-const NOTIFY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "text",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `notify`: argument bytes plus the world chat byte
-/// limit — the bound the host applies to its own user-visible
-/// lines, declared exactly as `chat.say` declares it.
-const NOTIFY_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::WorldLimit("chat_bytes"),
-];
-/// Bounds for `schedule.at`: argument bytes, id bytes, pending cap, and horizon.
-const SCHEDULE_AT_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_SCHEDULE_ID_BYTES),
-    ProviderBound::Items(MAX_PENDING_SCHEDULES),
-    ProviderBound::HorizonMillis(MAX_SCHEDULE_HORIZON_MS),
-];
-/// Bounds for `schedule.cancel`: argument bytes plus the id byte cap.
-const SCHEDULE_CANCEL_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_SCHEDULE_ID_BYTES),
-];
-/// Bounds for tick providers: the interval cap plus the world tick floor.
-const TICK_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::Items(MAX_TICK_INTERVALS),
-    ProviderBound::WorldLimit("min_tick_ms"),
-];
-/// Argument schema for `loc.position`: an optional precision ceiling in
-/// whole metres. A fix less precise than the ceiling is refused with
-/// `outside_ceiling` / `precision_ceiling`, never silently degraded.
-const LOC_POSITION_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "max_accuracy_m",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// Argument schema for `device.info`: an optional manifest version
-/// the program understands. An unsupported version is refused rather
-/// than silently interpreted (#2338).
-const DEVICE_INFO_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "v",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// `form.present` registers a validated form for the host's trusted presenter.
-const FORM_PRESENT_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "form_id",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "form",
-        value_type: ArgumentType::Object,
-        required: true,
-    },
-];
-/// `form.cancel` cancels one pending presentation.
-const FORM_CANCEL_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "form_id",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `loc.position`: the argument byte cap.
-const LOC_POSITION_BOUNDS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
-/// Bounds for `loc.watch`: the concurrent-watch cap. The interval
-/// floor ([`MIN_LOC_WATCH_INTERVAL_MS`]) is enforced by
-/// [`parse_loc_watch_interval_ms`].
-const LOC_WATCH_BOUNDS: &[ProviderBound] = &[ProviderBound::Items(MAX_LOC_WATCHES)];
-/// `speech.capture` frames use the same event-sized ceiling as `media.stream`.
-const SPEECH_CAPTURE_BOUNDS: &[ProviderBound] = &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)];
-/// `speech.synthesize` accepts text; voice selection is a runtime concern.
-const SPEECH_SYNTHESIZE_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "text",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Forms share the request argument bound and have a bounded pending set.
-const FORM_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_PENDING_FORMS),
-];
-
-define_provider_registry! {
-    "time.now" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "time.tick" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("time.tick:<positive-milliseconds>"),
-        bounds: TICK_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "random.u64" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "players" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("players"),
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_PRESENCE,
-    },
-    "players.list" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_PRESENCE,
-    },
-    "chat.say" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(CHAT_SAY_ARGUMENTS),
-        bounds: CHAT_SAY_BOUNDS,
-        required_scope: RequiredScope::Chat,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_CHAT_WRITE,
-    },
-    "chat.history" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(CHAT_HISTORY_ARGUMENTS),
-        bounds: CHAT_HISTORY_BOUNDS,
-        required_scope: RequiredScope::ChatRead,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_CHAT_READ,
-    },
-    "records.read" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(RECORDS_READ_ARGUMENTS),
-        bounds: RECORDS_READ_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_RECORDS,
-    },
-    // The F12.5 `kv` store (#1062): a bounded, durable, per-world
-    // key-value store. Inward-facing like `records.read` and
-    // `schedule.*`, so it joins default ceilings; every use still
-    // passes the grant/ceiling decision and its audit entry.
-    "kv.get" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_KEY_ARGUMENTS),
-        bounds: KV_GET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_RECORDS,
-    },
-    "kv.set" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_SET_ARGUMENTS),
-        bounds: KV_SET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_STORAGE,
-    },
-    "kv.delete" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_KEY_ARGUMENTS),
-        bounds: KV_DELETE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_STORAGE,
-    },
-    // The F12.5 `blob` store (#1062): a bounded, durable, per-world
-    // set of content-addressed blobs. Inward-facing like `kv.*` and
-    // `records.read`, so it joins default ceilings; every use still
-    // passes the grant/ceiling decision and its audit entry.
-    "blob.put" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_PUT_ARGUMENTS),
-        bounds: BLOB_PUT_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_STORAGE,
-    },
-    "blob.get" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_HASH_ARGUMENTS),
-        bounds: BLOB_GET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_RECORDS,
-    },
-    "blob.delete" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_HASH_ARGUMENTS),
-        bounds: BLOB_DELETE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_STORAGE,
-    },
-    // The F12.5 `http.fetch` provider (#1062): an outbound GET
-    // against an admin allowlist. Outward-facing, unlike `kv.*`
-    // and `blob.*`, so it is off by default — excluded from every
-    // default ceiling, and the executor refuses any host outside
-    // the admin allowlist before connecting. Every use still
-    // passes the grant/ceiling decision and its audit entry.
-    "http.fetch" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(HTTP_FETCH_ARGUMENTS),
-        bounds: HTTP_FETCH_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_NET_OUT,
-    },
-    // The F12.5 `notify` provider (#1062): a user-visible outbound
-    // notification, committed to the world's event stream as a
-    // `Notification` event. Outward-facing like `http.fetch` — its
-    // effect lands on users who asked it nothing — so it is off by
-    // default, excluded from every default ceiling, and the
-    // executor rate-limits it per world. Its target is fixed (the
-    // world's own users), so there is no allowlist gate. Every use
-    // still passes the grant/ceiling decision and its audit entry.
-    "notify" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NOTIFY_ARGUMENTS),
-        bounds: NOTIFY_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_WORLD_NOTIFY,
-    },
-    "schedule.at" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SCHEDULE_AT_ARGUMENTS),
-        bounds: SCHEDULE_AT_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_SCHEDULE,
-    },
-    "schedule.cancel" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SCHEDULE_CANCEL_ARGUMENTS),
-        bounds: SCHEDULE_CANCEL_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_WORLD_SCHEDULE,
-    },
-    "world.info" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "device.info" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(DEVICE_INFO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "form.present" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(FORM_PRESENT_ARGUMENTS),
-        bounds: FORM_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_FORM,
-    },
-    "form.result" => {
-        version: 1,
-        kind: ProviderKind::Event,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_FORM,
-    },
-    "form.cancel" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(FORM_CANCEL_ARGUMENTS),
-        bounds: FORM_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_FORM,
-    },
-    // Sensor caps (#2341): excluded from default ceilings, so a world
-    // reaches them only through an explicit ceiling entry and an
-    // explicit grant, and each use passes the consent seam.
-    "loc.position" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(LOC_POSITION_ARGUMENTS),
-        bounds: LOC_POSITION_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_DEVICE_LOCATION,
-    },
-    "loc.watch" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("loc.watch:<positive-milliseconds>"),
-        bounds: LOC_WATCH_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_DEVICE_LOCATION,
-    },
-    // Microphone capabilities require an explicit ceiling/grant and a
-    // per-use consent decision. Capture frames share the media event ceiling.
-    "speech.transcribe" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_DEVICE_MICROPHONE,
-    },
-    "speech.capture" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("speech.capture"),
-        bounds: SPEECH_CAPTURE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-        class: cap_class::CLASS_DEVICE_MICROPHONE_CAPTURE,
-    },
-    "speech.synthesize" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SPEECH_SYNTHESIZE_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_SPEAKER,
-    },
-    "Key" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_KEYBOARD,
-    },
-    "Screen" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_DEVICE_SCREEN,
-    },
-    "RocJson" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "RocGrid" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "RocCap" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-    "RocText" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-        class: cap_class::CLASS_NONE,
-    },
-}
-
-/// Name of the registry-only test provider (#1061 exit proof).
-///
-/// Only present with the `test-provider` feature, which production builds
-/// never enable. It is a plain platform-module name so the compile gate can
-/// recognize an `import` of it as a module import.
-#[cfg(feature = "test-provider")]
-pub const TEST_PROVIDER_NAME: &str = "RegistryProbe";
-
-/// The registry-only test provider (#1061 exit proof).
-///
-/// It registers exactly like a production provider — one manifest entry — and
-/// deliberately opts out of every default ceiling: adding a provider must
-/// never widen a world's authority by itself (#838).
-#[cfg(feature = "test-provider")]
-const TEST_PROVIDER_MANIFEST: ProviderManifest = ProviderManifest {
-    name: TEST_PROVIDER_NAME,
-    version: 1,
-    kind: ProviderKind::PlatformModule,
-    argument_schema: ArgumentSchema::NotApplicable,
-    bounds: &[],
-    required_scope: RequiredScope::Join,
-    default_ceiling: DefaultCeiling::Excluded,
-    side: ProviderSide::Host,
-    class: cap_class::CLASS_NONE,
-};
-
+mod catalog;
 mod client;
+mod purity;
+
+#[cfg(feature = "test-provider")]
+pub use catalog::TEST_PROVIDER_NAME;
+pub use catalog::{CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES};
 pub use client::{
     CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME,
     CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
     MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
-
-/// Registry-only entries added on top of [`PRODUCTION_CATALOG_ENTRIES`].
-#[cfg(feature = "test-provider")]
-const EXTRA_CATALOG_ENTRIES: &[ProviderManifest] = &[TEST_PROVIDER_MANIFEST];
-/// Registry-only entries added on top of [`PRODUCTION_CATALOG_ENTRIES`].
-#[cfg(not(feature = "test-provider"))]
-const EXTRA_CATALOG_ENTRIES: &[ProviderManifest] = &[];
-
-/// Number of manifests in the assembled provider registry.
-const CATALOG_ENTRY_COUNT: usize =
-    PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len() + EXTRA_CATALOG_ENTRIES.len();
-
-/// Assemble the production manifests, the production client-side
-/// entries, and any feature-gated registry-only additions into one
-/// array, in that order.
-///
-/// This is the only place the registry grows. Adding a provider means adding a
-/// manifest — never editing dispatch or core files (#1061).
-const fn assemble_catalog_entries() -> [ProviderManifest; CATALOG_ENTRY_COUNT] {
-    let mut entries = [PRODUCTION_CATALOG_ENTRIES[0]; CATALOG_ENTRY_COUNT];
-    let mut index = 0;
-    while index < PRODUCTION_CATALOG_ENTRIES.len() {
-        entries[index] = PRODUCTION_CATALOG_ENTRIES[index];
-        index += 1;
-    }
-    let mut client = 0;
-    while client < CLIENT_CATALOG_ENTRIES.len() {
-        entries[PRODUCTION_CATALOG_ENTRIES.len() + client] = CLIENT_CATALOG_ENTRIES[client];
-        client += 1;
-    }
-    let mut extra = 0;
-    while extra < EXTRA_CATALOG_ENTRIES.len() {
-        entries[PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len() + extra] =
-            EXTRA_CATALOG_ENTRIES[extra];
-        extra += 1;
-    }
-    entries
-}
-
-/// The assembled registry storage, in stable catalog order.
-static ASSEMBLED_CATALOG_ENTRIES: [ProviderManifest; CATALOG_ENTRY_COUNT] =
-    assemble_catalog_entries();
-
-/// All statically registered providers, in stable catalog order.
-pub const CATALOG_ENTRIES: &[ProviderManifest] = &ASSEMBLED_CATALOG_ENTRIES;
+pub use purity::{ImpurityKind, PurityClass};
 
 impl ProviderManifest {
     /// The F13.7 side contract, enforced by the registry conformance
@@ -1772,6 +1078,12 @@ impl CapError {
         Self::denied_with("consent_required")
     }
 
+    /// Direct cross-boundary call refused under `Embed` containment: `cap_denied`.
+    #[must_use]
+    pub fn isolation_boundary_violation() -> Self {
+        Self::denied_with("isolation_boundary_violation")
+    }
+
     /// The OS refused the location permission (#2341): `cap_denied`.
     #[must_use]
     pub fn os_permission_denied() -> Self {
@@ -1858,13 +1170,20 @@ impl CapError {
     }
 }
 
-/// Whether `cap` is a sensor capability. Sensor caps are per-use by default:
-/// a wildcard grant never reaches them, and grant-on-use never mints a
-/// durable grant for them. Microphone input (`speech.transcribe` and
-/// `speech.capture`) follows the same rule as the `loc.*` family.
+/// Whether `cap` is a sensor capability.
+///
+/// Sensor caps are per-use by default: a wildcard grant never reaches them,
+/// and grant-on-use never mints a durable grant for them. Microphone input
+/// (`speech.transcribe` and `speech.capture`) and Tier 3 background layout
+/// introspection (`layout.inspect.background`) follow the same rule as the
+/// `loc.*` family.
 #[must_use]
 pub fn is_sensor_cap(cap: &str) -> bool {
-    cap.starts_with("loc.") || matches!(cap, "speech.transcribe" | "speech.capture")
+    cap.starts_with("loc.")
+        || matches!(
+            cap,
+            "speech.transcribe" | "speech.capture" | "layout.inspect.background"
+        )
 }
 
 /// Where a location reading came from (#2341). The source is part of
@@ -2445,6 +1764,7 @@ pub struct CapsReport {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::catalog::{EXTRA_CATALOG_ENTRIES, RECORDS_READ_BOUNDS, SPEECH_CAPTURE_BOUNDS};
     use super::*;
 
     #[test]
@@ -3202,8 +2522,30 @@ mod tests {
                 "RocGrid",
                 "RocCap",
                 "RocText",
+                "Term",
+                "Ui",
+                "Line",
+                "LayoutPure",
+                "Qr",
+                "Pdf",
+                "layout.self",
+                "embed.slot",
+                "layout.inspect.page",
+                "layout.inspect.pages",
+                "layout.inspect.background",
+                "net.connect",
+                "exec.python",
+                "ipc.call",
+                "ipc.subscribe",
+                "layout.integrate",
+                "portal.send",
+                "stream.post",
+                "clipboard.read",
+                "clipboard.write",
+                "fs.sandbox.read",
+                "fs.sandbox.write",
             ],
-            "registry retains the catalog names and order (plus form.*, loc.* and speech.*)"
+            "registry retains the catalog names and order (plus form.*, loc.*, speech.*, and multi-platform caps)"
         );
         assert_eq!(
             PROVIDER_REGISTRY.entries().len(),
@@ -3270,6 +2612,20 @@ mod tests {
             "speech.capture",
             "http.fetch",
             "notify",
+            "layout.inspect.page",
+            "layout.inspect.pages",
+            "layout.inspect.background",
+            "net.connect",
+            "exec.python",
+            "ipc.call",
+            "ipc.subscribe",
+            "layout.integrate",
+            "portal.send",
+            "stream.post",
+            "clipboard.read",
+            "clipboard.write",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
             CLIENT_FILE_READ_NAME,
             CLIENT_NOTIFY_NAME,
         ]);
@@ -3791,5 +3147,191 @@ mod tests {
         assert_eq!(delivered["cap"], "loc.watch");
         assert_eq!(delivered["source"], "network");
         assert_eq!(delivered["accuracy_m"], 12.0);
+    }
+
+    #[test]
+    fn every_production_and_client_provider_has_explicit_purity_and_unknowns_fail_closed() {
+        for entry in PRODUCTION_CATALOG_ENTRIES
+            .iter()
+            .chain(CLIENT_CATALOG_ENTRIES.iter())
+        {
+            let purity = entry.purity();
+            assert_ne!(
+                purity,
+                PurityClass::Impure(ImpurityKind::Unknown),
+                "production/client provider {} must have an explicit non-Unknown purity",
+                entry.name
+            );
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(entry.name),
+                purity,
+                "{}",
+                entry.name
+            );
+        }
+
+        // Pure capabilities
+        for pure_name in [
+            "Key",
+            "Screen",
+            "RocJson",
+            "RocGrid",
+            "RocCap",
+            "RocText",
+            "Term",
+            "Ui",
+            "Line",
+            "LayoutPure",
+            "Qr",
+            "Pdf",
+            "layout.self",
+            "embed.slot",
+        ] {
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(pure_name),
+                PurityClass::Pure,
+                "{pure_name}"
+            );
+            assert!(PROVIDER_REGISTRY.purity_for_name(pure_name).is_pure());
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(pure_name).impurity_kind(),
+                None
+            );
+        }
+
+        // Representative impure categories
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("time.now"),
+            PurityClass::Impure(ImpurityKind::Nondeterministic)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.page"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.pages"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.background"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("stream.post"),
+            PurityClass::Impure(ImpurityKind::StateWrite)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("fs.sandbox.read"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("fs.sandbox.write"),
+            PurityClass::Impure(ImpurityKind::StateWrite)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("exec.python"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("net.connect"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("ipc.call"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("ipc.subscribe"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.integrate"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("portal.send"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("client.file.read"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("client.notify"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+
+        // Unregistered names, wildcard, dynamic marker, and test probe fail closed.
+        for fail_closed in ["*", UNKNOWN_CAP_USAGE_KEY, "future.unregistered.cap"] {
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(fail_closed),
+                PurityClass::Impure(ImpurityKind::Unknown),
+                "{fail_closed}"
+            );
+            assert!(!PROVIDER_REGISTRY.purity_for_name(fail_closed).is_pure());
+            assert_eq!(
+                PROVIDER_REGISTRY
+                    .purity_for_name(fail_closed)
+                    .impurity_kind(),
+                Some(ImpurityKind::Unknown)
+            );
+        }
+        #[cfg(feature = "test-provider")]
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name(TEST_PROVIDER_NAME),
+            PurityClass::Impure(ImpurityKind::Unknown)
+        );
+    }
+
+    #[test]
+    fn layout_inspect_background_is_sensor_and_excluded_from_wildcard_and_grant_on_use() {
+        assert!(is_sensor_cap("layout.inspect.background"));
+        assert!(!is_sensor_cap("layout.self"));
+        assert!(!is_sensor_cap("layout.inspect.page"));
+        assert!(!is_sensor_cap("layout.inspect.pages"));
+
+        // Excluded from default ceiling.
+        assert!(!default_ceiling_names().contains("layout.inspect.background"));
+
+        // Even inside an explicit ceiling, `*` grant and grant-on-use do not reach it.
+        let mut ledger = CapLedger::new(names(&["*"]), true);
+        let mut ceiling = default_ceiling_names();
+        ceiling.insert("layout.inspect.page".to_owned());
+        ceiling.insert("layout.inspect.pages".to_owned());
+        ceiling.insert("layout.inspect.background".to_owned());
+        ledger.set_allowed(ceiling.clone());
+
+        assert!(ledger.is_granted("layout.inspect.page"));
+        assert!(ledger.is_granted("layout.inspect.pages"));
+        assert!(!ledger.is_granted("layout.inspect.background"));
+        assert!(!ledger.effective().contains("layout.inspect.background"));
+        assert_eq!(
+            ledger.decide("layout.inspect.background"),
+            Decision::Deny(CapError::consent_required())
+        );
+
+        // Explicit grant plus explicit ceiling allows it.
+        let mut explicit_ledger = CapLedger::new(names(&["layout.inspect.background"]), false);
+        explicit_ledger.set_allowed(ceiling);
+        assert!(explicit_ledger.is_granted("layout.inspect.background"));
+        assert!(
+            explicit_ledger
+                .effective()
+                .contains("layout.inspect.background")
+        );
+        assert_eq!(
+            explicit_ledger.decide("layout.inspect.background"),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn isolation_boundary_violation_uses_cap_denied_code_and_reason() {
+        let err = CapError::isolation_boundary_violation();
+        assert_eq!(err.code(), "cap_denied");
+        assert_eq!(
+            err.reason().map(String::as_str),
+            Some("isolation_boundary_violation")
+        );
     }
 }

@@ -22,6 +22,27 @@ To choose by hand, read the plan's **Now** table first. Then take the first of t
 
 Work outside the active tracks is not forbidden. It is not chosen while an active track has an unclaimed slice.
 
+### Direct GitHub fallback & work variety
+
+Do not stall when `fleet agent next` fails, the laptop is unavailable, or the shortlist is not yet dry but trending low. Query GitHub issues directly (`gh issue list` / `gh search issues`), filtering by priority labels (`priority/critical`, `priority/expedite`, `priority/high`) first.
+
+When falling back to direct GitHub searches, run searches across **all five categories below** and pull a little from each so a variety of work moves forward, preferring them in this order:
+
+1. **Designs & unlocking foundation slices.** Fully settle design issues (which generate downstream tickets) and land the first implementation steps from a design's plan — those early slices unlock many parallel downstream jobs.
+2. **Real, self-contained, gotcha-free features.** Concrete, end-to-end implementable features with crisp acceptance bars and no hidden external blockers (for example, playable apps/games on `id-world` / CLI / WASM platforms, or self-contained simulations and tools).
+3. **Narrow, composable Fleet subcommands.** Tasks that add a focused `fleet` subcommand by invoking existing capabilities in a specific order from specific call sites and documenting it cleanly.
+4. **Issue-graph & blocker hygiene audits.** Audit open issues for missing or incomplete blockers, children, siblings, labels, or vague `"blocked"` notes that never state why. For each issue found:
+   - state *why* it is blocked and verify whether it is genuinely blocked;
+   - unblock it directly if the blocker is resolved or false;
+   - sharpen underspecified scope and acceptance criteria;
+   - split partially blocked issues into an unblocked ticket covering everything doable now plus a narrow blocked ticket linking the original as parent;
+   - split large multi-part issues into independent sibling issues (e.g., one large issue into five truly independent ones) whenever they can be worked simultaneously by one or multiple workers.
+5. **Backup-path audits.** Audit backup paths across Cloudflare, Turso, the laptop, and your own environment for major risks, improvements, or wasted/duplicated backups. Fix small issues immediately and document the switch/change; for larger problems needing research and design, file a critical-priority issue and enqueue it in the same pass.
+
+### Parallel DAGs & multi-blocker support
+
+When authoring designs, plans, or issue graphs, do **not** chain independent steps into a straight line. Add a hard blocker edge only when step B genuinely requires step A's output, interface, or file; keep everything else parallelizable across workers. Ensure every plan, issue body, and queue/tooling surface supports **multiple issues blocking a single issue** (fan-in DAG edges) and records *why* each blocker blocks the target.
+
 ## Before you post, file or park
 
 Run these checks in order. Each one names what to do instead.

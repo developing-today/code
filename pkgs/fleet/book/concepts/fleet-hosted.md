@@ -7,9 +7,14 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts five front doors — **stamping, query, queue, ingestion,
-sync** — plus a session registry over one shared auth/tenancy plumbing
-layer. Work enqueued at the hosted queue door is claimed at the native
+Worker puts nine front doors over one shared auth/tenancy plumbing
+layer, plus a session registry: the five doors of the original design
+set — **stamping, query, queue, ingestion, sync** — and four added
+since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
+their own section in this chapter below), **kv** (#13316, covered by
+the kv reference chapter), and **secrets** (#17180, covered by its own
+section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
+`src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
 
@@ -32,7 +37,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all five doors
+is true of the code — `/capabilities` reports all nine doors
 `state: "live"` and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
@@ -81,7 +86,12 @@ collision, so issuance and revocation never rewrite the primary),
 parses to null and the dependent path fails closed; it never falls
 open.
 
-## The five doors
+## The original five doors
+
+The five doors of the original design set, in the order the design
+record names them. The four later doors are covered below the five:
+bridge and kv-upload in their own section, kv by the kv reference
+chapter, and secrets in its own section in this chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -190,6 +200,58 @@ disagrees — `src/capabilities.ts` marks the door live and
 `src/routes/sync.ts` implements it — and this chapter follows the
 code (disagreement D31).
 
+## The secrets door
+
+The secrets door (#17180, `src/secrets-door.ts`,
+`src/routes/secrets.ts`) is the `secrets` domain's hosted front door,
+added after the five doors above. `GET /v1/secrets/lookup?name=<name>`
+answers a by-name lookup from the Cloudflare-side store and names its
+route (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
+is the sync path's write side, keeping that store current from the
+vaults — sync answers name entries only, never a value. The door has
+its own service-token scope: a token scoped to `secrets` only, recorded
+through the tenancy plane's additive source (#17074); a token scoped to
+any other door is refused here, and a secrets-scoped token is refused
+at every other door. The store is the `SECRETS_KV` namespace binding
+when declared, else the fixture store (local/dev semantics); with no
+store wired the door answers 503. Wiring the native fleet-secrets
+chain through this door is #17181.
+
+## The bridge and kv-upload doors
+
+The bridge door (#14373, `src/routes/bridge.ts`, engine
+`src/bridge.ts`) is the PM stack's hosted path to the message bridge,
+over the same service binding and PM credential the console's edge
+Worker uses, so the PM service API and the console share one send
+path. `POST /v1/bridge/send` takes `{to, body, kind?}` — one message
+or command to an agent, a group, or all — delivered by the bridge as
+`service:pm-stack`, with no machine relaying it. `GET /v1/bridge/agents`
+answers the registered agents, read at the edge, and
+`GET /v1/bridge/messages` (`?limit=&order=`) answers the fleet message
+log. Every handler refuses 503 before parsing when the binding or the
+credential is unconfigured, like every door's missing dependency.
+
+The kv-upload door (#13318, `src/routes/kv.ts`, engine
+`src/kv-blobs.ts`) is the blob plane beside the kv pipeline door.
+`PUT /v1/kv/blobs` (query naming registry, namespace, scope,
+jurisdiction, tier, digest and length; the value's exact bytes as the
+body) stages the body while its length and BLAKE3-256 are recomputed,
+refuses a mismatch (422 `blob_length_mismatch` /
+`blob_digest_mismatch`), and publishes the verified bytes to the
+partition's content key — deduplicated, never crossing a
+(jurisdiction, tier) partition — before central records the object as
+published; only the client's publish-CAS then points a key's value at
+the blob. The pusher authenticates with an RP/agent JWT or a service
+token scoped to the `kv-upload` door, and may only push into a
+namespace scope it could write a row in. `POST /v1/kv/blobs/capability`
+mints a five-minute, one-object read capability for a reader that
+first proves it may read the row; `GET /v1/kv/blobs/read` is
+authorized by that capability alone (the route is public and fails
+closed, 401, on a capability that does not verify or has expired);
+`POST /v1/kv/blobs/purge` removes the bytes of blobs GC already
+deleted centrally, kv-admin only. Unconfigured (no KV_BLOBS bucket or
+no kv primary) the door answers 503.
+
 ## Sessions and the CLI
 
 The session registry (#12584) answers
@@ -247,11 +309,11 @@ implementations of the store interfaces wherever a production
 binding has not replaced them. The queue store is the one seam
 production has replaced so far:
 
-| Seam in the Worker                                     | Production home                                                                                                                                                            |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FixtureSessionRegistry`                               | The session registry's production store                                                                                                                                    |
-| `FixtureMetadataStore`                                 | The #9074 metadata database                                                                                                                                                |
-| `FixtureQueueStore`                                    | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
+| Seam in the Worker                                                                                                             | Production home                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FixtureSessionRegistry`                                                                                                       | The session registry's production store                                                                                                                                    |
+| `FixtureMetadataStore`                                                                                                         | The #9074 metadata database                                                                                                                                                |
+| `FixtureQueueStore`                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
 | The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` source for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
 `wrangler.toml` declares the `QUEUE_D1` binding and the bridge
@@ -263,7 +325,7 @@ call fails closed. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 37 test files with no network and
+`npm test` runs node --test over 40 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 
@@ -290,6 +352,26 @@ envelopes at HTTP 200 while plumbing refusals stay 400/503, and
 fallback-claim answers 200/409/400/502 by failure class. The rule that
 runs through every door: unconfigured means fail closed, never fall
 open.
+
+## The sibling plane: fleet-conductor-hosted
+
+The fleet package holds a second hosted Worker, in
+`pkgs/fleet/conductor-hosted/`: the conductor's control plane on
+Cloudflare (#16851, programme #14866), landed as a scaffold slice
+mirroring the pm-dispatch-hosted pattern. It serves `GET /health`
+and `GET /version` unauthenticated, and `GET /driver` behind
+fleet-hosted-style caller auth (fail-closed; an unprovisioned
+deployment answers 503 on the authenticated door): the
+`conductor_driver` single-driver lease row from the dedicated
+`fleet-conductor` D1 store, with the current holder computed by the
+handover rule. A `*/15 * * * *` cron writes one heartbeat row into
+its own `conductor_hosted_meta` table naming the lease holder it
+observed. It makes no cycle decisions, dispatches nothing, and
+never writes `conductor_driver` — the laptop conductor remains the
+only conductor in this slice; claiming the lease is the cutover
+slice's act. Its own README is the package record; deployment runs
+through the CF-1 versions workflow, with caller provisioning owned
+by the #14866 coordinator.
 
 ## Sources
 

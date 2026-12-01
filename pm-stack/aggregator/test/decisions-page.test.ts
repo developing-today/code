@@ -73,6 +73,27 @@ async function getPage(setId: string): Promise<string> {
 const buttonCount = (html: string, ledger: string): number => html.split(`data-submit-item="${ledger}"`).length - 1;
 
 beforeAll(async () => {
+  // #17482: this is the one aggregator test that boots the real server,
+  // so it needs the server's full dependency tree (web-push, @libsql/
+  // client) installed under AGG_DIR. CI installs it beforehand
+  // (pm-aggregator-tests.yml: bun install --frozen-lockfile); a bare
+  // checkout run (fleet-command repro: install at pm-stack/, which has
+  // no package.json) does not, and the spawned server then dies at boot
+  // with "Cannot find package 'web-push'" — invisible while its output
+  // was ignored, surfacing only as the 30s "did not come up" timeout.
+  // Declare the precondition here instead of assuming the caller's.
+  if (!(await Bun.file(join(AGG_DIR, "node_modules", "web-push", "package.json")).exists())) {
+    const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile"], {
+      cwd: AGG_DIR,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (!install.success) {
+      throw new Error(
+        `aggregator dependency install failed (exit ${install.exitCode}): ${install.stderr.toString().slice(-2000)}`,
+      );
+    }
+  }
   dir = await mkdtemp(join(tmpdir(), "decisions-page-test-"));
   const file = join(dir, "decisions.json");
   await writeFile(file, JSON.stringify({ version: 1, sets: [multiSet, singleSet, doneSet] }, null, 2));
@@ -89,8 +110,24 @@ beforeAll(async () => {
       PM_AGG_DECISION_EVENTS_FILE: join(dir, "events.jsonl"),
       PM_AGG_DECISION_OUTBOX_FILE: join(dir, "outbox.jsonl"),
     },
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // Keep the server's own output so a boot failure names its cause
+  // instead of expiring as a bare timeout (#17482).
+  let serverOutput = "";
+  const drain = async (stream: ReadableStream<Uint8Array> | undefined) => {
+    if (!stream) return;
+    const decoder = new TextDecoder();
+    for await (const chunk of stream) {
+      serverOutput = (serverOutput + decoder.decode(chunk)).slice(-4000);
+    }
+  };
+  void drain(proc.stdout as ReadableStream<Uint8Array>);
+  void drain(proc.stderr as ReadableStream<Uint8Array>);
+  let exited = false;
+  void proc.exited.then(() => {
+    exited = true;
   });
   const deadline = Date.now() + 30_000;
   for (;;) {
@@ -100,10 +137,15 @@ beforeAll(async () => {
     } catch {
       /* not up yet */
     }
-    if (Date.now() > deadline) throw new Error("aggregator did not come up");
+    if (exited) {
+      throw new Error(`aggregator exited before coming up; server output:\n${serverOutput}`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`aggregator did not come up within 30s; server output:\n${serverOutput}`);
+    }
     await Bun.sleep(250);
   }
-}, 60_000);
+}, 120_000);
 
 afterAll(async () => {
   proc?.kill();

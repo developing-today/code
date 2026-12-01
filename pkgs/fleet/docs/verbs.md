@@ -22,6 +22,7 @@ Invocation is `fleet <domain> <verb> [args...]`. The executable aliases `repo-qu
 | Command                | Purpose                                                                                                                                                               |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fleet init`           | Start this host's configured Fleet roles when they are not already running.                                                                                           |
+| `fleet session bind`   | Validate and persist this worktree's session identity (`--session-id ID` or `--session-id=ID`; `--force` replaces a dead binding in place). Resolution: the explicit id, then `$FLEET_SESSION_ID`, then the OpenCode environment, then the `.fleet-session-id` marker at the worktree root — a marker is used only when the named session is live. |
 | `fleet version`        | Print the build, derived version, source revision, and enabled capabilities. `--version` and `-V` are supported.                                                      |
 | `fleet capabilities`   | Print the full registry and this binary's effective capability set as JSON.                                                                                           |
 | `fleet help [DOMAIN]`  | Print all-domain help or the registry entry for one domain.                                                                                                           |
@@ -146,7 +147,7 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 | `splice`  | Relay a raw TCP stream through the proxy.                                                                                                                                                                 |
 | `get`     | Copy a remote laptop path to a local destination.                                                                                                                                                         |
 | `put`     | Copy a local file or stdin to a remote laptop path.                                                                                                                                                       |
-| `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote relays through this host, local-to-local is refused. |
+| `copy`    | Copy one file between any two hosts (`NAME:PATH` sides, scp-style): local↔remote is a get/put with the same hash-verified transfer, remote-to-remote on the same host is delegated to that host's daemon (relaying through this host is the fallback for a daemon without the copy route and for copies between different hosts), local-to-local is refused. |
 
 `connect`, `get`, `put`, and `copy` have argument-specific help. File transfers support mode and resume controls; see the leaf usage before scripting them.
 
@@ -165,13 +166,13 @@ Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from 
 
 ## `secrets`
 
-| Verb       | Purpose                                                                                              |
-| ---------- | ---------------------------------------------------------------------------------------------------- |
-| `get NAME` | Resolve one secret by name.                                                                          |
-| `list`     | List available secret names without exposing their values.                                           |
-| `set NAME` | Store a secret in one store (Bitwarden by default, 1Password with `--store 1password`); value on stdin. |
+| Verb       | Purpose                                                                                                               |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| `get NAME` | Resolve one secret by name.                                                                                           |
+| `list`     | List available secret names without exposing their values.                                                            |
+| `set NAME` | Store a secret in one store (Bitwarden by default, 1Password with `--store 1password`); value on stdin.               |
 | `put NAME` | Dual-write a secret to both stores (Bitwarden primary, 1Password mirror) with write-time sync stamps; value on stdin. |
-| `refresh`  | Force the local broker to refresh now and report the serving leg.                                    |
+| `refresh`  | Force the local broker to refresh now and report the serving leg.                                                     |
 
 The resolver uses the configured Fleet secrets broker and supported fallback stores. Request a secret by name; do not put its value into command arguments or build artifacts.
 
@@ -225,10 +226,22 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 | `offers` | List every offer with its claims.                                                                                                                                                                                                                           |
 | `agents` | List registered agents and groups with unread counts.                                                                                                                                                                                                       |
 | `log`    | Read bridge message history with filters.                                                                                                                                                                                                                   |
+| `pipeline` | The unified owner feed over connector messages, fleet mailboxes and notes, with real senders shown; filterable by kind, sender, receiver, surface, batch and work state.                                                                             |
+| `directory` | The unified agents list: fleet registry and note identities, each row marked by surface.                                                                                                                                                          |
+| `credentials` | Per-agent credential state (active or revoked, live scopes; never a hash).                                                                                                                                                                        |
+| `revoke` | Revoke an agent's fleet credentials (`--agent`) or a notes identity's tokens (`--identity`) — the owner's kill switch.                                                                                                                              |
+| `mint-enroll` | Mint a bootstrap enroll token bound to an agent (and kind, groups, notes identity); the value is printed once, in that answer only.                                                                                                              |
+| `enroll-tokens` | List every minted bootstrap token's state (pending, used, expired, revoked; never a hash or a value).                                                                                                                                             |
+| `revoke-enroll` | Revoke unused bootstrap tokens: an agent's pending ones, or one token by its stored hash.                                                                                                                                                         |
+| `wake-hooks` | List every wake hook (address, kind, host; never the token or the path), or set/remove one.                                                                                                                                                         |
+| `mint-credential` | Mint a per-agent credential directly; the value is printed once, in that answer only.                                                                                                                                                            |
 | `hello`  | Register or refresh an agent and its groups.                                                                                                                                                                                                                |
 | `inbox`  | Read unread messages or commands; can mark returned rows read or wait for arrivals.                                                                                                                                                                         |
 | `post`   | Reply to central or send a message/instruction to an address.                                                                                                                                                                                               |
 | `ack`    | Mark one or more inbound messages read.                                                                                                                                                                                                                     |
+| `work`   | Record the work-item lifecycle of your own instructions (acted, queued, done); states move only forward, from received.                                                                                                                             |
+| `exchange` | Trade a single-use bootstrap token for the agent's own credentials, stored in the vault by name; the values are never printed.                                                                                                                    |
+| `notes`  | Send, read and ack notes to class/name identities with the calling identity's notes token.                                                                                                                                                          |
 | `health` | Check the bridge health endpoint.                                                                                                                                                                                                                           |
 
 `fleet bridge --help` lists the central and agent forms and their accepted flags.
@@ -362,17 +375,23 @@ standalone artifact).
 
 | Group        | Verbs                           | Purpose                                                                                                                                                      |
 | ------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `root`       | create, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                                              |
-| `issuer`     | create, inspect, list           | Issuer sets under a named root.                                                                                                                              |
-| `leaf`       | issue, inspect, list            | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
+| `root`       | create, renew, rotate, replace, inspect, list, validate | Root sets, including their cross-signing graph.                                                                                              |
+| `issuer`     | create, renew, rotate, replace, inspect, list | Issuer sets under a named root.                                                                                                                              |
+| `leaf`       | issue, renew, rotate, inspect, list | Leaves for the built-in `server`, `client`, `saml-signing`, and `oidc-signing` profiles.                                                                     |
 | `ocsp`       | sign, inspect, test             | RFC 6960 responses, signed by an issuer directly or a delegated `ocsp-responder` leaf.                                                                       |
+| `revoke`     | leaf, issuer, root              | Revoke a leaf, an issuer, or a root.                                                                                                                         |
+| `crl`        | generate, inspect, verify       | Certificate revocation lists.                                                                                                                                |
 | `chain`      | build, test                     | Signature-verified certificate paths under selected trust sets.                                                                                              |
 | `bundle`     | inspect                         | Verify and read a bundle manifest and its indexed artifacts.                                                                                                 |
+| `format`     | convert, verify                 | Convert and verify certificate and key formats (PEM/DER, PKCS#12 identity archives, public JWK).                                                             |
 | `inventory`  | list, show, search, audit       | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift). |
-| `key`        | generate, inspect               | Keys. Import/export, escrow, restore, and rotation are not part of the built surface.                                                                        |
-| `publish`    | plan, verify                    | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
-| `profile`    | list, show                      | The built-in profiles.                                                                                                                                       |
-| `algorithms` | list, describe                  | Supported signature algorithms.                                                                                                                              |
+| `key`        | generate, inspect, import, export, rotate | Keys. Import takes an unencrypted PKCS#8 key checked against the named algorithm; export is the public half only; rotate mints a fresh successor and keeps the previous key. Escrow and restore are not part of the built surface. |
+| `publish`    | plan, apply, verify             | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                         |
+| `dns`        | plan, render, verify            | Offline CAA + TLSA/DANE change-sets.                                                                                                                         |
+| `batch`      | validate, plan, apply, status   | Reviewed, all-or-nothing batch operations.                                                                                                                   |
+| `trust`      | export, stage, ack, activate, retire, status, inspect, pin, verify, install-plan | Trust over a root set (documentation/output only; nothing installs trust).                                                               |
+| `profile`    | list, show, validate, scaffold  | The built-in profiles.                                                                                                                                       |
+| `algorithms` | list, describe, benchmark, doctor | Supported signature algorithms.                                                                                                                            |
 | `explain`    | [topic]                         | Explain a topic (for example `signer-source`, the exact signing-key rule).                                                                                   |
 | `doctor`     | —                               | Distinguish implemented capabilities from deferred ones.                                                                                                     |
 
@@ -399,6 +418,7 @@ Full contract: [`fleet cert`](../book/reference/cert.md).
 | `fleet kv restore --archive`                                 | Adopt this session's last archive checkpoint as new local writes queued to sweep; keys with local history keep it; no checkpoint is `archive_not_found`.                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fleet kv namespace define NS (--shared SCOPE \| --private)` | Operators: define NS on central, or update it (`--global-flag`, `--blob-threshold BYTES` up to 1 MiB). Needs the door's `kv-admin` role and never opens the local store. Defining again keeps unchanged settings and raises the policy epoch; changing shared to private or back is refused with `namespace_scope_change`. Hosts see it after their next `sync`.                                                                                                                                                                                         |
 | `fleet kv namespace list`                                    | Operators: one line per central namespace, `NS<TAB>SCOPE<TAB>EPOCH<TAB>THRESHOLD<TAB>global\|-`, where SCOPE is `shared:ID` or `private`.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `fleet kv grant list GROUP` / `fleet kv grant revoke GROUP DB NS` | Operators: verbs over a group's central grants; needs the central store and the door's `kv-admin` role and never opens the local store. `list` prints one line per grant row (`GROUP<TAB>DB<TAB>NS<TAB>OPS<TAB>EPOCH`); a group with no grant rows is refused with `unknown_group`. `revoke` removes GROUP's grant for NS in DB and prints `revoked group=GROUP database=DB namespace=NS`; an ungranted namespace refuses `namespace_not_granted`, and revoking the group's last grant dissolves the group. This verb never creates a grant row — admitting a grant stays with the kv-admin door statement (`grants.upsert`). |
 | `fleet kv blob gc JUR/TIER [--grace-ms MS] [--purge]`        | Operators: one central GC pass over a blob partition. Marks published blobs no key references, clears marks that gained a reference, and fences the delete of each candidate unreferenced for the grace (default 24 hours). `--purge` then has the blob door remove the bytes of deleted blobs no published row names. Needs `kv-admin`; never opens the local store. Prints `partition=JUR/TIER marked=N cleared=N deleted=N`, `deleted content=DIGEST epoch=N` per delete, and with `--purge` `purged content=DIGEST` lines and `purged=N released=N`. |
 
 The owner and context come only from the launch-identity record the session launcher writes at `<state dir>/kv/launch/<session id>.identity` (a regular file owned by this user, not group- or world-writable, naming the bound session). With no such record every verb but help refuses with `identity_unavailable` (exit 69); `FLEET_CTX_*` and other client-supplied values are never used. The central store is `FLEET_KV_URL` with a bearer token in the file named by `FLEET_KV_TOKEN_FILE`; without them `--global` and `sync` exit 69 with `central_not_configured` before anything is opened, and plain reads stay local. After the first `sync` the host knows which namespaces exist and refuses any other with `unknown_namespace`; a plain `get` that misses locally then reads the caller's central head, cached for at most 1 s. When central cannot be reached a read refuses with `unavailable`, or `stale` when its cached head is older than 1 s; `--allow-stale` reads that cached head anyway and prints its age. `set --global` streams a value above the inline threshold, or any value with `--force-blob`, through the blob upload door and lands its reference by the same compare-and-set as an inline write; a namespace with no blob placement refuses with `no_blob_placement` (exit 69). The whole command line is parsed before anything is opened: unknown arguments are usage errors (exit 2) and touch nothing. Backups: see [Backing up `fleet kv`](../book/operations/kv-backup.md).
@@ -411,6 +431,7 @@ The owner and context come only from the launch-identity record the session laun
 | `jobs`                                                  | List laptop jobs.                                  |
 | `kill JOB`                                              | Stop a laptop job.                                 |
 | `exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...` | Execute a guarded command and wait for its result. |
+| `exec-batch FILE.json`                                  | Execute the batch of guarded commands named in a JSON file. |
 | `run [--cwd DIR] [--shell] -- CMD...`                   | Submit a guarded laptop command as a job.          |
 | `poll JOB [--wait SECS]`                                | Read a job result or wait for it to finish.        |
 | `fetch REMOTE_PATH LOCAL_PATH`                          | Fetch a file from the laptop.                      |
@@ -480,7 +501,9 @@ daemon's general client.
 | `kill JOB`                                              | Stop a daemon job.                                                                   |
 | `exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...` | Execute a guarded command and wait; exit codes propagate (daemon timeout exits 124). |
 | `run [--cwd DIR] [--shell] -- CMD...`                   | Submit a guarded command as a job.                                                   |
+| `sessions [--json]`                                     | List daemon jobs as connect sessions: id, origin, state, start, spooled bytes, bytes dropped, owning context id. |
 | `poll JOB [--wait SECS]`                                | Read a job result or wait for it to finish.                                          |
+| `attach JOB [--wait S]`                                 | Stream a session's output from the saved cursor; a finished session is read to the end. |
 | `fetch REMOTE_PATH LOCAL_PATH`                          | Fetch a file from the laptop.                                                        |
 
 ## `ssh` — tier T3 (ssh/fleet)
@@ -506,9 +529,9 @@ rendering is the dot-sourced env: `FLEET_ID_NODE_ID` plus
 stamp JSON (`{"fleet_node_id": …}`, public key only — the secret
 never enters the stamp, a log, or a trip record); `--node-id`
 prints just the NodeId hex. The secret lives in process memory
-only and is zeroized at exit. The `postcard`, `stream`
-and `serve-ws` verbs land as slices 3–5 of the same design
-(#15435, #15436, #15399).
+only and is zeroized at exit. The `postcard` and `stream`
+verbs land as slices 3–4 of the same design (#15435, #15436);
+`serve-ws` (slice 5, #15399) has landed — see below.
 
 `fleet id proxy-mode [--raw] [--raw-endpoint] [--opaque] [--alpn <alpn>] [--mode <1|2|3|name>]`
 
@@ -538,6 +561,20 @@ mode-1 selection are refused, not ignored. Mode 3 through this verb
 is a usage error (the initiator verbs own it). Exit codes: 0 ok ·
 2 usage · 71 relay unreachable · 72 identity mismatch ·
 73 target unreachable.
+
+`fleet id serve-ws [--bind <addr>] [--token <bearer> | --id-secret <hex>]`
+
+Slice 5 (#15399, design §4.5): the conversion + WebSocket serving
+socket. Serves the `{ v, seq, kind, alpn, payload, digest? }`
+envelope over WebSocket in CBOR (`fleet-id-cbor-v1`) or MessagePack
+(`fleet-id-msgpack-v1`), negotiated per connection. Binds localhost
+by default (127.0.0.1:9473); a non-local bind requires a session
+credential (`--token`, or `--id-secret` to derive the NodeId
+session token from a slice-1 session key), which clients then
+present as `Authorization: Bearer <token>`. The built-in bridge is
+the fixture echo bridge; the live iroh dial plugs into the same
+bridge seam. Exit codes: 0 ok · 2 usage · 3 non-local serve
+without credentials · 4 bind/serve failure.
 
 ## `actions` — live exec sessions in Actions runners
 

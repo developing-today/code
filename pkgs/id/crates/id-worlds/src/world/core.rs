@@ -212,6 +212,28 @@ pub struct WorldCore {
     /// restarts with each compacted journal and operation IDs are
     /// unique within a journal, scoped by (writer, epoch).
     pub(crate) append_stamp_seq: u64,
+    /// The newest mirror position receipt for the current lease epoch
+    /// (#13938 item 2): the mirror-confirmed journal position the
+    /// replay barrier targets when the lease next changes hands.
+    /// Derived state — rebuilt by journal replay from
+    /// [`JournalEntry::MirrorPositionReceipt`] entries and advanced
+    /// live by `record_mirror_receipt` — never persisted itself
+    /// beyond the receipt entries that rebuild it.
+    pub(crate) mirror_receipt: Option<MirrorPositionReceipt>,
+    /// The replay barrier armed by the latest lease handoff or
+    /// takeover (#13938 item 2), when a mirror receipt stood for the
+    /// outgoing epoch: while it stands, the persist funnel refuses
+    /// mutation appends with [`ReplayBarrierError::NotCleared`]. It
+    /// clears exactly when [`WorldCore::replayed_position`] reaches
+    /// its target. Derived state, rebuilt by journal replay.
+    pub(crate) replay_barrier: Option<ReplayBarrier>,
+    /// The journal position replay has consumed: the count of journal
+    /// entries applied by restore, in the same ordinal space as
+    /// [`ReplicationCursor`] and [`MirrorPositionReceipt::position`]
+    /// (the `Created` header is position 1). Advanced live only by
+    /// `note_replayed_position`, when a catching-up writer consumes
+    /// more of the journal after restore. Monotonic within a journal.
+    pub(crate) replayed_position: u64,
     /// Author keys bound to participants for signed move capture (#2814):
     /// participant id to the player's ed25519 verifying key bytes. A bound
     /// participant's inputs must arrive player-signed (see
@@ -475,6 +497,9 @@ impl WorldCore {
             handoff_transfers: Vec::new(),
             write_lease: WriteLease::bootstrap(),
             append_stamp_seq: 0,
+            mirror_receipt: None,
+            replay_barrier: None,
+            replayed_position: 0,
             author_keys: HashMap::new(),
             move_chains: HashMap::new(),
             signed_moves: Vec::new(),
@@ -665,6 +690,9 @@ impl WorldCore {
                 });
             }
         };
+        // The header is journal position 1 in the replication-cursor
+        // ordinal space (#13938 item 2): replay has consumed it.
+        core.replayed_position = 1;
         let mut checkpoint_parts = PendingCheckpointParts::default();
         // Append-stamp coverage (#13938 item 1): in a journal that
         // carries stamps, every mutation entry must be covered by the
@@ -674,7 +702,18 @@ impl WorldCore {
         // first mutation after one needs a fresh stamp.
         let mut stamps_seen: u64 = 0;
         let mut stamp_coverage: Option<(String, u64)> = None;
+        // The epoch of the most recently revoked holder (#13938 item
+        // 2): a grant that follows the revocation is a takeover from
+        // that holder, and both transitions advance the epoch, so the
+        // outgoing epoch cannot be derived from the grant's epoch.
+        let mut last_revoked_epoch: Option<u64> = None;
         for entry in entries {
+            // Replay consumes this entry: advance the consumed
+            // position before applying it, so a barrier armed by a
+            // lease transition inside this entry is judged against a
+            // replay position that includes the transition itself
+            // (#13938 item 2).
+            core.replayed_position = core.replayed_position.saturating_add(1);
             if checkpoint_parts.has_parts()
                 && !matches!(
                     &entry,
@@ -700,6 +739,12 @@ impl WorldCore {
             // them.
             match &entry {
                 JournalEntry::AppendStamp { .. } => {}
+                // A mirror position receipt is control metadata like
+                // the append stamp itself (#13938 item 2): exempt from
+                // stamp coverage, and it does not end the coverage in
+                // force — the mutation entries after it still sit
+                // under the stamp that precedes it.
+                JournalEntry::MirrorPositionReceipt { .. } => {}
                 JournalEntry::LeaseGranted { .. }
                 | JournalEntry::LeaseRenewed { .. }
                 | JournalEntry::LeaseHandedOff { .. }
@@ -1338,8 +1383,14 @@ impl WorldCore {
                     expires_at_ms,
                     position,
                 } => {
+                    // A grant after a revocation is a writer takeover
+                    // from the revoked holder: arm the barrier for
+                    // that holder's epoch, tracked at the revocation.
+                    let outgoing_epoch =
+                        last_revoked_epoch.unwrap_or_else(|| epoch.saturating_sub(1));
                     core.write_lease
                         .apply_grant(&holder, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRenewed {
@@ -1359,8 +1410,14 @@ impl WorldCore {
                     expires_at_ms,
                     position,
                 } => {
+                    // The handoff arms the replay barrier for the
+                    // incoming writer (#13938 item 2): its target is
+                    // the newest mirror receipt for the outgoing
+                    // epoch, captured before the lease advances.
+                    let outgoing_epoch = core.write_lease.epoch;
                     core.write_lease
                         .apply_handoff(&from, &to, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRevoked {
@@ -1369,6 +1426,7 @@ impl WorldCore {
                     reason,
                     position,
                 } => {
+                    last_revoked_epoch = Some(core.write_lease.epoch);
                     core.write_lease
                         .apply_revoke(&former_holder, epoch, &reason, position)?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
@@ -1425,6 +1483,26 @@ impl WorldCore {
                     core.append_stamp_seq = core.append_stamp_seq.saturating_add(1);
                     stamps_seen = stamps_seen.saturating_add(1);
                     stamp_coverage = Some((writer, epoch));
+                }
+                JournalEntry::MirrorPositionReceipt {
+                    position,
+                    epoch,
+                    writer,
+                } => {
+                    // A receipt is valid only for the lease in force
+                    // at its journal position — the current holder at
+                    // the current epoch — with a position that does
+                    // not regress behind the newest receipt already
+                    // replayed for this epoch (#13938 item 2). The
+                    // same typed refusals the live boundary returns;
+                    // in replay they refuse the restore whole, exactly
+                    // as a forged append stamp does.
+                    core.record_mirror_receipt(MirrorPositionReceipt {
+                        position,
+                        epoch,
+                        writer,
+                    })
+                    .map_err(anyhow::Error::new)?;
                 }
                 JournalEntry::CheckpointSnapshotPart {
                     sequence,
@@ -1622,6 +1700,12 @@ impl WorldCore {
                         core.validate_restored_event_author(event, true)?;
                     }
                     core.sequence = sequence;
+                    // A checkpoint stands in for the append stamps it
+                    // compacted, so the stamp sequence restarts here:
+                    // stamps after the checkpoint are validated from
+                    // operation seq 1 (#13938 item 1; see the
+                    // `append_stamp_seq` field contract).
+                    core.append_stamp_seq = 0;
                     core.events = events.into();
                     while core.events.len() > core.limits.retained_events {
                         core.events.pop_front();

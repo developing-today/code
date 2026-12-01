@@ -47,6 +47,27 @@ Two Fleet concept chapters adjacent to item 2 above landed under the PM-BOOK pro
 - **[Temporary builds and custom connections](../concepts/temporary-builds.md)** — temporary build capacity, Actions exec, and custom connection shapes for fleet work.
 - **[The central compile coordinator](../concepts/compile-coordinator.md)** — the central compile coordinator named in item 2 above (its roadmap entry, issues and timing stay in this chapter).
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's four items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 1:** the placement framework v1 landed — #4986 closed
+  2026-11-30 — and the intake-ladder follow-ups (#12236) closed
+  2026-11-29.
+- **Item 2:** the Actions half landed — actions-exec (#13774) closed
+  2026-11-26 with interactive runner access proven live. The compile
+  coordinator (#13765) remains designed and open; the in-cluster half
+  still waits on item 6.
+- **Item 3:** the capability-auth investigation (#13779) closed
+  2026-11-27; the transport design (#13752) remains open.
+- **Item 28:** the seven-day S3 interval elapsed 2026-11-30 at
+  02:30:06.420 UTC. The secrets-broker eviction defect (#5504) and the
+  secrets health-gate (#13081) closed 2026-11-24; the S7 verification
+  tracker (#13591), the quota epic (#12694) and the CA/credentials design
+  mill (#9155) remain open.
+
 ## Cross-linked items — primary in another book
 
 Each entry is one line: the item as this book consumes it, linking to the primary book's high-level roadmap chapter, where the item is given in full.

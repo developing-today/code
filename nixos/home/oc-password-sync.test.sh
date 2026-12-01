@@ -87,7 +87,23 @@ grep -q "periodic: openchamber not running" "$LOGF" || fail "3: log should say w
 # A stand-in OpenChamber process holding the OLD password.
 env OPENCODE_PASSWORD=old-secret sleep 300 &
 STANDIN_PID=$!
-sleep 0.2
+# Wait until the stand-in is actually observable the way the script
+# observes it: /proc/<pid>/environ readable AND already holding
+# OPENCODE_PASSWORD. A fixed sleep races the stand-in's exec under
+# load — before exec, its environ is still this shell's (no
+# OPENCODE_PASSWORD), so the script intermittently saw an empty
+# current password and reported a running OpenChamber as not running
+# (code#17813). Poll for the real condition instead, and fail loudly
+# if it never materialises.
+standin_ready=0
+for _ in $(seq 1 100); do
+  if [ -r "/proc/$STANDIN_PID/environ" ] && tr '\0' '\n' <"/proc/$STANDIN_PID/environ" 2>/dev/null | grep -q '^OPENCODE_PASSWORD='; then
+    standin_ready=1
+    break
+  fi
+  sleep 0.1
+done
+[ "$standin_ready" -eq 1 ] || fail "stand-in OpenChamber (pid $STANDIN_PID) never presented OPENCODE_PASSWORD in /proc environ"
 
 # 4. periodic run, running OpenChamber holds a stale password
 out=$(FAKE_MAINPID=$STANDIN_PID run_sync env OC_SYNC_PERIODIC=1)

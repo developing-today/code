@@ -36,7 +36,7 @@ import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "
 import { OutcomeFactStore } from "./outcome-attribution.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
-import { listOpenNeedsDrew } from "./needs-drew.ts";
+import { listOpenNeedsUser } from "./needs-drew.ts";
 import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
@@ -121,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
 import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
@@ -147,6 +148,7 @@ import {
   promptsStore,
   loadSpendCards,
   costAnomalyEvidence,
+  spendRollupIngestion,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -2101,6 +2103,16 @@ setTimeout(() => {
         todayContext(),
         programSources(),
         commentIdentities(),
+        // #14060 remaining slice: precompute the registry projection in
+        // the boot warm-up so the first /sessions or /api/registry.json
+        // request does not pay the cold merge on the request path (feed
+        // parse + laptop map + store merge; 36 s cold first hit in the
+        // #14060 filing, ~0.09 s warm). registry() shares one in-flight
+        // computation with request-path callers and keeps the merged
+        // snapshot while its inputs are unchanged, so this call costs
+        // later requests nothing, and a request landing mid-warm waits
+        // only for the remainder of the merge, never a second one.
+        source.registry(),
       ]);
       // #9781: warm the briefs' latest comments for the program pool
       // too — the board briefs read a subset of the same refs, so one
@@ -2340,56 +2352,67 @@ if (cfg.source === "live") {
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation
 // tick (live mode only, fail-soft — see src/alerts.ts).
-startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
-  const [
-    attention,
-    quota,
-    health,
-    actions,
-    comments,
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-    opencodeConfigText,
-  ] = await Promise.all([
-    attentionContext(),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(false),
-    actionsStore.all().catch(() => []),
-    commentsStore.all().catch(() => []),
-    listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
-    listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
-    listStackHealthDown(cfg.stackHealthFile).catch(() => []),
-    readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
-    // #8882: the section-risk join reads the deployed config's route
-    // leaf sets; a missing/unreadable config yields no membership.
-    readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
-  ]);
-  const drewActivity = [
-    ...actions
-      .filter((action) => action.author.kind === "drew")
-      .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
-    ...comments
-      .filter((comment) => comment.author.kind === "drew")
-      .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
-  ];
-  return {
-    attention: attention.view,
-    quota,
-    health,
-    drewActivity,
-    soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
-    sectionPools: sectionPoolIdsFromConfig(
+startAlertEngine(
+  cfg,
+  async (): Promise<NotificationSnapshot> => {
+    const [
+      attention,
+      quota,
+      health,
+      actions,
+      comments,
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
       opencodeConfigText,
-      quota.pools.map((pool) => pool.id),
-    ),
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-  };
-}, { costAnomalyEvidence });
+    ] = await Promise.all([
+      attentionContext(),
+      source.quota().catch(() => emptyQuotaView()),
+      healthContext(false),
+      actionsStore.all().catch(() => []),
+      commentsStore.all().catch(() => []),
+      listOpenNeedsUser(cfg.needsDrewFile).catch(() => []),
+      listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
+      listStackHealthDown(cfg.stackHealthFile).catch(() => []),
+      readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
+      // #8882: the section-risk join reads the deployed config's route
+      // leaf sets; a missing/unreadable config yields no membership.
+      readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+    ]);
+    const drewActivity = [
+      ...actions
+        .filter((action) => action.author.kind === "drew")
+        .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
+      ...comments
+        .filter((comment) => comment.author.kind === "drew")
+        .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
+    ];
+    return {
+      attention: attention.view,
+      quota,
+      health,
+      drewActivity,
+      soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
+      sectionPools: sectionPoolIdsFromConfig(
+        opencodeConfigText,
+        quota.pools.map((pool) => pool.id),
+      ),
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
+    };
+  },
+  { costAnomalyEvidence },
+);
+
+// Production rollup ingestion (#18127): on the same ~60s cadence as
+// the alert tick, when the operator has opted in via
+// PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
+// server-wiring.ts). Undefined while dormant — no timer, no export
+// reads, no store writes.
+startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

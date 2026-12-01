@@ -14,6 +14,7 @@ GET    /v1/search/jobs/<job_id>/results?cursor=<cursor>&limit=<n>
 DELETE /v1/search/jobs/<job_id>
 GET    /v1/search/jobs/<job_id>/chunk/<chunk_id>
 POST   /v1/embed
+GET    /v1/content/<hash>
 POST   /v1/feedback
 GET    /v1/feedback
 ```
@@ -33,6 +34,7 @@ Every route except `GET /health` requires a per-identity bearer token (see "Iden
 | `DELETE /v1/search/jobs/&lt;job_id&gt;`                     | client token or job token | 200     | Delete a job and its stored ranking.                                   |
 | `GET /v1/search/jobs/&lt;job_id&gt;/chunk/&lt;chunk_id&gt;` | client token or job token | 200     | One chunk, scoped to an existing job.                                  |
 | `POST /v1/embed`                                            | client token              | 200     | Embed one query text in the pinned Snowflake space.                    |
+| `GET /v1/content/&lt;hash&gt;`                             | client token              | 200     | Hydrate one content item by its canonical SHA-256, under the caller's ceiling cap. |
 | `POST /v1/feedback`                                         | client token              | 201     | Cast a feedback vote (`atlas-feedback/v1`); returns the stored record. |
 | `GET /v1/feedback`                                          | client token              | 200     | Retrieve feedback by query (and optionally chunk).                     |
 | any other route                                             | —                         | 404     | `not_found` in the shared error envelope.                              |
@@ -97,6 +99,7 @@ Both search submissions — one-shot and job — take the same request body, the
   "mode": "hybrid",
   "filters": { "kind": [], "topic": [], "project": [], "client": [] },
   "ceiling": "personal",
+  "corpora": [],
   "k": 10,
   "pool": 100,
   "group_by_session": false,
@@ -116,6 +119,7 @@ Both search submissions — one-shot and job — take the same request body, the
 | `mode`             | `hybrid` \| `fts` \| `vector`           | `hybrid`                                  | Which branches run.                                                                                                                                                                                                                            |
 | `filters`          | object                                  | empty                                     | Classification filters: `kind`, `topic`, `project`, `client` (string lists) and `since`, `until` (session dates, inclusive), plus a `dimensions` string-list map for manifest-defined dimensions.                                              |
 | `ceiling`          | ladder name                             | `personal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                            |
+| `corpora`          | string list                             | empty                                     | Corpus scope (#16880): the staging-unit ids this search may draw from. Empty = unscoped, the pre-corpus behaviour. A non-empty scope is enforced inside the branch queries (at shard selection, pre-ranking) and reported back as the page's `effective_corpora`; a branch path that cannot scope by corpus fails the job rather than serving unscoped results. Like the ceiling, the scope is part of the result-cache key material, so a result computed for a wider scope can never serve a narrower one. |
 | `k`                | integer                                 | 10                                        | Final results wanted.                                                                                                                                                                                                                          |
 | `pool`             | integer                                 | 100                                       | Per-branch candidates; the service enforces the design maximum of 400.                                                                                                                                                                         |
 | `group_by_session` | boolean                                 | `false`                                   | Roll chunk hits up to sessions.                                                                                                                                                                                                                |
@@ -221,6 +225,10 @@ Embeds one query text and returns the vector, for callers — in practice the Wo
 (The vector above is a toy two-number stand-in; a real response carries 768 numbers.) `trunc` is optional; absent or 0 means full width. The response names its space — model and dimensions — so a caller can refuse a vector from the wrong space, and callers do: the Worker validates every embed response against the pinned space (model `Snowflake/snowflake-arctic-embed-m-v2.0`, 768 dimensions, every component finite) and refuses anything else before storing it. See [Embeddings: Snowflake Arctic and the parity contract](../concepts/embeddings.md).
 
 Any valid client token may embed. Ceilings govern search, not embedding: an embedding of a query text discloses nothing from the corpus, so no cap applies to this route.
+
+## `GET /v1/content/<hash>`
+
+Hydrates one content item by its canonical SHA-256 hash, outside any job. The hash must be 64 lowercase hexadecimal characters; anything else is a 400. The service returns the item as served under the authenticated client's ceiling cap, reusing the same authorized chunk hydration as the job chunk route. Content that does not exist — or that sits above the caller's ceiling — answers 404 `chunk_not_found`, so the route confirms nothing about content the caller may not see.
 
 ## `POST` and `GET /v1/feedback`
 

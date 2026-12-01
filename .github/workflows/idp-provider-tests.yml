@@ -1,0 +1,63 @@
+name: idp-provider-tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Runs the pkgs/idp-provider Rust tests (#18082; test-suite registry
+# row pkgs.idp-provider.rust). Before this workflow the crate's tests
+# ran in no CI venue — no workflow mentioned the crate and the
+# default.nix buildRustPackage route that would run them at build
+# time is consumed by nothing — so regressions in the OIDC provider
+# (authorization-code + PKCE flow, passkey ceremonies, SAML SSO) could
+# merge without their tests running. The suite is hermetic: it drives
+# the provider in-process with throwaway signing keys and in-process
+# stores, so a plain cargo test on a GitHub-hosted runner is the
+# whole venue.
+#
+# No `cargo fmt --check` step: formatting is not a merge gate
+# (auto-fixed on main by auto-format.yml), so this basic-tier job
+# runs tests only.
+
+on:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "29 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # This workflow has no push trigger (nightly schedule +
+  # workflow_dispatch only), so every run shares a per-ref group and
+  # a new run supersedes the stale one.
+  group: idp-provider-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  idp-provider-tests:
+    name: "basic: idp-provider Rust tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Assert the suite files exist
+        run: |
+          count=$(ls pkgs/idp-provider/tests/*.rs | wc -l)
+          echo "Matched $count pkgs/idp-provider/tests/*.rs suite(s)."
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No test files matched pkgs/idp-provider/tests/*.rs — the suite was not run."
+            exit 1
+          fi
+
+      - name: Install system headers (openssl-sys + libxml + xmlsec + bindgen libclang dependencies)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libxml2-dev libxmlsec1-dev libclang-dev pkg-config
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+
+      - name: Test the idp-provider crate
+        run: cargo +1.99.1 test --manifest-path pkgs/idp-provider/Cargo.toml --all-targets --locked

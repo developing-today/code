@@ -38,11 +38,18 @@
 //! Unknown lexicons ingest as opaque verbatim records — this crate never
 //! interprets `app.bsky.*` or any other collection's contents.
 //!
-//! Deliberately **not** in these slices (the named remainder on
-//! #13787): live follow (`subscribeRepos` / Jetstream).
+//! 8. **Follow live** ([`live`], slice 5): parse relay
+//!    `subscribeRepos` firehose frames and Jetstream JSON events into
+//!    normalized repo ops and apply them into the same store —
+//!    per-account filtered, CID-checked, `rev`/`seq`-monotonic, with
+//!    deletions honoured. Live ops are not commit-signature verified;
+//!    the full CAR ingest remains the verification anchor (see the
+//!    [`live`] module docs for the trust posture).
+//!
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
-//! from files the caller fetched.
+//! from files the caller fetched, and its live frames from a frames
+//! file the caller's websocket transport captured.
 
 pub mod apply;
 pub mod blobs;
@@ -51,6 +58,7 @@ pub mod cbor;
 pub mod cid;
 pub mod did;
 pub mod error;
+pub mod live;
 pub mod manifest;
 pub mod mst;
 pub mod pds;
@@ -64,6 +72,7 @@ pub use blobs::{BlobFetchReport, BlobReference, BlobStore};
 pub use cid::Cid;
 pub use did::AtprotoKey;
 pub use error::{Error, Result};
+pub use live::{LiveEvent, LiveFollow, LiveReport};
 pub use manifest::ProvenanceManifest;
 pub use repo::VerifiedRepo;
 pub use resolve::ResolvedIdentity;

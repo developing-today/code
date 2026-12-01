@@ -22,6 +22,16 @@ pub(in crate::world::actor) use delivery::DeliveryOutcome;
 impl WorldActor {
     /// Durably record `entry`, or turn the world read-only.
     pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): while
+        // it stands, a mutation append is refused with the typed
+        // `ReplayBarrierError` — never silently queued — and the
+        // refusal happens before any stamp is journaled, so a refused
+        // append leaves no trace in the journal. Control entries
+        // (stamps, receipts, lease entries) are exempt: the barrier's
+        // own bookkeeping must land while it stands.
+        self.core
+            .check_replay_barrier(&entry)
+            .map_err(anyhow::Error::new)?;
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -98,6 +108,14 @@ impl WorldActor {
     /// feed from a snapshot; otherwise each entry is appended to the
     /// feed in order.
     pub(super) fn persist_batch(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // batch carrying any mutation append is refused whole while
+        // the barrier stands — never partially applied, never queued.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -338,6 +356,14 @@ impl WorldActor {
     /// read-only. Builder install events and their audit attribution must never
     /// be split across a crash.
     pub(super) fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // transaction carrying any mutation append is refused whole
+        // while the barrier stands.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.storage_failed,
             "world storage failed; the world is read-only"

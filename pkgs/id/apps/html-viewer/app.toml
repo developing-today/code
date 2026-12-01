@@ -1,0 +1,21 @@
+[app]
+id = "html-viewer"
+name = "HTML Viewer"
+version = "0.1.0"
+description = "Lynx/w3m-style semantic TUI and sanitized HTML viewer with XSS/scheme neutralization, embed-slot containment, and markup validation."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/html-viewer"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/html-viewer-web.wasm"
+purity = "impure"
+permissions = ["http.fetch"]

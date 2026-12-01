@@ -37,4 +37,4 @@ the runtime APIs (`Deno.*`, `node:fs`) a real run provides. Running an
 example against your own daemon from the page is a later, opt-in stage;
 running strangers' code on a hosted daemon is not planned at all. The
 component, its mocks, and its regeneration script live in
-[`home-example/`](home-example/README.md).
+[`home-example/`](home-example/).

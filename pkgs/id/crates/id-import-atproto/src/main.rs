@@ -20,7 +20,16 @@
 //! ```text
 //! id-import-atproto apply --store <dir> --car <file.car> (--plc-log <f> | --doc <f> | --did <d> --key <k> --pds <u>)
 //! id-import-atproto show  --store <dir> --did <did>
+//! id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file>
 //! ```
+//!
+//! `follow` (slice 5) applies a captured live stream into the store:
+//! a Jetstream frames file is newline-delimited JSON events, a
+//! firehose frames file is concatenated `subscribeRepos` frames
+//! (header + body DAG-CBOR pairs, the websocket message framing
+//! removed). It prints the follow report — events applied and
+//! filtered, records put and deleted, and the final `rev` / resume
+//! cursor — as JSON.
 //!
 //! `apply` verifies the CAR against the identity's repo key, applies it
 //! into the store (see [`id_import_atproto::apply`]), persists the new
@@ -35,6 +44,7 @@ use std::process::ExitCode;
 use id_import_atproto::apply::{RecordStore, value_to_json};
 use id_import_atproto::blobs::blob_references;
 use id_import_atproto::did::{AtprotoKey, DidDocument};
+use id_import_atproto::live::{LiveFollow, parse_firehose_frame, parse_jetstream_event};
 use id_import_atproto::resolve::ResolvedIdentity;
 use id_import_atproto::{FileRecordStore, plc};
 
@@ -71,7 +81,8 @@ impl From<serde_json::Error> for Failure {
 }
 
 fn usage() -> &'static str {
-    "usage:\n  id-import-atproto apply --store <dir> --car <file.car> (--plc-log <file> | --doc <file> | --did <did> --key <did:key> --pds <url>)\n  id-import-atproto show --store <dir> --did <did>"
+    "usage:\n  id-import-atproto apply --store <dir> --car <file.car> (--plc-log <file> | --doc <file> | --did <did> --key <did:key> --pds <url>)\n  id-import-atproto show --store <dir> --did <did>
+  id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file>"
 }
 
 /// Strict flag parser: every token must be a declared `--flag value`
@@ -125,6 +136,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
     match command.as_str() {
         "apply" => run_apply(rest),
         "show" => run_show(rest),
+        "follow" => run_follow(rest),
         other => Err(Failure::Usage(format!("unknown command {other:?}"))),
     }
 }
@@ -247,6 +259,80 @@ fn run_show(tokens: &[String]) -> Result<(), Failure> {
     println!(
         "{}",
         serde_json::to_string_pretty(&shown).map_err(id_import_atproto::Error::from)?
+    );
+    Ok(())
+}
+
+fn run_follow(tokens: &[String]) -> Result<(), Failure> {
+    let flags = Flags::parse(tokens, &["store", "did", "format", "frames"])?;
+    let did = flags.require("did")?;
+    let format = flags.require("format")?;
+    let frames = read_file(flags.require("frames")?)?;
+    let mut store = FileRecordStore::open(flags.require("store")?)?;
+    // Resume rev state from the store's last full ingest, when one
+    // exists: live events must strictly follow the applied snapshot.
+    let last_rev = store.load_manifest(did)?.map(|manifest| manifest.rev);
+    let mut follow = LiveFollow::new(did, last_rev, None);
+    let mut events = 0usize;
+    let mut filtered = 0usize;
+    let mut put = 0usize;
+    let mut deleted = 0usize;
+    let mut apply = |store: &mut FileRecordStore,
+                     event: &id_import_atproto::LiveEvent|
+     -> Result<(), Failure> {
+        let report = follow.apply_event(store, event)?;
+        events += 1;
+        if report.filtered {
+            filtered += 1;
+        }
+        put += report.put;
+        deleted += report.deleted;
+        Ok(())
+    };
+    match format {
+        "jetstream" => {
+            for line in frames.split(|b| *b == b'\n') {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                if line.iter().all(|b| b.is_ascii_whitespace()) {
+                    continue;
+                }
+                let event = parse_jetstream_event(line)?;
+                apply(&mut store, &event)?;
+            }
+        }
+        "firehose" => {
+            // Concatenated frames: each frame is two DAG-CBOR values
+            // (header, body); parse_firehose_frame consumes the first
+            // pair, so advance by the two values' encoded lengths.
+            let mut offset = 0usize;
+            while offset < frames.len() {
+                let event = parse_firehose_frame(&frames[offset..])?;
+                let (_, header_len) = id_import_atproto::cbor::Value::decode(&frames[offset..])?;
+                let (_, body_len) =
+                    id_import_atproto::cbor::Value::decode(&frames[offset + header_len..])?;
+                offset += header_len + body_len;
+                apply(&mut store, &event)?;
+            }
+        }
+        other => {
+            return Err(Failure::Usage(format!(
+                "unknown --format {other:?} (expected jetstream or firehose)"
+            )));
+        }
+    }
+    let report = serde_json::json!({
+        "did": did,
+        "format": format,
+        "events": events,
+        "filtered": filtered,
+        "put": put,
+        "deleted": deleted,
+        "lastRev": follow.last_rev,
+        "resumeCursor": follow.resume_cursor(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(id_import_atproto::Error::from)?
     );
     Ok(())
 }

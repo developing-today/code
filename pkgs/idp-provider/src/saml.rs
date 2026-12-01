@@ -14,7 +14,7 @@ use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
 use samael::{
     attribute::Attribute,
     crypto::{CertificateDer, Crypto, CryptoProvider},
-    idp::response_builder::{build_response_template, ResponseAttribute},
+    idp::response_builder::{ResponseAttribute, build_response_template},
     schema::{Assertion, AttributeStatement, AudienceRestriction, Conditions},
     signature::{DigestAlgorithm, Signature},
     traits::ToXml,
@@ -26,20 +26,19 @@ const HTTP_POST: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
 const HTTP_REDIRECT: &str = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
 const PERSISTENT_NAME_ID: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
 
-/// A validated key/certificate pair used to sign IdP metadata.
+/// One validated SAML signing key/certificate pair. Its `kid` is
+/// the certificate's SHA-256 thumbprint — the same identity the
+/// OIDC served set uses (the `x5t#S256` convention), so an operator
+/// names a SAML key exactly the way they name an OIDC one.
 #[derive(Clone)]
-pub struct MetadataSigner {
-    issuer: String,
+struct SamlSigningKey {
+    kid: String,
     private_key_der: Vec<u8>,
     certificate_der: Vec<u8>,
 }
 
-impl MetadataSigner {
-    pub fn new(
-        issuer: impl Into<String>,
-        key: &RsaPrivateKey,
-        certificate_der: Vec<u8>,
-    ) -> Result<Self, String> {
+impl SamlSigningKey {
+    fn new(key: &RsaPrivateKey, certificate_der: Vec<u8>) -> Result<Self, String> {
         if certificate_der.is_empty() {
             return Err("SAML signing certificate is empty".into());
         }
@@ -59,10 +58,99 @@ impl MetadataSigner {
             return Err("SAML signing key does not match its published certificate".into());
         }
         Ok(Self {
-            issuer: issuer.into().trim_end_matches('/').to_string(),
+            kid: crate::cert_thumbprint_sha256(&certificate_der),
             private_key_der,
             certificate_der,
         })
+    }
+}
+
+/// The SAML signing keys as a *served set* (S4 rollover parity,
+/// #13796, following the Slice 5 OIDC pattern in `signing`):
+/// metadata publishes every certificate in the set, responses and
+/// metadata are signed with the configured active key, and a key
+/// rolls without an SP flag day — publish the successor alongside
+/// the incumbent, flip the active key, then retire the incumbent
+/// by removing it from the configured set.
+#[derive(Clone)]
+pub struct MetadataSigner {
+    issuer: String,
+    /// Every key in the served set, in configuration order.
+    keys: Vec<SamlSigningKey>,
+    /// The kid new signatures are made with.
+    active_kid: String,
+}
+
+impl MetadataSigner {
+    /// A signer holding exactly one key (the pre-rollover shape,
+    /// and what tests use).
+    pub fn new(
+        issuer: impl Into<String>,
+        key: &RsaPrivateKey,
+        certificate_der: Vec<u8>,
+    ) -> Result<Self, String> {
+        Self::from_pairs(issuer, &[(key.clone(), certificate_der)], None)
+    }
+
+    /// A signer holding several key/certificate pairs, signing
+    /// with `active_kid` (default: the first pair). Fails when the
+    /// set is empty, two pairs carry the same certificate, a key
+    /// does not match its certificate, or the active kid is not in
+    /// the set — the same fail-closed rules as the OIDC key set.
+    pub fn from_pairs(
+        issuer: impl Into<String>,
+        pairs: &[(RsaPrivateKey, Vec<u8>)],
+        active_kid: Option<&str>,
+    ) -> Result<Self, String> {
+        if pairs.is_empty() {
+            return Err("SAML signing key set is empty".to_string());
+        }
+        let mut keys: Vec<SamlSigningKey> = Vec::new();
+        for (key, certificate_der) in pairs {
+            let pair = SamlSigningKey::new(key, certificate_der.clone())?;
+            if keys.iter().any(|k| k.kid == pair.kid) {
+                return Err(format!(
+                    "duplicate SAML signing kid in key set: {}",
+                    pair.kid
+                ));
+            }
+            keys.push(pair);
+        }
+        let active_kid = match active_kid {
+            Some(kid) => {
+                if !keys.iter().any(|k| k.kid == kid) {
+                    return Err(format!(
+                        "active SAML signing kid {kid} is not in the key set"
+                    ));
+                }
+                kid.to_string()
+            }
+            None => keys[0].kid.clone(),
+        };
+        Ok(Self {
+            issuer: issuer.into().trim_end_matches('/').to_string(),
+            keys,
+            active_kid,
+        })
+    }
+
+    /// The active signing kid (the certificate thumbprint new
+    /// signatures are made under).
+    pub fn kid(&self) -> &str {
+        &self.active_kid
+    }
+
+    /// Every kid in the served set, in configuration order.
+    pub fn kids(&self) -> Vec<&str> {
+        self.keys.iter().map(|k| k.kid.as_str()).collect()
+    }
+
+    /// The pair new signatures are made with.
+    fn active(&self) -> &SamlSigningKey {
+        self.keys
+            .iter()
+            .find(|k| k.kid == self.active_kid)
+            .expect("active key is in the set by construction")
     }
 
     /// Build a signed POST response for one validated SP-initiated request.
@@ -76,7 +164,7 @@ impl MetadataSigner {
         request_id: &str,
         attributes: &[Attribute],
     ) -> Result<String, String> {
-        let certificate = CertificateDer::from(self.certificate_der.clone());
+        let certificate = CertificateDer::from(self.active().certificate_der.clone());
         let empty_attributes: [ResponseAttribute<'_>; 0] = [];
         let mut response = build_response_template(
             &certificate,
@@ -121,32 +209,55 @@ impl MetadataSigner {
             attributes: attributes.to_vec(),
         }]);
         assertion.signature = Some(Signature::template(&assertion.id, &certificate));
+        if let Some(signature) = &mut assertion.signature {
+            plain_key_info(signature, &self.active().certificate_der);
+        }
         set_sha256_digest(&mut assertion.signature);
         let assertion_xml = assertion
             .to_string()
             .map_err(|e| format!("SAML assertion serialization failed: {e}"))?;
-        let signed_assertion_xml = Crypto::sign_xml(assertion_xml, &self.private_key_der)
+        let signed_assertion_xml = Crypto::sign_xml(assertion_xml, &self.active().private_key_der)
             .map_err(|e| format!("SAML assertion signing failed: {e}"))?;
         let signed_assertion = signed_assertion_xml
             .parse::<Assertion>()
             .map_err(|e| format!("signed SAML assertion parse failed: {e}"))?;
         response.assertion = Some(signed_assertion);
+        if let Some(signature) = &mut response.signature {
+            plain_key_info(signature, &self.active().certificate_der);
+        }
         set_sha256_digest(&mut response.signature);
         let response_xml = response
             .to_string()
             .map_err(|e| format!("SAML response serialization failed: {e}"))?;
-        Crypto::sign_xml(response_xml, &self.private_key_der)
+        Crypto::sign_xml(response_xml, &self.active().private_key_der)
             .map_err(|e| format!("SAML response signing failed: {e}"))
     }
 
     /// Build an IdP metadata document advertising the profile selected in
-    /// the SAML design record and sign the root EntityDescriptor with XML-DSig.
+    /// the SAML design record and sign the root EntityDescriptor with
+    /// XML-DSig. Every certificate in the served set is published as
+    /// its own `KeyDescriptor` — the rollover overlap shape, so an SP
+    /// that refreshes metadata learns the successor certificate
+    /// before the active key flips to it — and the document itself
+    /// is signed with the active key.
     pub fn metadata_xml(&self) -> Result<String, String> {
         let issuer = xml_escape(&self.issuer);
-        let cert = B64.encode(&self.certificate_der);
+        let key_descriptors = self
+            .keys
+            .iter()
+            .map(|key| {
+                format!(
+                    "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>",
+                    B64.encode(&key.certificate_der)
+                )
+            })
+            .collect::<String>();
         let id = format!("_{}", crate::registry::random_b64url(18));
-        let mut signature_template =
-            Signature::template(&id, &CertificateDer::from(self.certificate_der.clone()));
+        let mut signature_template = Signature::template(
+            &id,
+            &CertificateDer::from(self.active().certificate_der.clone()),
+        );
+        plain_key_info(&mut signature_template, &self.active().certificate_der);
         for reference in &mut signature_template.signed_info.reference {
             reference.digest_method.algorithm = DigestAlgorithm::Sha256;
         }
@@ -158,15 +269,36 @@ impl MetadataSigner {
              <md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\" ID=\"{id}\" entityID=\"{issuer}\">\
                {signature}\
                <md:IDPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\" WantAuthnRequestsSigned=\"false\">\
-                 <md:KeyDescriptor use=\"signing\"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{cert}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>\
+                 {key_descriptors}\
                  <md:NameIDFormat>{PERSISTENT_NAME_ID}</md:NameIDFormat>\
                  <md:SingleSignOnService Binding=\"{HTTP_REDIRECT}\" Location=\"{issuer}/saml/sso\"/>\
                  <md:SingleSignOnService Binding=\"{HTTP_POST}\" Location=\"{issuer}/saml/sso\"/>\
                </md:IDPSSODescriptor>\
              </md:EntityDescriptor>"
         );
-        Crypto::sign_xml(unsigned.as_bytes(), &self.private_key_der)
+        Crypto::sign_xml(unsigned.as_bytes(), &self.active().private_key_der)
             .map_err(|e| format!("SAML metadata signing failed: {e}"))
+    }
+}
+
+/// samael's `Signature::template` embeds the certificate as MIME
+/// base64 (line-wrapped, `BASE64_MIME` in samael's cert encoding),
+/// while every other certificate this provider publishes — the
+/// metadata `KeyDescriptor`s — uses the plain single-line encoding,
+/// and consumers look for the certificate in that form. Rewrite the
+/// template's `KeyInfo` certificates to the plain encoding before
+/// signing. `KeyInfo` sits outside `SignedInfo`, so the rewrite
+/// cannot affect the signature itself. (Root cause of #17525: the
+/// flip path signed with the correct new key, but the response's
+/// embedded certificate was MIME-wrapped, so the new certificate
+/// was not recognisable in the signed response.)
+fn plain_key_info(signature: &mut Signature, certificate_der: &[u8]) {
+    if let Some(key_infos) = &mut signature.key_info {
+        for key_info in key_infos {
+            if let Some(x509_data) = &mut key_info.x509_data {
+                x509_data.certificates = vec![B64.encode(certificate_der)];
+            }
+        }
     }
 }
 
@@ -294,6 +426,9 @@ mod tests {
                 oidc_cert_paths: vec![],
                 signing_key_paths: vec![],
                 oidc_active_kid: None,
+                saml_key_paths: vec![],
+                saml_cert_paths: vec![],
+                saml_active_kid: None,
                 audit_db_path: None,
                 identity_db_path: None,
             },

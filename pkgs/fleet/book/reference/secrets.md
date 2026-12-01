@@ -1,20 +1,21 @@
 # fleet secrets
 
-`fleet secrets` resolves secrets **by name**: the secrets broker first, Bitwarden (`bws`) as fallback. Secret values are never printed anywhere except `get`'s stdout, never logged, and never written to a file by this domain. For the broker itself — its cache, refresh, and serving gate — see [Secrets and the secrets broker](../concepts/secrets.md) and the `secrets-broker` role in [fleet serve](serve.md).
+`fleet secrets` resolves secrets **by name**: the broker legs first — with the Cloudflare secrets door between them when it is configured (#17181) — then Bitwarden (`bws`) as fallback. Secret values are never printed anywhere except `get`'s stdout, never logged, and never written to a file by this domain. For the broker itself — its cache, refresh, and serving gate — see [Secrets and the secrets broker](../concepts/secrets.md) and the `secrets-broker` role in [fleet serve](serve.md).
 
 The platform rule is that secrets are resolved by name through the fleet-secrets chain only; no domain shells out to `bws` or reads a token file on its own.
 
-Writes exist at the same library level, for one flow: fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`. Its only caller is [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange), putting a freshly minted per-agent credential under its name during bootstrap enrolment. There is still no `fleet secrets` write verb, and the broker remains a read-through cache.
+Writes exist at two levels. At the library level, fleet-secrets' `BwsStore` stores a value under a name through `bws secret create` (replacing any existing secret of that name, then verifying by reading it back), into the Bitwarden project named by `$FLEET_BWS_PROJECT_ID` or `[secrets] bws_project_id`; [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange) calls it to put a freshly minted per-agent credential under its name during bootstrap enrolment. At the verb level, `fleet secrets set` writes one store and `fleet secrets put` writes both stores (their sections are below). The broker remains a read-through cache.
 
 ## The resolution chain (shared context)
 
 `get` walks this chain in order:
 
 1. **Broker leg(s) first.** Where the secrets broker's own socket answers (the laptop), a direct source speaks `GET /secret/<name>` over that Unix socket directly. Elsewhere (the sandbox), a broker source makes a **framed exchange through the session broker** to port 4800: the request names the token _file_ (`[secrets] token_file`, default `~/tools/secrets-broker-token`); the session broker reads the file per request and sends its contents as `X-Agent-Token` — fleet only ever names the file; the value never transits fleet's own memory on this leg.
-2. **`bws` CLI fallback** — `bws secret list` to find the id for the name, then `bws secret get` for that one name. (That list+get shape is now the client's alone: the broker's own refresh fills its cache with the single list call — see [Secrets and the secrets broker](../concepts/secrets.md).) Every one of these subprocess waits is bounded at **10 s** per invocation, and the `bws --version` probe at **5 s**, so a wedged child fails the leg instead of hanging it. The fallback carries its own credential: the `BWS_ACCESS_TOKEN` env var when non-empty, else the on-disk machine-account token file, handed to the `bws` child via its environment.
-3. (Library-level, not in this domain's headline chain) a 1Password source for seats that keep secrets there — the same names resolve without a broker or a Bitwarden token.
+2. **Cloudflare door leg (when configured)** — between the direct leg and the session-broker leg: an HTTPS `GET /v1/secrets/lookup?name=<name>` against the secrets door of the fleet-hosted Worker (#17180, wired in #17181), answered from its Cloudflare-side store and authenticated with the door-scoped service token read from the file `[secrets] cloudflare_door_token_file` names (fleet-secrets reads that file itself; the value is held in memory only, for the one request). The base URL is `[secrets] cloudflare_door_url`, defaulting to the fleet-hosted Worker. A `found: false` answer is a fall-through, not a definitive absence (the store is a synced copy); a non-200 answer fails the leg as unavailable. The leg is absent unless its token file is configured, and it counts as a broker leg for the cache bypasses below. Its source name is `cloudflare-secrets-door`.
+3. **`bws` CLI fallback** — `bws secret list` to find the id for the name, then `bws secret get` for that one name. (That list+get shape is now the client's alone: the broker's own refresh fills its cache with the single list call — see [Secrets and the secrets broker](../concepts/secrets.md).) Every one of these subprocess waits is bounded at **10 s** per invocation, and the `bws --version` probe at **5 s**, so a wedged child fails the leg instead of hanging it. The fallback carries its own credential: the `BWS_ACCESS_TOKEN` env var when non-empty, else the on-disk machine-account token file, handed to the `bws` child via its environment.
+4. (Library-level, not in this domain's headline chain) a 1Password source for seats that keep secrets there — the same names resolve without a broker or a Bitwarden token.
 
-Retry semantics: a broker leg that cannot answer is retried before the chain moves on — the budget is sized to real restart windows (a full switch restarts broker + tunnel together; the broker is back in ~16 s) without making a genuinely dead broker a hang: the total budget is **120 s**, the first pause is **2 s** and doubles per attempt up to a **15 s** cap, with a per-attempt ceiling of **10 s** on a single exchange. A cold broker's 503 `secrets not loaded yet` fast-fails immediately instead of spending that budget, so the chain falls through to the fallback at once. Exactly one broker leg owns the retry budget; when a direct leg exists, the session-broker leg behind it gets no retries. A broker **404 is definitive** about the name and is not retried. If the session-broker socket file does not exist at all, the leg does not burn the retry budget. Resolved values live in a type whose `Debug` is redacted; chain errors count failed sources without ever carrying a value.
+Retry semantics: a broker leg that cannot answer is retried before the chain moves on — the budget is sized to real restart windows (a full switch restarts broker + tunnel together; the broker is back in ~16 s) without making a genuinely dead broker a hang: the total budget is **120 s**, the first pause is **2 s** and doubles per attempt up to a **15 s** cap, with a per-attempt ceiling of **10 s** on a single exchange. A cold broker's 503 `secrets not loaded yet` fast-fails immediately instead of spending that budget, so the chain falls through to the fallback at once. The session broker's own dead-upstream frame — 502 `{"error": "broker: …"}`, emitted when no secrets broker is listening behind it at all — fast-fails the same way (#17223); an upstream-generated 502 passed through from a live broker carries no `broker:` prefix and stays retryable. Exactly one broker leg owns the retry budget; when a direct leg exists, the session-broker leg behind it gets no retries. A broker **404 is definitive** about the name and is not retried. If the session-broker socket file does not exist at all, the leg does not burn the retry budget. Resolved values live in a type whose `Debug` is redacted; chain errors count failed sources without ever carrying a value.
 
 Known discrepancy: "the laptop secrets-broker" in the domain summary is **location-relative**. On the sandbox the first leg is a _local_ loopback broker spawned by `fleet init`; on the laptop it is a direct Unix-socket leg; only from the sandbox-through-proxy path is it the laptop's broker.
 
@@ -23,12 +24,16 @@ The three broker service tokens are published in Bitwarden Secrets Manager under
 ## fleet secrets get
 
 ```
-fleet secrets get <name>
+fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>
 ```
 
 | Flag                  | Argument    | Default  | Meaning                                                                                                                                                          |
 | --------------------- | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. This verb takes no flags. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call, over the environment, over fleet.toml. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store for this call. A vault with no store, or an unknown store, is a usage error (exit 2). |
+| `--upstream` | — | off | Bypass the local broker cache: drop the local direct leg and resolve through the broker network path and the stores (#13948 S5 §5.4). |
+| `--no-cache` | — | off | Bypass every broker leg (the Cloudflare door leg included) and resolve straight from the stores. Mutually exclusive with `--upstream`; both together are a usage error (exit 2). Under a 1Password selection either bypass is a no-op — that chain holds no broker legs. |
 
 ### Behaviour
 
@@ -39,7 +44,7 @@ Broker response shapes this verb consumes: a cache hit answers `{"key", "value",
 ### Exit codes
 
 - `0` — ok, value on stdout (including the broken-pipe case).
-- `2` — usage (missing/extra name, or a name starting with `-`).
+- `2` — usage (missing/extra name, a name starting with `-`, an unknown flag, `--upstream` with `--no-cache`, or a vault/store selection error).
 - `3` — unresolved / broker unavailable and the fallback could not resolve the name either.
 
 ### Example
@@ -54,12 +59,13 @@ resolved
 ## fleet secrets list
 
 ```
-fleet secrets list
+fleet secrets list [--store <store>] [--vault <vault>]
 ```
 
 | Flag | Argument | Default | Meaning                          |
 | ---- | -------- | ------- | -------------------------------- |
-| —    | —        | —       | Takes no arguments and no flags. |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call. |
+| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store. A vault with no store, or an unknown store, is a usage error (exit 2). |
 
 ### Behaviour
 
@@ -70,7 +76,7 @@ Known discrepancy: `list` has **no `bws` fallback**, contradicting the symmetry 
 ### Exit codes
 
 - `0` — ok, names on stdout.
-- `2` — usage (trailing argument).
+- `2` — usage (a trailing argument, an unknown flag, `--upstream` or `--no-cache` — the cache controls are a `get` surface and are never silently ignored here — or a vault/store selection error).
 - `3` — broker unavailable. There is no fallback for this verb.
 
 ### Example

@@ -19,11 +19,7 @@
 
 import type { RpValidationConfig } from "./jwt.ts";
 import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
-import {
-  CompositeTenancyDirectory,
-  parseTenancyFixture,
-  type TenancyDirectory,
-} from "./tenancy.ts";
+import { CompositeTenancyDirectory, parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
@@ -458,9 +454,7 @@ function parseKvGroupLibsql(
     try {
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-      return Object.fromEntries(
-        Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"),
-      );
+      return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
     } catch {
       return {};
     }

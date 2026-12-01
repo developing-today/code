@@ -173,9 +173,13 @@ describe("POST /sets/<setId>/answers", () => {
 
     // The event stands in D1 in the laptop's submit shape, free
     // text included — the log is where the owner's words live.
-    const rows = db
-      .query("SELECT event_id, set_id, question_ref, type, payload FROM decision_set_events")
-      .all() as { event_id: string; set_id: string; question_ref: string; type: string; payload: string }[];
+    const rows = db.query("SELECT event_id, set_id, question_ref, type, payload FROM decision_set_events").all() as {
+      event_id: string;
+      set_id: string;
+      question_ref: string;
+      type: string;
+      payload: string;
+    }[];
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       event_id: body.eventIds[0],
@@ -205,7 +209,10 @@ describe("POST /sets/<setId>/answers", () => {
       ],
     });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { outcomes: { qid: string; applied: boolean; reason?: string }[]; applied: number };
+    const body = (await res.json()) as {
+      outcomes: { qid: string; applied: boolean; reason?: string }[];
+      applied: number;
+    };
     expect(body.outcomes).toEqual([
       { qid: "ledger-1#9", applied: false, reason: "unknown-question" },
       { qid: "ledger-1#3", applied: false, reason: "already-resolved" },

@@ -1754,8 +1754,9 @@ mod tests {
         // (all #1062). Version 16 (#13711) stamps lease positions,
         // version 17 (#14731) records the presentation policy, and
         // version 18 (#8282 slice 6) records template role definitions.
-        // Version 19 (#13938 item 1) records append stamps.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        // Version 19 (#13938 item 1) records append stamps, and
+        // version 20 (#13938 item 2) records mirror position receipts.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1847,13 +1848,15 @@ mod tests {
     }
 
     #[test]
-    fn append_stamp_requires_version_19_and_is_the_newest() {
+    fn append_stamp_requires_version_19() {
         assert_eq!(
             journal_version_required_by(&append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1)),
             JOURNAL_VERSION_APPEND_STAMP
         );
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        // Version 20 (#13938 item 2) has since superseded it as the
+        // newest; see `mirror_position_receipt_requires_version_20`.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2022,6 +2025,282 @@ mod tests {
         .unwrap();
         assert_eq!(restored.core.append_stamp_seq, 0);
         assert_eq!(restored.core.kv.len(), 1);
+    }
+
+    fn mirror_header() -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: JOURNAL_VERSION_MIRROR_RECEIPT,
+        }
+    }
+
+    fn mirror_receipt(position: u64, epoch: u64, writer: &str) -> JournalEntry {
+        JournalEntry::MirrorPositionReceipt {
+            position,
+            epoch,
+            writer: writer.to_owned(),
+        }
+    }
+
+    /// A world whose DO epoch-0 writer handed the lease to `native-1`
+    /// after the mirror confirmed position 5 for epoch 0, in a journal
+    /// replay has only consumed through position 3 (header, receipt,
+    /// handoff): the replay barrier stands at the receipt position.
+    fn barrier_world() -> WorldCore {
+        WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                mirror_header(),
+                mirror_receipt(5, 0, DO_WRITE_LEASE_HOLDER),
+                spill_handoff(),
+            ],
+        )
+        .unwrap()
+        .core
+    }
+
+    #[test]
+    fn mirror_position_receipt_requires_version_20_and_is_the_newest() {
+        assert_eq!(
+            journal_version_required_by(&mirror_receipt(1, 0, DO_WRITE_LEASE_HOLDER)),
+            JOURNAL_VERSION_MIRROR_RECEIPT
+        );
+        assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Wire shape round-trips.
+        let entry = mirror_receipt(7, 3, "native-1");
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(
+            serde_json::from_str::<JournalEntry>(&json).unwrap(),
+            entry,
+            "{json}"
+        );
+        // A receipt in a journal whose header predates version 20 is
+        // refused at restore, never applied mid-read.
+        let error = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "w".to_owned(),
+                    version: JOURNAL_VERSION_APPEND_STAMP,
+                },
+                mirror_receipt(1, 0, DO_WRITE_LEASE_HOLDER),
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("requires version 20"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn replay_barrier_refuses_append_before_barrier_clears() {
+        // Oracle (#13938 item 2): no writer appends past the replay
+        // barrier. The handoff armed the barrier at the newest mirror
+        // receipt for the outgoing epoch (position 5), and replay has
+        // consumed only through position 3, so a mutation append at
+        // the boundary is refused with the typed error — never
+        // silently queued.
+        let core = barrier_world();
+        assert_eq!(
+            core.replay_barrier(),
+            Some(&ReplayBarrier {
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert_eq!(core.replayed_position(), 3);
+        let mutation = JournalEntry::KvSet {
+            key: "k".to_owned(),
+            value: "\"v\"".to_owned(),
+        };
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        // Control entries are exempt while the barrier stands: the
+        // barrier's own bookkeeping (receipts, lease entries, stamps)
+        // must be able to land.
+        for control in [
+            mirror_receipt(6, 1, "native-1"),
+            spill_renewal(),
+            append_stamp("native-1", 1, 1),
+        ] {
+            assert_eq!(core.check_replay_barrier(&control), Ok(()), "{control:?}");
+        }
+    }
+
+    #[test]
+    fn replay_barrier_clears_exactly_at_the_receipt_position() {
+        // Oracle (#13938 item 2): the barrier clears exactly when the
+        // consumed position reaches the receipt position — not one
+        // entry earlier.
+        let mut core = barrier_world();
+        let mutation = JournalEntry::KvSet {
+            key: "k".to_owned(),
+            value: "\"v\"".to_owned(),
+        };
+        core.note_replayed_position(4);
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 4,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        core.note_replayed_position(5);
+        assert_eq!(core.replay_barrier(), None);
+        assert_eq!(core.check_replay_barrier(&mutation), Ok(()));
+        // A journal that ends exactly at the receipt position clears
+        // the barrier during replay itself: header (1) and receipt
+        // (2) precede the handoff (3), whose target is position 3's
+        // receipt — replayed exactly.
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [
+                mirror_header(),
+                mirror_receipt(3, 0, DO_WRITE_LEASE_HOLDER),
+                spill_handoff(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(restored.core.replay_barrier(), None);
+        assert_eq!(restored.core.replayed_position(), 3);
+        assert_eq!(restored.core.check_replay_barrier(&mutation), Ok(()));
+    }
+
+    #[test]
+    fn stale_epoch_receipt_does_not_clear_the_replay_barrier() {
+        // Oracle (#13938 item 2): a stale-epoch receipt is refused and
+        // the barrier position still equals the newest receipt for
+        // the outgoing epoch — the stale receipt neither clears nor
+        // moves it, even though it confirms a further position.
+        let mut core = barrier_world();
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 9,
+                epoch: 0,
+                writer: "native-1".to_owned(),
+            }),
+            Err(ReplayBarrierError::StaleEpoch {
+                receipt_epoch: 0,
+                current_epoch: 1,
+            })
+        );
+        assert_eq!(
+            core.replay_barrier(),
+            Some(&ReplayBarrier {
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert_eq!(
+            core.mirror_receipt(),
+            Some(&MirrorPositionReceipt {
+                position: 5,
+                epoch: 0,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+            })
+        );
+        // A receipt for the current epoch from a non-holder is a
+        // writer mismatch, and a regressing current-epoch receipt is
+        // refused too; the standing barrier is untouched by both.
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 9,
+                epoch: 1,
+                writer: "mallory".to_owned(),
+            }),
+            Err(ReplayBarrierError::WriterMismatch {
+                receipt_writer: "mallory".to_owned(),
+                current_holder: "native-1".to_owned(),
+            })
+        );
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 2,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 1,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            }),
+            Err(ReplayBarrierError::PositionRegressed {
+                receipt_position: 1,
+                confirmed_position: 2,
+                epoch: 1,
+            })
+        );
+        assert_eq!(
+            core.replay_barrier(),
+            Some(&ReplayBarrier {
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn receipt_loss_replay_restores_the_same_confirmed_position() {
+        // Oracle (#13938 item 2): receipts are persisted with the
+        // journal metadata, so a crash between the mirror sync round
+        // and the handoff cannot lose the confirmed position —
+        // replaying the journal rebuilds the same receipt, and the
+        // barrier a later handoff arms equals it exactly.
+        let journal = vec![
+            mirror_header(),
+            mirror_receipt(2, 0, DO_WRITE_LEASE_HOLDER),
+            mirror_receipt(5, 0, DO_WRITE_LEASE_HOLDER),
+            spill_handoff(),
+        ];
+        for _ in 0..2 {
+            // Two independent restores of the same journal (the second
+            // stands in for the post-crash restart) rebuild identical
+            // receipt and barrier state.
+            let restored =
+                WorldCore::restore("w", WorldLimits::default(), journal.clone()).unwrap();
+            assert_eq!(
+                restored.core.mirror_receipt(),
+                Some(&MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 0,
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                })
+            );
+            assert_eq!(
+                restored.core.replay_barrier(),
+                Some(&ReplayBarrier {
+                    target_position: 5,
+                    outgoing_epoch: 0,
+                })
+            );
+        }
+        // Receipt loss: the same journal without the receipt entries
+        // confirms nothing — no receipt is rebuilt and no barrier
+        // arms, which is exactly why the receipt is journaled rather
+        // than held in memory.
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [mirror_header(), spill_handoff()],
+        )
+        .unwrap();
+        assert_eq!(restored.core.mirror_receipt(), None);
+        assert_eq!(restored.core.replay_barrier(), None);
     }
 
     #[test]
@@ -9500,14 +9779,21 @@ mod tests {
         // grant is durable.
         assert_eq!(w.handle.recover_expired_lease().await.unwrap(), 3);
         let entries = w.journal.entries();
+        // Each recovery transition is its own persist, so the grant's
+        // append stamp sits between the revoke and the grant
+        // (#13938 item 1): the revoke is third from the tail.
         assert!(matches!(
-            &entries[entries.len() - 2],
+            &entries[entries.len() - 3],
             JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
             } if former_holder == "native-1"
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::AppendStamp { .. }
         ));
         assert!(matches!(
             entries.last(),
@@ -9589,16 +9875,24 @@ mod tests {
             .unwrap();
         clock.advance(60_000);
         assert!(handle.recover_expired_lease().await.is_err());
-        // Only the revoke is durable; the grant never landed.
+        // Only the revoke is durable; the grant never landed. The
+        // tail is the failed grant persist's append stamp (#13938
+        // item 1): the stamp is journaled ahead of the entry it
+        // covers, and the grant append behind it is the one that
+        // failed.
         let entries = shared.entries();
         assert!(matches!(
             entries.last(),
-            Some(JournalEntry::LeaseRevoked {
+            Some(JournalEntry::AppendStamp { .. })
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
-            }) if former_holder == "native-1"
+            } if former_holder == "native-1"
         ));
         assert!(
             !entries
@@ -9649,15 +9943,22 @@ mod tests {
 
         // The journal carries the fence before the grant, positions
         // continuing the lease chain (handoff 1, revoke 2, grant 3).
+        // Each transition is its own persist, so the grant's append
+        // stamp sits between the revoke and the grant (#13938 item 1):
+        // the revoke is third from the tail.
         let entries = w.journal.entries();
         assert!(matches!(
-            &entries[entries.len() - 2],
+            &entries[entries.len() - 3],
             JournalEntry::LeaseRevoked {
                 former_holder,
                 epoch: 2,
                 position: 2,
                 ..
             } if former_holder == "native-1"
+        ));
+        assert!(matches!(
+            &entries[entries.len() - 2],
+            JournalEntry::AppendStamp { .. }
         ));
         assert!(matches!(
             entries.last(),
@@ -9690,6 +9991,388 @@ mod tests {
             lease_error(&refused.unwrap_err()),
             Some(LeaseRejectionReason::NotHolder)
         );
+    }
+
+    /// The #17197 walkthrough oracle: walk the journal's append stamps
+    /// and assert the exactly-one-writer invariant — every epoch is
+    /// covered by stamps naming exactly one writer, and the stamp
+    /// chain is unbroken (operation IDs are `{writer}:{epoch}:{seq}`
+    /// with `seq` counting the journal's stamps in append order from
+    /// 1). Returns the epoch → writer map for scenario assertions.
+    /// Replay through `WorldCore::restore` is the second half of the
+    /// oracle: restore independently validates that each stamp names
+    /// the holder at its epoch and that mutations sit under coverage.
+    fn assert_exactly_one_writer_per_epoch(
+        journal: &TransferJournal,
+    ) -> std::collections::BTreeMap<u64, String> {
+        let mut writers: std::collections::BTreeMap<u64, Vec<String>> =
+            std::collections::BTreeMap::new();
+        let mut seq: u64 = 0;
+        for entry in journal.entries() {
+            if let JournalEntry::AppendStamp {
+                writer,
+                epoch,
+                operation_id,
+            } = entry
+            {
+                seq += 1;
+                assert_eq!(
+                    operation_id,
+                    format!("{writer}:{epoch}:{seq}"),
+                    "append stamp chain broken at stamp {seq}"
+                );
+                let epoch_writers = writers.entry(epoch).or_default();
+                if !epoch_writers.contains(&writer) {
+                    epoch_writers.push(writer);
+                }
+            }
+        }
+        assert!(seq > 0, "walkthrough journal carries no append stamps");
+        let mut map = std::collections::BTreeMap::new();
+        for (epoch, epoch_writers) in writers {
+            assert_eq!(
+                epoch_writers.len(),
+                1,
+                "epoch {epoch} has {} writers: {epoch_writers:?}",
+                epoch_writers.len()
+            );
+            map.insert(epoch, epoch_writers.into_iter().next().unwrap());
+        }
+        map
+    }
+
+    #[tokio::test]
+    async fn walkthrough_native_crash_holding_the_lease_keeps_exactly_one_writer() {
+        // #17197 scenario 1: native crash holding the lease. Native
+        // transport (item 3 of #13938) has not landed, so the crash is
+        // simulated at the transport seam, as the issue prescribes:
+        // the holder simply never acts again — no renewal, no handoff
+        // back, no further appends — while the authority's clock runs
+        // past its term. Fidelity is named as reduced on the PR.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 1);
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(31_000))
+            .await
+            .unwrap();
+
+        // The crash: the term lapses with the holder silent. Expiry
+        // alone grants nobody the write path — the DO's appends are
+        // fenced under the dead epoch, so the crashed holder's epoch
+        // can never gain a second writer retroactively.
+        w.clock.advance(60_000);
+        let refused = w.handle.input(w.token.clone(), b"0".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 1);
+
+        // Failover fences the dead holder (revoke at epoch 2) and
+        // grants the caught-up pool successor (epoch 3).
+        let mut pool = spill_pool::SpillPool::default();
+        pool.configure("native-2");
+        for cycle in 0..u64::from(spill_pool::READER_OBSERVATION_CYCLES) {
+            assert!(pool.observe("native-2", cycle, true, true, true, 2, 2, 0, 0));
+        }
+        let execution = w
+            .handle
+            .failover_write_lease(pool, 2, 0, 30_000)
+            .await
+            .unwrap();
+        assert_eq!(execution.successor(), "native-2");
+        assert_eq!(execution.grant_epoch(), 3);
+
+        // The invariant over the resulting journal: one writer per
+        // epoch, stamp chain unbroken, and replay rebuilds the
+        // successor holding epoch 3 with the crashed holder fenced at
+        // its own epoch.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 61_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+        // The successor holds: the DO executor stays fenced.
+        let refused = w.handle.input(w.token.clone(), b"0".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 1);
+    }
+
+    #[tokio::test]
+    async fn walkthrough_partition_with_both_sides_alive_fences_the_stale_holder() {
+        // #17197 scenario 2: DO/node partition with both sides alive.
+        // Simulated at the transport seam: native-1 holds a live,
+        // unexpired term on the far side of the partition and still
+        // believes it is the writer; the authority side recalls the
+        // lease through the DO (handoff at epoch 2) and re-grants it
+        // to native-2 (epoch 3). When the partition heals, the stale
+        // holder re-presents at epoch 1 and is fenced by epoch — its
+        // appends never reach the journal.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        // A one-hour term: nothing in this scenario expires; the
+        // partition, not the clock, is what strands the holder.
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(3_601_000))
+            .await
+            .unwrap();
+
+        // The authority side of the partition moves on: recall to the
+        // DO at epoch 2, then grant native-2 at epoch 3.
+        w.handle
+            .handoff_write_lease(DO_WRITE_LEASE_HOLDER, 2, None)
+            .await
+            .unwrap();
+        w.handle
+            .input(w.token.clone(), b"1".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 2);
+        w.handle
+            .handoff_write_lease("native-2", 3, Some(3_601_000))
+            .await
+            .unwrap();
+
+        // The invariant over the resulting journal: epochs 0 and 2
+        // were written by the DO, epoch 1 by native-1, epoch 3's
+        // coverage names native-2 — never two writers in one epoch.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        assert_eq!(writers[&2], DO_WRITE_LEASE_HOLDER);
+
+        // Replay is the oracle for the heal: the journal alone
+        // rebuilds native-2 holding epoch 3, and the partitioned
+        // holder presenting its live-but-stale epoch is refused.
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-2"));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 1_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+        // The current holder's executor path is the only one fenced
+        // in the live world now: the DO is not the writer at epoch 3.
+        let refused = w.handle.input(w.token.clone(), b"2".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(committed_inputs(&w.journal), 2);
+    }
+
+    #[tokio::test]
+    async fn walkthrough_lease_expiry_mid_turn_never_lands_post_expiry_appends() {
+        // #17197 scenario 3: lease expiry mid-turn. The holder's turn
+        // begins under a live term; the term lapses before the turn
+        // completes. Appends attempted under the dead epoch — mid-turn
+        // or after — never land: the journal gains no entry at all
+        // for them, the pre-expiry prefix stands untouched, and only
+        // the journaled revoke/grant recovery reopens the write path.
+        let w = lease_world().await;
+        w.handle
+            .input(w.token.clone(), b"0".to_vec())
+            .await
+            .unwrap();
+        w.handle
+            .handoff_write_lease("native-1", 1, Some(31_000))
+            .await
+            .unwrap();
+
+        // Mid-turn, term still live (clock 1_000 + 15_000 < 31_000):
+        // the DO is not the writer, and its append is refused without
+        // a journal entry.
+        w.clock.advance(15_000);
+        let entries_before = w.journal.entries().len();
+        let refused = w.handle.input(w.token.clone(), b"x".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(w.journal.entries().len(), entries_before);
+
+        // The term lapses mid-turn (clock now 61_000 > 31_000). The
+        // turn's remaining appends are fenced at the dead epoch:
+        // refused, and again nothing is journaled.
+        w.clock.advance(45_000);
+        let refused = w.handle.input(w.token.clone(), b"x".to_vec()).await;
+        assert_eq!(
+            lease_error(&refused.unwrap_err()),
+            Some(LeaseRejectionReason::NotHolder)
+        );
+        assert_eq!(w.journal.entries().len(), entries_before);
+        assert_eq!(committed_inputs(&w.journal), 1);
+
+        // Recovery journals revoke (epoch 2) then grant (epoch 3) and
+        // only then do appends land again, under the DO's epoch 3.
+        assert_eq!(w.handle.recover_expired_lease().await.unwrap(), 3);
+        w.handle
+            .input(w.token.clone(), b"1".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(committed_inputs(&w.journal), 2);
+
+        // The invariant over the resulting journal: the dead holder's
+        // epoch carries only its own coverage, no stamp names it
+        // after its term, and replay rebuilds the DO holding epoch 3.
+        let writers = assert_exactly_one_writer_per_epoch(&w.journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        assert_eq!(writers[&3], DO_WRITE_LEASE_HOLDER);
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), w.journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some(DO_WRITE_LEASE_HOLDER));
+        assert_eq!(lease.epoch, 3);
+        assert_eq!(
+            lease.check_writer("native-1", 1, 61_000),
+            Err(LeaseRejectionReason::NotHolder)
+        );
+    }
+
+    #[test]
+    fn walkthrough_journal_mirror_lag_at_handoff_keeps_exactly_one_writer() {
+        // #17197 scenario 4: journal mirror lag at handoff. The
+        // mechanism under test is #13938 item 2 (landed in PR #17252):
+        // mirror position receipts + the replay barrier. The outgoing
+        // writer's epoch-0 appends are confirmed by the mirror through
+        // position 5, and the lease hands off to native-1 — but the
+        // incoming writer's replay has consumed only 3 journal
+        // positions when the handoff lands, so it lags the mirror's
+        // confirmed position. Fidelity: the journal, lease machinery,
+        // receipt validation, and barrier are the real components; the
+        // mirror sync round and the incoming writer's catch-up replay
+        // are simulated at the in-process transport seam (journaled
+        // receipt entries + `note_replayed_position`), because native
+        // transport (item 3 of #13938) has not landed — reduced
+        // fidelity, named here, on the PR, and on #13938.
+        let mut core = barrier_world();
+        // The handoff armed the barrier at the mirror-confirmed
+        // position for the outgoing epoch; replay lags it by 2.
+        assert_eq!(
+            core.replay_barrier(),
+            Some(&ReplayBarrier {
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert_eq!(core.replayed_position(), 3);
+        // No append crosses the replay barrier: while replay lags the
+        // mirror-confirmed position, the incoming writer's mutation
+        // append is refused with the typed error — never queued.
+        let mutation = JournalEntry::KvSet {
+            key: "k".to_owned(),
+            value: "\"v\"".to_owned(),
+        };
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        // Catch-up short of the confirmed position changes nothing.
+        core.note_replayed_position(4);
+        assert_eq!(
+            core.check_replay_barrier(&mutation),
+            Err(ReplayBarrierError::NotCleared {
+                replayed_position: 4,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        // Replay reaching exactly the mirror-confirmed position
+        // clears the barrier; only then may the incoming writer
+        // append, and its first sync round records a receipt under
+        // its own epoch.
+        core.note_replayed_position(5);
+        assert_eq!(core.replay_barrier(), None);
+        assert_eq!(core.check_replay_barrier(&mutation), Ok(()));
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 5,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            }),
+            Ok(())
+        );
+        // The lagging mirror's late epoch-0 round is stale now: it is
+        // refused and moves nothing.
+        assert_eq!(
+            core.record_mirror_receipt(MirrorPositionReceipt {
+                position: 9,
+                epoch: 0,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+            }),
+            Err(ReplayBarrierError::StaleEpoch {
+                receipt_epoch: 0,
+                current_epoch: 1,
+            })
+        );
+
+        // The invariant over the resulting journal: the outgoing
+        // epoch's appends sit under the DO's stamp, the incoming
+        // epoch's under native-1's — exactly one writer per epoch,
+        // stamp chain unbroken — and full replay rebuilds the same
+        // state with no barrier standing (replay consumed past the
+        // receipt position the handoff targeted).
+        let journal = TransferJournal(Arc::new(std::sync::Mutex::new(vec![
+            mirror_header(),
+            append_stamp(DO_WRITE_LEASE_HOLDER, 0, 1),
+            JournalEntry::KvSet {
+                key: "k1".to_owned(),
+                value: "\"v1\"".to_owned(),
+            },
+            JournalEntry::KvSet {
+                key: "k2".to_owned(),
+                value: "\"v2\"".to_owned(),
+            },
+            mirror_receipt(5, 0, DO_WRITE_LEASE_HOLDER),
+            spill_handoff(),
+            append_stamp("native-1", 1, 2),
+            JournalEntry::KvSet {
+                key: "k3".to_owned(),
+                value: "\"v3\"".to_owned(),
+            },
+        ])));
+        let writers = assert_exactly_one_writer_per_epoch(&journal);
+        assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
+        assert_eq!(writers[&1], "native-1");
+        let restored =
+            WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        let lease = restored.core.write_lease();
+        assert_eq!(lease.holder.as_deref(), Some("native-1"));
+        assert_eq!(lease.epoch, 1);
+        assert_eq!(
+            restored.core.mirror_receipt(),
+            Some(&MirrorPositionReceipt {
+                position: 5,
+                epoch: 0,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+            })
+        );
+        assert_eq!(restored.core.replay_barrier(), None);
+        assert_eq!(restored.core.kv.len(), 3);
     }
 
     #[tokio::test]
@@ -11034,7 +11717,9 @@ mod schedule_tests {
             .collect();
         assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
         assert_eq!(journal.committed().len(), 5);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![5]);
+        // One batch append, carrying the batch's one append stamp
+        // ahead of the five events (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![6]);
         assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
@@ -11056,7 +11741,9 @@ mod schedule_tests {
         let unavailable = format!("{:#}", results[2].as_ref().unwrap_err());
         assert!(unavailable.contains("unavailable"), "{unavailable}");
         assert_eq!(journal.committed().len(), 1);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![1]);
+        // The staged prefix commits as one batch: its append stamp
+        // plus the one staged event (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
         assert!(!actor.program_healthy);
     }
 
@@ -11104,7 +11791,9 @@ mod schedule_tests {
         assert!(results[2].is_ok(), "{:?}", results[2]);
         assert!(actor.program_healthy);
         assert_eq!(journal.committed().len(), 2);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![1]);
+        // The staged prefix commits as one batch: its append stamp
+        // plus the one staged event (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
     }
 
     /// A program that refuses host (system) events at the account's
@@ -12933,14 +13622,17 @@ mod schedule_tests {
         // The fetch ask adds only the entries every request adds:
         // the input's committed event and the result's system
         // event (the delivery replay feeds the program, as for a
-        // `kv.get`). No entry describes the fetch as state for
+        // `kv.get`), each preceded by its append stamp (#13938
+        // item 1). No entry describes the fetch as state for
         // replay to apply — there is no fetch entry kind at all.
         let after = journal.entries();
         let added = &after[before.len()..];
         assert!(
             added.iter().all(|entry| matches!(
                 entry,
-                JournalEntry::Committed { .. } | JournalEntry::System { .. }
+                JournalEntry::AppendStamp { .. }
+                    | JournalEntry::Committed { .. }
+                    | JournalEntry::System { .. }
             )),
             "a fetch journals no state of its own: {added:?}"
         );
@@ -13186,9 +13878,12 @@ mod schedule_tests {
         assert!(
             added.iter().all(|entry| matches!(
                 entry,
-                JournalEntry::Committed { .. } | JournalEntry::System { .. }
+                JournalEntry::AppendStamp { .. }
+                    | JournalEntry::Committed { .. }
+                    | JournalEntry::System { .. }
             )),
-            "a notify journals no state of its own beyond its event: {added:?}"
+            "a notify journals no state of its own beyond its event \
+             (and the append stamps every persist carries, #13938 item 1): {added:?}"
         );
         // The notification entry is a version-15 entry: a journal
         // carrying one is refused by older binaries at the header
@@ -13249,10 +13944,11 @@ mod schedule_tests {
         );
         // Version 17 (#14731, the presentation policy) is no longer the
         // newest: version 18 (#8282 slice 6, template role definitions)
-        // superseded it, and version 19 (#13938 item 1, append stamps)
-        // is the newest version this binary reads.
+        // superseded it, version 19 (#13938 item 1, append stamps)
+        // superseded that, and version 20 (#13938 item 2, mirror
+        // position receipts) is the newest version this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
     }
 
     #[tokio::test]
@@ -16075,8 +16771,9 @@ mod template_roles_tests {
             JOURNAL_VERSION_TEMPLATE_ROLES
         );
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        // Version 19 (#13938 item 1, append stamps) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP);
+        // Version 20 (#13938 item 2, mirror position receipts) is the
+        // newest; version 19 (#13938 item 1, append stamps) precedes it.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
     }
 
     #[test]

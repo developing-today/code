@@ -87,10 +87,7 @@ test("token scoping is refused in both directions", async () => {
   assert.equal(wrongDoor.status, 403);
   assert.equal(((await wrongDoor.json()) as { error: string }).error, "service_token_route_scope");
   // A secrets-door token at the queue door.
-  const wrongDoorBack = await dispatch(
-    bearerReq("/v1/queue/health", SECRETS_TOKEN, { method: "POST" }),
-    deps,
-  );
+  const wrongDoorBack = await dispatch(bearerReq("/v1/queue/health", SECRETS_TOKEN, { method: "POST" }), deps);
   assert.equal(wrongDoorBack.status, 403);
   assert.equal(((await wrongDoorBack.json()) as { error: string }).error, "service_token_route_scope");
 });

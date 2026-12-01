@@ -28,7 +28,7 @@ import type { HealthView } from "./health.ts";
 import type { QuotaView, TierItem, TieredEntry } from "./model.ts";
 import type { NotificationSendRow } from "./alerts.ts";
 import { createHash } from "node:crypto";
-import type { NeedsDrewQuestion } from "./needs-drew.ts";
+import type { NeedsUserQuestion } from "./needs-drew.ts";
 import { questionOptions } from "./needs-user.ts";
 import { decisionSetProgress, type DecisionSet } from "./decisions.ts";
 import { SENTINEL_SERVICE_IDS, type StackHealthRecord } from "./stack-health.ts";
@@ -233,7 +233,7 @@ export interface NotificationSnapshot {
   /** Drew-authored dashboard actions/comments, with their event times. */
   drewActivity?: Array<{ objectRef: string; at: string }>;
   /** #8568: open needs-Drew questions (unanswered, < 7 days old). */
-  needsDrewRaised?: NeedsDrewQuestion[];
+  needsDrewRaised?: NeedsUserQuestion[];
   /** #8766: open decision sets (at least one unresolved question). */
   decisionSets?: DecisionSet[];
   /** #8568: sentinel services currently down. */
@@ -672,13 +672,13 @@ export function buildNotificationCandidates(snapshot: NotificationSnapshot, now 
     candidates.push(
       candidate({
         class: "needs-user",
-        objectRef: `needs-drew:${item.ledgerId}`,
+        objectRef: `needs-user:${item.ledgerId}`,
         title: item.question,
         body: item.context ?? "A fleet worker is blocked on your answer.",
         url: `/answer/${encodeURIComponent(item.ledgerId)}`,
         observedAt: item.raisedAt,
         breakthrough: true,
-        actedRefs: [`needs-drew:${item.ledgerId}`],
+        actedRefs: [`needs-user:${item.ledgerId}`],
         state: { raisedAt: item.raisedAt },
         needsDrew: {
           ledgerId: item.ledgerId,

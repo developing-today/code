@@ -1,0 +1,21 @@
+[app]
+id = "irc"
+name = "IRC Chat"
+version = "0.1.0"
+description = "Multi-channel IRC chat with D3 links, topics, unread tracking, and composable id-layout."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/irc"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/irc-web.wasm"
+purity = "impure"
+permissions = ["chat.say", "chat.history", "players", "layout.self"]

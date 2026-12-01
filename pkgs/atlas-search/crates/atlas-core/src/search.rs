@@ -323,6 +323,8 @@ fn run_search_impl(
         opts.parameters.rrf_k,
         opts.parameters.fts_weight,
         opts.parameters.vector_weight,
+        opts.parameters.fts_multiplier,
+        opts.parameters.vector_multiplier,
     );
 
     // Jaccard rescore (#5733): a third signal over the fused
@@ -1389,6 +1391,62 @@ mod trace_tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("trace sink unavailable"));
+    }
+
+    #[test]
+    fn traced_search_records_the_full_effective_parameter_vector() {
+        // #5774: a benchmark number is reproducible only if the
+        // trace carries every knob that produced it — the full
+        // versioned query-parameter vector under its surface
+        // names, plus the request-level controls.
+        let sink = VecSink::default();
+        let mut opts = fts_opts(2);
+        opts.expand = 1;
+        opts.parameters.shard_top_k = 7;
+        opts.parameters.global_top_k = 9;
+        opts.parameters.rrf_k = 42;
+        opts.parameters.fts_weight = 2.0;
+        opts.parameters.fts_multiplier = 3.0;
+        opts.parameters.vector_multiplier = 0.5;
+        opts.parameters.jaccard_depth = 2;
+        opts.parameters.jaccard_threshold = 0.5;
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        let params = &records[0]["parameters"];
+        // Established fields are unchanged.
+        assert_eq!(params["pool"], json!(100));
+        assert_eq!(params["top_k"], json!(2));
+        assert_eq!(params["weights"]["fts"], json!(2.0));
+        // Request-level controls.
+        assert_eq!(params["mode"], json!("fts"));
+        assert_eq!(params["expand"], json!(1));
+        assert_eq!(params["group_by_session"], json!(false));
+        // The full versioned vector, under the same names the
+        // CLI flags and the raw query format use.
+        let qp = &params["query_parameters"];
+        assert_eq!(qp["parameters_version"], json!(1));
+        assert_eq!(qp["shard_top_k"], json!(7));
+        assert_eq!(qp["global_top_k"], json!(9));
+        assert_eq!(qp["rrf_k"], json!(42));
+        assert_eq!(qp["fts_weight"], json!(2.0));
+        assert_eq!(qp["vector_weight"], json!(1.0));
+        assert_eq!(qp["fts_multiplier"], json!(3.0));
+        assert_eq!(qp["vector_multiplier"], json!(0.5));
+        assert_eq!(params["multipliers"]["fts"], json!(3.0));
+        assert_eq!(params["multipliers"]["vector"], json!(0.5));
+        assert_eq!(qp["jaccard_depth"], json!(2));
+        assert_eq!(qp["jaccard_threshold"], json!(0.5));
+        assert_eq!(qp["variant"], json!("raw"));
+        assert_eq!(qp["raw_mode"], json!("off"));
     }
 
     #[test]
