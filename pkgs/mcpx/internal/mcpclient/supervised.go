@@ -518,9 +518,13 @@ func RunSupervisor(opts SupervisorOptions) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			// The listener is closed by finishWhenDone, watchOwner, or
-			// handleTerminate; wait for the child to be reaped before returning.
-			<-s.waitDone
+			// The listener is closed by finishWhenDone, watchOwner,
+			// handleTerminate, or a failed restartChild; wait for the
+			// active child (if any) to be reaped before returning.
+			s.mu.Lock()
+			waitDone := s.waitDone
+			s.mu.Unlock()
+			<-waitDone
 			return nil
 		}
 		s.handleAttach(conn)
@@ -607,14 +611,16 @@ func (s *supervisor) spawnChild() error {
 		_ = errR.Close()
 		return fmt.Errorf("start %s: %w", opts.Command, startErr)
 	}
+	s.mu.Lock()
 	s.child = cmd
 	s.stdin = stdinW
+	// The stdout pump reads outR; keep it on the supervisor.
+	s.stdoutR = outR
+	s.mu.Unlock()
 	go func() {
 		_, _ = io.Copy(s.stderr, errR)
 		_ = errR.Close()
 	}()
-	// The stdout pump reads outR; keep it on the supervisor.
-	s.stdoutR = outR
 	return nil
 }
 
@@ -926,8 +932,31 @@ func (s *supervisor) restartChild() error {
 	if oldStdin != nil {
 		_ = oldStdin.Close()
 	}
+	// The old child is already reaped; clear stale references before
+	// spawning so a concurrent watchOwner/killChild can never signal a
+	// recycled PID while spawnChild is in flight.
+	s.mu.Lock()
+	s.child = nil
+	s.stdin = nil
+	s.stdoutR = nil
+	s.mu.Unlock()
 	s.buf.Drain()
 	if err := s.spawnChild(); err != nil {
+		// No watchers will be launched for this generation: close the
+		// fresh channels and tear down the listener so RunSupervisor
+		// exits cleanly instead of deadlocking on <-waitDone.
+		s.mu.Lock()
+		s.child = nil
+		s.stdin = nil
+		s.stdoutR = nil
+		s.exited = true
+		s.exitErr = err
+		s.closing = true
+		close(pumpDone)
+		close(waitDone)
+		s.mu.Unlock()
+		s.signal()
+		s.closeListener()
 		return err
 	}
 	s.launchWatchers(gen, pumpDone, waitDone)
