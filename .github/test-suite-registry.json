@@ -741,20 +741,6 @@
       "notes": "Truthed by #17858: the pacing regression suite was already wired in scripts-test.yml (dedicated step running unittest discover over infra/fleet-paperwork/tests) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
-      "id": "infra.fleet-queue-backup.python",
-      "paths": ["infra/fleet-queue-backup/tests/test_*.py"],
-      "invocation": "for t in infra/fleet-queue-backup/tests/test_*.py; do python3 -I \"$t\"; done (each suite file run individually)",
-      "venue": {
-        "workflow": ".github/workflows/fleet-queue-backup-tests.yml",
-        "job_step": "test / unit tests",
-        "state": "active",
-        "dispatchable": false
-      },
-      "status": "mapped",
-      "related_issues": [17941],
-      "notes": "Registered by #17941: the fleet-queue-backup Python suites (13 files at registration: d1 import/plane, database-name contract, delta-to-D1, dump schema drift, emitted counts, export-to-Turso, fq common, HTTP retry, restore drills, statement split, table columns) were already wired in the dedicated fleet-queue-backup-tests.yml workflow (job test, step 'unit tests' runs every tests/test_*.py file individually under python3 -I, on push/PR touching infra/fleet-queue-backup/**) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
-    },
-    {
       "id": "infra.fleet-queue-backup.systemd",
       "paths": ["infra/fleet-queue-backup/systemd/test-*.sh"],
       "invocation": "for t in infra/fleet-queue-backup/systemd/test-*.sh; do bash \"$t\"; done (zero matched files fails the step)",
