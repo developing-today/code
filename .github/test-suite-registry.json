@@ -2306,25 +2306,6 @@
       "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
-      "id": "scripts.drift-census",
-      "paths": [
-        "scripts/test_drift_census.py"
-      ],
-      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_drift_census.py' -v",
-      "venue": {
-        "workflow": ".github/workflows/scripts-test.yml",
-        "job_step": "update-nixpkgs-inputs-contract / Run drift census core tests (#14134 U1)",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "mapped",
-      "related_issues": [
-        14134,
-        18032
-      ],
-      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
-    },
-    {
       "id": "scripts.id-gate",
       "paths": [
         "scripts/id/test_gate.py"
