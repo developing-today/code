@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 42] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 45] = [
     "validate",
     "enqueue",
     "claim",
@@ -469,6 +469,13 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 42] = [
     // #18282: manual-only-update; the door serves the native
     // manual_only_update verb (slice of #18230's family).
     "manual-only-update",
+    // #18274: reprioritize + quarantine-recheck + time-recheck;
+    // the door serves the native update/recheck verbs (slice of
+    // #18230's family). resume-update and resolution-backfill
+    // stay native-only pending their store column extensions.
+    "reprioritize",
+    "quarantine-recheck",
+    "time-recheck",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
