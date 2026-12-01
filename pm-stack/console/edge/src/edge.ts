@@ -245,6 +245,11 @@ export class Edge {
    * the in-memory side of `mhost:<kid>`, read back in ready() so a new
    * object knows. The first machine's time stays in hostSeen. */
   private machineSeen = new Map<string, number>();
+  /** Each enrolled machine's name as its latest report states it,
+   * keyed by its key id: a report's sections are re-read before the
+   * report's own `mhost:<kid>` record is written, so the name a
+   * machine's sessions are shown under is kept here too (#13491). */
+  private machineNames = new Map<string, string>();
   /** For each section, the content the host last said it has and when
    * it read it: a copy with that content is current as of that read. */
   private confirmed: Record<string, { hash: string; at: number; error: string | null }> = {};
@@ -510,6 +515,7 @@ export class Edge {
       },
       onMachineRemoved: async (kid) => {
         this.machineSeen.delete(kid);
+        this.machineNames.delete(kid);
         // A removed machine's own sessions copy goes with it (#13491):
         // sessions are that machine's live state, not the app's shared
         // state, so they stop being shown as its.
@@ -627,7 +633,11 @@ export class Edge {
       const copy = await this.mirrors.mirror(`sessions:${enrolled}`);
       if (!copy) continue;
       const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
-      parts.push({ name: machineReport(kept?.machine)?.name ?? "A machine", at: copy.at, data: copy.data });
+      parts.push({
+        name: this.machineNames.get(enrolled) ?? machineReport(kept?.machine)?.name ?? "A machine",
+        at: copy.at,
+        data: copy.data,
+      });
     }
     if (parts.length === 0) {
       if (!shared) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
@@ -663,9 +673,17 @@ export class Edge {
    * sessions are both kept and shown by machine (#13491). Reports
    * whose machine is unknown (the relayed-action answer) keep the
    * shared copies, as before. */
-  private async take(sections: unknown, from?: { kid: string; first: boolean }): Promise<string[]> {
+  private async take(
+    sections: unknown,
+    from?: { kid: string; first: boolean; name?: string | null },
+  ): Promise<string[]> {
     const names: string[] = [];
     if (!Array.isArray(sections)) return names;
+    // The reporter's name as this report states it, kept in memory:
+    // the sections are re-read below, before the report's own record
+    // (`mhost:<kid>`) is written, so the name a machine's sections are
+    // shown under cannot wait for that record.
+    if (from && !from.first && from.name) this.machineNames.set(from.kid, from.name);
     const cfg = await this.config();
     for (const raw of sections as SyncSection[]) {
       if (!raw || typeof raw.name !== "string" || !Object.hasOwn(SECTIONS, raw.name)) continue;
@@ -1501,7 +1519,11 @@ export class Edge {
       told.push({ name, healthChanged: (this.confirmed[name]?.error ?? null) !== error });
       this.confirmed[name] = { hash: theirs.hash, at: Math.min(theirs.at, now), error };
     }
-    const changed = await this.take(msg.sections, { kid, first });
+    const changed = await this.take(msg.sections, {
+      kid,
+      first,
+      name: machineReport(msg.machine)?.name ?? null,
+    });
     await this.phones.devices.mergeLinks(msg.phones);
     // A section that has not changed is not sent again: the copy here is
     // as current as the host says, and as healthy.
