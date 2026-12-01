@@ -8,13 +8,6 @@ on:
         infra/fleet-queue-backup/**,
         .github/workflows/fleet-queue-backup-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        infra/fleet-queue-backup/**,
-        .github/workflows/fleet-queue-backup-tests.yml,
-      ]
-
 permissions:
   contents: read
 

@@ -27,16 +27,6 @@ on:
         pkgs/fleet/laptop-agent.py,
         .github/workflows/fleet-python-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        pkgs/fleet/tests/**,
-        pkgs/fleet/archer-slack/**,
-        pkgs/fleet/crates/fleet-queue/src/turso_queue/**,
-        pkgs/fleet/laptop-agent.py,
-        .github/workflows/fleet-python-tests.yml,
-      ]
-
 permissions:
   contents: read
 

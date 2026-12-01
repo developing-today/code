@@ -24,14 +24,6 @@ on:
       - "pm-stack/systemd/pm-console-expose.service"
       - "pm-stack/systemd/pm-console-expose.timer"
       - ".github/workflows/pm-cloudflare-config.yml"
-  pull_request:
-    paths:
-      - "infra/pm-cloudflare/**"
-      - "pm-stack/console/scripts/expose.py"
-      - "pm-stack/console/scripts/test_expose.py"
-      - "pm-stack/systemd/pm-console-expose.service"
-      - "pm-stack/systemd/pm-console-expose.timer"
-      - ".github/workflows/pm-cloudflare-config.yml"
   workflow_dispatch:
     inputs:
       mode:
