@@ -47,6 +47,7 @@ import { looksLikeJwt, parseJwt, validateRpToken, type JwksFetcher } from "./jwt
 import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
+import type { DecisionsStore } from "./decisions-door.ts";
 import type { SecretsStore } from "./secrets-door.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import type { MetadataStore, QueueRecordSource } from "./stamping.ts";
@@ -148,6 +149,11 @@ export interface AuthDeps {
    * current from the vaults. Absent → the secrets door fails
    * closed with 503, like unconfigured auth. */
   secretsStore?: SecretsStore;
+  /** The decisions door's store (#18224, src/decisions-door.ts):
+   * the Cloudflare-side decision sets the producer submit path
+   * raises and the set page resolves. Absent → the decisions door
+   * fails closed with 503, like unconfigured auth. */
+  decisionsStore?: DecisionsStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

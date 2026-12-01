@@ -57,6 +57,15 @@ export interface HostedEnv {
    * one touches only this source. A secret, set per issuance;
    * never logged; health reports booleans. */
   TENANCY_EXTRA_2_JSON?: string;
+  /** Third additive tenancy source (#18224): the same fixture
+   * shape, consulted after TENANCY_EXTRA_2_JSON (earlier sources
+   * win on a key collision). It carries the decisions door's
+   * service-token record, issued by that slice; as with the
+   * earlier extra sources, a later issuance opens a new source
+   * rather than rewriting an older one blind, and revoking the
+   * decisions caller touches only this source. A secret, set per
+   * issuance; never logged; health reports booleans. */
+  TENANCY_EXTRA_3_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -381,7 +390,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
   // contributes no records; if no source parses, tenancy stays null
   // so auth fails closed and health shows tenancy unconfigured.
   const tenancyDirs: TenancyDirectory[] = [];
-  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON, env.TENANCY_EXTRA_2_JSON]) {
+  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON, env.TENANCY_EXTRA_2_JSON, env.TENANCY_EXTRA_3_JSON]) {
     if (!raw) continue;
     try {
       tenancyDirs.push(parseTenancyFixture(raw));

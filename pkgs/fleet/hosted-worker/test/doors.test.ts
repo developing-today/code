@@ -21,7 +21,11 @@
 // bridge door (#14373) joined DOOR_ROUTES live, never a stub; its
 // behaviour is covered by test/bridge.test.ts. The secrets door
 // (#17180) joined DOOR_ROUTES live, never a stub; its behaviour is
-// covered by test/secrets-door.test.ts.
+// covered by test/secrets-door.test.ts. The decisions door
+// (#18224) joined DOOR_ROUTES live, never a stub; its behaviour is
+// covered by test/decisions-door.test.ts (its two set-page routes
+// are public at the router — the per-set token is their
+// credential — so only its /v1 routes stand in this table).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -44,6 +48,10 @@ const DOOR_ROUTES: { method: string; path: string; fillingIssue: string }[] = [
   { method: "GET", path: "/v1/bridge/messages", fillingIssue: "#14373" },
   { method: "GET", path: "/v1/secrets/lookup", fillingIssue: "#17180" },
   { method: "POST", path: "/v1/secrets/sync", fillingIssue: "#17180" },
+  { method: "POST", path: "/v1/decisions/sets", fillingIssue: "#18224" },
+  { method: "GET", path: "/v1/decisions/sets/probe-set", fillingIssue: "#18224" },
+  { method: "GET", path: "/v1/decisions/feed", fillingIssue: "#18224" },
+  { method: "POST", path: "/v1/decisions/sets/probe-set/retire", fillingIssue: "#18224" },
 ];
 
 const STUB_ROUTES = DOOR_ROUTES.filter(
@@ -58,7 +66,11 @@ const STUB_ROUTES = DOOR_ROUTES.filter(
     r.path !== "/v1/bridge/agents" &&
     r.path !== "/v1/bridge/messages" &&
     r.path !== "/v1/secrets/lookup" &&
-    r.path !== "/v1/secrets/sync",
+    r.path !== "/v1/secrets/sync" &&
+    r.path !== "/v1/decisions/sets" &&
+    r.path !== "/v1/decisions/sets/probe-set" &&
+    r.path !== "/v1/decisions/feed" &&
+    r.path !== "/v1/decisions/sets/probe-set/retire",
 );
 
 test("every door route refuses an unauthenticated request", async () => {

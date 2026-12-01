@@ -27,6 +27,8 @@ import { HttpKvPrimary, type KvPrimary } from "./kv-door.ts";
 import { FixtureQueueStore, type QueueStore } from "./queue-store.ts";
 import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
+import { openD1DecisionsStore } from "./d1-decisions-store.ts";
+import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
@@ -71,6 +73,16 @@ const queueStore = new FixtureQueueStore();
 // the Worker holds this one fixture instance at module scope,
 // with the isolate-lifetime semantics of the other seams.
 const secretsStore = new FixtureSecretsStore();
+
+// Decisions store seam (#18224), behind the DecisionsStore
+// interface in src/decisions-door.ts. With the QUEUE_D1 binding
+// present, buildDeps resolves D1DecisionsStore
+// (src/d1-decisions-store.ts): the decisions_sets /
+// decisions_events tables in that bound database, so sets outlive
+// the isolate; without it, the Worker holds this one fixture
+// instance at module scope, with the isolate-lifetime semantics
+// of the other seams.
+const decisionsStore = new FixtureDecisionsStore();
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -156,6 +168,10 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // the Cloudflare-side store; absent the binding, the module
   // fixture stands in.
   const resolvedSecretsStore: SecretsStore = env.SECRETS_KV ? new KvSecretsStore(env.SECRETS_KV) : secretsStore;
+  // Decisions store selection (#18224): the same bound D1
+  // database holds the decisions_sets / decisions_events tables;
+  // absent the binding, the module fixture stands in.
+  const resolvedDecisionsStore: DecisionsStore = env.QUEUE_D1 ? openD1DecisionsStore(env.QUEUE_D1) : decisionsStore;
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -176,6 +192,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
     secretsStore: resolvedSecretsStore,
+    decisionsStore: resolvedDecisionsStore,
   };
 }
 

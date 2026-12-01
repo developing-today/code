@@ -7,13 +7,14 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts nine front doors over one shared auth/tenancy plumbing
+Worker puts ten front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
-set — **stamping, query, queue, ingestion, sync** — and four added
+set — **stamping, query, queue, ingestion, sync** — and five added
 since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
-the kv reference chapter), and **secrets** (#17180, covered by its own
-section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
+the kv reference chapter), **secrets** (#17180, covered by its own
+section in this chapter below), and **decisions** (#18224, covered by
+its own section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
@@ -37,7 +38,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all nine doors
+is true of the code — `/capabilities` reports all ten doors
 `state: "live"` and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
@@ -221,6 +222,59 @@ at every other door. The store is the `SECRETS_KV` namespace binding
 when declared, else the fixture store (local/dev semantics); with no
 store wired the door answers 503. Wiring the native fleet-secrets
 chain through this door is #17181.
+
+## The decisions door
+
+The decisions door (#18224, `src/decisions-door.ts`,
+`src/routes/decisions.ts`) is the hosted front door for decision
+sets (Decision Sets v2, #9335). Until it landed, decision-set
+submits ran only through the laptop PM aggregator, so a laptop
+outage cost a decisions batch its set-page link while the queue and
+secrets doors kept working from the seat through the same outage.
+`POST /v1/decisions/sets` is the producer submit path the jobs
+call: it accepts the aggregator envelope `{decisionSet, source?,
+refresh?}` or the bare set shape and validates exactly as the
+aggregator's `validateDecisionSet` does — the door's validator is a
+step-for-step port, with the same error text. Create is idempotent
+on setId (a re-submit returns the existing set with
+`created: false` and records no second created event); with
+`refresh: true` the title and items are replaced while the set's
+token, createdAt and source are preserved and resolutions carry
+over by qid — the aggregator's #9354 refresh. The answer names the
+set, its pageUrl on this door, and whether it was created.
+
+The set page is on the door itself: `GET /decisions/<setId>?t=<token>`
+and `POST /decisions/<setId>/answers?t=<token>` are public routes
+whose credential is the per-set token, the aggregator page's own
+trust model — a wrong token answers the same 404 as an unknown
+set. The page renders the set's items, questions and options and
+accepts answer / defer / request-info submissions in the
+DecisionSubmission shape; submissions record first-resolution-wins
+into the door store. `GET /v1/decisions/sets/<setId>` reads a set
+back (the page token withheld — read-back callers hold the door
+credential, not the page authority), `GET /v1/decisions/feed`
+answers `{decisionResolutions: [...]}` in the shape the
+dropped-thread catcher and the activity processor consume from the
+fleet feed, and `POST /v1/decisions/sets/<setId>/retire` marks a
+set retired — the page closes and read-back flags it; there are no
+hard deletes.
+
+The door has its own service-token scope (`decisions`), recorded
+through the tenancy plane's third additive source
+(`TENANCY_EXTRA_3_JSON`); the token's plaintext lives only in
+Bitwarden Secrets as `fleet.hosted-decisions-token`, and the
+tenancy record carries only its SHA-256 hex. The store is
+`D1DecisionsStore` over the `QUEUE_D1` binding the Worker already
+carries — namespaced `decisions_sets` / `decisions_events` tables
+in the fleet-queue database, whole set records stored as JSON
+beside their key columns (the #15456 pattern) — else the fixture
+store; with no store wired the door answers 503. The submit client
+(`src/decisions-cli.ts`, entrypoint `decisions-cli.ts`) resolves
+the door URL from `DECISIONS_DOOR_URL` or
+`~/.config/fleet/decisions-door-url` and submits in the order
+local aggregator → Cloudflare door → laptop; wiring the
+pending-questions hourly job to it is the follow-up recorded on
+#18224.
 
 ## The bridge and kv-upload doors
 

@@ -284,6 +284,36 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   assigned by the deployment slice), else the fixture store
   (local/dev semantics); no store wired → 503. Wiring the native
   fleet-secrets chain through this door is #17181.
+- **Decisions door** (#18224, `src/decisions-door.ts`,
+  `src/routes/decisions.ts`): the hosted front door for decision
+  sets (Decision Sets v2, #9335), so a laptop outage no longer
+  costs a decisions batch its set-page link. `POST
+  /v1/decisions/sets` is the producer submit path — the aggregator
+  envelope `{decisionSet, source?, refresh?}` or the bare set
+  shape, validated exactly as the aggregator validates; create is
+  idempotent on setId, refresh is the #9354
+  replace-with-carry-over. `GET /v1/decisions/sets/<setId>` reads
+  a set back (page token withheld), `GET /v1/decisions/feed`
+  answers every resolution in the fleet feed's
+  `decisionResolutions` shape, and `POST
+  /v1/decisions/sets/<setId>/retire` retires a set (no hard
+  deletes). The set page itself is on the door: `GET
+  /decisions/<setId>?t=<token>` and `POST
+  /decisions/<setId>/answers?t=<token>` are public routes whose
+  credential is the per-set token; submissions record
+  first-resolution-wins. Its own door id: a service token scoped
+  to `decisions` only, recorded through the tenancy plane's third
+  additive source (`TENANCY_EXTRA_3_JSON`); the token's plaintext
+  lives in Bitwarden Secrets as `fleet.hosted-decisions-token`.
+  Store: `D1DecisionsStore` over the existing `QUEUE_D1` binding
+  (namespaced `decisions_sets` / `decisions_events` tables in the
+  fleet-queue database), else the fixture store (local/dev
+  semantics); no store wired → 503. The submit client is
+  `src/decisions-cli.ts` (entrypoint `decisions-cli.ts`): URL from
+  `DECISIONS_DOOR_URL` or `~/.config/fleet/decisions-door-url`,
+  submit resolution order local aggregator → Cloudflare door →
+  laptop. Wiring the pending-questions hourly job to it is the
+  follow-up recorded on #18224.
 
 ## What is a stub
 
@@ -303,8 +333,8 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`
-  — secrets) whose records — per-caller service tokens issued after
+  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`,
+  then `TENANCY_EXTRA_3_JSON` — secrets) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new
   source rather than rewriting an older one whose full contents

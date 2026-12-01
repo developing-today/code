@@ -1494,7 +1494,7 @@
         "pkgs/fleet/hosted-worker/test/live-generation-queue-parity.test.ts",
         "pkgs/fleet/hosted-worker/test/kv.test.ts",
         "pkgs/fleet/hosted-worker/test/kv-blobs.test.ts",
-        "pkgs/fleet/hosted-worker/test/secrets-door.test.ts",
+        "pkgs/fleet/hosted-worker/test/secrets-door.test.ts", "pkgs/fleet/hosted-worker/test/decisions-door.test.ts",
         "pkgs/fleet/hosted-worker/test/live-identity.test.mjs",
         "pkgs/fleet/hosted-worker/test/queue-service-token-roundtrip.test.ts",
         "pkgs/fleet/hosted-worker/test/bridge-service-token-roundtrip.test.ts"

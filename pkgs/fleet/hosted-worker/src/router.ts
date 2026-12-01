@@ -21,6 +21,7 @@ import { buildCapabilitiesDocument } from "./capabilities.ts";
 import { FailClosed } from "./errors.ts";
 import { buildHealthDocument, versionAnswer } from "./health.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
+import { routes as decisionsRoutes } from "./routes/decisions.ts";
 import { routes as ingestionRoutes } from "./routes/ingestion.ts";
 import { routes as kvRoutes } from "./routes/kv.ts";
 import { routes as queryRoutes } from "./routes/query.ts";
@@ -86,6 +87,7 @@ export const ROUTES: RouteDef[] = [
   ...bridgeRoutes,
   ...kvRoutes,
   ...secretsRoutes,
+  ...decisionsRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {

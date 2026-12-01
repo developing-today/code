@@ -38,6 +38,11 @@
 // service-token scope. The native chain wiring that consults the
 // door (local broker -> Cloudflare door -> laptop broker) is the
 // sibling slice #17181.
+// The decisions door (#18224) then gave decision-set submits
+// their hosted front door: the producer submit path, the set page
+// and the resolutions feed over the QUEUE_D1 store, behind the
+// door's own service-token scope — so a laptop outage no longer
+// costs a decisions batch its set-page link.
 // The ingestion door then gained its backfill + divergence surface
 // (#14312, the #9074 remainder): recorded backfill runs and the
 // body-vs-DB divergence report ride the same door, so the door's
@@ -132,6 +137,19 @@ export const HOSTED_DOORS: HostedDoor[] = [
     id: "secrets",
     routes: ["GET /v1/secrets/lookup", "POST /v1/secrets/sync"],
     fillingIssue: "#17180",
+    state: "live",
+  },
+  {
+    id: "decisions",
+    routes: [
+      "POST /v1/decisions/sets",
+      "GET /v1/decisions/sets/:setId",
+      "GET /v1/decisions/feed",
+      "POST /v1/decisions/sets/:setId/retire",
+      "GET /decisions/:setId",
+      "POST /decisions/:setId/answers",
+    ],
+    fillingIssue: "#18224",
     state: "live",
   },
 ];
