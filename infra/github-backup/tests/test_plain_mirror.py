@@ -201,7 +201,7 @@ class PlainMirrorTests(unittest.TestCase):
             mock.patch.object(
                 plain_mirror,
                 "_gh",
-                side_effect=["old", ""],
+                side_effect=["old", "", "false"],
             ) as gh,
             mock.patch.object(
                 plain_mirror,
@@ -258,8 +258,76 @@ class PlainMirrorTests(unittest.TestCase):
                 mock.call.refs(
                     "https://github.com/developing-today/code-mirror.git", remote=True
                 ),
+                mock.call.gh(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
             ],
         )
+
+    def test_sync_mirror_redisables_actions_when_found_enabled(self):
+        # #18167: a mirror with Actions enabled re-diverges itself with
+        # bot commits (#17325); the sync must re-disable and read back.
+        with (
+            mock.patch.object(plain_mirror, "valid_mirror", return_value=True),
+            mock.patch.object(
+                plain_mirror,
+                "_refs",
+                side_effect=[
+                    {"refs/heads/main": "oid"},
+                    {"refs/heads/main": "oid"},
+                ],
+            ),
+            mock.patch.object(
+                plain_mirror,
+                "_gh",
+                side_effect=["main", "true", "", "false"],
+            ) as gh,
+            mock.patch.object(plain_mirror, "_git", side_effect=[""]),
+        ):
+            result = plain_mirror.sync_mirror(
+                "/source.git", "https://github.com/developing-today/code-mirror.git"
+            )
+        self.assertEqual(result, {"status": "verified", "refs": 1})
+        self.assertIn(
+            mock.call(
+                [
+                    "repos/developing-today/code-mirror/actions/permissions",
+                    "--method",
+                    "PUT",
+                    "-F",
+                    "enabled=false",
+                ]
+            ),
+            gh.mock_calls,
+        )
+
+    def test_sync_mirror_fails_when_actions_stay_enabled(self):
+        with (
+            mock.patch.object(plain_mirror, "valid_mirror", return_value=True),
+            mock.patch.object(
+                plain_mirror,
+                "_refs",
+                side_effect=[
+                    {"refs/heads/main": "oid"},
+                    {"refs/heads/main": "oid"},
+                ],
+            ),
+            mock.patch.object(
+                plain_mirror,
+                "_gh",
+                side_effect=["main", "true", "", "true"],
+            ),
+            mock.patch.object(plain_mirror, "_git", side_effect=[""]),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Actions still enabled"):
+                plain_mirror.sync_mirror(
+                    "/source.git",
+                    "https://github.com/developing-today/code-mirror.git",
+                )
 
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:

@@ -5,6 +5,10 @@ Command line: --repo OWNER/REPO [--root PATH]. The destination is the
 pre-created `developing-today/<repo>-mirror` repository; this command never
 creates or deletes a remote repository. The destination's refs are made an
 exact mirror of the planned local source and are checked after the push.
+For a GitHub destination the sync also asserts GitHub Actions are disabled
+on the mirror repository and re-disables them when found enabled (#18167):
+the mirrored codebase's scheduled workflows running inside a mirror were
+the #17325 divergence root cause.
 """
 
 import argparse
@@ -90,6 +94,43 @@ def _gh(args):
     return result.stdout.strip()
 
 
+def actions_enabled(repository):
+    return (
+        _gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
+        == "true"
+    )
+
+
+def ensure_actions_disabled(repository):
+    """Assert GitHub Actions are disabled on a mirror repository (#18167).
+
+    The #17325 divergence root cause: the mirrored codebase's own
+    scheduled workflows ran inside the mirror repos and committed bot
+    commits back to the mirror's main, so the mirror head was never in
+    the source. A mirror must never run Actions. When a sync finds
+    them enabled it re-disables them and reads the setting back; a
+    mirror that stays enabled fails the sync loudly instead of
+    silently diverging again. Returns True when a re-disable was
+    needed, False when Actions were already disabled."""
+    if not actions_enabled(repository):
+        return False
+    _gh(
+        [
+            f"repos/{repository}/actions/permissions",
+            "--method",
+            "PUT",
+            "-F",
+            "enabled=false",
+        ]
+    )
+    if actions_enabled(repository):
+        raise RuntimeError(
+            f"Actions still enabled on {repository} after re-disable attempt; "
+            "mirror workflows can commit bot commits into the mirror (see #17325)"
+        )
+    return True
+
+
 def sync_mirror(source, destination):
     """Push all source refs and verify the destination has the identical set."""
     if not valid_mirror(source):
@@ -159,6 +200,11 @@ def sync_mirror(source, destination):
             "destination refs differ after mirror push "
             f"(missing={missing[:5]}, extra={extra[:5]}, changed={changed[:5]})"
         )
+    if repository:
+        # The refs now match, but the mirror is only safe while its own
+        # Actions stay disabled (#18167): an enabled mirror re-diverges
+        # itself with bot commits between syncs (#17325).
+        ensure_actions_disabled(repository)
     return {"status": "verified", "refs": len(expected)}
 
 
