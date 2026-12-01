@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1707,6 +1707,15 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "pm-stack.aggregator.install-rehearsal",
+      "paths": ["pm-stack/aggregator/test/install-rehearsal.sh"],
+      "invocation": "bash pm-stack/aggregator/test/install-rehearsal.sh",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18101],
+      "reason": "Registered by #18101 (boundary-external census, lane 0900-JV): the aggregator's hermetic deployment-rehearsal suite (stubbed external commands, isolated HOME, layout assertions plus failing-sops negative controls) is executed by no venue — the package's test script is plain `bun test`, which does not run shell scripts, and repo-wide search finds the file referenced by no workflow, script, or doc outside historical census material. The suite runs only when a human runs it by hand. Boundary-external: the checker's on-disk discovery did not surface it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "nixos.pm-stack.aggregator-readiness",
