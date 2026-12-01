@@ -15,70 +15,24 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 WORKFLOW_SPECS: dict[str, dict[str, object]] = {
     "atlas-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book atlas",
-        "required_paths": [
-            "pkgs/atlas-search/book.toml",
-            "pkgs/atlas-search/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/atlas-docs.yml",
-        ],
     },
     "code-book-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py",
-        "required_paths": [
-            "pkgs/code-book/book.toml",
-            "pkgs/code-book/book/**",
-            "pkgs/bedside-and-away/WORK-GRAPH.md",
-            "doc/agents/priority-playbook.md",
-            "scripts/docs-check/**",
-            ".github/workflows/code-book-docs.yml",
-        ],
     },
     "fleet-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book fleet",
-        "required_paths": [
-            "pkgs/fleet/book.toml",
-            "pkgs/fleet/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/fleet-docs.yml",
-        ],
     },
     "id-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book id",
-        "required_paths": [
-            "pkgs/id/book.toml",
-            "pkgs/id/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/id-docs.yml",
-        ],
     },
     "lab-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book lab",
-        "required_paths": [
-            "pkgs/lab/book.toml",
-            "pkgs/lab/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/lab-docs.yml",
-        ],
     },
     "mcpx-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py",
-        "required_paths": [
-            "pkgs/mcpx/book.toml",
-            "pkgs/mcpx/docs/**",
-            "pkgs/mcpx/README.md",
-            "pkgs/mcpx/docs.nix",
-            "scripts/docs-check/**",
-            ".github/workflows/mcpx-docs.yml",
-        ],
     },
     "pm-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book pm-stack",
-        "required_paths": [
-            "pm-stack/book.toml",
-            "pm-stack/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/pm-docs.yml",
-        ],
     },
 }
 
@@ -146,16 +100,16 @@ class DocsWorkflowTests(unittest.TestCase):
                 self.assertIsInstance(triggers, dict, msg=f"Missing `on:` in {filename}")
                 assert isinstance(triggers, dict)
 
-                # Triggers: push, pull_request (with paths), schedule (cron), workflow_dispatch
+                # Triggers: push, schedule (cron), workflow_dispatch.
+                # House CI policy (.github/ci-policy.md, owner rulings
+                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
+                # on main (nightly schedule + push for deploy workflows)
+                # and manual dispatch only. Asserting the absence of a
+                # pull_request trigger keeps this suite aligned with
+                # that policy (#18193).
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
-
-                self.assertIn("pull_request", triggers)
-                pr_cfg = triggers["pull_request"]
-                self.assertEqual(pr_cfg["branches"], ["main"])
-                pr_paths = pr_cfg["paths"]
-                for req_path in spec["required_paths"]:  # type: ignore[attr-defined]
-                    self.assertIn(req_path, pr_paths)
+                self.assertNotIn("pull_request", triggers)
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]
