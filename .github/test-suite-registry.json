@@ -3023,6 +3023,27 @@
         17915
       ],
       "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all — the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.muse-handoff-worker",
+      "paths": [
+        "scripts/muse/handoff/worker/release-contract.test.mjs",
+        "scripts/muse/handoff/worker/version.test.mjs",
+        "scripts/muse/handoff/worker/workflow-guards.test.mjs"
+      ],
+      "invocation": "node --test scripts/muse/handoff/worker/release-contract.test.mjs scripts/muse/handoff/worker/version.test.mjs scripts/muse/handoff/worker/workflow-guards.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/muse-handoff-worker-tests.yml",
+        "job_step": "muse-handoff-worker: test suites / Run the handoff Worker test suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17896,
+        17944
+      ],
+      "notes": "Added by #17944: the muse handoff Worker suites (12 node:test tests over release-contract.mjs — the module the production muse-handoff-upload/promote workflows execute live — the Worker version answer, and the release workflows' safety shape) were wired in muse-handoff-worker-tests.yml by #17896 (PR #17900; verification run 46543235518 at head 19b522dbf: tests 12 / pass 12 / fail 0, read firsthand) but had no registry entry at all, so the suite was invisible to the registry. The workflow asserts each suite file exists before running node --test. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
