@@ -3639,6 +3639,27 @@
       "notes": "Registered by #17972: the drift-issue finder suite (stubbed gh, no credentials) was already wired in the bws-freshness.yml fixture-tests job (nightly schedule + dispatch; scheduled main run green 2026-11-30T19:29:37Z, run 46495796990, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this lib/ family. The workflow's live-check job stays deliberately disabled pending a BWS-holding runner (#5451) and is not part of this entry. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.tests.guards",
+      "paths": [
+        "pm-stack/tests/test_closure_watchdog.py",
+        "pm-stack/tests/test_invariant_sweeper_timeouts.py",
+        "pm-stack/tests/test_kaneo_sync_guard.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pm-stack/tests -p 'test_closure_watchdog.py' && python3 -m unittest discover -s pm-stack/tests -p 'test_invariant_sweeper_timeouts.py' && python3 -m unittest discover -s pm-stack/tests -p 'test_kaneo_sync_guard.py'",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test closure watchdog Python suite (#17746) + Test invariant sweeper timeouts Python suite (#17746) + Test kaneo sync guard Python suite (#17746)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17981,
+        17746
+      ],
+      "notes": "Added by #17981: the three guard suites wired by #17746 as individual pm-stack-tests.yml steps (each step asserts the file exists before its unittest discover run) had no registry entry in any status; the fourth suite in pm-stack/tests, test_host_health_collector.py, is registered separately as pm-stack.host-health-collector. Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) all three steps concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.claimant.hermetic",
       "paths": [
         "pm-stack/opencode-claimant/run_hermetic_tests.py",
