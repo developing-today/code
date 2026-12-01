@@ -2619,6 +2619,20 @@
       "related_issues": [17793]
     },
     {
+      "id": "doc.graph-encoding-bakeoff",
+      "paths": ["doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/test_validate_real_encoding_bakeoff.py"],
+      "invocation": "python3 -I -m unittest discover -s doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph -p 'test_validate_real_encoding_bakeoff.py' -v && python3 -I doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/validate_real_encoding_bakeoff.py --check-committed",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run graph encoding bake-off report check (#10219)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it, and also runs the bake-off validator with --check-committed against the committed results) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18055 (boundary-external census, lane 0900-JO). The registry records configuration, not an automatic coverage claim.",
+      "related_issues": [10219, 18055]
+    },
+    {
       "id": "fleet.book.backup-inventory",
       "paths": ["pkgs/fleet/book/operations/backup-inventory.test.sh"],
       "invocation": "bash pkgs/fleet/book/operations/backup-inventory.test.sh",
