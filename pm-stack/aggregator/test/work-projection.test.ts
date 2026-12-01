@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { projectWorkView, type WorkProjectionInput } from "../src/work-projection.ts";
+import {
+  buildLifecycleEvidence,
+  LIFECYCLE_STALE_AFTER_MS,
+  projectWorkView,
+  type WorkProjectionInput,
+} from "../src/work-projection.ts";
+import { projectLifecycleColumn } from "../src/work-lifecycle-policy.ts";
 
 // #9468 MOB-01 — versioned canonical work read model and provenance.
 // Oracle: the #9201 design §3.1 rules, exercised as a deterministic
@@ -300,5 +306,84 @@ describe("column projection matrix (oracle: design §3.1)", () => {
       project_area: { value: "PM Stack", source: "github_project_4", freshness: "stale" },
     });
     expect(stale.facts.project_area).toMatchObject({ value: "PM Stack", freshness: "stale" });
+  });
+});
+
+describe("mob02 wiring (#9469 remainder): column and claim come from the lifecycle policy", () => {
+  test("projection_matches_projectLifecycleColumn_on_the_matrix", () => {
+    const cases: WorkProjectionInput[] = [
+      base,
+      { ...base, github_state: { value: "closed", source: "github" } },
+      { ...base, github_state: { value: "closed", source: "github" }, completion: { verified_terminal_receipt: true } },
+      { ...base, queue: { eligible: true, high_or_above: true, parked: { reason: "waiting on vendor" } } },
+      { ...base, queue: { eligible: true, hard_blocker_refs: ["fleet://work/9"] } },
+      { ...base, queue: { eligible: true, high_or_above: true } },
+      { ...base, queue: { eligible: true } },
+      { ...base, queue: { eligible: true, manual_only: true }, dispatch_directive: { value: "do_now", source: "fleet" } },
+      { ...base, triage_required: true },
+      {
+        ...base,
+        claim: { state: "claimed", worker: "lane-1", fresh: true, session_binding: "verified" },
+        session: { value: { provider: "opencode", state: "active" }, source: "session-adapter" },
+      },
+      {
+        ...base,
+        claim: { state: "claimed", worker: "lane-1", fresh: true, session_binding: "unknown" },
+        session: { value: { provider: "slack", state: "posted" }, source: "session-adapter" },
+      },
+    ];
+    for (const input of cases) {
+      const policy = projectLifecycleColumn(buildLifecycleEvidence(input), {
+        now: GEN,
+        stale_after_ms: LIFECYCLE_STALE_AFTER_MS,
+      });
+      const view = projectWorkView(input);
+      expect(view.projection.column).toBe(policy.column ?? "Backlog");
+      expect(view.projection.reason_codes).toEqual(policy.reason_codes);
+    }
+  });
+
+  test("build_lifecycle_evidence_maps_the_existing_projection_facets", () => {
+    const ev = buildLifecycleEvidence({
+      ...base,
+      queue: { eligible: true, high_or_above: true, parked: { reason: "waiting on vendor", checkpoint_ref: "cp-1" } },
+      claim: { state: "claimed", worker: "lane-1", lane: "xaltha", fresh: true, session_binding: "verified" },
+      session: { value: { provider: "opencode", state: "active" }, source: "session-adapter" },
+      github_state: { value: "open", source: "github" },
+      completion: { verified_terminal_receipt: false },
+      triage_required: false,
+    });
+    // Held wins the stored broker status even over a live claim (R2/R3).
+    expect(ev.broker.state).toBe("present");
+    if (ev.broker.state === "present" && ev.broker.value) {
+      expect(ev.broker.value.status).toBe("parked");
+      expect(ev.broker.value.park?.reason).toBe("waiting on vendor");
+      expect(ev.broker.value.park?.checkpoint_ref).toBe("cp-1");
+      expect(ev.broker.value.worker_id).toBe("lane-1");
+      // A fresh claim is encoded as a lease live at the read (record §3.1 step 3).
+      expect(Date.parse(ev.broker.value.lease_until ?? "")).toBeGreaterThan(Date.parse(GEN));
+      expect(ev.broker.value.binding.progress_session_id).toBe("projection-session:opencode");
+    }
+    expect(ev.sessions.state).toBe("present");
+    if (ev.sessions.state === "present") {
+      expect(ev.sessions.value[0]?.bound_work).toEqual({ authority_id: "fleet-authority", work_id: "9468" });
+      expect(ev.sessions.value[0]?.state).toBe("active");
+    }
+    expect(ev.remote.state === "present" && ev.remote.value.issue_state).toBe("open");
+    expect(ev.policy.high_or_above.state === "present" && ev.policy.high_or_above.value).toBe(true);
+    expect(ev.policy.triage_required.state === "present" && ev.policy.triage_required.value).toBe(false);
+    expect(ev.completion.state === "present" && ev.completion.value.verified_terminal_receipt).toBe(false);
+  });
+
+  test("triage_precedes_ready_per_the_record_precedence", () => {
+    // Record precedence (MOB-02): Triage (R6) fires before Ready (R7);
+    // the pre-wiring inline projection had them the other way round.
+    const view = projectWorkView({
+      ...base,
+      queue: { eligible: true, high_or_above: true },
+      triage_required: true,
+    });
+    expect(view.projection.column).toBe("Inbox/Triage");
+    expect(view.projection.reason_codes).toContain("triage_required");
   });
 });
