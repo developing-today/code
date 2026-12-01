@@ -48,6 +48,10 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
     storage: {
       d1_bound: config.d1Bound,
       metadata_durable: config.d1Bound,
+      // The feed door's durability (#18229): whether FEED_KV is
+      // bound, which is exactly when buildDeps resolves
+      // KvFeedStore over the fixture.
+      feed_kv_bound: config.feedKvBound,
     },
   };
 }

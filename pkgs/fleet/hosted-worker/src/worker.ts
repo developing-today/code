@@ -29,6 +29,7 @@ import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
+import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
@@ -81,6 +82,14 @@ const secretsStore = new FixtureSecretsStore();
 // the Worker holds this one fixture instance at module scope,
 // with the isolate-lifetime semantics of the other seams.
 const decisionsStore = new FixtureDecisionsStore();
+
+// Feed store seam (#18229), behind the FeedStore interface in
+// src/feed-door.ts. With the FEED_KV binding present, buildDeps
+// resolves KvFeedStore over that namespace — the Cloudflare-side
+// home of the one published feed projection; without it, the
+// Worker holds this one fixture instance at module scope, with
+// the isolate-lifetime semantics of the other seams.
+const feedStore = new FixtureFeedStore();
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -170,6 +179,10 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // holds the decisions_* tables; absent the binding, the module
   // fixture stands in.
   const resolvedDecisionsStore: DecisionsStore = env.QUEUE_D1 ? openD1DecisionsStore(env.QUEUE_D1) : decisionsStore;
+  // Feed store selection (#18229): the bound KV namespace is the
+  // Cloudflare-side store; absent the binding, the module
+  // fixture stands in.
+  const resolvedFeedStore: FeedStore = env.FEED_KV ? new KvFeedStore(env.FEED_KV) : feedStore;
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -191,6 +204,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
+    feedStore: resolvedFeedStore,
   };
 }
 

@@ -147,6 +147,12 @@ export const HOSTED_DOORS: HostedDoor[] = [
     fillingIssue: "#18224",
     state: "live",
   },
+  {
+    id: "feed",
+    routes: ["POST /v1/feed/publish", "GET /v1/feed", "GET /v1/feed/health"],
+    fillingIssue: "#18229",
+    state: "live",
+  },
 ];
 
 interface NativeDomain {
