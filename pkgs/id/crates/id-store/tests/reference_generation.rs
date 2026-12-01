@@ -13,9 +13,9 @@
 //! agreement after every step. No R2 conditional delete is assumed:
 //! deletes are ordinary, addressed by the captured key alone.
 //!
-//! The module is not exported yet (slice 9110-09 wires the public
-//! exports), so this test includes `src/reference_generation.rs` by
-//! path, as with `graph_gc`.
+//! The module is declared at the id-store crate root (#18209); the
+//! facade re-exports are slice 9110-09's. This test includes
+//! `src/reference_generation.rs` by path, as with `graph_gc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
