@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 16,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -514,12 +514,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "unit job",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The canonical test workflow is disabled; Nix sandbox exclusions are documented under #2686."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite; Nix sandbox exclusions are documented under #2686. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.go.e2e",
@@ -528,12 +528,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "e2e job",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The only registered shard venue is disabled_manually (#1994)."
+      "reason": "The mcpx-test shard venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite (#1994). The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.go.stress",
@@ -542,12 +542,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "stress-pr / stress-nightly",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "Non-gating flake-detection venue is disabled (#1973)."
+      "reason": "The mcpx workflow's non-gating flake-detection venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite (#1973). The earlier disabled claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.gotest-report",
@@ -556,12 +556,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "test / Unit and end-to-end tests",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The registered mcpx workflow is disabled_manually."
+      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-untracked",
@@ -570,13 +570,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "Affected-test selector regressions",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "related_issues": [3320],
-      "reason": "The registered mcpx-test workflow is disabled_manually."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-run-injection",
@@ -585,13 +585,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "Affected run-injection regressions (#5649)",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "related_issues": [5649],
-      "reason": "The registered mcpx-test workflow is disabled_manually."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-embeds",
@@ -614,12 +614,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "plugin / bun test",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The registered v1 plugin workflow is disabled_manually.",
+      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
       "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
     },
     {
@@ -786,10 +786,15 @@
       "id": "pm-stack.tailnet-bindings",
       "paths": ["pm-stack/scripts/tailnet-bindings.test.sh"],
       "invocation": "bash pm-stack/scripts/tailnet-bindings.test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 5993,
-      "reason": "No workflow invokes this suite; self-skip must not count as green (#5993)."
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test tailnet-bindings script",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5993, 17860],
+      "notes": "Truthed by #17860: the tailnet-bindings suite was already wired in pm-stack-tests.yml (step asserts the file exists, runs it, and fails the job on a non-zero exit or a SKIP line — the self-skip the old reason worried about cannot count as green there) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "opencode-config-normalize",
@@ -833,16 +838,49 @@
       "notes": "Truthed by #17852: the runtime-contract suite (5 tests) was already wired in id-mail-worker-tests.yml (job id-mail-worker-tests asserts runtime.test.mjs exists before running npm test, whose script runs runtime.test.mjs with the sibling worker suites) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "id-mail.upload-version",
+      "paths": ["nixos/services/id-mail/worker/upload-version.test.mjs"],
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6351, 17914],
+      "notes": "Registered by #17914: the upload-version suite (11 tests probing upload-version.mjs argument handling and upload-only behaviour with a stubbed cf binary) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id-mail.promote",
+      "paths": ["nixos/services/id-mail/worker/promote.test.mjs"],
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6351, 17914],
+      "notes": "Registered by #17914: the promote suite (4 tests pinning promotion provenance and manifest validation in promote.mjs / verify-upload-run.mjs) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "quota-exporters",
       "paths": [
         "pm-stack/opencode-usage-export/opencode-usage-export.test.mjs",
         "pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs"
       ],
-      "invocation": "Node/Bun tests; exact per-package commands not established",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6084,
-      "reason": "Two exporter suites have no venue."
+      "invocation": "node --test pm-stack/opencode-usage-export/opencode-usage-export.test.mjs && node --test pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test opencode-usage-export suite; test / Test cloudflare-export suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6084, 17860],
+      "notes": "Truthed by #17860: both exporter suites were already wired in pm-stack-tests.yml (dedicated node --test steps under a Node 24 setup step) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "github-backup.worker",
@@ -2597,6 +2635,22 @@
       "related_issues": [17766]
     },
     {
+      "id": "infra.fleet-queue-backup",
+      "paths": [
+        "infra/fleet-queue-backup/tests/test_*.py"
+      ],
+      "invocation": "python3 -I infra/fleet-queue-backup/tests/test_<suite>.py (one process per test file, looped by the venue)",
+      "venue": {
+        "workflow": ".github/workflows/fleet-queue-backup-tests.yml",
+        "job_step": "test / unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17922],
+      "notes": "Registered by #17922 (boundary-external orphan census, lane 0900-IC): the suite was already wired in its dedicated workflow (active; latest main runs 46523437097 and 46315930222 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.laptop-db-backup.import",
       "paths": [
         "infra/laptop-db-backup/tests/test_import_to_turso.py"
@@ -2814,6 +2868,25 @@
         17775
       ],
       "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "openclaw.acpx-wrapper",
+      "paths": [
+        "home/openclaw/acpx/muse-agent-acp-wrapper.test.mjs"
+      ],
+      "invocation": "node --test home/openclaw/acpx/muse-agent-acp-wrapper.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/acpx-wrapper-tests.yml",
+        "job_step": "acpx-wrapper-tests / Run the acpx muse wrapper suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14757,
+        17915
+      ],
+      "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all — the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
