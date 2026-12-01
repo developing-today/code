@@ -75,6 +75,7 @@ import {
   next,
   kvStore,
   HandOver,
+  type Mirror,
   Mirrors,
   StoredRecords,
   withMachine,
@@ -344,6 +345,10 @@ export class Edge {
               // it: said, with this side's last copy if it has one,
               // until a machine's comes.
               const away = this.unread.has(name);
+              // Sessions are every reporting machine's own (#13491):
+              // the shared copy is the first machine's, and each
+              // enrolled machine's own copy joins it, by machine.
+              if (name === "sessions") return this.sessionsStamped(m, away);
               if (!m) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
               if (m.own && away) return new Stamped(m.data, m.at, REFUSED_READ);
               // With the laptop's own word on whether it could still read it.
@@ -503,7 +508,14 @@ export class Edge {
         this.machine = null;
         this.hostSettingsRev = null;
       },
-      onMachineRemoved: (kid) => this.machineSeen.delete(kid),
+      onMachineRemoved: async (kid) => {
+        this.machineSeen.delete(kid);
+        // A removed machine's own sessions copy goes with it (#13491):
+        // sessions are that machine's live state, not the app's shared
+        // state, so they stop being shown as its.
+        await this.mirrors.forget(`sessions:${kid}`);
+        await this.docs.reread(["sessions"]);
+      },
     });
     this.heldStore = new HeldStore(
       {
@@ -599,8 +611,59 @@ export class Edge {
     return this.machines.lastQueueTransport();
   }
 
-  /** Sections from the host, taken in; returns the names that changed. */
-  private async take(sections: unknown): Promise<string[]> {
+  /** The sessions section, across machines (#13491): the first
+   * machine's copy is the shared one; every enrolled machine's own
+   * copy (`sessions:<kid>`, kept by `take`) joins it. Each entry is
+   * tagged with the name of the machine it runs on, and `machines`
+   * says how much each machine carries, so the screen can show the
+   * sessions by machine. With no enrolled machine's copy kept, the
+   * shared copy is served exactly as it was reported. */
+  private async sessionsStamped(shared: Mirror | null, away: boolean): Promise<Stamped> {
+    const parts: { name: string; at: number; data: unknown }[] = [];
+    if (shared && !shared.own) {
+      parts.push({ name: this.machine?.name ?? "A machine", at: shared.at, data: shared.data });
+    }
+    for (const enrolled of ((await this.kv.get("machines:index")) as string[] | undefined) ?? []) {
+      const copy = await this.mirrors.mirror(`sessions:${enrolled}`);
+      if (!copy) continue;
+      const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
+      parts.push({ name: machineReport(kept?.machine)?.name ?? "A machine", at: copy.at, data: copy.data });
+    }
+    if (parts.length === 0) {
+      if (!shared) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
+      if (shared.own && away) return new Stamped(shared.data, shared.at, REFUSED_READ);
+      return new Stamped(shared.data, shared.at, this.confirmed["sessions"]?.error ?? null);
+    }
+    const moving: Record<string, unknown>[] = [];
+    const waiting: Record<string, unknown>[] = [];
+    const machines: { name: string; moving: number; waiting: number }[] = [];
+    for (const part of parts) {
+      const said = (part.data ?? {}) as { moving?: unknown; waiting?: unknown };
+      const mv = Array.isArray(said.moving) ? said.moving : [];
+      const wt = Array.isArray(said.waiting) ? said.waiting : [];
+      for (const entry of mv)
+        if (entry && typeof entry === "object") moving.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      for (const entry of wt)
+        if (entry && typeof entry === "object") waiting.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      machines.push({ name: part.name, moving: mv.length, waiting: wt.length });
+    }
+    moving.sort((a, b) => String(b.last ?? "").localeCompare(String(a.last ?? "")));
+    machines.sort((a, b) => a.name.localeCompare(b.name));
+    return new Stamped(
+      { moving, waiting, machines },
+      Math.max(...parts.map((p) => p.at)),
+      this.confirmed["sessions"]?.error ?? null,
+    );
+  }
+
+  /** Sections from the host, taken in; returns the names that changed.
+   * `from` says which machine reported them, when the caller knows:
+   * a machine's sessions are kept as that machine's own copy
+   * (`sessions:<kid>`), never in the shared copy, so two machines'
+   * sessions are both kept and shown by machine (#13491). Reports
+   * whose machine is unknown (the relayed-action answer) keep the
+   * shared copies, as before. */
+  private async take(sections: unknown, from?: { kid: string; first: boolean }): Promise<string[]> {
     const names: string[] = [];
     if (!Array.isArray(sections)) return names;
     const cfg = await this.config();
@@ -610,7 +673,8 @@ export class Edge {
       // What this side reads itself is not taken from a machine: two
       // sources for one section would take turns being shown.
       if (this.owns(raw.name, cfg)) continue;
-      const have = await this.mirrors.mirror(raw.name);
+      const keptAs = raw.name === "sessions" && from && !from.first ? `sessions:${from.kid}` : raw.name;
+      const have = await this.mirrors.mirror(keptAs);
       // An older read never replaces a newer one. (A copy this side read
       // itself, while it could, gives way to the machine's whenever it
       // comes: this side is no longer reading it.)
@@ -621,7 +685,7 @@ export class Edge {
       // as current through `confirmed` (see `mirror`), not stored.
       if (have && !have.own && have.hash === raw.hash) continue;
       await this.mirrors.putMirror({
-        name: raw.name,
+        name: keptAs,
         at: Math.min(raw.at, this.now()),
         hash: raw.hash,
         data: raw.data,
@@ -1437,7 +1501,7 @@ export class Edge {
       told.push({ name, healthChanged: (this.confirmed[name]?.error ?? null) !== error });
       this.confirmed[name] = { hash: theirs.hash, at: Math.min(theirs.at, now), error };
     }
-    const changed = await this.take(msg.sections);
+    const changed = await this.take(msg.sections, { kid, first });
     await this.phones.devices.mergeLinks(msg.phones);
     // A section that has not changed is not sent again: the copy here is
     // as current as the host says, and as healthy.

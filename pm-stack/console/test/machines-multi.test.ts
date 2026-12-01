@@ -114,7 +114,14 @@ async function syncAs(
   pair: { publicJwk: { kty: "EC"; crv: "P-256"; x: string; y: string }; privateJwk: JsonWebKey },
   name: string,
   at: number,
-  options: { actions?: string[]; legacy?: boolean; acks?: { id: string; ok: boolean }[]; tree?: string } = {},
+  options: {
+    actions?: string[];
+    legacy?: boolean;
+    acks?: { id: string; ok: boolean }[];
+    tree?: string;
+    sections?: { name: string; at: number; hash: string; data: unknown }[];
+    reportSections?: string[];
+  } = {},
 ) {
   const kid = await keyId(pair.publicJwk);
   const body = new TextEncoder().encode(
@@ -122,10 +129,18 @@ async function syncAs(
       v: 1,
       at,
       ...(options.tree ? { tree: options.tree } : {}),
-      ...(options.legacy ? {} : { machine: { name, actions: options.actions ?? ["task.move"], sections: ["board"] } }),
+      ...(options.legacy
+        ? {}
+        : {
+            machine: {
+              name,
+              actions: options.actions ?? ["task.move"],
+              sections: options.reportSections ?? ["board"],
+            },
+          }),
       config: s.edgeConfig,
-      sections: [],
-      have: {},
+      sections: options.sections ?? [],
+      have: Object.fromEntries((options.sections ?? []).map((x) => [x.name, { hash: x.hash, at: x.at }])),
       acks: options.acks ?? [],
       phones: { devices: [], removed: [] },
     }),
@@ -270,6 +285,109 @@ describe("key-bound multi-machine routing (#13492 slice 2)", () => {
     expect(await (await sync(first, ["task.move"])).json()).toMatchObject({
       commands: [{ id: "00000000-0000-4000-8000-000000000003", forKid: firstKid }],
     });
+  });
+});
+
+describe("sessions across machines (#13491)", () => {
+  test("the core document carries every reporting machine's sessions, each tagged with its machine", async () => {
+    // Oracle: #13491 — sessions are known only to the machine running
+    // them; with more than one machine the screen shows them by
+    // machine. Before this slice the edge kept one shared sessions
+    // copy, so the last machine to report replaced the others'.
+    const s = await setup();
+    const first = await newKeyPair();
+    const second = await newKeyPair();
+    const secondKid = await keyId(second.publicJwk);
+    await s.edge.fetch(
+      new Request("https://pm.internal/internal/key", {
+        method: "POST",
+        body: JSON.stringify({ key: first.publicJwk }),
+      }),
+    );
+    s.now.t += 1000;
+    expect((await syncAs(s, first, "laptop", s.now.t)).res.status).toBe(200);
+    const { code } = (await (await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} })).json()) as {
+      code: string;
+    };
+    expect(
+      (
+        await s.edge.fetch(
+          new Request(`https://${HOST}/console/edge/enroll`, {
+            method: "POST",
+            body: JSON.stringify({ key: second.publicJwk, code }),
+          }),
+        )
+      ).status,
+    ).toBe(200);
+
+    const moving = (id: string, last: string) => ({
+      id,
+      title: `session ${id}`,
+      agent: "xaltha",
+      model: "m",
+      where: "code/pm-stack",
+      last,
+      tools: 0,
+      messages: 1,
+    });
+    const report = async (
+      pair: typeof first,
+      name: string,
+      hash: string,
+      data: unknown,
+    ) => {
+      s.now.t += 1000;
+      const res = (
+        await syncAs(s, pair, name, s.now.t, {
+          reportSections: ["board", "sessions"],
+          sections: [{ name: "sessions", at: s.now.t, hash, data }],
+        })
+      ).res;
+      expect(res.status).toBe(200);
+    };
+    // The laptop reports first, the desktop second: the desktop's
+    // report must not replace the laptop's sessions.
+    await report(first, "laptop", "hash-laptop-1", {
+      moving: [moving("s-laptop", "2026-11-22T11:59:00Z")],
+      waiting: [{ id: "w-laptop", title: "needs the owner", ref: "issue/1", why: "a decision" }],
+    });
+    await report(second, "desktop", "hash-desktop-1", {
+      moving: [moving("s-desktop", "2026-11-22T11:58:00Z")],
+      waiting: [],
+    });
+
+    const core = async () =>
+      (await (await s.ownerBrowse("/console/api/doc/core")).json()) as {
+        sessions: {
+          moving: { id: string; machine?: string }[];
+          waiting: { id: string; machine?: string }[];
+          machines?: { name: string; moving: number; waiting: number }[];
+        } | null;
+      };
+    const sessions = (await core()).sessions;
+    expect(sessions).not.toBeNull();
+    // Both machines' moving sessions, newest activity first, each
+    // saying which machine it runs on.
+    expect(sessions!.moving.map((m) => [m.id, m.machine])).toEqual([
+      ["s-laptop", "laptop"],
+      ["s-desktop", "desktop"],
+    ]);
+    expect(sessions!.waiting.map((m) => [m.id, m.machine])).toEqual([["w-laptop", "laptop"]]);
+    expect(sessions!.machines).toEqual([
+      { name: "desktop", moving: 1, waiting: 0 },
+      { name: "laptop", moving: 1, waiting: 1 },
+    ]);
+    // The merged answer is kept across the edge's own restarts: the
+    // per-machine copies are in storage, not in this object's memory.
+    s.restart();
+    expect((await core()).sessions!.moving.map((m) => m.id).sort()).toEqual(["s-desktop", "s-laptop"]);
+    // A removed machine's sessions leave with it: they were that
+    // machine's live state, not the app's shared state.
+    const removeRes = await s.ownerBrowse(`/console/api/machines/${secondKid}`, { method: "DELETE" });
+    expect(removeRes.status).toBe(200);
+    const after = (await core()).sessions!;
+    expect(after.moving.map((m) => [m.id, m.machine])).toEqual([["s-laptop", "laptop"]]);
+    expect(after.machines).toEqual([{ name: "laptop", moving: 1, waiting: 1 }]);
   });
 });
 

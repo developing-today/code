@@ -45,7 +45,7 @@ export interface MachineHost {
   ready(): Promise<void>;
   schedule(cfg: EdgeConfig | null): Promise<void>;
   onFirstMachineRemoved(): void;
-  onMachineRemoved(kid: string): void;
+  onMachineRemoved(kid: string): void | Promise<void>;
 }
 
 export class MachineStore {
@@ -156,7 +156,7 @@ export class MachineStore {
       const index = new Set(((await this.host.kv.get("machines:index")) as string[] | undefined) ?? []);
       index.delete(kid);
       await this.host.kv.put("machines:index", [...index].sort());
-      this.host.onMachineRemoved(kid);
+      await this.host.onMachineRemoved(kid);
     }
     await this.host.kv.put(`revoked:${kid}`, { at: this.host.now(), by });
     await this.host.audit({
