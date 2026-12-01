@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 15,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1149,9 +1149,10 @@
       "id": "github-backup.worker",
       "paths": [
         "infra/github-backup/worker/test/index.test.mjs",
-        "infra/github-backup/worker/test/release-version.test.mjs"
+        "infra/github-backup/worker/test/release-version.test.mjs",
+        "infra/github-backup/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs",
+      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs infra/github-backup/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "Run the github-backup Worker tests (node --test)",
@@ -4107,6 +4108,38 @@
         18030
       ],
       "notes": "Boundary-external suites: wired by #17727 in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "sigterm-witness.check",
+      "paths": [
+        "pkgs/sigterm-witness/check.sh",
+        "pkgs/sigterm-witness/sigterm-witness.c"
+      ],
+      "invocation": "bash ./check.sh ./sigterm-witness (pkgs/sigterm-witness/package.nix checkPhase, doCheck = true, when the derivation is built)",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [
+        8777,
+        10386,
+        18046
+      ],
+      "reason": "Registered by #18046 (boundary-external census, lane 0900-JN): the suite is wired only as the Nix checkPhase of the sigterm-witness derivation, which is consumed solely by nixos/services/pm-stack/default.nix via callPackage for the laptop NixOS configuration; no GitHub Actions workflow builds that derivation or names the suite, so no registry-mappable venue executes it in CI. It runs when the laptop configuration is built. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
+    },
+    {
+      "id": "just-recipes-root.drift-guard",
+      "paths": [
+        "scripts/just-recipes-root-check-test.sh",
+        "scripts/just-recipes-root-check.sh"
+      ],
+      "invocation": "just-recipes-root-drift root flake check (lib/default.nix): the runCommand copies justfile, root.just, just-recipes.json, pkgs/id/justfile and both scripts into a tree, then runs bash scripts/just-recipes-root-check.sh and bash scripts/just-recipes-root-check-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [
+        8029,
+        10948,
+        18064
+      ],
+      "reason": "Registered by #18064 (boundary-external census, lane 0900-JN): the suite executes only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow names that check or the suite (nix-ci.yml runs the full flake check nightly without naming it), so there is no registry-mappable venue today. The pkgs/id counterpart is registered separately as id.just-recipes.drift-guard. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
     },
     {
       "id": "dot-bridge.python",
