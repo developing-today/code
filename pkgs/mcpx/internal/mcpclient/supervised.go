@@ -537,8 +537,10 @@ func RunSupervisor(opts SupervisorOptions) error {
 // supervisor-side restart (#9963) can launch a fresh set for the new
 // child while the old set is still draining.
 func (s *supervisor) launchWatchers(gen int, pumpDone, waitDone chan struct{}) {
+	s.mu.Lock()
 	child := s.child
 	outR := s.stdoutR
+	s.mu.Unlock()
 	go s.pumpStdout(outR, pumpDone)
 	go func() {
 		err := child.Wait()
@@ -612,6 +614,27 @@ func (s *supervisor) spawnChild() error {
 		return fmt.Errorf("start %s: %w", opts.Command, startErr)
 	}
 	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		// The supervisor started shutting down (for example via watchOwner)
+		// while cmd.Start() was in flight: never publish or leak this child.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		reaped := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(reaped)
+		}()
+		select {
+		case <-reaped:
+		case <-time.After(2 * time.Second):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-reaped
+		}
+		_ = stdinW.Close()
+		_ = outR.Close()
+		_ = errR.Close()
+		return errors.New("supervisor closing")
+	}
 	s.child = cmd
 	s.stdin = stdinW
 	// The stdout pump reads outR; keep it on the supervisor.
@@ -768,9 +791,13 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	pid := 0
+	if s.child != nil && s.child.Process != nil {
+		pid = s.child.Process.Pid
+	}
 	reply := supervisorReply{
 		Version:      SupervisorProtocolVersion,
-		PID:          s.child.Process.Pid,
+		PID:          pid,
 		DroppedBytes: s.buf.Dropped(),
 		ChildState:   "running",
 	}
@@ -797,6 +824,7 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 	if reply.ChildState == "exited" {
 		s.reported = true
 	}
+	stdin := s.stdin
 	s.mu.Unlock()
 	werr := w.flushLocked(reply, buffered)
 	w.mu.Unlock()
@@ -805,17 +833,18 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		return
 	}
 	if reply.ChildState == "exited" {
-		// This attach was the reporting handshake: the exit has now
-		// been reported once, and the connection closing is the end.
-		// finishWhenDone observes exited && detached and returns.
-		go func() {
-			_, _ = io.Copy(io.Discard, r)
-			s.detach(w)
-		}()
+		// This attach was a one-shot exit report: the reply and any
+		// buffered output are already flushed to the socket. Detach
+		// and close synchronously before returning to Accept so an
+		// immediate redial or restart (#17226 / #16797) never races
+		// with an async detach goroutine and trips "already attached".
+		// finishWhenDone keeps the listener open for the rest of the
+		// report grace because s.reported is true.
+		s.detach(w)
 		return
 	}
 	go func() {
-		_, _ = io.Copy(s.stdin, r)
+		_, _ = io.Copy(stdin, r)
 		// The daemon detached (clean close or death). The child's
 		// stdin stays open: EOF there is a lifecycle signal a
 		// supervised child must not see just because a daemon left.
@@ -858,23 +887,22 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 	_ = conn.Close()
 	go func() {
 		s.mu.Lock()
+		child := s.child
+		exited := s.exited
 		waitDone := s.waitDone
 		s.mu.Unlock()
-		s.killChild(syscall.SIGTERM, 2*time.Second, waitDone)
+		if !exited {
+			killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
+		}
 	}()
 }
 
-// killChild signals the current child's process group and escalates
-// to SIGKILL if the child has not exited within grace. waitDone is
-// the channel the child's wait goroutine closes — passed explicitly
-// because a restart replaces the struct's channels before it kills
-// the old child.
-func (s *supervisor) killChild(sig syscall.Signal, grace time.Duration, waitDone chan struct{}) {
-	s.mu.Lock()
-	child := s.child
-	exited := s.exited
-	s.mu.Unlock()
-	if child == nil || child.Process == nil || exited {
+// killChildProcess signals the given child's process group and
+// escalates to SIGKILL if the child has not exited within grace.
+// Taking child and waitDone together guarantees a concurrent restart
+// can never pair an old child with a new generation's waitDone channel.
+func killChildProcess(child *exec.Cmd, sig syscall.Signal, grace time.Duration, waitDone chan struct{}) {
+	if child == nil || child.Process == nil {
 		return
 	}
 	_ = syscall.Kill(-child.Process.Pid, sig)
@@ -884,6 +912,19 @@ func (s *supervisor) killChild(sig syscall.Signal, grace time.Duration, waitDone
 		_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
 		<-waitDone
 	}
+}
+
+// killChild signals the current child's process group and escalates
+// to SIGKILL if the child has not exited within grace.
+func (s *supervisor) killChild(sig syscall.Signal, grace time.Duration, waitDone chan struct{}) {
+	s.mu.Lock()
+	child := s.child
+	exited := s.exited
+	s.mu.Unlock()
+	if exited {
+		return
+	}
+	killChildProcess(child, sig, grace, waitDone)
 }
 
 // restartChild replaces the supervisor's child with a fresh spawn of
@@ -903,10 +944,17 @@ func (s *supervisor) restartChild() error {
 		s.mu.Unlock()
 		return errors.New("already attached")
 	}
+	oldChild := s.child
 	oldStdin := s.stdin
 	oldPumpDone := s.pumpDone
 	oldWaitDone := s.waitDone
 	wasExited := s.exited
+	// Clear the old child references inside the same critical section
+	// that swaps waitDone/pumpDone so a concurrent watchOwner can never
+	// pair oldChild with the new generation's waitDone channel.
+	s.child = nil
+	s.stdin = nil
+	s.stdoutR = nil
 	s.generation++
 	gen := s.generation
 	s.exited = false
@@ -919,7 +967,7 @@ func (s *supervisor) restartChild() error {
 	s.signal()
 
 	if !wasExited {
-		s.killChild(syscall.SIGTERM, 2*time.Second, oldWaitDone)
+		killChildProcess(oldChild, syscall.SIGTERM, 2*time.Second, oldWaitDone)
 	} else {
 		<-oldWaitDone
 	}
@@ -932,15 +980,24 @@ func (s *supervisor) restartChild() error {
 	if oldStdin != nil {
 		_ = oldStdin.Close()
 	}
-	// The old child is already reaped; clear stale references before
-	// spawning so a concurrent watchOwner/killChild can never signal a
-	// recycled PID while spawnChild is in flight.
-	s.mu.Lock()
-	s.child = nil
-	s.stdin = nil
-	s.stdoutR = nil
-	s.mu.Unlock()
 	s.buf.Drain()
+
+	// Re-check s.closing before spawning so an owner exit observed while
+	// reaping the old child aborts the restart cleanly without leaking a
+	// fresh child or leaving RunSupervisor blocked on <-waitDone.
+	s.mu.Lock()
+	if s.closing {
+		s.exited = true
+		s.exitErr = errors.New("supervisor closing")
+		close(pumpDone)
+		close(waitDone)
+		s.mu.Unlock()
+		s.signal()
+		s.closeListener()
+		return errors.New("supervisor closing")
+	}
+	s.mu.Unlock()
+
 	if err := s.spawnChild(); err != nil {
 		// No watchers will be launched for this generation: close the
 		// fresh channels and tear down the listener so RunSupervisor
@@ -1010,10 +1067,15 @@ func (s *supervisor) watchOwner(pid int) {
 		}
 		fmt.Fprintf(os.Stderr, "supervise: owner process %d is gone; terminating child\n", pid)
 		s.mu.Lock()
+		s.closing = true
+		child := s.child
+		exited := s.exited
 		waitDone := s.waitDone
 		s.mu.Unlock()
-		s.killChild(syscall.SIGTERM, 2*time.Second, waitDone)
 		s.closeListener()
+		if !exited {
+			killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
+		}
 		return
 	}
 }
