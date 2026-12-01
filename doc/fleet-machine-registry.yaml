@@ -96,51 +96,31 @@ machines:
       # validator requires the earned checks record below).
       source: watchdog
       last_seen: '2026-11-29T18:55:26Z'
-      status: unknown
+      status: unreachable
       checks:
-        reported_at: '2026-12-01T09:25:49Z'
+        reported_at: '2026-12-01T09:54:53Z'
         reachable:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: failed
+          ssh: true
+          opencode_server_http: null
         load_headroom:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          load15: 9.68
+          cpu_cores: 16
+          load15_per_core: 0.605
         disk_headroom:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          volume: worktree (home)
+          total_gb: 250
+          free_gb: 76
+          free_pct: 30.4
         sessions:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          reason: attach API HTTP None
+          source: openchamber attach api
         last_queue_job:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          task_id: '23885'
+          queue: repo-health-code-pilot
+          worker: repo-worker-code
+          completed_at: '2026-11-26T13:18:38Z'
