@@ -311,27 +311,49 @@ class CheckBooksTests(unittest.TestCase):
             m_errs = [e for e in json.loads(out)["errors"] if e["check"] == "mermaid"]
             self.assertEqual(len(m_errs), 3, msg=m_errs)
 
-    def test_rejects_broken_mcpx_readme_symlink_and_missing_doc01(self) -> None:
+    def test_mcpx_readme_front_door_and_symlink_and_doc01(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             readme = repo / "pkgs/mcpx/README.md"
+
+            # Upstream #17441 non-empty regular file passes when docs/story.md has DOC-01
             readme.unlink()
-            readme.write_text("# Regular file\nDOC-01\n", encoding="utf-8")
+            readme.write_text("# mcpx\n\nFront door README.\n", encoding="utf-8")
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 0, msg=out)
+
+            # Empty regular file fails
+            readme.write_text("   \n", encoding="utf-8")
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
             self.assertTrue(
                 any(e["check"] == "mcpx-readme-symlink" for e in json.loads(out)["errors"])
             )
 
-            # Wrong symlink target
+            # Missing README fails
             readme.unlink()
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(e["check"] == "mcpx-readme-symlink" for e in json.loads(out)["errors"])
+            )
+
+            # Wrong symlink target fails
             os.symlink("docs/index.md", readme)
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
             errs = [e for e in json.loads(out)["errors"] if e["check"] == "mcpx-readme-symlink"]
             self.assertGreaterEqual(len(errs), 1)
 
-            # Correct target, missing DOC-01
+            # Broken symlink fails
+            readme.unlink()
+            os.symlink("docs/missing.md", readme)
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            errs = [e for e in json.loads(out)["errors"] if e["check"] == "mcpx-readme-symlink"]
+            self.assertGreaterEqual(len(errs), 1)
+
+            # Valid symlink, missing DOC-01 in docs/story.md fails
             readme.unlink()
             os.symlink("docs/story.md", readme)
             (repo / "pkgs/mcpx/docs/story.md").write_text("# mcpx Story\n", encoding="utf-8")
@@ -339,6 +361,150 @@ class CheckBooksTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertTrue(
                 any("DOC-01" in e["message"] for e in json.loads(out)["errors"])
+            )
+
+            # Regular file README, missing DOC-01 in docs/story.md still fails
+            readme.unlink()
+            readme.write_text("# mcpx\n\nFront door README.\n", encoding="utf-8")
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any("DOC-01" in e["message"] for e in json.loads(out)["errors"])
+            )
+
+    def test_broken_and_repo_escaping_md_symlinks_emit_findings_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            repo = _create_synthetic_repo(Path(tmp))
+            external_md = Path(outside) / "secret.md"
+            external_md.write_text("# Outside\n", encoding="utf-8")
+
+            # 1. Broken .md symlink inside book src dir
+            broken = repo / "pkgs/lab/book/broken_sym.md"
+            os.symlink("does_not_exist.md", broken)
+
+            # 2. Repo-escaping .md symlink inside book src dir
+            escaping = repo / "pkgs/lab/book/escaping_sym.md"
+            os.symlink(str(external_md), escaping)
+
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--book", "lab", "--json"])
+            self.assertEqual(rc, 1, msg=f"stderr={err}\nstdout={out}")
+            payload = json.loads(out)
+            sym_errs = [e for e in payload["errors"] if e["check"] == "broken-symlink"]
+            self.assertEqual(len(sym_errs), 2, msg=payload["errors"])
+            self.assertTrue(
+                any("broken_sym.md" in e["path"] for e in sym_errs), msg=sym_errs
+            )
+            self.assertTrue(
+                any("escapes repository root" in e["message"] for e in sym_errs),
+                msg=sym_errs,
+            )
+
+    def test_symlink_loops_and_invalid_utf8_emit_findings_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            lab_dir = repo / "pkgs/lab/book"
+
+            # 1. Self-loop symlink (ELOOP -> RuntimeError in Python 3.12 Path.resolve)
+            self_loop = lab_dir / "self_loop.md"
+            os.symlink("self_loop.md", self_loop)
+
+            # 2. Mutual symlink loop (loop_a.md <-> loop_b.md)
+            loop_a = lab_dir / "loop_a.md"
+            loop_b = lab_dir / "loop_b.md"
+            os.symlink("loop_b.md", loop_a)
+            os.symlink("loop_a.md", loop_b)
+
+            # 3. Invalid UTF-8 .md file
+            bad_utf8 = lab_dir / "bad_utf8.md"
+            bad_utf8.write_bytes(b"\xff\xfe# Not UTF-8\n")
+
+            # Verify human CLI output exits 1 with structured ERRORs and zero tracebacks
+            rc_h, out_h, err_h = _run_cli(["--repo-root", str(repo), "--book", "lab"])
+            self.assertEqual(rc_h, 1, msg=f"stdout={out_h}\nstderr={err_h}")
+            self.assertNotIn("Traceback", err_h)
+            self.assertNotIn("Traceback", out_h)
+            self.assertIn("ERROR ", err_h)
+
+            # Verify --json CLI output exits 1 with valid JSON and zero tracebacks
+            rc_j, out_j, err_j = _run_cli(
+                ["--repo-root", str(repo), "--book", "lab", "--json"]
+            )
+            self.assertEqual(rc_j, 1, msg=f"stdout={out_j}\nstderr={err_j}")
+            self.assertNotIn("Traceback", err_j)
+            payload = json.loads(out_j)
+            self.assertFalse(payload["ok"])
+            sym_errs = [e for e in payload["errors"] if e["check"] == "broken-symlink"]
+            self.assertGreaterEqual(len(sym_errs), 4, msg=payload["errors"])
+            paths = {e["path"] for e in sym_errs}
+            for name in ("self_loop.md", "loop_a.md", "loop_b.md", "bad_utf8.md"):
+                self.assertTrue(
+                    any(name in p for p in paths),
+                    msg=f"Expected finding for {name}, got {paths}",
+                )
+
+            # 4. SUMMARY.md pointing to a symlink loop also emits finding cleanly
+            (lab_dir / "SUMMARY.md").write_text(
+                "# Summary\n\n- [Lab Overview](index.md)\n- [Loop](self_loop.md)\n",
+                encoding="utf-8",
+            )
+            rc_s, out_s, err_s = _run_cli(
+                ["--repo-root", str(repo), "--book", "lab", "--json"]
+            )
+            self.assertEqual(rc_s, 1, msg=f"stdout={out_s}\nstderr={err_s}")
+            self.assertNotIn("Traceback", err_s)
+            payload_s = json.loads(out_s)
+            self.assertTrue(
+                any(e["check"] == "summary-links" for e in payload_s["errors"]),
+                msg=payload_s["errors"],
+            )
+
+    def test_mcpx_readme_symlink_loop_and_unreadable_story_emit_findings_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            readme = repo / "pkgs/mcpx/README.md"
+            story = repo / "pkgs/mcpx/docs/story.md"
+
+            # 1. README.md self-loop symlink (ELOOP)
+            readme.unlink()
+            os.symlink("README.md", readme)
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--book", "mcpx", "--json"])
+            self.assertEqual(rc, 1, msg=f"stdout={out}\nstderr={err}")
+            self.assertNotIn("Traceback", err)
+            payload = json.loads(out)
+            self.assertTrue(
+                any(e["check"] == "mcpx-readme-symlink" for e in payload["errors"]),
+                msg=payload["errors"],
+            )
+
+            # Restore valid README, then make story.md unreadable (chmod 000)
+            readme.unlink()
+            readme.write_text("# mcpx\n", encoding="utf-8")
+            try:
+                story.chmod(0o000)
+                rc2, out2, err2 = _run_cli(
+                    ["--repo-root", str(repo), "--book", "mcpx", "--json"]
+                )
+                self.assertEqual(rc2, 1, msg=f"stdout={out2}\nstderr={err2}")
+                self.assertNotIn("Traceback", err2)
+                payload2 = json.loads(out2)
+                self.assertTrue(
+                    any("story.md" in e["path"] for e in payload2["errors"]),
+                    msg=payload2["errors"],
+                )
+            finally:
+                story.chmod(0o644)
+
+            # Invalid UTF-8 in story.md also emits structured finding cleanly
+            story.write_bytes(b"\xff\xfe# Bad Story\n")
+            rc3, out3, err3 = _run_cli(
+                ["--repo-root", str(repo), "--book", "mcpx", "--json"]
+            )
+            self.assertEqual(rc3, 1, msg=f"stdout={out3}\nstderr={err3}")
+            self.assertNotIn("Traceback", err3)
+            payload3 = json.loads(out3)
+            self.assertTrue(
+                any("story.md" in e["path"] for e in payload3["errors"]),
+                msg=payload3["errors"],
             )
 
     def test_rejects_duplicate_or_missing_priority_playbook(self) -> None:

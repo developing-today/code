@@ -46,6 +46,7 @@ from docs_check.markdown_checks import (  # noqa: E402
     ValidationFinding,
     check_book_markdown,
     check_markdown_file,
+    safe_same_path,
 )
 from docs_check.repo_invariants import check_repo_invariants  # noqa: E402
 
@@ -136,7 +137,7 @@ def run_validation(
             checked_md_files += sum(
                 1
                 for p in loaded.src_dir.rglob("*.md")
-                if p.resolve() != loaded.summary_path.resolve()
+                if not safe_same_path(p, loaded.summary_path)
             )
 
         errors.extend(

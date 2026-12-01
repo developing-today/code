@@ -886,6 +886,14 @@ def _validate_mermaid_body(
         )
 
 
+def safe_same_path(a: Path, b: Path) -> bool:
+    """Return True iff a and b resolve to the same path, returning False on ELOOP/OSError."""
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def check_markdown_file(
     md_path: Path,
     repo_root: Path,
@@ -898,14 +906,77 @@ def check_markdown_file(
     """Run Checks 4, 5, 6, and 7 on a single Markdown file."""
     findings: list[ValidationFinding] = []
     repo_resolved = repo_root.resolve()
-    md_resolved = md_path.resolve()
-    rel_path = md_resolved.relative_to(repo_resolved).as_posix()
-    text = md_resolved.read_text(encoding="utf-8")
+    try:
+        raw_rel_path = md_path.relative_to(repo_root).as_posix()
+    except ValueError:
+        try:
+            raw_rel_path = md_path.relative_to(repo_resolved).as_posix()
+        except ValueError:
+            raw_rel_path = md_path.as_posix()
+
+    try:
+        md_resolved = md_path.resolve()
+    except (OSError, RuntimeError) as exc:
+        findings.append(
+            ValidationFinding(
+                check="broken-symlink",
+                path=raw_rel_path,
+                line=None,
+                message=f"Failed to resolve Markdown path: {exc}",
+            )
+        )
+        return findings
+
+    try:
+        rel_path = md_resolved.relative_to(repo_resolved).as_posix()
+    except ValueError:
+        findings.append(
+            ValidationFinding(
+                check="broken-symlink",
+                path=raw_rel_path,
+                line=None,
+                message=(
+                    f"Markdown symlink escapes repository root "
+                    f"(resolved to '{md_resolved}')"
+                ),
+            )
+        )
+        return findings
+
+    if not md_resolved.is_file():
+        findings.append(
+            ValidationFinding(
+                check="broken-symlink",
+                path=raw_rel_path,
+                line=None,
+                message=(
+                    f"Broken Markdown symlink or unreadable target: '{raw_rel_path}' "
+                    f"(target '{md_resolved}' does not exist as a file)"
+                ),
+            )
+        )
+        return findings
+
+    try:
+        text = md_resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        findings.append(
+            ValidationFinding(
+                check="broken-symlink",
+                path=rel_path,
+                line=None,
+                message=f"Unable to read Markdown file '{rel_path}': {exc}",
+            )
+        )
+        return findings
 
     def get_anchors(target: Path) -> set[str]:
         cached = anchor_cache.get(target)
         if cached is None:
-            cached = extract_heading_anchors(target.read_text(encoding="utf-8"))
+            try:
+                cached = extract_heading_anchors(target.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                cached = set()
             anchor_cache[target] = cached
         return cached
 
@@ -999,7 +1070,18 @@ def check_markdown_file(
                 )
                 continue
 
-            target_path = (md_resolved.parent / decoded_path).resolve()
+            try:
+                target_path = (md_resolved.parent / decoded_path).resolve()
+            except (OSError, RuntimeError) as exc:
+                findings.append(
+                    ValidationFinding(
+                        check="relative-links",
+                        path=rel_path,
+                        line=lineno,
+                        message=f"Failed to resolve relative link {dest!r}: {exc}",
+                    )
+                )
+                continue
             try:
                 target_path.relative_to(repo_resolved)
             except ValueError:
@@ -1078,9 +1160,46 @@ def check_book_markdown(
     for entry in loaded.entries:
         if entry.is_draft or entry.resolved_path is None:
             continue
-        chap_resolved = entry.resolved_path.resolve()
-        chap_rel = chap_resolved.relative_to(repo_resolved).as_posix()
-        h1 = extract_first_h1(chap_resolved.read_text(encoding="utf-8"))
+        try:
+            chap_resolved = entry.resolved_path.resolve()
+        except (OSError, RuntimeError) as exc:
+            findings.append(
+                ValidationFinding(
+                    check="broken-symlink",
+                    path=entry.rel_path or entry.resolved_path.as_posix(),
+                    line=None,
+                    message=f"Failed to resolve SUMMARY chapter path: {exc}",
+                )
+            )
+            continue
+        try:
+            chap_rel = chap_resolved.relative_to(repo_resolved).as_posix()
+        except ValueError:
+            findings.append(
+                ValidationFinding(
+                    check="broken-symlink",
+                    path=entry.rel_path or chap_resolved.as_posix(),
+                    line=None,
+                    message=(
+                        f"SUMMARY chapter path escapes repository root "
+                        f"(resolved to '{chap_resolved}')"
+                    ),
+                )
+            )
+            continue
+        try:
+            chap_text = chap_resolved.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            findings.append(
+                ValidationFinding(
+                    check="broken-symlink",
+                    path=chap_rel,
+                    line=None,
+                    message=f"Unable to read SUMMARY chapter '{chap_rel}': {exc}",
+                )
+            )
+            continue
+        h1 = extract_first_h1(chap_text)
         if h1 != entry.title:
             allowed = UPSTREAM_H1_ALLOWLIST.get(chap_rel)
             if not strict_no_baseline and allowed == (entry.title, h1):
@@ -1113,7 +1232,7 @@ def check_book_markdown(
     # from H1 checks, while still checking links/tables/mermaid in every chapter & non-SUMMARY .md).
     if loaded.src_dir.is_dir():
         for md_path in sorted(loaded.src_dir.rglob("*.md")):
-            if md_path.resolve() == loaded.summary_path.resolve():
+            if safe_same_path(md_path, loaded.summary_path):
                 continue
             findings.extend(
                 check_markdown_file(
