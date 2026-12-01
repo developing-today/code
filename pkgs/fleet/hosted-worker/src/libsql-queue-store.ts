@@ -35,7 +35,18 @@
 // read back.
 
 import type { Json } from "./queue-validate.ts";
-import type { EventRow, HealthSnapshot, LaneRow, LedgerRow, LeaseRow, QueueStore, TaskRow } from "./queue-store.ts";
+import type {
+  EventCountFilter,
+  EventListFilter,
+  EventRow,
+  HealthSnapshot,
+  LaneRow,
+  LedgerRow,
+  LeaseRow,
+  QueueStore,
+  TaskPageFilter,
+  TaskRow,
+} from "./queue-store.ts";
 
 /** The synchronous embedded-SQL surface this store needs: the house
  *  SqlStorageLike shape (pkgs/id/hosted-worker/src/bridge-store.ts).
@@ -264,6 +275,92 @@ export interface LibSQLQueueStoreOpts {
   netloc?: string | null;
 }
 
+/** WHERE clause + args for the bounded task page (#17168), shared
+ *  by every SQL store so the parity suites pin one predicate set.
+ *  Mirrors the fixture store's in-memory predicates field for
+ *  field; the ORDER BY mirrors the verbs' in-memory sorts (list:
+ *  priority NULLs last, priority, created_at, id — dep_recheck:
+ *  dep_next_recheck_at NULLs first via the '' coalesce, then id). */
+export function taskPageSql(filter: TaskPageFilter): { where: string; args: SqlParam[]; orderBy: string } {
+  const conds: string[] = [];
+  const args: SqlParam[] = [];
+  if (filter.queue !== undefined) {
+    conds.push("queue = ?");
+    args.push(filter.queue);
+  }
+  if (filter.status !== undefined) {
+    conds.push("status = ?");
+    args.push(filter.status);
+  }
+  if (filter.laneId !== undefined) {
+    conds.push("lane_id = ?");
+    args.push(filter.laneId);
+  }
+  if (filter.workerId !== undefined) {
+    conds.push("worker_id = ?");
+    args.push(filter.workerId);
+  }
+  if (filter.notBeforeLte !== undefined) {
+    conds.push("(not_before IS NULL OR not_before <= ?)");
+    args.push(filter.notBeforeLte);
+  }
+  if (filter.taskId !== undefined) {
+    conds.push("id = ?");
+    args.push(filter.taskId);
+  }
+  if (filter.dedupeKey !== undefined) {
+    conds.push("dedupe_key = ?");
+    args.push(filter.dedupeKey);
+  }
+  if (filter.depDueBefore !== undefined) {
+    conds.push(
+      "status = 'blocked' AND blocked_deps IS NOT NULL AND (dep_next_recheck_at IS NULL OR dep_next_recheck_at <= ?)",
+    );
+    args.push(filter.depDueBefore);
+  }
+  const orderBy =
+    filter.order === "list"
+      ? "(priority IS NULL) ASC, priority ASC, created_at ASC, id ASC"
+      : "COALESCE(dep_next_recheck_at, '') ASC, id ASC";
+  return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args, orderBy };
+}
+
+/** WHERE clause + args for the bounded event count (#17168):
+ *  kind exact, created_at strictly after since. */
+export function eventCountSql(filter: EventCountFilter): { where: string; args: SqlParam[] } {
+  const conds: string[] = [];
+  const args: SqlParam[] = [];
+  if (filter.kind !== undefined) {
+    conds.push("kind = ?");
+    args.push(filter.kind);
+  }
+  if (filter.since !== undefined) {
+    conds.push("created_at > ?");
+    args.push(filter.since);
+  }
+  return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args };
+}
+
+/** WHERE clause + args for the bounded event page (#17168):
+ *  task_id / kind exact, created_at at or after since. */
+export function eventListSql(filter: EventListFilter): { where: string; args: SqlParam[] } {
+  const conds: string[] = [];
+  const args: SqlParam[] = [];
+  if (filter.taskId !== undefined) {
+    conds.push("task_id = ?");
+    args.push(filter.taskId);
+  }
+  if (filter.kind !== undefined) {
+    conds.push("kind = ?");
+    args.push(filter.kind);
+  }
+  if (filter.since !== undefined) {
+    conds.push("created_at >= ?");
+    args.push(filter.since);
+  }
+  return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args };
+}
+
 /** The production QueueStore over an open embedded libSQL/SQLite
  *  connection holding the fleet-queue schema (file-backed local
  *  libSQL for tests/local dev; the same tables as the fleet-queue
@@ -370,6 +467,18 @@ export class LibSQLQueueStore implements QueueStore {
       .map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async missingPayloadTaskIds(queue: string | null): Promise<number[]> {
+    const qf = queue !== null ? " AND queue = ?" : "";
+    const args: SqlParam[] = queue !== null ? [queue] : [];
+    return this.db
+      .exec(
+        `SELECT id FROM tasks WHERE status IN ('queued', 'parked', 'handed_off') AND (payload IS NULL OR TRIM(payload) IN ('', 'null', '{}'))${qf} ORDER BY id ASC`,
+        ...args,
+      )
+      .toArray()
+      .map((r) => Number((r as Record<string, unknown>).id));
+  }
+
   async healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot> {
     const qf = queueFilter !== null ? " AND queue = ?" : "";
     const qArgs = queueFilter !== null ? [queueFilter] : [];
@@ -444,6 +553,42 @@ export class LibSQLQueueStore implements QueueStore {
         count: num((r as Record<string, unknown>)["n"]),
       })),
     };
+  }
+
+  async listTasksPage(filter: TaskPageFilter): Promise<{ rows: TaskRow[]; total: number }> {
+    const { where, args, orderBy } = taskPageSql(filter);
+    const total = Number(
+      (this.db.exec(`SELECT COUNT(*) AS n FROM tasks${where}`, ...args).toArray()[0] as Record<string, unknown>).n,
+    );
+    const rows = this.db
+      .exec(
+        `SELECT ${TASK_COLS} FROM tasks${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+        ...args,
+        filter.limit,
+        filter.offset,
+      )
+      .toArray()
+      .map((r) => readTask(r as Record<string, unknown>));
+    return { rows, total };
+  }
+
+  async countEvents(filter: EventCountFilter): Promise<number> {
+    const { where, args } = eventCountSql(filter);
+    return Number(
+      (this.db.exec(`SELECT COUNT(*) AS n FROM events${where}`, ...args).toArray()[0] as Record<string, unknown>).n,
+    );
+  }
+
+  async listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]> {
+    const { where, args } = eventListSql(filter);
+    return this.db
+      .exec(
+        `SELECT id, worker_id, task_id, kind, detail, created_at FROM events${where} ORDER BY id ASC LIMIT ?`,
+        ...args,
+        limit,
+      )
+      .toArray()
+      .map((r) => readEvent(r as Record<string, unknown>));
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {

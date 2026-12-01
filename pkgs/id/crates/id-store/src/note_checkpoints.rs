@@ -1467,7 +1467,15 @@ mod tests {
             .unwrap();
         let from_events = NoteCheckpoints::from_events(host.events().to_vec()).unwrap();
         assert_eq!(from_events.access(plain).unwrap().1, NoteAccess::Public);
-        assert_eq!(from_events.record(plain).unwrap().unwrap().policy_heads.len(), 1);
+        assert_eq!(
+            from_events
+                .record(plain)
+                .unwrap()
+                .unwrap()
+                .policy_heads
+                .len(),
+            1
+        );
     }
 
     #[test]

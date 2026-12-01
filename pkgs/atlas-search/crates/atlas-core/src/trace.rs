@@ -370,6 +370,22 @@ pub fn build_trace_record(
     let mut parameters = Map::new();
     parameters.insert("pool".into(), json!(opts.pool));
     parameters.insert("top_k".into(), json!(opts.k));
+    // The full effective parameter vector (#5774): a benchmark
+    // number is reproducible only if every knob that produced it
+    // is on the record. The request-level controls above stay in
+    // their established places; everything from the versioned
+    // query-parameter contract is recorded verbatim under
+    // `query_parameters`, serialized from the same struct the
+    // CLI flags and the raw query format both populate, so the
+    // names on the record are the names on both surfaces.
+    parameters.insert("mode".into(), json!(opts.mode.as_str()));
+    parameters.insert("expand".into(), json!(opts.expand));
+    parameters.insert("group_by_session".into(), json!(opts.group_by_session));
+    parameters.insert(
+        "query_parameters".into(),
+        serde_json::to_value(&opts.parameters)
+            .expect("SearchParametersV1 serializes to a JSON value"),
+    );
     parameters.insert(
         "vector_backend".into(),
         Json::String(opts.vector_backend.as_str().to_string()),
@@ -380,6 +396,13 @@ pub fn build_trace_record(
             "fts": opts.parameters.fts_weight,
             "vector": opts.parameters.vector_weight,
             "rescore": "none",
+        }),
+    );
+    parameters.insert(
+        "multipliers".into(),
+        json!({
+            "fts": opts.parameters.fts_multiplier,
+            "vector": opts.parameters.vector_multiplier,
         }),
     );
     parameters.insert("filters".into(), filters.describe());

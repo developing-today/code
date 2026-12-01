@@ -24,12 +24,22 @@ partitioned from the broker):
 - the **lease** — set by `start --timeout`, required, no default;
   renewable through the coordinator, clamped at the max;
 - the **max lifespan** — `--max-lifespan`, default 30 min,
-  ceiling 2 h (the fleet leg cap). Past it, only an **emergency
-  extension** helps: `exec extend` records the request and the
-  broker raises a needs-drew alert (source `fleet-actions-exec`);
-  Drew's approve/deny returns through `exec decide`, and approval
-  adds up to +30 min to the max and the lease. While a decision
-  is pending the session holds a 300 s grace past its lease.
+  ceiling 2 h (the fleet leg cap). Past it, only an **extension**
+  helps, and extensions are tiered (#13774 design amendment):
+  `exec extend` asks past the max and the broker evaluates the
+  tier from the session's extension count and cumulative granted
+  seconds. **Tier 1** — the first extension within the auto caps
+  (single ask ≤ 30 min, cumulative ≤ 60 min) is granted by the
+  broker itself; Drew is only notified (source
+  `fleet-actions-exec`). **Tier 2** — the second extension pends
+  under a 10-minute deny window: the push states it approves
+  itself at window end unless Drew denies it. **Tier 3** — a
+  third extension, an oversized ask, or one past the cumulative
+  cap needs Drew's manual approval: the broker raises a
+  needs-drew alert and the answer returns through `exec decide`;
+  approval adds up to +30 min to the max and the lease. While a
+  request pends the session holds a 300 s grace past its lease
+  (a tier-2 request runs to its window end plus the grace).
 
 ## Commands
 

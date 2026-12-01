@@ -1,0 +1,60 @@
+name: queue-backup tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Test verification for infra/queue-backup (#17755).
+#
+# The two self-executing suites in infra/queue-backup/tests/ guard
+# the fleet-queue store's D1 backup path (leg 3 of #8584):
+# test_export_d1.py pins the self-verifying export dump, and
+# test_restore_drill.py pins the restore drill including the
+# claim-shape check against a restored store. They were run by
+# nothing — no workflow named them; the sibling
+# infra/fleet-queue-backup suites are wired by
+# fleet-queue-backup-tests.yml, but this directory is a different
+# leg and not covered by it — so the export/restore behaviour
+# could regress silently and be discovered only at restore time.
+#
+# This workflow follows that sibling's pattern (per-suite
+# `python3 -I` runs) on pushes to main that touch the
+# queue-backup tree or this workflow. Main tier only: not a merge
+# gate. The run step checks each suite file exists first, so a
+# green run can never be a silently skipped suite.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      [
+        infra/queue-backup/**,
+        .github/workflows/queue-backup-tests.yml,
+      ]
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-backup-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  queue-backup-tests:
+    name: "full (main tier): queue-backup tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: unit tests
+        run: |
+          set -e
+          for t in infra/queue-backup/tests/test_*.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::$t is missing — the suite was not run."
+              exit 1
+            fi
+            echo "== $t"
+            python3 -I "$t"
+          done

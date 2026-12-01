@@ -28,13 +28,13 @@ The remaining scripts are data jobs, not builds: the report generator, the quota
 
 ### Projector and pm-dispatch
 
-Both follow the aggregator's shape: `bun install --frozen-lockfile` inside the directory, then `bun test`. The projector's suite is in `pm-stack/projector/test/`; the dispatch suite is in `pm-stack/dispatch/test/` (16 files in the tree read for this chapter, including the launch-failure compensation pins). The stack workflow asserts the dispatch test directory exists and holds `*.test.ts` files before running it, so a green run cannot be a silently skipped suite. That assertion pattern — name the file, assert it exists, fail the job if it does not — repeats for every suite the workflow adopted after the suites were found running under no workflow at all.
+Both follow the aggregator's shape: `bun install --frozen-lockfile` inside the directory, then `bun test`. The projector's suite is in `pm-stack/projector/test/`; the dispatch suite is in `pm-stack/dispatch/test/` (17 files in the tree read for this chapter, including the launch-failure compensation pins). The stack workflow asserts the dispatch test directory exists and holds `*.test.ts` files before running it, so a green run cannot be a silently skipped suite. That assertion pattern — name the file, assert it exists, fail the job if it does not — repeats for every suite the workflow adopted after the suites were found running under no workflow at all.
 
 ## The Workers
 
 Each Worker directory carries its own `package.json`, `tsconfig.json`, and `wrangler.toml`, and the surveyed Workers carry their own test directories: `pm-stack/decision-events-worker/test/`, `pm-stack/notify-relay/test/`, `pm-stack/voice-line-worker/test/`. The console edge Worker is the fourth: its tests sit in `pm-stack/console/test/` (the edge and direct tests). The exact per-Worker test command beyond the console edge's is UNVERIFIED in the sources this chapter grounds on; read the Worker's own `package.json` before running it.
 
-One registry test stands apart. `pm-stack/platform/workers.test.ts` holds `pm-stack/platform/workers.json` to the repository's wrangler files: a Worker added to the repository without a registry entry, or a registry entry with no wrangler file behind it, fails that test. The stack workflow runs it in the `pm-stack/platform/` directory. The registry lists 20 Workers; its README's count of eighteen is stale (D6).
+One registry test stands apart. `pm-stack/platform/workers.test.ts` holds `pm-stack/platform/workers.json` to the repository's wrangler files: a Worker added to the repository without a registry entry, or a registry entry with no wrangler file behind it, fails that test. The stack workflow runs it in the `pm-stack/platform/` directory. The registry lists 24 Workers; its README now states the same figures (its earlier count of eighteen was stale, D6, corrected 2026-11-30).
 
 ## The Python and shell suites
 
@@ -67,7 +67,7 @@ CI in this repository runs on `main` only; pull requests merge without CI and ve
 1. **`.github/workflows/pm-stack-tests.yml`** — the stack suite. It runs on `workflow_dispatch` and on a nightly schedule (`17 7 * * *`), not on every push, per the repository's nightly-main-CI policy recorded in the workflow header. Its jobs: a provenance job (the aggregator provenance matrix, 5-minute timeout) and a test job (20-minute timeout) that installs and tests the aggregator, the projector, and pm-dispatch with Bun; installs the console edge's type-check tools with Node 24; runs the platform registry test; and then runs the named Python and shell suites above, each asserted to exist before it runs.
 2. **`.github/workflows/pm-aggregator-tests.yml`** — a second aggregator workflow exists in the tree. Its trigger and job shape are UNVERIFIED from the sources read for this chapter.
 
-Worker deployment has its own workflows outside these two: the console edge deploys from Actions per the platform registry, and the message-bridge Worker deploys by `message-bridge-deploy.yml`. The decision-events Worker is deployed by hand, per the registry. The per-Worker deploy triggers are UNVERIFIED beyond those registry statements.
+Worker deployment has its own workflows outside these two: the console edge deploys from Actions per the platform registry, and the message-bridge Worker deploys by `message-bridge-deploy.yml`. The decision-events Worker is deployed from GitHub Actions, per the registry (`decision-events-worker-deploy.yml`). The per-Worker deploy triggers are UNVERIFIED beyond those registry statements.
 
 ## What a green run proves, and what it does not
 

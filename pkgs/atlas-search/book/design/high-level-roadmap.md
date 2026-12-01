@@ -80,6 +80,29 @@ Types used below: a _capability set_ is a capability set to reach; a _problem_ i
 - **Timing:** #12900's exploration was opened by Drew on 2026-11-04, moved into this repo on 2026-11-22, and its thread 1 landed on 2026-11-23 (PR #13039). The thread-2 decision has no date in the record.
 - **Ordering rationale:** the decision gates real investment in identity, caching and ceilings; it sits after item 12 because ID-as-consumer is the strongest evidence for the multi-client answer.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 8:** the recurring ingestion sweep runner landed — #7969 closed
+  2026-11-30. Full automation acceptance is still unmet (#9097 open).
+- **Item 9:** the memory-corpus connector slices 1, 2 and 4 closed
+  (#8622, #8623, #8626); the external-content ingestion questions
+  (#6024, #6052) remain open with no ruling recorded.
+- **Item 11:** the D1 hot-cache freshness (#13101) and admission (#13103)
+  slices closed 2026-11-24, clearing the read path's gate; #13105 itself
+  remains open.
+- **Item 12:** implementation has started — the publication-format
+  decision (#6062) closed 2026-11-27, the projector (#11182) closed
+  2026-11-26 and the conformance audit (#11186) closed 2026-11-27. The
+  epic (#9109) and consumer wiring (#5755) remain open.
+- **Item 14:** the item's named trackers closed (#12900 on 2026-11-26,
+  #6805 on 2026-11-24) without the product answer recorded on either;
+  the multi-client epic (#5350) remains open. The next census should
+  record the decision where it was taken or re-file the question.
+
 ## Cross-links: items Atlas touches but does not own
 
 One line each. The full treatment lives in the primary book's high-level roadmap chapter.
@@ -87,7 +110,7 @@ One line each. The full treatment lives in the primary book's high-level roadmap
 - **Item 6 — Talos cluster booted live, accepting data on Cozystack** (lab primary; Atlas consumes its storage tiers): [Lab Book](https://developing-today.github.io/code/lab/).
 - **Item 15 — ID apps on one graph** (ID primary; Atlas is the publication consumer): [ID book — High-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html).
 - **Item 17 — Tunnels to spin up ID servers dynamically** (ID primary; the D1 cache shape is shared with item 11): [ID book — High-level roadmap](https://developing-today.github.io/code/id/design/high-level-roadmap.html).
-- **Item 25 — mcpx completion** (mcpx primary; the Atlas MCP server is live through mcpx): [mcpx book — High-level roadmap](https://developing-today.github.io/code/mcpx/program/high-level-roadmap.html).
+- **Item 25 — mcpx completion** (mcpx primary; the Atlas MCP server is live through mcpx): [mcpx book — High-level roadmap](https://developing-today.github.io/code/program/high-level-roadmap.html).
 - **Item 26 — PM stack completion** (PM primary; PM data is an Atlas ingest source under item 9): the PM book is carried by its programme tracker [#13900](https://github.com/developing-today/code/issues/13900); the merged list lives in the [Code Book](https://developing-today.github.io/code/code/).
 - **Item 29 — Design-register burn-down** (PM primary; the Atlas design families are part of the register): the PM book is carried by its programme tracker [#13900](https://github.com/developing-today/code/issues/13900); the merged list lives in the [Code Book](https://developing-today.github.io/code/code/).
 - **Item 30 — The books and Spaces themselves** (PM primary as programme coordination; this chapter is the Atlas book's section): programme tracker [#13905](https://github.com/developing-today/code/issues/13905) and the [Code Book](https://developing-today.github.io/code/code/).

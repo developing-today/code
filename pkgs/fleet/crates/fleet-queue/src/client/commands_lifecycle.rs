@@ -1535,15 +1535,24 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         // progress the CURRENT broker already persists — no
         // broker change needed for the ledger-id half. Any
         // caller-supplied progress content is preserved; only a
-        // caller-set needs_drew.ledger_id of their own would be
+        // caller-set ledger_id of their own would be
         // overwritten, and the flag is the authoritative source.
+        // #13507 A1: the stamp is written under the new
+        // `needs_user` key AND the legacy `needs_drew` key
+        // (dual-key), merging caller content from either key —
+        // the legacy key's fields first, the new key's winning —
+        // so stored rows stay readable by pre-rename readers
+        // while new readers prefer `needs_user`.
         let mut stamp = json!({"ledger_id": nd.ledger_id});
-        if let Some(existing) = progress.get("needs_drew").and_then(|v| v.as_object()) {
-            for (k, v) in existing {
-                stamp[k] = v.clone();
+        for key in ["needs_drew", "needs_user"] {
+            if let Some(existing) = progress.get(key).and_then(|v| v.as_object()) {
+                for (k, v) in existing {
+                    stamp[k] = v.clone();
+                }
             }
-            stamp["ledger_id"] = json!(nd.ledger_id);
         }
+        stamp["ledger_id"] = json!(nd.ledger_id);
+        progress["needs_user"] = stamp.clone();
         progress["needs_drew"] = stamp;
     }
     let mut body = json!({
@@ -1571,6 +1580,11 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         if let Some(context) = &nd.context {
             nd_json["context"] = json!(context);
         }
+        // #13507 A1: dual-key the /block body — `needs_user` is
+        // the written key now; `needs_drew` rides along so a
+        // pre-rename broker still raises from the body. New
+        // brokers read `needs_user` first (from_block_request).
+        body["needs_user"] = nd_json.clone();
         body["needs_drew"] = nd_json;
     }
     let deps = dep_flags(&args);
@@ -2115,6 +2129,12 @@ pub(super) fn cmd_health(rest: &[String]) -> i32 {
         .and_then(|v| v.as_str())
         .unwrap_or("bitwarden");
     println!("project: {netloc} (resolved via {source})");
+    // #17074 item 3: when the hosted door served this call, name
+    // the route — `fleet agent doctor` reads this line to report
+    // the queue leg's route.
+    if let Some(door) = resp.get("hosted_door").and_then(|v| v.as_str()) {
+        println!("route: hosted door ({door})");
+    }
     let rows = resp
         .get("rows")
         .and_then(|r| r.as_array())

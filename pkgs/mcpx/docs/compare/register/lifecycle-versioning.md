@@ -16,7 +16,7 @@ matter most: its modern path agrees with itself but not with the schema (`protoc
 `supportedVersions`), so it cannot complete discovery with a conformant 2026 peer in either direction; and it refuses
 legacy clients that the legacy rules say it must answer with a counter-offer.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

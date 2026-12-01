@@ -4,18 +4,19 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 20 crates
+## The workspace: a facade plus 24 crates
 
-`pkgs/id/` is a Rust workspace of 21 packages: the root package `id`
-version `0.1.0` (the facade) and 20 crates under `pkgs/id/crates/`.
-Default members are 18 packages: the root plus 17 crates. The three
-shell crates, `id-native-shell`, `id-hw-shell`, and `id-tui-shell`, are
+`pkgs/id/` is a Rust workspace of 25 packages: the root package `id`
+version `0.1.0` (the facade) and 24 crates under `pkgs/id/crates/`.
+Default members are 19 packages: the root plus 18 crates. Six crates —
+the three shell crates (`id-native-shell`, `id-hw-shell`, `id-tui-shell`),
+`id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` — are
 workspace members but not default members, so a plain `cargo build` in
-`pkgs/id/` never acquires the Bevy desktop or shell dependencies. Two vendored
-crates, `vendor/p2panda-sync` and `vendor/p2panda-encryption`, are
-excluded from the workspace.
+`pkgs/id/` never acquires the Bevy desktop or shell dependencies. Three vendored
+crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
+`vendor/kdl` fork — are excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 26 modules of
+The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
@@ -30,7 +31,7 @@ Dependency direction runs one way, from leaves to surfaces:
 | Foundation        | `id-core`                                                            | The leaf modules everything depends on (10 production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                               |
 | Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                               |
 | Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (107 `.rs` files, the largest crate). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                |
+| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (117 `.rs` files, the second-largest crate after `id-core` at 139). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                |
 | Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                      |
 | Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (no production dependents; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (no dependents). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
 | Shells            | `id-native-shell`, `id-hw-shell`                                     | The Bevy native reference shell and the ESP32-class hardware shell spike. Both consume the facade with `default-features = false, features = ["world"]`                                                                                                                                                                                                |
@@ -42,12 +43,13 @@ Phase 1, then `id-caps`, `id-store`, `id-events`, `id-sync`, `id-groups`,
 
 ## The surfaces
 
-Two binaries exist in the workspace, both by Cargo's implicit
-`src/main.rs` rule; no `[[bin]]` section exists in any workspace
-`Cargo.toml`.
+Five binaries exist in the workspace: three by Cargo's implicit
+`src/main.rs` rule (`id`, `id-native-shell`, `id-tui-shell`) and two
+declared by explicit `[[bin]]` sections in their `Cargo.toml`
+(`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 32 top-level commands and
-  113 leaf commands with 188 distinct long flags (surveyed 2026-11-23).
+- **The CLI** (`id`, from the root package). 38 top-level commands and
+  156 leaf commands with 213 distinct long flags (recounted 2026-11-30).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.
@@ -62,17 +64,17 @@ Two binaries exist in the workspace, both by Cargo's implicit
   `RemoteNode` (started as `id repl <NODE>`).
 - **The web UI** (`id-web`, behind the root crate's `web` feature).
   Served by `id serve --web` with bind default `127.0.0.1` and port
-  default `3000`. The main router holds 54 distinct paths and 58 method
-  bindings (surveyed 2026-11-23): file pages, a ProseMirror collaborative
+  default `3000`. The main router holds 66 distinct paths and 70 method
+  bindings (surveyed 2026-11-30): file pages, a ProseMirror collaborative
   editor, the world bridge surface, the program gallery, and three
   WebSocket protocols (collaborative editing, tag changes, and the world
-  session bridge). A second, program-only router holds 10 paths and is
+  session bridge). A second, program-only router holds 14 paths and is
   what a publication mount serves.
 - **The hosted Worker scaffold** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
-  `UserDO` Durable Object per bound user; the object exposes 15 method
-  routes over key-value data, blob references, usage, export, and the
-  signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
+  `UserDO` Durable Object per bound user; the object exposes 16 method
+  routes over key-value data, blob references, usage, export, the storage
+  contract, and the signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
   authorizes no account-level deployment, and under local `workerd` it
   fails closed with 503 `jurisdiction_unavailable` for every fully valid
   request, by design. A second package, `pkgs/id/worker-poc`, is a proof
@@ -80,7 +82,7 @@ Two binaries exist in the workspace, both by Cargo's implicit
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
-  (contract `id-shell`, version 1, revision 15). It connects to a world
+  (contract `id-shell`, version 1, revision 17). It connects to a world
   host, renders the host's view frames, and adds no frame kinds. Its
   argument parser is hand-rolled: it has no `--help` or `--version`, and
   an unknown flag is an error with exit code 2.

@@ -2962,20 +2962,22 @@ func TestEnvCleanupStopsTheDaemonItStarted(t *testing.T) {
 			_ = conn.Close()
 			t.Errorf("daemon %d still listening on %s after cleanup", d.pid, d.socket)
 		}
-		if syscall.Kill(d.pid, 0) == nil {
+		if !exited(d.pid) {
 			t.Errorf("daemon pid %d still alive after cleanup", d.pid)
 		}
 	}
 }
 
 // daemonAlive reports whether either half of a daemon survives: the listener
-// or the process.
+// or the process. A zombie process is not survival: it has exited and holds
+// no listener, and where PID 1 does not reap orphans it would read as alive
+// under signal 0 for the whole cleanup bound (#16312).
 func daemonAlive(socket string, pid int) bool {
 	if conn, err := net.Dial("unix", socket); err == nil {
 		_ = conn.Close()
 		return true
 	}
-	return syscall.Kill(pid, 0) == nil
+	return syscall.Kill(pid, 0) == nil && !exited(pid)
 }
 
 // TestResolveTellsAPluginWhichDaemonServesADirectory is the no-binary case

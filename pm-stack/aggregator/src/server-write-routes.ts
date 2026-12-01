@@ -419,6 +419,8 @@ export async function handleWriteRoutes(
   remoteAddress?: string,
 ): Promise<Response | null> {
   if (req.method === "POST" && path === "/api/conflicts/rulings") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const parsed = validateRulingInput(await readJsonBody(req));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -433,6 +435,8 @@ export async function handleWriteRoutes(
     }
   }
   if (req.method === "DELETE" && path === "/api/conflicts/rulings") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const body = (await readJsonBody(req)) as { classId?: unknown };
       if (body.classId !== RULING_CLASS_ID) return json({ error: "classId required" }, 400);

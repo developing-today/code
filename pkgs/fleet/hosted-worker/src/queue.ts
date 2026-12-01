@@ -981,12 +981,12 @@ async function expireLeases(store: QueueStore, env: QueueEnv): Promise<number> {
 }
 
 async function quarantineSweep(store: QueueStore, env: QueueEnv, queue: string | null): Promise<void> {
-  for (const row of await store.allTasks()) {
-    if (queue !== null && row.queue !== queue) continue;
-    if (!["queued", "parked", "handed_off"].includes(row.status)) continue;
-    if (payloadMissing(row.payload)) {
-      await quarantineTask(store, env, row.id, "quarantined by claim path: payload missing/empty (#5444)");
-    }
+  // Bounded scan (#17074): the sweep set is computed by the store
+  // (SQL-side on D1/libsql) — loading every task row here exceeded
+  // D1's 50 MB response cap on production-shaped data and made
+  // every claim on the hosted door fail before it could pick.
+  for (const id of await store.missingPayloadTaskIds(queue)) {
+    await quarantineTask(store, env, id, "quarantined by claim path: payload missing/empty (#5444)");
   }
 }
 
@@ -2622,19 +2622,13 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
   }
   const limit = intOr(req["limit"], 200);
   const now = nowIso(env);
-  const due = (await store.allTasks())
-    .filter(
-      (t) =>
-        t.status === "blocked" &&
-        t.blocked_deps !== null &&
-        (t.dep_next_recheck_at === null || t.dep_next_recheck_at <= now),
-    )
-    .sort((a, b) => {
-      const ka = a.dep_next_recheck_at ?? "";
-      const kb = b.dep_next_recheck_at ?? "";
-      return ka < kb ? -1 : ka > kb ? 1 : 0;
-    })
-    .slice(0, limit);
+  // Bounded due scan in the store (#17168), never an allTasks load.
+  const { rows: due } = await store.listTasksPage({
+    depDueBefore: now,
+    order: "dep_recheck",
+    limit,
+    offset: 0,
+  });
   const cache = new Map<string, DepObs>();
   let checked = 0;
   let unblocked = 0;
@@ -3707,30 +3701,24 @@ async function verbList(store: QueueStore, env: QueueEnv, req: Req): Promise<Res
     limit = n;
   }
   const rich = req["rich"] === true;
-  let rows = await store.allTasks();
-  if (queue !== "") rows = rows.filter((t) => t.queue === queue);
-  const status = str(req["status"]);
-  if (status !== undefined) rows = rows.filter((t) => t.status === status);
-  const lane = str(req["lane"]);
-  if (lane !== undefined) rows = rows.filter((t) => t.lane_id === lane);
-  const workerF = str(req["worker"]);
-  if (workerF !== undefined) rows = rows.filter((t) => t.worker_id === workerF);
-  const nb = str(req["not_before"]);
-  if (nb !== undefined) rows = rows.filter((t) => t.not_before === null || t.not_before <= nb);
-  const taskF = intOrNull(req["task"]);
-  if (taskF !== null) rows = rows.filter((t) => t.id === taskF);
-  const dk = str(req["dedupe_key"]);
-  if (dk !== undefined) rows = rows.filter((t) => t.dedupe_key === dk);
-  rows.sort(
-    (a, b) =>
-      (a.priority === null ? 1 : 0) - (b.priority === null ? 1 : 0) ||
-      (a.priority ?? 0) - (b.priority ?? 0) ||
-      (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
-      a.id - b.id,
-  );
-  const total = rows.length;
+  // Bounded store page (#17168): the filters, sort and slice run
+  // in the store query — an allTasks() load here exceeded the D1
+  // 50 MB response cap before any filter could apply.
   const offset = Math.max(intOr(req["offset"], 0), 0);
-  const page = rows.slice(offset, offset + limit).map((t) => {
+  const taskF = intOrNull(req["task"]);
+  const { rows: pageRows, total } = await store.listTasksPage({
+    queue: queue !== "" ? queue : undefined,
+    status: str(req["status"]),
+    laneId: str(req["lane"]),
+    workerId: str(req["worker"]),
+    notBeforeLte: str(req["not_before"]),
+    taskId: taskF !== null ? taskF : undefined,
+    dedupeKey: str(req["dedupe_key"]),
+    order: "list",
+    limit,
+    offset,
+  });
+  const page = pageRows.map((t) => {
     const out: JsonObject = {};
     for (const k of LIST_BASE_KEYS) out[k] = (t[k] ?? null) as Json;
     if (rich) for (const k of LIST_RICH_KEYS) out[k] = (t[k] ?? null) as Json;
@@ -3872,9 +3860,8 @@ async function verbEventsCount(store: QueueStore, env: QueueEnv, req: Req): Prom
   void env;
   const kind = str(req["kind"]);
   const since = str(req["since"]);
-  const count = (await store.allEvents()).filter(
-    (e) => (kind === undefined || e.kind === kind) && (since === undefined || e.created_at > since),
-  ).length;
+  // Bounded COUNT(*) in the store (#17168), never an allEvents load.
+  const count = await store.countEvents({ kind, since });
   return ok({ row: { count } });
 }
 
@@ -3885,15 +3872,10 @@ async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promi
   const limit = clampRange(intOr(req["limit"], 200), 1, maxLimit);
   const kind = str(req["kind"]);
   const since = str(req["since"]);
-  const rows = (await store.allEvents())
-    .filter(
-      (e) =>
-        (taskId === null || e.task_id === taskId) &&
-        (kind === undefined || e.kind === kind) &&
-        (since === undefined || e.created_at >= since),
-    )
-    .slice(0, limit)
-    .map(eventRowJson);
+  // Bounded event page in the store (#17168), never an allEvents load.
+  const rows = (await store.listEvents({ taskId: taskId !== null ? taskId : undefined, kind, since }, limit)).map(
+    eventRowJson,
+  );
   return ok({ row: { rows, task_id: taskId } });
 }
 

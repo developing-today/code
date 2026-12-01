@@ -153,6 +153,46 @@ export interface HealthSnapshot {
   terminal24: Array<{ queue: string; count: number }>;
 }
 
+/** Filters for the bounded task page (#17168). Every present field
+ *  is an exact-match predicate ANDed with the rest, except
+ *  notBeforeLte (the list verb's due predicate: not_before IS NULL
+ *  OR not_before <= value) and depDueBefore (the dep-recheck due
+ *  predicate: status 'blocked', blocked_deps present, and
+ *  dep_next_recheck_at IS NULL OR <= value). Order "list" is the
+ *  list verb's sort (priority NULLs last, priority, created_at,
+ *  id); order "dep_recheck" is the recheck scan's sort
+ *  (dep_next_recheck_at with NULLs first, then id). */
+export interface TaskPageFilter {
+  queue?: string;
+  status?: string;
+  laneId?: string;
+  workerId?: string;
+  notBeforeLte?: string;
+  taskId?: number;
+  dedupeKey?: string;
+  depDueBefore?: string;
+  order: "list" | "dep_recheck";
+  limit: number;
+  offset: number;
+}
+
+/** Filters for the bounded event count (#17168): kind exact;
+ *  since is exclusive (created_at > since), the events-count
+ *  verb's predicate. */
+export interface EventCountFilter {
+  kind?: string;
+  since?: string;
+}
+
+/** Filters for the bounded event page (#17168): taskId and kind
+ *  exact; since is inclusive (created_at >= since), the
+ *  timeline verb's predicate. */
+export interface EventListFilter {
+  taskId?: number;
+  kind?: string;
+  since?: string;
+}
+
 export interface QueueStore {
   /** Insert a task row; returns the stored row (id assigned). */
   insertTask(row: Omit<TaskRow, "id">): Promise<TaskRow>;
@@ -171,10 +211,31 @@ export interface QueueStore {
   /** Bounded lease-expiry scan (#14987 CF-2b): claimed rows whose
    *  lease lapsed before nowIso, id ASC. */
   claimedExpired(nowIso: string): Promise<TaskRow[]>;
+  /** Bounded quarantine scan (#17074): ids of queued/parked/
+   *  handed_off rows whose payload is missing or an empty object —
+   *  the claim path's #5444 sweep set, computed in SQL so a claim
+   *  never loads the full table (D1 50 MB cap, #14987). */
+  missingPayloadTaskIds(queue: string | null): Promise<number[]>;
   /** Bounded health aggregates (#14987 CF-2b): GROUP BY counts and
    *  joins only — never full task/event loads, never per-task
    *  getTask. queueFilter null means all queues. */
   healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot>;
+  /** Bounded task page (#17168): the list verb's filters pushed
+   *  into the store query (WHERE + ORDER BY + LIMIT/OFFSET) with
+   *  the full filtered count, instead of an allTasks() load that
+   *  blows the D1 50 MB response cap before any filter applies.
+   *  Also serves the dep-recheck due scan (order "dep_recheck",
+   *  depDueBefore set). Absent filter fields match every row. */
+  listTasksPage(filter: TaskPageFilter): Promise<{ rows: TaskRow[]; total: number }>;
+  /** Bounded event count (#17168): COUNT(*) with the events-count
+   *  verb's predicates (kind exact, created_at strictly after
+   *  since) computed in the store, never an allEvents() load. */
+  countEvents(filter: EventCountFilter): Promise<number>;
+  /** Bounded event page (#17168): the timeline verb's
+   *  predicates (task_id / kind exact, created_at at or after
+   *  since) with id ASC order and the verb's limit applied in the
+   *  store, never an allEvents() load. */
+  listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]>;
   /**
    * THE conditional update: apply `set` to task `id` only if every
    * `guard` field still equals its expected value; returns whether
@@ -305,6 +366,21 @@ export class FixtureQueueStore implements QueueStore {
       .map((t) => clone(t));
   }
 
+  async missingPayloadTaskIds(queue: string | null): Promise<number[]> {
+    // Via allTasks() like liveIdentityCandidates: subclasses that
+    // stage a snapshot by overriding allTasks() must be seen here.
+    return (await this.allTasks())
+      .filter((t) => queue === null || t.queue === queue)
+      .filter((t) => ["queued", "parked", "handed_off"].includes(t.status))
+      .filter(
+        (t) =>
+          t.payload === null ||
+          t.payload === undefined ||
+          (isObj(t.payload) && Object.keys(t.payload as Record<string, unknown>).length === 0),
+      )
+      .map((t) => t.id);
+  }
+
   async healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot> {
     const tasks = [...this.tasks.values()].filter((t) => queueFilter === null || t.queue === queueFilter);
     const statusKey = (t: TaskRow) => `${t.queue}\0${t.status}`;
@@ -352,6 +428,65 @@ export class FixtureQueueStore implements QueueStore {
       terminal7: byQueue(t7),
       terminal24: byQueue(t24),
     };
+  }
+
+  async listTasksPage(filter: TaskPageFilter): Promise<{ rows: TaskRow[]; total: number }> {
+    // Same predicates and sorts as the SQL stores' WHERE / ORDER
+    // BY, evaluated in memory (the fixture is the parity oracle).
+    let rows = [...this.tasks.values()].filter(
+      (t) =>
+        (filter.queue === undefined || t.queue === filter.queue) &&
+        (filter.status === undefined || t.status === filter.status) &&
+        (filter.laneId === undefined || t.lane_id === filter.laneId) &&
+        (filter.workerId === undefined || t.worker_id === filter.workerId) &&
+        (filter.notBeforeLte === undefined || t.not_before === null || t.not_before <= filter.notBeforeLte) &&
+        (filter.taskId === undefined || t.id === filter.taskId) &&
+        (filter.dedupeKey === undefined || t.dedupe_key === filter.dedupeKey) &&
+        (filter.depDueBefore === undefined ||
+          (t.status === "blocked" &&
+            t.blocked_deps !== null &&
+            (t.dep_next_recheck_at === null || t.dep_next_recheck_at <= filter.depDueBefore))),
+    );
+    if (filter.order === "list") {
+      rows.sort(
+        (a, b) =>
+          (a.priority === null ? 1 : 0) - (b.priority === null ? 1 : 0) ||
+          (a.priority ?? 0) - (b.priority ?? 0) ||
+          (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
+          a.id - b.id,
+      );
+    } else {
+      rows.sort((a, b) => {
+        const ka = a.dep_next_recheck_at ?? "";
+        const kb = b.dep_next_recheck_at ?? "";
+        return (ka < kb ? -1 : ka > kb ? 1 : 0) || a.id - b.id;
+      });
+    }
+    const total = rows.length;
+    return {
+      rows: rows.slice(filter.offset, filter.offset + filter.limit).map((t) => clone(t)),
+      total,
+    };
+  }
+
+  async countEvents(filter: EventCountFilter): Promise<number> {
+    return this.events.filter(
+      (e) =>
+        (filter.kind === undefined || e.kind === filter.kind) &&
+        (filter.since === undefined || e.created_at > filter.since),
+    ).length;
+  }
+
+  async listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]> {
+    return this.events
+      .filter(
+        (e) =>
+          (filter.taskId === undefined || e.task_id === filter.taskId) &&
+          (filter.kind === undefined || e.kind === filter.kind) &&
+          (filter.since === undefined || e.created_at >= filter.since),
+      )
+      .slice(0, limit)
+      .map((e) => clone(e));
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {

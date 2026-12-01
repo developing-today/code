@@ -14,6 +14,21 @@ One item is mcpx's own and is given in full below. The remaining mcpx-assigned i
 - **Timing:** the exemption-tail shrink log is dated per setting (2026-11-17 → 2026-11-23, the #8467–#8474 chains); 11 sibling plugin exemptions cleared 2026-11-23. [#1950](https://github.com/developing-today/code/issues/1950) OAuth landed 2026-11-23 (PR #12869). The programme tracker [#13264](https://github.com/developing-today/code/issues/13264) was filed 2026-11-23T12:39Z. No completion date in record; nothing has missed against one — the tail is reprioritised by gates, not dates: the three flag-held exemptions move only under their item-specific approvals, and the supervisor default waits on the restart verification named in the [MCPX issue map](issue-map.md).
 - **Ordering rationale:** mcpx is the tool gateway every agent already uses daily, so its reliability items outrank its expansion items; it sits in Tier 5 of the merged list because Tiers 0–4 are its dependencies, not its dependents.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+Item 25 changed as follows; the canonical record is the merged list
+itself.
+
+- The supervisor programme completed: #1384 and #9963 both closed
+  2026-11-30. Session resume (#1414) closed 2026-11-25. The
+  settings-effect-probe exemption tail burned further: #8472 closed
+  2026-11-26 and #8473 closed 2026-11-23.
+- The item now also carries the mcpx main-broken chain, #16561
+  (priority/critical): its root-cause fix merged 2026-11-30 (PR #17138)
+  and the issue stays open until the first clean post-merge mcpx main
+  run is recorded.
+
 ## Cross-linked items — primary in another book
 
 Each entry is one line: the item as this book consumes it, linking to the primary book's high-level roadmap chapter, where the item is given in full.

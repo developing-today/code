@@ -21,14 +21,23 @@ Regenerate: `node bin/free-context-probe.mjs --inventory-only --out target/fleet
 
 ## What this slice proves
 
-- Offline suite `node --test bin/free-context-probe.test.mjs` (7 tests):
+- Offline suite `node --test bin/free-context-probe.test.mjs` (15 tests):
   inventory oracle (configured plan targets, alias expansion, no
   `opencode-route/*` wrappers), deterministic sentinel payload oracle,
   narrowed rate/auth/context classification oracle (HTTP 413 alone is not
   a context proof; only explicit context signals classify as
   `fail-context`), provenance oracle, strict argv rejection (unknown,
   duplicate, and mutually exclusive flags), and a no-network inventory
-  CLI run.
+  CLI run — plus the direct-adapter family added by the later slices:
+  the adapter registry covers the source-backed non-Kilo families and
+  excludes keyless Kilo, the adapter fails closed before any network
+  call on an unsupported provider, on a model outside the wired
+  inventory, and on a missing named credential, it enforces the output
+  cap before and after the call, the probe budget is hard-bounded at
+  five calls and fails closed when exhausted, the happy path records
+  the serving leaf and credential source by name only, and the CLI
+  live direct probe fails closed with no credential and writes no
+  record.
 - Dry-run manifest builds one deterministic payload shape per leaf with
   explicit cost controls (`--max-probes`, `--timeout-ms`,
   `--max-input-tokens`, one attempt per leaf, zero network calls).
@@ -40,7 +49,13 @@ Regenerate: `node bin/free-context-probe.mjs --inventory-only --out target/fleet
   leaf, response model / serving leaf, input shape, server-reported
   usage, latency, and failure reason, and never logs credentials or raw
   error bodies. Exit status keys on HTTP 200, not on the sentinel
-  alone. All other leaves remain dry-run.
+  alone. All other leaves remain dry-run. A later slice (slice 4,
+  task 26036) added a second live shape beside the Kilo call: the
+  credentialed direct adapters — one bounded live call through a
+  named credential, failing closed before any network call when the
+  provider, model or credential is not wired, with the probe budget
+  hard-bounded at five calls; the offline suite above pins both
+  shapes.
 
 ## Live probes run in this slice
 

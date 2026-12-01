@@ -187,10 +187,12 @@ impl PlcOperation {
                     .and_then(Json::as_str)
                     .ok_or_else(|| Error::Missing("legacy create has no signingKey".to_string()))?
                     .to_string();
-                let recovery_key = json
-                    .get("recoveryKey")
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| Error::Missing("legacy create has no recoveryKey".to_string()))?;
+                let recovery_key =
+                    json.get("recoveryKey")
+                        .and_then(Json::as_str)
+                        .ok_or_else(|| {
+                            Error::Missing("legacy create has no recoveryKey".to_string())
+                        })?;
                 let handle = json
                     .get("handle")
                     .and_then(Json::as_str)
@@ -241,7 +243,9 @@ impl PlcOperation {
     /// The CID the directory should claim for this operation: DAG-CBOR of
     /// the operation JSON as served, `sig` included.
     fn entry_cid(operation_json: &Json) -> Result<Cid> {
-        Ok(Cid::for_bytes(&Value::from_json(operation_json)?.encode_canonical()?))
+        Ok(Cid::for_bytes(
+            &Value::from_json(operation_json)?.encode_canonical()?,
+        ))
     }
 
     /// Derive the DID document this operation's state describes.
@@ -336,10 +340,7 @@ pub fn verify_log(log_json: &Json) -> Result<VerifiedPlcLog> {
     let did = first.did.clone();
 
     for (index, entry) in effective.iter().enumerate() {
-        let chain_err = |message: String| Error::PlcChain {
-            index,
-            message,
-        };
+        let chain_err = |message: String| Error::PlcChain { index, message };
         if entry.did != did || entry.operation.did != did {
             return Err(chain_err(format!(
                 "entry DID {} / operation DID {} does not match log DID {did}",
@@ -410,7 +411,7 @@ mod tests {
 
     fn key_material(seed: u8) -> KeyMaterial {
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         KeyMaterial {
@@ -446,7 +447,7 @@ mod tests {
         // fixture signs the way a real client would — a raw high-S
         // signature is rejected at the signer's own entry, before the
         // chain property under test is ever reached.
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         op["sig"] = Json::String(data_encoding::BASE64URL_NOPAD.encode(&sig.to_bytes()));
         op
     }
@@ -540,7 +541,9 @@ mod tests {
         // ignored rather than failing the log.
         let mut bogus = log[1]["operation"].clone();
         bogus["prev"] = Json::String(Cid::for_bytes(b"bogus").to_string());
-        log.as_array_mut().unwrap().push(entry("did:plc:testsubject", bogus, true));
+        log.as_array_mut()
+            .unwrap()
+            .push(entry("did:plc:testsubject", bogus, true));
         let verified = verify_log(&log).unwrap();
         assert_eq!(verified.effective_entries, 2);
     }

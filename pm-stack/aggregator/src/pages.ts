@@ -346,6 +346,10 @@ export const SUBROUTE_PARENTS: { name: string; prefix: string; parent: string }[
   // on /alerts (threshold-meeting health-hook incidents link there);
   // the pages also cross-link each other from Related incidents.
   { name: "reports-incident", prefix: "/reports/incident/", parent: "/alerts" },
+  // #17449 (book gap D8): each decision set's own page is reached
+  // from the /decisions index rows. Without this entry its renders
+  // sat outside the #1147 render registry /api/health reports.
+  { name: "decisions-detail", prefix: "/decisions/", parent: "/decisions" },
 ];
 
 /**

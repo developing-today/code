@@ -1,0 +1,88 @@
+# code#12520: the laptop repo-keeper pushes a clean diverged primary's
+# local commits (the rebuild flake.lock case) to
+# rebuild/<host>-<short hash> instead of stranding them on a clone
+# that is ahead and behind at once. This workflow is the other half:
+# on a push to rebuild/** it opens a pull request to main, and when
+# the branch's diff against main is flake.lock ALONE it merges the PR
+# itself with a merge commit (direct, then auto-merge, then a
+# commented handoff — the flake-inputs-update pattern, since main is
+# protected against the workflow token). Once merged, the local
+# commit is an ancestor of origin/main and the laptop's pm-git-sync
+# fast-forwards by itself. A rebuild branch whose diff touches
+# anything besides flake.lock gets a PR and a comment, never an
+# automatic merge.
+name: rebuild-flake-lock
+
+on:
+  push:
+    branches:
+      - "rebuild/**"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: rebuild-flake-lock-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the rebuild branch
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Open the PR and merge it when the diff is flake.lock alone
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git fetch origin main
+          changed=$(git diff --name-only origin/main...HEAD)
+          echo "Files changed vs main:"
+          printf '%s\n' "$changed"
+          pr_number=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
+          if [ -z "$pr_number" ]; then
+            body_file="$RUNNER_TEMP/pr-body.md"
+            {
+              echo "Automated PR from the \`rebuild-flake-lock\` workflow (run: $RUN_URL)."
+              echo
+              echo "The laptop repo-keeper pushed this branch from a clean diverged primary whose local commits could not fast-forward (code#12520). Local \`main\` on the laptop was not moved."
+              echo
+              echo "Refs #12520"
+            } > "$body_file"
+            pr_url=$(gh pr create --base main --head "$BRANCH" \
+              --title "chore(deps): rebuild flake.lock update from $BRANCH" \
+              --body-file "$body_file")
+            pr_number="${pr_url##*/}"
+            echo "Opened PR #$pr_number: $pr_url"
+          else
+            echo "PR #$pr_number already open for $BRANCH; reusing it."
+          fi
+          if [ "$changed" != "flake.lock" ]; then
+            gh pr comment "$pr_number" --body "Not auto-merged by the \`rebuild-flake-lock\` workflow (run: $RUN_URL): the diff against \`main\` is not \`flake.lock\` alone, so this branch carries more than a rebuild lock update. Files: $(printf '%s' "$changed" | tr '\n' ' '). Left open for a normal review merge."
+            echo "::warning::PR #$pr_number diff is not flake.lock alone; left open."
+            exit 0
+          fi
+          if merge_out=$(gh pr merge "$pr_number" --merge 2>&1); then
+            echo "PR #$pr_number merged directly (merge commit)."
+          elif auto_out=$(gh pr merge "$pr_number" --auto --merge 2>&1); then
+            echo "Direct merge refused; auto-merge enabled for PR #$pr_number."
+          else
+            echo "$merge_out"
+            echo "$auto_out"
+            if echo "${merge_out}${auto_out}" | grep -qiE "not authorized|not allowed|protected|permission"; then
+              gh pr comment "$pr_number" --body "Verified flake.lock-only by the \`rebuild-flake-lock\` workflow (run: $RUN_URL), but the workflow token cannot merge into protected \`main\` and auto-merge was refused. Ready for a privileged merge (merge commit)."
+              echo "::warning::PR #$pr_number is flake.lock-only but needs a privileged merge."
+            else
+              exit 1
+            fi
+          fi

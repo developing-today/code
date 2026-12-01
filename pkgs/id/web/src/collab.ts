@@ -196,6 +196,20 @@ export function initCollab(
   // Track our clientID (set when editor initializes)
   let myClientID: number | null = null;
 
+  // A Steps batch has been sent and its confirmation — the broadcast
+  // Update echoing the steps back — has not been applied yet. While a
+  // batch is in flight, prosemirror-collab's sendableSteps keeps
+  // returning it (it reports every unconfirmed step), so sending on
+  // the next editor:change would submit the same steps at the same
+  // base version a second time: the server accepts the first copy and
+  // rejects the resend with "Version mismatch", and the error path
+  // tears the session down for a resync, discarding unconfirmed edits
+  // and churning the save flow (#15146). The Update handler flushes
+  // the next batch when the in-flight one confirms, so waiting loses
+  // nothing. Cleared on Update, on Init (fresh session), and on the
+  // resync error path.
+  let stepsInFlight = false;
+
   const updateStatus = (status: "connecting" | "connected" | "disconnected" | "error"): void => {
     if (onStatus) onStatus(status);
   };
@@ -275,6 +289,11 @@ export function initCollab(
   // Listen for editor changes and send steps: [1, version, steps, clientID]
   const handleEditorChange = (): void => {
     if (!editorInstance) return;
+    if (stepsInFlight) {
+      // The pending steps are already with the server; the Update
+      // handler re-invokes this once they confirm (#15146).
+      return;
+    }
 
     console.log("[collab] handleEditorChange triggered");
     const sendable = getSendableSteps(editorInstance.view);
@@ -299,6 +318,7 @@ export function initCollab(
         return;
       }
       console.log("[collab] Sending", batch.length, "of", sendable.steps.length, "steps, version:", sendable.version);
+      stepsInFlight = true;
       send(MSG.STEPS, sendable.version, batch, sendable.clientID);
     }
   };
@@ -368,6 +388,9 @@ export function initCollab(
           return;
         }
         documentMode = mode;
+        // Fresh session state: nothing from the previous editor can
+        // still be awaiting confirmation (#15146).
+        stepsInFlight = false;
         console.log("[collab] Received Init, version:", version, "mode:", mode);
 
         if (!editorInstance) {
@@ -460,6 +483,10 @@ export function initCollab(
             // 3. Rebase any unconfirmed local steps over remote steps
             const tr = receiveTransaction(editorInstance.view.state, parsedSteps, clientIDs);
             editorInstance.view.dispatch(tr);
+            // Whatever this Update confirmed, the in-flight batch's
+            // steps are now part of the confirmed history (or were
+            // rebased over remote steps): a new batch may go out.
+            stepsInFlight = false;
             console.log("[collab] Applied transaction, new version:", getVersion(editorInstance.view.state));
             applyFailureStreak = 0;
             // If this update confirmed one of our batches and more steps are
@@ -474,6 +501,7 @@ export function initCollab(
             // unless the same failure keeps coming back after fresh Inits
             // (#1618): then retrying cannot help, so stop and say so.
             applyFailureStreak++;
+            stepsInFlight = false;
             connected = false;
             intentionalClose = true;
             if (currentWs) {
@@ -559,6 +587,7 @@ export function initCollab(
         // the server will send a fresh Init with the correct state
         if (typeof error === "string" && (error.includes("Version mismatch") || error.includes("desynchronized"))) {
           console.log("[collab] Recoverable error — scheduling reconnect to resync:", error);
+          stepsInFlight = false;
           connected = false;
           intentionalClose = true;
           if (currentWs) {
@@ -566,6 +595,10 @@ export function initCollab(
           }
           scheduleReconnect();
         } else {
+          // The batch this error answers will never confirm; release
+          // the in-flight latch so the next edit can resubmit the
+          // still-unconfirmed steps instead of wedging sync (#15146).
+          stepsInFlight = false;
           updateStatus("error");
         }
         break;

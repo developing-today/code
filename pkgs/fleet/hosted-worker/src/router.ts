@@ -25,6 +25,7 @@ import { routes as ingestionRoutes } from "./routes/ingestion.ts";
 import { routes as kvRoutes } from "./routes/kv.ts";
 import { routes as queryRoutes } from "./routes/query.ts";
 import { routes as queueRoutes } from "./routes/queue.ts";
+import { routes as secretsRoutes } from "./routes/secrets.ts";
 import { routes as sessionRoutes } from "./routes/sessions.ts";
 import { routes as stampingRoutes } from "./routes/stamping.ts";
 import { routes as syncRoutes } from "./routes/sync.ts";
@@ -32,6 +33,11 @@ import { routes as syncRoutes } from "./routes/sync.ts";
 export interface RouteDef {
   method: string;
   path: string;
+  /** Optional pathname matcher for a parameterized route (the kv
+   * group door's database segment); when present it decides the
+   * match instead of the exact `path`, which then documents the
+   * route's shape. The handler reads the parameter from the URL. */
+  match?: (pathname: string) => boolean;
   /** Door id for service-token scoping; null for the public meta routes. */
   door: string | null;
   public?: boolean;
@@ -79,12 +85,13 @@ export const ROUTES: RouteDef[] = [
   ...syncRoutes,
   ...bridgeRoutes,
   ...kvRoutes,
+  ...secretsRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {
   try {
     const { pathname } = new URL(req.url);
-    const route = ROUTES.find((r) => r.method === req.method && r.path === pathname);
+    const route = ROUTES.find((r) => r.method === req.method && (r.match ? r.match(pathname) : r.path === pathname));
     if (!route) {
       throw new FailClosed(404, "not_found", "no such route");
     }

@@ -18,7 +18,7 @@ upstream call, for legacy hosts too (PC-11, PC-12). The request-scoping rule sha
 listen stream with `notifications/cancelled` are in [notifications.md](notifications.md); progress on tasks is in
 [tasks.md](tasks.md).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

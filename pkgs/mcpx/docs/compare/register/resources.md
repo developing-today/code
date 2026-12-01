@@ -17,7 +17,7 @@ stdio but never reaches an upstream. List-change and subscribe capabilities are 
 in the pagination-caching register, `resource_link` and embedded resources in the content-types register; ERR-06 and
 ERR-04 overlap the errors register.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -14,7 +14,7 @@ description:  How mcpx came to exist: the patch given verbatim, then the
 
 This chapter tells the story once, in order. It is not a feature list and not
 a decision record: the features are in [`../story.md`](../story.md), the
-reasoning in [`../decisions/`](../decisions/README.md), and the differences
+reasoning in [`../decisions/`](../decisions/), and the differences
 between mcpx and its neighbours in [`chapter.md`](chapter.md).
 
 Two documents carry most of the detail and are quoted from, not summarised
@@ -208,7 +208,7 @@ answered:
 ## Related
 
 - [`chapter.md`](chapter.md): the comparison chapter, current rows, stamps.
-- [`README.md`](README.md): the register and matrices this chapter links to
+- [`README.md`](./): the register and matrices this chapter links to
   instead of duplicating.
 - [`../story.md`](../story.md): the feature list the timeline produced.
 - [`../../ASSESSMENT.md`](../../ASSESSMENT.md),

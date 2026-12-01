@@ -22,6 +22,7 @@ unicode-normalization = "0.1"
 zstd = "0.14"
 thiserror = "2"
 ureq = { version = "3", features = ["rustls"] }
+libc = "0.2"
 # Read-only ZIP access for the ChatGPT export adapter (chatgpt.rs, #14162):
 # ChatGPT exports download as .zip archives of conversations*.json shards.
 zip = { version = "9", default-features = false, features = ["deflate"] }

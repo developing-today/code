@@ -532,6 +532,11 @@ pub const DEFAULT_BROKER_TOKEN_FILE: &str = "tools/laptop-agent-token";
 /// files, read per request, never stored, never logged).
 pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 
+/// The fleet-hosted Worker's base URL: the Cloudflare secrets
+/// door's compiled-in home (#17181), used when `[secrets]
+/// cloudflare_door_url` does not name another door.
+pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
+
 /// pm-dispatch's port on the laptop (pm-stack/dispatch: the intake
 /// service binds loopback + the tailnet address there).
 pub const PORT_DISPATCH: u16 = 4879;
@@ -669,6 +674,21 @@ pub struct SecretsConfig {
     /// Path of the secrets-broker token file (handed to the session
     /// broker per request; fleet never opens it).
     pub token_file: Option<String>,
+    /// Base URL of the Cloudflare secrets door (#17181): the
+    /// fleet-hosted Worker's `/v1/secrets/lookup` door (#17180).
+    /// Unset is the compiled-in fleet-hosted Worker URL
+    /// ([`DEFAULT_SECRETS_DOOR_URL`]); the door leg joins the
+    /// resolution chain only when `cloudflare_door_token_file`
+    /// is also set.
+    pub cloudflare_door_url: Option<String>,
+    /// Path of the door-scoped service-token file for the
+    /// Cloudflare secrets door (#17181). Unlike the broker token
+    /// file above (named per request, never opened by fleet), the
+    /// door has no broker to read a file for us: fleet-secrets
+    /// reads this file itself and sends the value as the door's
+    /// Bearer token, in memory only, never logged or persisted.
+    /// Setting it is what inserts the door leg into the chain.
+    pub cloudflare_door_token_file: Option<String>,
     /// Bitwarden Secrets Manager project id that secret writes
     /// (`fleet-secrets`' store path, used by `fleet bridge exchange`)
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
@@ -1155,6 +1175,14 @@ impl Config {
             (&self.proxy.cf_access_file, "[proxy] cf_access_file"),
             (&self.proxy.connect_udp_listen, "[proxy] connect_udp_listen"),
             (&self.secrets.token_file, "[secrets] token_file"),
+            (
+                &self.secrets.cloudflare_door_url,
+                "[secrets] cloudflare_door_url",
+            ),
+            (
+                &self.secrets.cloudflare_door_token_file,
+                "[secrets] cloudflare_door_token_file",
+            ),
             (&self.secrets.op_vault, "[secrets] op_vault"),
             (&self.secrets.op_field, "[secrets] op_field"),
             (&self.dispatch.url, "[dispatch] url"),
@@ -2113,6 +2141,30 @@ impl Config {
             Some(p) => resolve_under_home(p),
             None => resolve_under_home(DEFAULT_SECRETS_TOKEN_FILE),
         }
+    }
+
+    /// The Cloudflare secrets door's base URL (#17181): the
+    /// `[secrets] cloudflare_door_url` value (trailing slashes
+    /// trimmed) or the compiled-in fleet-hosted Worker URL.
+    pub fn secrets_cloudflare_door_url(&self) -> String {
+        match &self.secrets.cloudflare_door_url {
+            Some(u) => u.trim().trim_end_matches('/').to_string(),
+            None => DEFAULT_SECRETS_DOOR_URL.to_string(),
+        }
+    }
+
+    /// The Cloudflare secrets door's service-token *file path*
+    /// (#17181), resolved under $HOME like the broker token file,
+    /// or `None` when the door leg is not configured — the chain
+    /// inserts the door source only for `Some`. The file's
+    /// contents are the door-scoped service token; fleet-secrets
+    /// reads them at resolve time (see
+    /// [`Config::secrets_cloudflare_door_url`]).
+    pub fn secrets_cloudflare_door_token_file(&self) -> Option<PathBuf> {
+        self.secrets
+            .cloudflare_door_token_file
+            .as_deref()
+            .map(resolve_under_home)
     }
 
     /// The 1Password vault for the client-side op source (#14151),

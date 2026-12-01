@@ -101,6 +101,7 @@ give the multicall names; anything not listed is not a multicall name:
 | `laptop-agent-broker` | `proxy`          | `serve`          |
 | `atlas-search`        | `search`         | —                |
 | `laptop-agent`        | `laptop-agent`   | —                |
+| `pki`                 | `cert`           | —                |
 
 An alias route constructs the surface with **no profile** (aliases do
 not narrow), prepends the implied argument, and dispatches straight to

@@ -36,6 +36,22 @@
 // The door brings the primary's schema up to date itself, from the
 // catalogue's migrations, once per isolate; clients never send DDL.
 // Unconfigured (no KV_LIBSQL_URL) → 503, like every missing dependency.
+//
+// Granted group databases (design D014) are reachable through the
+// group door:
+//
+//   POST /v1/kv/groups/<database>/v2/pipeline
+//
+// (so a group pipeline URL is https://<door>/v1/kv/groups/<database>).
+// The same checks run, plus two of the group's own: a `kv_grants` row
+// on the shared primary must authorize the database for every
+// namespace the batch touches (namespace_not_granted otherwise), and
+// the database must be configured on the Worker
+// (KV_GROUP_LIBSQL_URLS / KV_GROUP_LIBSQL_AUTH_TOKENS —
+// group_db_unprovisioned otherwise). Admin statements never run here:
+// definitions and grants live on the primary, and provisioning
+// replicates the namespace subset into the group database, whose own
+// kv_namespaces the scope check runs against.
 
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readBodyText } from "./body.ts";
@@ -62,6 +78,7 @@ export interface KvCatalog {
   admin_door: string;
   door_namespace_scope: string;
   door_namespace_placement: string;
+  door_group_grant: string;
   statements: KvCatalogStatement[];
   migrations: {
     table: string;
@@ -455,6 +472,112 @@ export function ensureKvMigrated(primary: KvPrimary): Promise<number[]> {
     pending.catch(() => migrated.delete(primary));
   }
   return pending;
+}
+
+/** Group database names follow the client crate's rule
+ * (grants::valid_name): a letter, then letters, digits or dashes,
+ * at most 63 characters. */
+export function isKvGroupDatabaseName(name: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(name);
+}
+
+/** Admin statements define namespaces and grants on the shared primary;
+ * on the group door they would land in the wrong store, so they refuse
+ * no matter who calls. */
+export function assertKvGroupStatements(statements: KvStatement[]): void {
+  for (const stmt of statements) {
+    if (BY_SQL.get(stmt.sql)?.class === "admin") {
+      throw new FailClosed(
+        403,
+        "kv_group_admin_refused",
+        "admin statements run on the shared primary, not a group database",
+      );
+    }
+  }
+}
+
+/** Confirms each address is one the database's grants cover: a
+ * `kv_grants` row on the shared primary naming this database, the
+ * address's registry and the address's namespace. One pipeline,
+ * read-only. */
+export async function checkKvGrants(primary: KvPrimary, database: string, addresses: ScopedAddress[]): Promise<void> {
+  const requests: unknown[] = addresses.map((a) => ({
+    type: "execute",
+    stmt: {
+      sql: KV_CATALOG.door_group_grant,
+      args: [
+        { type: "text", value: database },
+        { type: "text", value: a.registry },
+        { type: "text", value: a.namespace },
+      ],
+    },
+  }));
+  requests.push({ type: "close" });
+  const res = await primary.pipeline({ requests });
+  if (res.status < 200 || res.status >= 300) {
+    throw new FailClosed(502, "kv_primary_failed", `the primary answered HTTP ${res.status}`);
+  }
+  const results = okResults(res.body);
+  addresses.forEach((address, index) => {
+    if (rowsOf(results[index]).length === 0) {
+      throw new FailClosed(
+        403,
+        "namespace_not_granted",
+        `no grant authorizes database ${database} for namespace ${address.namespace}`,
+      );
+    }
+  });
+}
+
+/** The group door's handler: the primary door's checks, the grant
+ * check on the shared primary, then the scope check and the forward
+ * against the group database itself. */
+export async function handleKvGroupPipeline(
+  req: Request,
+  ctx: CallerContext,
+  deps: AuthDeps,
+  database: string,
+): Promise<Response> {
+  if (!isKvGroupDatabaseName(database)) {
+    throw new FailClosed(400, "kv_pipeline_malformed", "the group database name is malformed");
+  }
+  const primary = deps.kvPrimary;
+  if (!primary) {
+    throw new FailClosed(503, "kv_primary_not_configured", "this deployment has no fleet-kv primary configured");
+  }
+  const group = deps.kvGroupPrimaries?.get(database);
+  if (!group) {
+    throw new FailClosed(
+      503,
+      "group_db_unprovisioned",
+      `group database ${database} is not provisioned on this deployment`,
+    );
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBodyText(req));
+  } catch (err) {
+    if (err instanceof FailClosed) throw err;
+    malformed("the body is not JSON");
+  }
+  const statements = parseKvPipeline(body);
+  const addresses = authorizeKvStatements(statements, ctx);
+  assertKvGroupStatements(statements);
+  if (addresses.length === 0) {
+    throw new FailClosed(403, "namespace_not_granted", "the batch names no namespace a grant could authorize");
+  }
+  await ensureKvMigrated(primary);
+  await checkKvGrants(primary, database, addresses);
+  await ensureKvMigrated(group);
+  await checkKvScopes(group, addresses);
+  const res = await group.pipeline(kvPipelineBody(statements));
+  if (res.status < 200 || res.status >= 300 || res.body === null) {
+    throw new FailClosed(502, "kv_primary_failed", `the group database answered HTTP ${res.status}`);
+  }
+  return new Response(JSON.stringify(res.body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 /** The kv door's handler: check, migrate, confirm scopes, forward. */

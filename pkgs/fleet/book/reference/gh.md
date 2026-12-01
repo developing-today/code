@@ -1,6 +1,6 @@
 # fleet gh
 
-`fleet gh` is the real `gh` CLI, passed through under a rotating fleet token. Four argument vectors are **shadow subcommands** (`tiers`, `cache-serve`, `cache-status`, `closures`); every other argument vector passes through to the real `gh` unchanged.
+`fleet gh` is the real `gh` CLI, passed through under a rotating fleet token. Four argument vectors are **shadow subcommands** (`tiers`, `cache-serve`, `cache-status`, `closures`), and eight more are the **`sync-*` sync verbs**, which rewrite to canonical `gh` calls and then run through the same machinery as a hand-written call; every other argument vector passes through to the real `gh` unchanged.
 
 See also [The gh passthrough](../concepts/gh.md).
 
@@ -111,7 +111,7 @@ Runs the credential/token cache daemon in the foreground (port **4802** — the 
 | Installation tokens        | until shortly before `expires_at`, minus the same 60 s skew, floored at 1 s |
 | Per-App installation lists | 300 s                                                                       |
 
-Nothing is written to disk; a restart is a cold cache, never a stale one. The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon that does not know a request's version answers `{ok: false, …}` rather than guessing. Every normal `fleet gh` call resolves through the localhost daemon first, then the laptop daemon (the proxy's reach target at the same port; `[gh] cache_local` / `cache_laptop` in config, `FLEET_GH_CACHE` env beats both); with no daemon answering it resolves in-process over the _same_ cache implementation and says so on stderr ("resolving in-process").
+Nothing is written to disk; a restart is a cold cache, never a stale one. The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon that does not know a request's version answers `{ok: false, …}` rather than guessing. Every normal `fleet gh` call resolves through the cache chain in Drew's stated order (2026-11-30; #17141 item 3, landed by PR #17177): **localhost daemon → Cloudflare tier → laptop daemon → in-process** (the laptop leg is the proxy's reach target at the same port; `[gh] cache_local` / `cache_laptop` in config, `FLEET_GH_CACHE` env beats both; the Cloudflare tier is the fleet-hosted Worker's gh door, configured by `[gh] cache_cf_url`, inserted ahead of the laptop leg); with no tier answering it resolves in-process over the _same_ cache implementation and says so on stderr ("resolving in-process").
 
 ### Exit codes
 
@@ -183,6 +183,53 @@ $ fleet gh closures
 ```
 
 Prints the full `fleet-closure/v1` closure log, one JSON record per line.
+
+## fleet gh sync-* — the queue/GitHub sync verbs
+
+```
+fleet gh sync-labels --repo OWNER/REPO <issue|pr> <number>
+fleet gh sync-view --repo OWNER/REPO <issue|pr> <number>
+fleet gh sync-comment --repo OWNER/REPO <issue|pr> <number> --body TEXT | --body-file PATH
+fleet gh sync-issue-create --repo OWNER/REPO --title TITLE (--body TEXT | --body-file PATH) [--label LABEL]...
+fleet gh sync-issue-get --repo OWNER/REPO <number>
+fleet gh sync-labels-add --repo OWNER/REPO <number> --label LABEL [--label LABEL]...
+fleet gh sync-label-ensure --repo OWNER/REPO --label LABEL --color COLOR --description TEXT
+fleet gh sync-issue-close --repo OWNER/REPO <number> --reason REASON
+```
+
+| Verb                | Canonical call it rewrites to                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `sync-labels`       | `<issue\|pr> view <n> --repo R --json labels --jq [.labels[].name]` — the item's label names, JSON list |
+| `sync-view`         | `<issue\|pr> view <n> --repo R --json labels,state,title`                                              |
+| `sync-comment`      | `<issue\|pr> comment <n> --repo R --body T`                                                             |
+| `sync-issue-create` | `issue create --repo R --title T --body B [--label L]...`                                              |
+| `sync-issue-get`    | `api repos/R/issues/<n>` — one issue's API JSON                                                        |
+| `sync-labels-add`   | `issue edit <n> --repo R --add-label L...`                                                             |
+| `sync-label-ensure` | `label create L --repo R --color C --description D --force` — create the label, or update it when it already exists |
+| `sync-issue-close`  | `issue close <n> --repo R --reason REASON`, where REASON is a fleet closure reason (below)             |
+
+### Behaviour
+
+The recurring scripted flows — pm-stack dispatch's gh fallback, the opencode claimant's label reads and agent notes, launch_one's hard-stop check and launch notes, and the other job-body flows named by #9016 — used to compose raw `gh issue` / `gh pr` argument lists at every call site. The sync verbs give those callers one typed surface instead (#10973, step 2.2 of #9016). Real `gh` has no `sync-*` verbs, so intercepting them cannot shadow a passthrough call.
+
+Each verb declares its whole command line (the #3352 operator-script contract) and validates it strictly: any token the verb did not declare is a usage error, and every verb takes `--repo OWNER/REPO`. The rewrite is applied in `gh::run` before the close guard, the closure layer and the metadata create path see the arguments, so a sync call inherits the token rotation, the retry-safety rule, value-free errors and the audit trail exactly as a hand-written passthrough call does — and the caller's stdout contract is gh's own output, byte-exact, because the final attempt's output is never wrapped.
+
+`--body-file` is read by this layer and substituted as `--body`, so the canonical call is identical whichever form the caller used; an unreadable file refuses the verb before any GitHub write. Errors name the verb, the flag and the stage only — never a body, a token, or any other value the caller passed.
+
+`sync-issue-close` deliberately speaks the fleet closure taxonomy (#9221 — `implemented`, `superseded`, `cancelled`, `started-incorrectly`), not gh's `--reason` state-reason spellings: the canonical call it rewrites to is the closure layer's own input shape, so the close carries its reason comment and closure record like every other fleet close. An unknown reason is refused before any write, with the valid reasons named.
+
+### Exit codes
+
+- `2` — usage: an undeclared token, a missing required flag, an unreadable `--body-file`, or an unknown closure reason on `sync-issue-close`.
+- Otherwise the rewritten call's exit codes, exactly as the passthrough's.
+
+### Example
+
+```console
+$ fleet gh sync-labels --repo developing-today/code issue 10973
+```
+
+Prints the issue's label names as a JSON list.
 
 ## fleet git-credential (root built-in)
 

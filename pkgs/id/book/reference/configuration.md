@@ -6,7 +6,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 | Surface                          | Form                                    | Who reads it                                       |
 | -------------------------------- | --------------------------------------- | -------------------------------------------------- |
-| Environment variables            | Process environment, 66 named variables | The `id` binary, its crates, benches and tests     |
+| Environment variables            | Process environment, 77 named variables | The `id` binary, its crates, benches and tests     |
 | The `id-config` v1 document      | JSON, parsed in memory                  | The `id-config` crate; no file location, no loader |
 | The server-config file           | TOML, operator-chosen path              | `id serve --server-config <path>`                  |
 | Embedded `defaults.json`         | JSON, compiled into the binary          | Serve/peers discovery and web bindings             |
@@ -14,9 +14,9 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 ## Environment variables: the complete table
 
-66 named variables are read across the tree: **29 production/build**, **20 bench**, **17 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and three variables the process _writes_ follow the tables; none of those are counted in the 66.
+77 named variables are read across the tree: **33 production/build**, **21 bench**, **23 test**. The production set is given in full below, with read site and the behaviour when the variable is unset. Bench and test variables are summarised by family. A further six hosted-Worker bindings, one dynamic credential scheme, and six variables the process _writes_ follow the tables; none of those are counted in the 77.
 
-### Production and build variables (29)
+### Production and build variables (33)
 
 | #   | Name                               | Read site                                                                                                          | Default behaviour when unset                                                                                                                   |
 | --- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,10 +49,14 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 | 27  | `CARGO_MANIFEST_DIR`               | `build.rs`, plus compile-time `env!` in tests and helpers                                                          | `"."`.                                                                                                                                         |
 | 28  | `CARGO_FEATURE_WEB`                | `build.rs`                                                                                                         | Unset means the web feature is off and the build script skips the web asset step.                                                              |
 | 29  | `PROFILE`                          | `build.rs`                                                                                                         | `""`.                                                                                                                                          |
+| 30  | `ID_HOSTED_URL`                    | clap env for `--url` of the `hosted` group, `crates/id-cli/src/cli/hosted.rs` | Required (flag or env) for every `id hosted` command. `http://` is accepted only for localhost or `127.0.0.1`. See [The hosted group](cli-groups-identity.md). |
+| 31  | `ID_HOSTED_BINDING`                | clap env for `--binding` of the `hosted` group, `crates/id-cli/src/cli/hosted.rs` | Required (flag or env): the binding id, 32 lowercase hex characters. |
+| 32  | `ID_WORLD_SSH_KITTY_KEYBOARD`      | `env::var` in `crates/id-cli/src/commands/serve.rs` | Off. `1` or `true` (case-insensitive) enables kitty keyboard negotiation (kitty-disambiguate-v1) for the world SSH serve path; every other world keeps legacy input semantics. |
+| 33  | `ID_WORLDS_MODULE_CACHE_DIR`       | `var_os` in `crates/id-worlds/src/sandbox.rs` (`MODULE_CACHE_ENV`) | A per-machine directory under the OS temp dir. The guest-module compilation cache lives there, bounded at 512 MiB with oldest-first eviction. The value `off` disables the cache; any other value names the directory — hosts that want the cache to survive reboots point it at a durable per-machine directory. |
 
 Notes on the logging set: an unrecognised `ID_LOG_FORMAT` or `ID_LOG_TZ` value, or a log file that cannot be opened, warns on stderr and logging continues without that piece. Blank flag and environment values count as unset in log-level resolution.
 
-### Bench variables (20), by family
+### Bench variables (21), by family
 
 All are read only by `benches/world_bench.rs`.
 
@@ -60,16 +64,17 @@ All are read only by `benches/world_bench.rs`.
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Guest burn / frames | `ID_BENCH_GUEST_BURN_CONCURRENCY`, `ID_BENCH_FRAME_EVENTS`                                                                                                                                                                                                              | Helper-parsed; unset means the committed bench value.  |
 | Provenance          | `ID_BENCH_MACHINE_CLASS` (default `fleet-laptop`), `ID_BENCH_GIT_SHA` (falls back to `GITHUB_SHA`, then a computed value), `GITHUB_SHA`, `ID_BENCH_TOOLCHAIN` (default `unknown`), `ID_BENCH_RESULTS` (default `results.jsonl`)                                         | As stated.                                             |
-| Many-worlds         | `ID_BENCH_MW_IDLE_WORLDS` (`1000`), `ID_BENCH_MW_ACTIVE_WORLDS` (`100`), `ID_BENCH_MW_EVENTS_PER_SECOND` (`20`), `ID_BENCH_MW_DURATION_SECS` (`10`)                                                                                                                     | Parsed by one helper with the stated literal defaults. |
+| Many-worlds         | `ID_BENCH_MW_IDLE_WORLDS` (`1000`), `ID_BENCH_MW_ACTIVE_WORLDS` (`100`), `ID_BENCH_MW_EVENTS_PER_SECOND` (`20`), `ID_BENCH_MW_DURATION_SECS` (`10`), `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default; `batched`, `async` — read in `src/bench_ack_mode.rs`, used only by the bench)                                                                                                                     | Parsed by one helper with the stated literal defaults. |
 | Stress              | `ID_BENCH_STRESS_TIER`, `ID_BENCH_STRESS_SEED`, `ID_BENCH_STRESS_OUT`, `ID_BENCH_STRESS_MEM_PART` (`all`), `ID_BENCH_STRESS_IDLE_WORLDS`, `ID_BENCH_STRESS_ACTIVE_WORLDS`, `ID_BENCH_STRESS_ACTIVE_EVENTS`, `ID_BENCH_STRESS_HOT_EVENTS`, `ID_BENCH_STRESS_HOT_MEMBERS` | Parsed by one helper with a per-tier default.          |
 
-### Test variables (17), by family
+### Test variables (23), by family
 
 Read only in tests, test helpers, or test configuration. None affects a production run.
 
 | Variables                                                                                                                               | Where                                                                                               |
 | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `ID_FED_NODE_B`                                                                                                                         | `id-sync` substrate transport test; unset means the test peer B is absent.                          |
+| `ID_PG_POSTGREST_URL`                                                                                                                  | `id-pg` PostgREST contract test; CI opts in explicitly, and a missing value is a hard failure there. |
 | `BAKEOFF_RESULTS`                                                                                                                       | `id-store` graph-encoding bakeoff; unset means no results file is written.                          |
 | `CARGO`                                                                                                                                 | `id-store` store-traits test; default `cargo`.                                                      |
 | `SCREEN_PARITY_GENERATE`                                                                                                                | `id-core` screen parity test; unset means the parity corpus is not regenerated.                     |
@@ -77,18 +82,22 @@ Read only in tests, test helpers, or test configuration. None affects a producti
 | `TERRITORY_WASM`                                                                                                                        | `id-worlds` sandbox test; unset means the test module is not loaded.                                |
 | `ORBIT_WASM`                                                                                                                            | `id-worlds` Orbit Arcade host test (ignored by default); it names the built `rust-orbit` module.    |
 | `COLONY_WASM`                                                                                                                           | `id-worlds` Colony host test (ignored by default); it names the built `rust-colony` module.         |
+| `ID_PARTITION_RELATIVE_TEST`                                                                                                            | `id-worlds` world-store partition-fence test; set by the test itself on its re-exec'd child process, which runs the bare-relative-path leg and returns. |
 | `ID_IDENTITY_PROBE_PATH`                                                                                                                | `id-web` identity tests; unset means the probe is not run.                                          |
 | `WORKER_POC_REFERENCE_OUT`                                                                                                              | Worker PoC reference test; unset means the reference JSONL is not written.                          |
+| `UPDATE_GOLDEN`                                                                                                                         | Shared-worlds spike golden test (`tests/shared_worlds_spike.rs`); set (any value) means the golden fixture is re-blessed instead of compared. |
 | `PROPTEST_CASES`, `PROPTEST_RNG_SEED`                                                                                                   | Property tests; unset means the proptest default case count and a random seed.                      |
 | `ID_BINARY`, `ID_TEST_EXAMPLES_DIR`, `ID_TEST_APPS_DIR`                                                                                 | CLI integration tests; unset means the built binary path and the in-tree examples/apps directories. |
 | `ID_TUPLE_FUZZ_CASES`                                                                                                                   | Tuple property tests; unset means the default case count.                                           |
 | `ID_E2E_WORLD_ADMIN_TOKEN`                                                                                                              | Playwright config (TypeScript); unset means the config-file fallback token.                         |
+| `ID_E2E_BIN`                                                                                                                            | Playwright specs (`e2e/tests/`); unset means `../target/debug/id`.                                  |
+| `CHROMIUM_BIN`                                                                                                                          | IndexedDB conformance test (`browser/test/`, TypeScript); the first Chromium candidate tried — unset means `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable` on `PATH`, and none found is a hard failure. |
 | `UPDATE_EXPORT_FIXTURE`                                                                                                                 | Hosted-worker export test (TypeScript); unset means the fixture is not regenerated.                 |
 | Playwright runner variables: `TEST_PORT` (`4173`), `NIX_BUILD_TOP`, `PLAYWRIGHT_VM_TEST`, `CHROMIUM_BASE_URL`, `FIREFOX_BASE_URL`, `CI` | Read by `e2e/playwright.config.ts`, as coded there.                                                 |
 
 ### Hosted-Worker bindings (not process environment)
 
-The hosted Worker reads Cloudflare `Env` bindings, not process environment variables: `USERS`, `BLOBS`, `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`, plus test-only `TEST_USERS`. They are specified in [The hosted Worker API](hosted-worker.md).
+The hosted Worker reads Cloudflare `Env` bindings, not process environment variables. At the front door (`src/worker.ts`): the Durable Object namespaces `USERS`, `TENANT_OPS` and `PUBLIC_PLANE`; the D1 registry `TENANCY_DB` and the transitional `HOSTED_DIRECTORY`; the per-jurisdiction R2 buckets `BLOBS_US`, `BLOBS_EU` and `BLOBS_FEDRAMP` (there is no single `BLOBS` binding); and the string vars `FRONT_DOOR_CALLERS`, `MIGRATION_OPERATOR_TOKEN` and `USER_CEILING_BYTES`. The UserDO adds `USER_REQUEST_CEILING`, `USER_REQUEST_WINDOW_SECONDS` and the bridge bounds `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`; the PublicPlaneDO adds the secrets `PUBLICATION_CAPABILITY_KEY` and `PUBLICATION_CDN_KEY`. Plus test-only `TEST_USERS`. They are specified in [The hosted Worker API](hosted-worker.md).
 
 ### The dynamic `env:<VAR>` credential scheme
 
@@ -96,7 +105,7 @@ One reader names no fixed variable. The `EnvCredentialResolver` in `src/foreign_
 
 ### Variables the process writes
 
-Three variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
+Six variables are set by ID, not read by it. When `id serve --world-mail-command <PROG>` runs a confirmation-mail command, the child process receives:
 
 | Name              | Content                                      |
 | ----------------- | -------------------------------------------- |
@@ -104,7 +113,17 @@ Three variables are set by ID, not read by it. When `id serve --world-mail-comma
 | `ID_MAIL_SUBJECT` | The confirmation subject.                    |
 | `ID_MAIL_BODY`    | The confirmation body.                       |
 
-These are set in `crates/id-directory/src/directory_mail.rs` during construction of the child's environment. That construction is the only production `set_var` path in the tree.
+These are set in `crates/id-directory/src/directory_mail.rs` during construction of the child's environment.
+
+A granted app run (the `/v1/runs` surface in [The web UI: pages and HTTP API](web-ui.md), §4.5) receives three more in its environment, set by the run spawner in `crates/id-web/src/runs.rs`. They are not in the runs `ENV_ALLOWLIST`, so a request cannot set them itself:
+
+| Name                  | Content                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ID_RUN_APP`          | The granted app's name.                                                                                    |
+| `ID_RUN_CAPABILITIES` | The capabilities granted to the run, comma-separated in manifest order (required first, then the optional ones the client requested). |
+| `ID_RUN_CLIENT_KIND`  | The announced client kind of the run.                                                                      |
+
+These two constructions — the mail child's environment and the run spawner's — are the production env-write paths in the tree.
 
 ## The `id-config` v1 document
 

@@ -1,0 +1,280 @@
+// The secrets door (#17180; slice of #17141 item 1, following the
+// tenancy-plane pattern of the queue door landed for #17074).
+//
+// A door of this Worker whose whole job is by-name secret lookups
+// from a Cloudflare-side store:
+//
+//   GET  /v1/secrets/lookup?name=<name>   one entry, by name
+//   POST /v1/secrets/sync                 the sync path's write side
+//
+// The store is the Cloudflare-side copy of the fleet's secret
+// entries: the sync path (the vault-side writers of #17141's chain —
+// the local broker, the laptop broker, the vault reconcile of
+// #17142) keeps it current from the vaults by posting entry sets
+// here, and readers resolve names against it without reaching a
+// host-side broker. Wiring this door into the native fleet-secrets
+// chain (local broker -> Cloudflare door -> laptop broker) is the
+// sibling slice #17181; this slice is the door itself.
+//
+// Posture, inherited from every door of this Worker:
+//   - Its own door id (`secrets`): a service token is scoped to
+//     this door only by the tenancy plane (src/tenancy.ts records,
+//     the additive TENANCY_EXTRA_JSON source of #17074 above all),
+//     and the router refuses a token scoped anywhere else before
+//     this module runs (authorizeRoute, src/auth.ts) — a
+//     queue-scoped token is refused here, and a secrets-scoped
+//     token is refused at the queue door, by the same check.
+//   - Secrets by name only in every record: handlers never log,
+//     and sync answers name the entries they wrote or deleted —
+//     never a value. A value crosses the wire exactly once per
+//     lookup, in the authenticated answer to the caller who
+//     presented a credential scoped to this door, which is the
+//     door's purpose in the chain (the native brokers answer the
+//     same way to their callers).
+//   - Fail closed: no store wired -> 503, a malformed name -> 400,
+//     a malformed sync body -> 400, before anything is read or
+//     written.
+//
+// STORAGE: the store below is an interface plus a fixture
+// in-memory implementation — the SessionRegistry idiom of
+// src/sessions.ts. The Cloudflare-side implementation is
+// KvSecretsStore over the SECRETS_KV namespace binding, which the
+// Worker resolves whenever the binding is present (src/worker.ts);
+// no caller changes.
+
+import type { AuthDeps, CallerContext } from "./auth.ts";
+import { readJsonBody } from "./body.ts";
+import { FailClosed } from "./errors.ts";
+
+/** This door's id in service-token route scopes (src/tenancy.ts). */
+export const SECRETS_DOOR_ID = "secrets";
+
+/** The route name a lookup answer carries (#17180 acceptance: the
+ * answer names the route that served it, so the #17181 chain can
+ * report local -> Cloudflare -> laptop from the answers it gets). */
+export const SECRETS_ROUTE_NAME = "cloudflare-secrets-door";
+
+/** Secret-name shape: the fleet's names are lowercase words joined
+ * by dots, dashes or underscores (e.g. rustdesk.amd-6-password),
+ * with env-style uppercase also in use. A name is one such token:
+ * it starts alphanumeric and carries no whitespace, path or query
+ * punctuation, so a name can never smuggle a second key or a URL
+ * segment into the store. */
+export const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** A stored value's size cap: vault entries are credentials, not
+ * documents; the cap keeps a sync mistake from parking a blob in
+ * the store. */
+export const MAX_SECRET_VALUE_BYTES = 65_536;
+
+/** One sync request's entry cap: a vault reconcile writes the
+ * fleet's whole name set in one pass and stays far below this. */
+export const MAX_SYNC_ENTRIES = 1_000;
+
+/** Validate a client-sent secret name before the store is
+ * consulted — the checkedSessionId posture of src/sessions.ts. */
+export function checkedSecretName(raw: unknown): string {
+  if (typeof raw !== "string" || !SECRET_NAME_RE.test(raw)) {
+    throw new FailClosed(
+      400,
+      "invalid_secret_name",
+      "secret name must be 1-128 characters: alphanumeric, dot, dash or underscore, starting alphanumeric",
+    );
+  }
+  return raw;
+}
+
+/** The door's storage contract: by-name entries only. Values are
+ * opaque strings to the store; no implementation records them
+ * anywhere but the entry itself. */
+export interface SecretsStore {
+  get(name: string): Promise<string | null>;
+  put(name: string, value: string): Promise<void>;
+  /** Returns true when an entry was removed. */
+  delete(name: string): Promise<boolean>;
+  listNames(): Promise<string[]>;
+}
+
+/** Fixture-backed store (see the seam note above). Values are
+ * copied in and out by virtue of string immutability; the map is
+ * the isolate's, with the local / dev lifetime of the other
+ * fixture seams. */
+export class FixtureSecretsStore implements SecretsStore {
+  private readonly entries = new Map<string, string>();
+
+  async get(name: string): Promise<string | null> {
+    return this.entries.get(name) ?? null;
+  }
+
+  async put(name: string, value: string): Promise<void> {
+    this.entries.set(name, value);
+  }
+
+  async delete(name: string): Promise<boolean> {
+    return this.entries.delete(name);
+  }
+
+  async listNames(): Promise<string[]> {
+    return [...this.entries.keys()].sort();
+  }
+}
+
+/** The KV namespace surface the store needs (the Workers KV
+ * binding's shape, narrowed like D1DatabaseLike / R2BucketLike in
+ * the sibling modules, so tests inject a plain object). */
+export interface KvNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: { prefix?: string; cursor?: string }): Promise<{
+    keys: { name: string }[];
+    list_complete: boolean;
+    cursor?: string;
+  }>;
+}
+
+/** The Cloudflare-side store: one KV entry per secret name in the
+ * SECRETS_KV namespace. The namespace is dedicated to this door,
+ * so the entry key is the name itself. */
+export class KvSecretsStore implements SecretsStore {
+  constructor(private readonly kv: KvNamespaceLike) {}
+
+  async get(name: string): Promise<string | null> {
+    return this.kv.get(name);
+  }
+
+  async put(name: string, value: string): Promise<void> {
+    await this.kv.put(name, value);
+  }
+
+  async delete(name: string): Promise<boolean> {
+    const existing = await this.kv.get(name);
+    if (existing === null) return false;
+    await this.kv.delete(name);
+    return true;
+  }
+
+  async listNames(): Promise<string[]> {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await this.kv.list(cursor ? { cursor } : {});
+      for (const key of page.keys) names.push(key.name);
+      if (page.list_complete || !page.cursor) break;
+      cursor = page.cursor;
+    }
+    return names.sort();
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function requireStore(deps: AuthDeps): SecretsStore {
+  if (!deps.secretsStore) {
+    throw new FailClosed(
+      503,
+      "secrets_store_not_configured",
+      "this deployment has no secrets store wired; failing closed",
+    );
+  }
+  return deps.secretsStore;
+}
+
+/** GET /v1/secrets/lookup?name=<name> — the by-name lookup. The
+ * answer names the route that served it (#17180 acceptance 1); an
+ * unknown name answers found:false, never an error, so a chain
+ * caller falls through to its next route on the same signal the
+ * native brokers give. The value is present only when found. */
+export async function handleSecretsLookup(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const name = checkedSecretName(new URL(req.url).searchParams.get("name"));
+  const value = await store.get(name);
+  if (value === null) {
+    return json({ name, found: false, route: SECRETS_ROUTE_NAME });
+  }
+  return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
+}
+
+interface SyncEntry {
+  name: string;
+  value: string;
+}
+
+interface SyncRequest {
+  entries: SyncEntry[];
+  deletes: string[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Parse one sync body: { entries?: [{name, value}], delete?:
+ * [name] }. Everything is validated before anything is written —
+ * a malformed entry refuses the whole request, so the store never
+ * carries a half-applied pass. */
+export function parseSyncRequest(body: unknown): SyncRequest {
+  if (!isRecord(body)) {
+    throw new FailClosed(400, "secrets_sync_malformed", "sync body must be a JSON object");
+  }
+  const entries: SyncEntry[] = [];
+  if (body.entries !== undefined) {
+    if (!Array.isArray(body.entries)) {
+      throw new FailClosed(400, "secrets_sync_malformed", "entries must be an array");
+    }
+    for (const raw of body.entries) {
+      if (!isRecord(raw)) {
+        throw new FailClosed(400, "secrets_sync_malformed", "each entry must be an object");
+      }
+      const name = checkedSecretName(raw.name);
+      if (typeof raw.value !== "string" || raw.value.length === 0) {
+        throw new FailClosed(400, "secrets_sync_malformed", `entry ${name} carries no value`);
+      }
+      if (new TextEncoder().encode(raw.value).byteLength > MAX_SECRET_VALUE_BYTES) {
+        throw new FailClosed(400, "secrets_sync_malformed", `entry ${name} exceeds the value size cap`);
+      }
+      entries.push({ name, value: raw.value });
+    }
+  }
+  const deletes: string[] = [];
+  if (body.delete !== undefined) {
+    if (!Array.isArray(body.delete)) {
+      throw new FailClosed(400, "secrets_sync_malformed", "delete must be an array of names");
+    }
+    for (const raw of body.delete) {
+      deletes.push(checkedSecretName(raw));
+    }
+  }
+  if (entries.length + deletes.length === 0) {
+    throw new FailClosed(400, "secrets_sync_malformed", "sync body names no entries and no deletions");
+  }
+  if (entries.length + deletes.length > MAX_SYNC_ENTRIES) {
+    throw new FailClosed(400, "secrets_sync_malformed", `sync body exceeds the ${MAX_SYNC_ENTRIES}-entry cap`);
+  }
+  return { entries, deletes };
+}
+
+/** POST /v1/secrets/sync — the sync path's write side: the
+ * vault-side writers keep the Cloudflare-side store current by
+ * posting the entries they hold. The answer names what changed —
+ * names only, never a value (#17180 acceptance 3's evidence
+ * surface: the sync caller records this answer on the issue). */
+export async function handleSecretsSync(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const request = parseSyncRequest(await readJsonBody(req));
+  const written: string[] = [];
+  for (const entry of request.entries) {
+    await store.put(entry.name, entry.value);
+    written.push(entry.name);
+  }
+  const deleted: string[] = [];
+  for (const name of request.deletes) {
+    if (await store.delete(name)) deleted.push(name);
+  }
+  return json({ route: SECRETS_ROUTE_NAME, written, deleted });
+}

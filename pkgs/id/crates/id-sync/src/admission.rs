@@ -54,14 +54,25 @@
 //!    fails the commit step, leaving the operation resumable in
 //!    the ledger.
 //!
+//! # Durable construction
+//!
+//! [`SyncAdmission::durable`] builds the adapter's pipeline over
+//! the durable id-store adapters of issue #17179 —
+//! [`FileOperationLedger`] and [`FileOutboxJournal`] under one
+//! directory — so replay/idempotency state and pending outbox
+//! deliveries survive a process restart on the sync path exactly
+//! as they do on the local paths. Commit-time reauthorization
+//! durability composes the same way: wrap the caller's
+//! reauthorizer in id-store's `DurableEpochReauthorizer` over a
+//! [`FilePolicyEpochSource`] before handing it to the builder.
+//!
 //! # What this slice does not do
 //!
 //! The live log-sync receiver still takes raw sync bytes: routing
 //! it through this adapter needs the envelope-carrying producer
-//! path, which is a follow-on slice. The policy-epoch source behind
-//! the [`Reauthorizer`] seam and durable [`OperationLedger`] /
-//! [`OutboxJournal`] implementations for the hosted adapters are the
-//! same follow-ons named by the id-store slice. The inventory
+//! path (the p2panda log-sync transport carries raw chain-event
+//! headers, not [`SYNC_DOMAIN`] carriers), which is the remaining
+//! follow-on of issue #17198. The inventory
 //! (`pkgs/id/tests/operation-path-inventory.md`, P-SY-01) records
 //! the pipeline-backed entry point and keeps the row `partial`
 //! until the receiver migrates.
@@ -71,15 +82,21 @@
 //! [`OperationLedger`]: id_store::admission::OperationLedger
 //! [`OutboxJournal`]: id_store::admission::OutboxJournal
 //! [`Reauthorizer`]: id_store::admission::Reauthorizer
+//! [`FileOperationLedger`]: id_store::admission::FileOperationLedger
+//! [`FileOutboxJournal`]: id_store::admission::FileOutboxJournal
+//! [`FilePolicyEpochSource`]: id_store::admission::FilePolicyEpochSource
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use id_core::admission_gate::{AdmissionContext, AdmissionReceipt, AdmissionRejection};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_events::event_store::{EventStore, Ingest};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, LifecycleRejection, OperationId, PipelineOutcome,
-    QueuedOperation,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
 };
 use id_store::chain::{self, Event};
 
@@ -113,6 +130,40 @@ impl SyncAdmission {
             pipeline,
             revocations,
         }
+    }
+
+    /// Builds an adapter whose pipeline persists under `dir`
+    /// (issue #17198, on the durable adapters of issue #17179):
+    /// the operation ledger at `dir/admission-ledger` and the
+    /// outbox journal at `dir/admission-outbox`, both append-only
+    /// logs that fold on read, so an operation committed before
+    /// a restart resolves as already committed after it — the
+    /// commit step never re-runs, and a pending outbox delivery
+    /// is still pending for retry. The files are created lazily
+    /// on first use; a missing file is the empty state, and a
+    /// corrupt one halts fail-closed (see the adapters' docs).
+    ///
+    /// `gate`'s policy must admit [`SYNC_DOMAIN`], as with
+    /// [`Self::new`]. For commit-time reauthorization that also
+    /// survives restarts, wrap `reauthorizer` in id-store's
+    /// `DurableEpochReauthorizer` over a `FilePolicyEpochSource`
+    /// (conventionally at `dir/policy-epoch`) before calling
+    /// this builder.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline, revocations)
     }
 
     /// The pipeline this adapter runs operations through, for hook

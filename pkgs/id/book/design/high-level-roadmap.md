@@ -89,6 +89,37 @@ Types used below: a _capability set_ is a capability set to reach; a _problem_ i
 - **Timing:** no timing in the record — and, at census, no owning issue (see the status above). #13918 now carries the item.
 - **Ordering rationale:** last in the ID tier by dependency (it composes items 16, 17 and 21), not by value — local-first is a stated principle, and this is its web proof.
 
+## Census B2 updates (2026-11-30)
+
+The merged list was re-censused live on 2026-11-30 (Census B2, Code Book).
+This chapter's items changed as follows; the canonical record is the
+merged list itself.
+
+- **Item 15:** the parent expansion epic (#2056) closed 2026-11-26; the
+  unifying epic (#13880) remains open.
+- **Item 17:** the chain head landed — host mode (#10693) closed
+  2026-11-25 and the hosted/local parity suite (#10698) closed
+  2026-11-26. The basement-cluster deployment pack (#10697) remains,
+  waiting on item 6, as does the core topic (#6276).
+- **Item 18:** the head slices landed — publish-to-pkarr (#10706) and
+  the discovery resolver (#10708) both closed 2026-11-25, discharging
+  the census's unverified-blocker gap. The v2 design (#10712), delete
+  propagation (#2091) and the core topic (#6277) remain open.
+- **Item 19:** the first 10× stress run (#13087) closed 2026-11-26 —
+  all five 1×/10× measurement slices are now closed; only the 100×
+  feasibility run (#13088) remains open.
+- **Item 20:** the reconciliation half of v1 closed (#2320, 2026-11-23),
+  as did the RateAuthorisation design (#2290) and the scaling design
+  (#5676); the v1 remainder (#10070) and the grant-service and
+  TigerBeetle builds (#2294, #2292) remain open.
+- **Item 22:** the notification capability (#10930), conformance
+  packaging (#10931), second native target (#12817) and
+  presentation-surfaces contract (#12657) slices closed; the Android v1
+  build (#7938) and the shell v2 outline (#6297) remain open.
+- **Item 23:** the owning issue (#13918) closed 2026-11-25 with its
+  design and first slice landed — the item is started; production wiring
+  remains, shared with item 21.
+
 ## Cross-links: items ID touches but does not own
 
 One line each. The full treatment lives in the primary book's high-level roadmap chapter.
@@ -99,6 +130,6 @@ One line each. The full treatment lives in the primary book's high-level roadmap
 - **Item 12 — Atlas and ID integration** (Atlas primary; the graph side and its projectors — #6062, #11182–#11186 — are treated in this book's detail): [Atlas book — High-level roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html).
 - **Item 13 — Rerank and recommender systems** (Atlas primary; ID consumes via item 12 and #9109 Part C): [Atlas book — High-level roadmap](https://developing-today.github.io/code/atlas/design/high-level-roadmap.html).
 - **Item 24 — ESP32 hardware platform line** (lab primary; ID's hardware shell crate `id-hw-shell` and the shells programme, item 22, are the ID side): [Lab Book](https://developing-today.github.io/code/lab/).
-- **Item 25 — mcpx completion** (mcpx primary; ID's MCP bridge and code-mode interop are the ID side): [mcpx book — High-level roadmap](https://developing-today.github.io/code/mcpx/program/high-level-roadmap.html).
+- **Item 25 — mcpx completion** (mcpx primary; ID's MCP bridge and code-mode interop are the ID side): [mcpx book — High-level roadmap](https://developing-today.github.io/code/program/high-level-roadmap.html).
 - **Item 29 — Design-register burn-down** (PM primary; the ID design families are part of the register): the PM book is carried by its programme tracker [#13900](https://github.com/developing-today/code/issues/13900); the merged list lives in the [Code Book](https://developing-today.github.io/code/code/).
 - **Item 30 — The books and Spaces themselves** (PM primary as programme coordination; this chapter is the ID book's section): programme tracker [#13905](https://github.com/developing-today/code/issues/13905) and the [Code Book](https://developing-today.github.io/code/code/).

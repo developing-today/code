@@ -169,8 +169,41 @@ fn state_transition_moves_a_unit_between_polls() {
 /// with a relative `--db` path must persist an absolute db_uri —
 /// a relative one would resolve against whatever working directory
 /// later reads the registry (Codex P2, PR #7365).
+///
+/// The relative path resolves against the process working
+/// directory, which is not writable on every venue (the fleet
+/// runner's checkout is owned by another user; #17279). The test
+/// therefore re-runs itself in a child process whose working
+/// directory is a fresh temp dir: the parent asserts the child's
+/// exit status, the child runs the oracle below unchanged.
 #[test]
 fn provision_persists_an_absolute_db_path() {
+    if std::env::var_os("ATLAS_STAGE_RELATIVE_CHILD").is_none() {
+        let base = std::env::temp_dir().join(format!(
+            "atlas-stage-relative-cwd-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create child working directory");
+        let status = std::process::Command::new(
+            std::env::current_exe().expect("current test binary"),
+        )
+        .args([
+            "--exact",
+            "provision_persists_an_absolute_db_path",
+            "--nocapture",
+        ])
+        .env("ATLAS_STAGE_RELATIVE_CHILD", "1")
+        .current_dir(&base)
+        .status()
+        .expect("spawn child test process");
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(
+            status.success(),
+            "relative-path provision child failed: {status}"
+        );
+        return;
+    }
     let rel = PathBuf::from(format!("atlas-stage-relative-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&rel);
     let reg = Registry::in_memory().expect("registry");

@@ -169,7 +169,6 @@ impl WorldSurface {
     }
 }
 
-
 /// A validated `text/1` document: UTF-8 lines, wrapped to `width` columns
 /// except for the one-grapheme overhang documented on [`TextSurface::with_width`]
 /// (a single grapheme can be wider than `width` and is never split).

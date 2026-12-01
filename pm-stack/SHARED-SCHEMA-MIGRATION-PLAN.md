@@ -53,8 +53,16 @@ namespaced-table decision or the #3142 storage choice.
   `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
   step 3's first refreshable cache), and the coverage snapshot
   followed (`migrations/20261129_0006_agg_coverage`:
-  `agg_coverage_reports` + `agg_coverage_repos`). P1 remains open
-  for the other `agg_*` groups (feed, identity registry).
+  `agg_coverage_reports` + `agg_coverage_repos`), the fleet
+  feed followed the same way (`migrations/20261129_0007_agg_feed`:
+  `agg_feed_snapshots`, Move 1 step 3's third refreshable cache —
+  one row per published snapshot under its (generated_at, hash)
+  identity, the document carried whole as the collector writes
+  it), and the identity registry followed the same way
+  (`migrations/20261129_0008_agg_identity_registry`:
+  `agg_identity_sessions`, Move 1 step 2's durable store — one row
+  per SessionRecord under its (source, id) identity). Every
+  `agg_*` group in the map now carries a vetted P1 contract.
 
 ## Moves (ordered)
 

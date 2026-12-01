@@ -932,7 +932,14 @@ func (s *supervisor) watchOwner(pid int) {
 // before the daemon that spawned this supervisor for it could attach —
 // the supervisor waits a bounded grace for that first, reporting
 // attach; with nobody attached after that there is nobody to report
-// to, so it exits (no lingering supervisors for dead children).
+// to, so it exits (no lingering supervisors for dead children). Once
+// the exit has been reported the supervisor keeps serving the same
+// report until the grace runs out rather than exiting on the first
+// detach: two spawners can race for one socket (a daemon's warm start
+// and a restart's fallback spawn, #16797), and the loser of that race
+// must collect the child's real failure from the report — if the
+// socket is already gone it can only dial a path that will never
+// exist and burn its whole spawn timeout reporting "did not attach".
 func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 	<-waitDone
 	<-pumpDone
@@ -947,21 +954,24 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 	s.mu.Unlock()
 	grace := time.NewTimer(10 * time.Second)
 	defer grace.Stop()
+	graceExpired := false
 	for {
 		s.mu.Lock()
 		attached := s.attached
 		ever := s.attachedEver
 		reported := s.reported
 		s.mu.Unlock()
-		if attached != nil && (reported || ever) {
-			// The exit reaches the attached daemon as EOF after the
-			// drain; a reporting attach ends when the daemon closes.
-			if reported {
-				select {
-				case <-s.stateChanged:
-					continue
-				case <-grace.C:
-				}
+		if attached != nil && reported {
+			// A reporting attach is in flight or ending: wait for
+			// it to end or for the grace to run out, but do not
+			// finish on the detach alone — the report stays
+			// servable for the rest of the grace (#16797, see the
+			// doc comment above).
+			select {
+			case <-s.stateChanged:
+				continue
+			case <-grace.C:
+				graceExpired = true
 			}
 			attached.closeAfterFlush()
 			s.mu.Lock()
@@ -969,7 +979,32 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 				s.attached = nil
 			}
 			s.mu.Unlock()
+			if graceExpired {
+				break
+			}
+			continue
+		}
+		if attached != nil && ever {
+			// The exit reaches the attached daemon as EOF after the
+			// drain.
+			attached.closeAfterFlush()
+			s.mu.Lock()
+			if s.attached == attached {
+				s.attached = nil
+			}
+			s.mu.Unlock()
 			break
+		}
+		if reported && !graceExpired {
+			// The exit has been reported and the reporter is gone,
+			// but the grace has not run out: keep the listener up
+			// for a racing attacher until it does (#16797).
+			select {
+			case <-s.stateChanged:
+			case <-grace.C:
+				graceExpired = true
+			}
+			continue
 		}
 		if ever || reported {
 			break
@@ -1127,8 +1162,38 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 	sock := SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 
 	tr, err := attachSupervisor(sock, opts, "")
-	if err == nil {
+	if err == nil && !tr.exited {
 		return tr, nil
+	}
+	if err == nil {
+		// The supervisor is live but its child is already gone: an
+		// ordinary attach only *reports* that exit (#9962), so the
+		// transport is born dead — every Send on it fails with "child
+		// already exited". A spawn-intent dial needs a live child.
+		// This is the seam the era probe's recovery falls into: the
+		// probe's discover kills a legacy server that exits on any
+		// first message but initialize, the pool closes the probe
+		// transport and re-dials for the ForceLegacy retry, and when
+		// that re-dial lands before the supervisor finishes its exit
+		// report the retry's initialize is refused by the dead
+		// transport itself, failing the start (and earning the pool
+		// a restart cooldown the call then trips over) — #17226.
+		// Revive the child through the restart action instead
+		// (#9963: an exited child is simply revived), retrying
+		// briefly while our own reporting detach is processed; if
+		// the supervisor is gone or stays refused, fall through to
+		// the spawn path below.
+		_ = tr.Close()
+		for i := 0; i < 40; i++ {
+			rt, rerr := attachSupervisor(sock, opts, "restart")
+			if rerr == nil {
+				return rt, nil
+			}
+			if !IsSupervisorRefusal(rerr) {
+				break // supervisor finished in the meantime
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	var refusal *supervisorRefusal
 	if errors.As(err, &refusal) {

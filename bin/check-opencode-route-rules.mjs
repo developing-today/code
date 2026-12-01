@@ -18,8 +18,12 @@ export const REQUIRED_TIERS = ['scout', 'workhorse', 'specialist', 'summit'];
 // Purpose designations (code#13675, 2026-11-23): closed vocabularies
 // for the top-level model_designations registry and for pool-level
 // "purpose" fields on model_routes entries (absent purpose = chat).
+// "voice" (a realtime bidirectional-audio session endpoint) joined the
+// purposes vocabulary with code#17199 scope 2 (design:
+// doc/2026-11-30-1253_design_kind-modality-marking); a voice-designated
+// model must also carry the audio-bidir capability (enforced below).
 export const DESIGNATION_PURPOSES = [
-  'chat', 'decision', 'embed', 'rerank', 'recommend', 'transcribe', 'speak', 'guard',
+  'chat', 'decision', 'embed', 'rerank', 'recommend', 'transcribe', 'speak', 'guard', 'voice',
 ];
 export const DESIGNATION_CAPABILITIES = ['visual', 'pdf', 'audio-in', 'audio-bidir', 'tts', 'stt'];
 
@@ -513,6 +517,20 @@ export function inspectRouteRules(config) {
       issues.push(issue);
     }
   };
+  // Warnings never fail the check. The designation coverage mode
+  // (code#17199 scope 2) reported here while it was warning-first;
+  // the cataloguing pass reached zero undesignated routable models,
+  // so coverage findings are errors now (design migration step 5,
+  // flipped by lane 2107-N). The warnings channel remains for any
+  // future warning-first mode.
+  const warnings = [];
+  const warningSet = new Set();
+  const addWarning = (warning) => {
+    if (!warningSet.has(warning)) {
+      warningSet.add(warning);
+      warnings.push(warning);
+    }
+  };
   const disabled = new Set(Array.isArray(config.disabled_providers) ? config.disabled_providers : []);
   const modelRoutes = activeMap(config, 'model_routes');
   const providerRoutes = activeMap(config, 'provider_routes');
@@ -798,6 +816,18 @@ export function inspectRouteRules(config) {
             }
           }
         }
+        // Voice pairing (code#17199 scope 2): a voice designation is a
+        // realtime bidirectional-audio session endpoint, so it must
+        // also carry the audio-bidir capability.
+        if (
+          Array.isArray(entry.purposes)
+          && entry.purposes.includes('voice')
+          && !(Array.isArray(entry.capabilities) && entry.capabilities.includes('audio-bidir'))
+        ) {
+          addIssue(
+            `designation: model "${modelId}" is designated "voice" but does not carry the "audio-bidir" capability (a voice designation requires audio-bidir)`,
+          );
+        }
       }
 
       if (isObject(modelRoutes)) {
@@ -808,6 +838,7 @@ export function inspectRouteRules(config) {
         // findings first raised here are pruned below; designation
         // findings keep the "designation:" prefix.
         const issuesBeforeWalk = new Set(issues);
+        const routableModels = new Set();
         for (const [poolName, route] of Object.entries(modelRoutes)) {
           if (!isObject(route)) continue;
           const poolPurpose = route.purpose ?? 'chat';
@@ -819,6 +850,7 @@ export function inspectRouteRules(config) {
           }
           const candidates = resolve(`opencode-route/${poolName}`, null, poolName, poolName, [], new Set());
           for (const candidate of candidates) {
+            routableModels.add(candidate.model);
             const entry = designations[candidate.model];
             if (!isObject(entry) || !Array.isArray(entry.purposes)) continue;
             if (!entry.purposes.includes(poolPurpose)) {
@@ -834,6 +866,62 @@ export function inspectRouteRules(config) {
             issues.splice(index, 1);
           }
         }
+
+        // Coverage mode (code#17199 scope 2; design section 2, "the
+        // positive check"): every routable model id -- one that
+        // resolves in any pool's targets, the same resolution the walk
+        // above performs -- must have a model_designations entry.
+        // Was warning-first until the cataloguing pass reached zero
+        // undesignated routable models; findings are errors now
+        // (design migration step 5).
+        for (const modelId of [...routableModels].sort()) {
+          if (!isObject(designations[modelId])) {
+            addIssue(
+              `designation coverage: routable model "${modelId}" has no model_designations entry`,
+            );
+          }
+        }
+
+        // Provider-route "serves" cross-check (code#17199 scope 2;
+        // design section 2): a provider route may declare the purposes
+        // it serves, drawn from the same closed vocabulary (absent =
+        // unrestricted). A designated model the route carries whose
+        // purposes are disjoint from the declared serves is outside
+        // the route's declared kind and is flagged. Undesignated
+        // models are the coverage mode's concern, not this check's.
+        if (isObject(providerRoutes)) {
+          for (const [routeName, routeDef] of Object.entries(providerRoutes)) {
+            if (!isObject(routeDef) || routeDef.serves === undefined) continue;
+            if (!Array.isArray(routeDef.serves) || routeDef.serves.length === 0) {
+              addIssue(`designation: provider route "${routeName}" serves must be a non-empty list of purposes`);
+              continue;
+            }
+            const servesSet = new Set();
+            for (const purpose of routeDef.serves) {
+              if (!purposeSet.has(purpose)) {
+                addIssue(
+                  `designation: provider route "${routeName}" declares unknown serves purpose ${JSON.stringify(purpose)} (closed vocabulary: ${DESIGNATION_PURPOSES.join(', ')})`,
+                );
+              } else {
+                servesSet.add(purpose);
+              }
+            }
+            if (servesSet.size === 0 || !Array.isArray(routeDef.providers)) continue;
+            for (const provider of routeDef.providers) {
+              const catalog = effectiveCatalogModels(config, provider);
+              if (!catalog) continue;
+              for (const modelId of catalog) {
+                const entry = designations[modelId];
+                if (!isObject(entry) || !Array.isArray(entry.purposes)) continue;
+                if (!entry.purposes.some((purpose) => servesSet.has(purpose))) {
+                  addIssue(
+                    `designation: provider route "${routeName}" declares serves [${routeDef.serves.join(', ')}] but carries model "${modelId}" designated for [${entry.purposes.join(', ')}] via provider "${provider}"`,
+                  );
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -844,7 +932,7 @@ export function inspectRouteRules(config) {
   // Complimentary-token metering declarations (code#13839).
   for (const issue of inspectProviderMeteringRules(config)) addIssue(issue);
 
-  return { tiers, issues };
+  return { tiers, issues, warnings };
 }
 
 export function checkRouteRules(source) {
@@ -881,6 +969,7 @@ async function main(argv) {
         `${tier}: ${summary.coverage.length} tracked live coverage model(s); ${summary.members.length} active non-disabled candidate(s); ${summary.disabled_excluded.length} disabled seat(s) excluded; ${summary.effort_pinned} effort-pinned candidate(s), ${summary.effort_variants_checked} checked against tracked variants, ${summary.unknown_catalogs} catalog-unknown`,
       );
     }
+    for (const warning of result.warnings) console.error(`warning: ${warning}`);
     for (const issue of result.issues) console.error(`- ${issue}`);
     if (result.issues.length === 0) console.log(`Route-rule guard passed: ${configPath}`);
   }

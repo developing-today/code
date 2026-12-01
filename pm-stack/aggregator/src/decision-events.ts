@@ -190,6 +190,28 @@ export async function appendDecisionEvent(
   return event!;
 }
 
+/**
+ * Append events that already exist — minted elsewhere, with their
+ * eventIds and timestamps — to the log ONLY, never the outbox
+ * (#17084): the decision-events Worker hands back answer events the
+ * edge recorded, and the local log takes them in as the set's
+ * history so the pull that applies them is idempotent (an event
+ * whose id is already in the log is not pulled again). They are
+ * not re-shipped: the Worker is where they came from, and both
+ * sinks dedupe on eventId besides. The batch lands as one
+ * appendFile, the same whole-batch write the log half of
+ * appendDecisionEvents makes.
+ */
+export async function appendDecisionEventsVerbatim(eventsFile: string, events: DecisionEvent[]): Promise<void> {
+  if (events.length === 0) return;
+  await serializeAppend(eventsFile, async () => {
+    await mkdir(dirname(eventsFile), { recursive: true });
+    const lines =
+      events.map((e) => JSON.stringify({ ...e, payload: sanitizePayload(e.payload ?? {}) })).join("\n") + "\n";
+    await appendFile(eventsFile, lines, "utf8");
+  });
+}
+
 function parseEventLine(line: string): DecisionEvent | null {
   try {
     const v: unknown = JSON.parse(line);

@@ -283,6 +283,10 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 | `atlas-content-hash-v1.json`      | `"schema": "atlas-content-hash-compatibility-v1"`. It records the Atlas `chunks.content_hash` field as `producer_unavailable` with empty vectors, and states the interop claim verbatim: "forbidden: do not equate Atlas chunks.content_hash with any ID ContentId profile".                                                                                                                     |
 | `legacy-artifact-signatures.json` | `"schema": "id-atlas-signed-artifact-profiles/v1"`. It pins the legacy `id-artifact-serde-json` signed-bytes definition, the SHA-256 hash rule and the Ed25519 signature rule, using a test-only Ed25519 key (seed = 32 × `0x07`). The file itself warns that this key is never a production key.                                                                                                |
 
+## `id compact`: event-store compaction
+
+`id compact [--retain-recent <N>] [--json]` runs a one-shot retention pass over the local event store: it reclaims the bytes of live-class events — the chat-message kind is the one live class the node-wide policy declares — beyond each author's most recent `N` applied events, while durable kinds, checkpoints and the retained recent history are never touched. A compacted event keeps its presence, applied verdict and causal edges as a residue in the `compacted` table (see [Events](../concepts/events.md)). The command reports how many events lost their bytes (`reclaimed=<N>`). `--retain-recent` defaults to 100 (`DEFAULT_RETAIN_RECENT` in `crates/id-cli/src/commands/compact.rs`); `--json` prints one JSON object instead of the line. The store admits one opener, so the command fails while `id serve` holds the store rather than waiting on its lock.
+
 ## Worked example
 
 Toy data: a node stores one file, renames it twice in the same second, and an operator reads the resulting on-disk state.

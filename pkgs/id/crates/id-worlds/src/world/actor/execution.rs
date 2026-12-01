@@ -22,6 +22,16 @@ pub(in crate::world::actor) use delivery::DeliveryOutcome;
 impl WorldActor {
     /// Durably record `entry`, or turn the world read-only.
     pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): while
+        // it stands, a mutation append is refused with the typed
+        // `ReplayBarrierError` — never silently queued — and the
+        // refusal happens before any stamp is journaled, so a refused
+        // append leaves no trace in the journal. Control entries
+        // (stamps, receipts, lease entries) are exempt: the barrier's
+        // own bookkeeping must land while it stands.
+        self.core
+            .check_replay_barrier(&entry)
+            .map_err(anyhow::Error::new)?;
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -37,7 +47,17 @@ impl WorldActor {
             // cost of the entry (F11.7 journal append + fsync latency).
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append(&entry) {
+            // Every mutation append carries the append funnel's stamp
+            // (#13938 item 1): writer, epoch and operation ID from the
+            // write lease in force, journaled immediately ahead of the
+            // entry it covers. A crash between the two appends leaves
+            // a trailing stamp, which replay tolerates; a failed entry
+            // append fails the world read-only exactly as before, and
+            // the stamp sequence is only advanced once both appends
+            // are durable, so a retry after restart re-derives the
+            // same sequence from the journal.
+            let stamp = self.core.append_stamp();
+            if let Err(error) = journal.append(&stamp).and_then(|()| journal.append(&entry)) {
                 self.storage_failed = true;
                 tracing::error!("world journal append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -45,6 +65,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             // Write locality (#2275): an entity-addressed input is a
             // region-scoped write, so it lands in the locality table
@@ -69,6 +90,10 @@ impl WorldActor {
                 } else {
                     let _ = replication_sender.send(ReplicationUpdate::Append {
                         header_version,
+                        entry: journal_entry_line(&stamp),
+                    });
+                    let _ = replication_sender.send(ReplicationUpdate::Append {
+                        header_version,
                         entry: journal_entry_line(&entry),
                     });
                 }
@@ -83,6 +108,14 @@ impl WorldActor {
     /// feed from a snapshot; otherwise each entry is appended to the
     /// feed in order.
     pub(super) fn persist_batch(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // batch carrying any mutation append is refused whole while
+        // the barrier stands — never partially applied, never queued.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -96,7 +129,16 @@ impl WorldActor {
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append_batch(entries) {
+            // One stamp covers the whole batch (#13938 item 1): the
+            // batch is one append operation at the funnel, admitted
+            // under the lease in force, so it carries one operation
+            // ID. The stamp rides inside the batch, so the batch's
+            // single sync covers it too.
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_batch(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal batch append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -104,6 +146,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
@@ -118,7 +161,7 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    for entry in entries {
+                    for entry in &stamped {
                         let _ = replication_sender.send(ReplicationUpdate::Append {
                             header_version,
                             entry: journal_entry_line(entry),
@@ -313,17 +356,33 @@ impl WorldActor {
     /// read-only. Builder install events and their audit attribution must never
     /// be split across a crash.
     pub(super) fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // transaction carrying any mutation append is refused whole
+        // while the barrier stands.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.storage_failed,
             "world storage failed; the world is read-only"
         );
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
-            if let Err(error) = journal.append_transaction(entries) {
+            // The transaction is one append operation at the funnel:
+            // its stamp rides inside the transaction, so the pair is
+            // still all-or-nothing (#13938 item 1).
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_transaction(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal transaction failed: {error:#}");
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
         }
         Ok(())

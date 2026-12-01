@@ -1405,11 +1405,30 @@ async function init(): Promise<void> {
           );
           return;
         }
-        const response = await fetch("/api/save", {
+        // The save endpoint refuses with 429 while another save of
+        // the same file is in flight (#2466), and at editor open the
+        // editor's own first save races this push — the refusal is
+        // transient, so retry on the server's stated delay (the same
+        // contract the editor's save path follows) instead of
+        // stranding the draft until the next open (#14774).
+        let response = await fetch("/api/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
         });
+        for (let attempt = 0; response.status === 429 && attempt < 3; attempt += 1) {
+          const errorText = await response.text();
+          // Parse "Save rate limited. Try again in Xs." → seconds,
+          // mirroring the editor save path's handling.
+          const match = errorText.match(/(\d+)s/);
+          const serverDelaySec = match ? Number.parseInt(match[1], 10) : 5;
+          await new Promise((resolve) => setTimeout(resolve, serverDelaySec * 1000 + 500));
+          response = await fetch("/api/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+          });
+        }
         if (!response.ok) {
           console.warn(`[id] Draft sync for ${filename} failed: HTTP ${response.status}; keeping the draft`);
           if (saveBtn) {

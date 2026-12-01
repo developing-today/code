@@ -47,6 +47,7 @@ import { looksLikeJwt, parseJwt, validateRpToken, type JwksFetcher } from "./jwt
 import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
+import type { SecretsStore } from "./secrets-door.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import type { MetadataStore, QueueRecordSource } from "./stamping.ts";
 
@@ -131,12 +132,22 @@ export interface AuthDeps {
    * Absent → the kv door fails closed with 503, like unconfigured
    * auth. */
   kvPrimary?: KvPrimary;
+  /** Granted group databases (#13316, src/kv-door.ts), by database
+   * name: the Turso DBs the group door forwards grant-checked
+   * pipelines to. Absent (or a name absent) → the group door fails
+   * closed with 503 group_db_unprovisioned for that database. */
+  kvGroupPrimaries?: ReadonlyMap<string, KvPrimary>;
   /** The kv blob bucket (#13318, src/kv-blobs.ts). Absent → the blob
    * upload door fails closed with 503. */
   kvBlobs?: KvBlobBucket;
   /** The key read capabilities are MACed with (#13318; a secret).
    * Absent → the blob read routes fail closed with 503. */
   kvBlobCapabilityKey?: string;
+  /** The secrets door's store (#17180, src/secrets-door.ts): the
+   * Cloudflare-side by-name secret entries the sync path keeps
+   * current from the vaults. Absent → the secrets door fails
+   * closed with 503, like unconfigured auth. */
+  secretsStore?: SecretsStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

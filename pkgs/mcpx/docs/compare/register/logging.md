@@ -16,7 +16,7 @@ matter are that its client still sends the removed `setLevel` to modern upstream
 protocol doc describe the 2026 rule backwards. Request-scoped delivery of `notifications/message` (never on a listen
 stream) is one rule shared with progress and is registered once, in [notifications.md](notifications.md).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID | Difference | Labels | Where it exists | mcpx @ 05c78b2 | Value | Effort | Risk |
 | --- | --- | --- | --- | --- | --- | --- | --- |

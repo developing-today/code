@@ -381,16 +381,10 @@ mod tests {
         let click = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS - 1);
         assert_eq!(click[1]["is_click"], true);
         assert_eq!(click[1]["button"], "primary");
-        assert_eq!(
-            click[1]["held_duration_ms"],
-            TAP_CLICK_THRESHOLD_MS - 1
-        );
+        assert_eq!(click[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS - 1);
 
         let slow_press = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS);
         assert_eq!(slow_press[1]["is_click"], false);
-        assert_eq!(
-            slow_press[1]["held_duration_ms"],
-            TAP_CLICK_THRESHOLD_MS
-        );
+        assert_eq!(slow_press[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS);
     }
 }

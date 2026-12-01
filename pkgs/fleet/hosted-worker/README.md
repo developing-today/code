@@ -241,8 +241,49 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   and private scope to the caller, checks the scope against the
   namespace, gates namespace and grant changes on `kv-admin`, and runs
   the schema migrations itself. Primary: `KV_LIBSQL_URL` +
-  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Runbook:
+  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Granted group databases sit
+  behind `POST /v1/kv/groups/<database>/v2/pipeline` with the same
+  checks plus a `kv_grants` check on the primary; group primaries:
+  `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
+  not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+- **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
+  the PM stack's hosted path to the message bridge, over the same
+  service binding and PM credential the console's edge Worker uses.
+  `POST /v1/bridge/send` takes `{to, body, kind?}` — one message or
+  command to an agent, a group, or all — delivered by the bridge as
+  `service:pm-stack`; `GET /v1/bridge/agents` answers the registered
+  agents; `GET /v1/bridge/messages` (`?limit=&order=`) answers the
+  fleet message log. Binding or credential unconfigured → 503 before
+  parsing, like every door's missing dependency.
+- **Kv-upload door** (#13318, `src/routes/kv.ts`, `src/kv-blobs.ts`):
+  the blob plane beside the kv pipeline door. `PUT /v1/kv/blobs`
+  stages the body while length and BLAKE3-256 are recomputed, refuses
+  a mismatch (422 `blob_length_mismatch` / `blob_digest_mismatch`),
+  and publishes verified bytes to the partition's content key
+  (deduplicated, never crossing a (jurisdiction, tier) partition);
+  the pusher authenticates with an RP/agent JWT or a service token
+  scoped to the `kv-upload` door. `POST /v1/kv/blobs/capability`
+  mints a five-minute, one-object read capability; `GET
+  /v1/kv/blobs/read` is authorized by that capability alone (public
+  route, 401 on an unverified or expired capability); `POST
+  /v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
+  kv-admin only. No KV_BLOBS bucket or no kv primary → 503.
+- **Secrets door** (#17180, `src/secrets-door.ts`,
+  `src/routes/secrets.ts`): the `secrets` domain's hosted front
+  door — `GET /v1/secrets/lookup?name=<name>` answers a by-name
+  lookup from the Cloudflare-side store and names its route
+  (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
+  is the sync path's write side, keeping that store current from
+  the vaults. Its own door id: a service token scoped to `secrets`
+  only, recorded through the tenancy plane's additive source
+  (#17074); a token scoped to any other door is refused here, and
+  a secrets-scoped token is refused at every other door. Sync
+  answers name entries only — never a value. Store: the
+  `SECRETS_KV` namespace binding when declared (see wrangler.toml;
+  assigned by the deployment slice), else the fixture store
+  (local/dev semantics); no store wired → 503. Wiring the native
+  fleet-secrets chain through this door is #17181.
 
 ## What is a stub
 
@@ -261,8 +302,12 @@ so it does not appear in the capabilities `doors` list.
 
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
-  (`TENANCY_FIXTURE_JSON`, tests/local dev only). A DB-backed
-  implementation replaces it behind the same interface.
+  (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus an additive
+  second fixture source (`TENANCY_EXTRA_JSON`, a secret) whose
+  records — per-caller service tokens issued after the primary was
+  set — are consulted after the primary, which wins on a key
+  collision (#17074). A DB-backed implementation replaces both
+  behind the same interface.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).

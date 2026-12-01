@@ -64,8 +64,9 @@ parity and evaluation instrument, not the install path.
 
 ## What gets installed
 
-One package installs exactly six binaries, all version `0.1.0`,
-each with a `--version` surface:
+One package installs exactly seven binaries, all version `0.1.0`,
+each with a `--version` surface except `atlas-cold-roundtrip-verify`
+(see its row):
 
 | Binary                  | What it is                                                                                                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -75,6 +76,7 @@ each with a `--version` surface:
 | `atlas-eval`            | The offline ranking-evaluation runner: two positional arguments, an eval document and a `dev` or `test` split.                                                                              |
 | `atlas-sweep`           | The ingestion sweep runner: pause/resume a source class, run one sweep request, manage dead letters, report. It creates no schedule; cadence is an operator decision.                       |
 | `atlas-github-comments` | The GitHub-comments extraction feed: incremental, watermark-based extraction of the estate's issue and review comments into corpus records.                                                 |
+| `atlas-cold-roundtrip-verify` | The standalone §7 cold-tier round-trip integrity check (#8230): packs a sample hot corpus to cold shards and restores it, rejecting unless spans, hashes, vectors and manifest fields all match. It takes **no arguments** — anything on its command line is a usage error (exit 2), so it has no `--version` surface. |
 
 The package build runs the test suite in its check phase and an install
 check afterwards: `fixtures/smoke_check.py` runs one full-text-only query

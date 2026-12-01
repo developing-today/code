@@ -42,6 +42,7 @@ pub mod hotness;
 mod http_fetch;
 mod journal;
 mod metrics;
+pub mod native_handoff;
 mod provider_broker;
 mod replica;
 mod replication;
@@ -83,16 +84,22 @@ pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
 /// handle/hub portal surface names the same types the kernel checks.
 pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
-    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_BLOB,
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
     JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
     JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION,
-    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
+    JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE,
+    JOURNAL_VERSION_PORTALS,
     JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
     JOURNAL_VERSION_REGION_HANDOFF, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
     JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
     JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
     JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
     TrustDecision, WorldJournal, journal_version_required_by,
+};
+pub use native_handoff::{
+    HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
+    NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
+    serve_native_peer,
 };
 pub use metrics::{
     HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
@@ -796,6 +803,117 @@ pub enum WriteLeaseHistory {
     Transition(WriteLeaseTransition),
     /// A rejected append attempt the authority audited.
     Rejection(LeaseWriteRejection),
+}
+
+/// One mirror sync round's confirmed position (#13938 item 2): the
+/// newest journal position — a [`ReplicationCursor`] ordinal, the
+/// count of journal entries absorbed — that the mirror had durably
+/// confirmed for `writer` at `epoch` when the round completed.
+///
+/// Receipts are produced per sync round, validated by
+/// `WorldCore::record_mirror_receipt` (current epoch and lease holder
+/// only, positions monotonic within an epoch), and journaled as
+/// [`JournalEntry::MirrorPositionReceipt`] so a crash between the
+/// sync round and a lease handoff cannot lose the confirmed position:
+/// replay rebuilds the newest receipt for the current epoch, and the
+/// replay barrier a handoff arms targets exactly this position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorPositionReceipt {
+    /// The mirror-confirmed journal position (a replication-cursor
+    /// ordinal).
+    pub position: u64,
+    /// The write-lease epoch the confirmed position belongs to.
+    pub epoch: u64,
+    /// The write-lease holder whose appends the mirror confirmed.
+    pub writer: String,
+}
+
+/// The replay barrier standing between a lease handoff and the
+/// incoming writer's first append (#13938 item 2): armed when the
+/// write lease changes hands, targeting the mirror-confirmed position
+/// for the outgoing writer's last epoch. While it stands, the persist
+/// funnel refuses every mutation append with
+/// [`ReplayBarrierError::NotCleared`] — refused, never silently
+/// queued. It clears exactly when the replayed (consumed) journal
+/// position reaches `target_position`.
+///
+/// Oracle: no writer appends past the replay barrier, and the barrier
+/// position always equals the newest mirror position receipt for the
+/// current epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayBarrier {
+    /// The mirror-confirmed journal position replay must reach
+    /// before the incoming writer may append: the newest
+    /// [`MirrorPositionReceipt`] position recorded for
+    /// `outgoing_epoch`.
+    pub target_position: u64,
+    /// The outgoing writer's lease epoch — the epoch the target
+    /// receipt was recorded under.
+    pub outgoing_epoch: u64,
+}
+
+/// Why the replay barrier refused an operation (#13938 item 2). Every
+/// refusal is typed so the append boundary can report — and tests can
+/// assert — exactly which barrier rule fired; a refused append is
+/// never silently queued.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReplayBarrierError {
+    /// The barrier still stands: replay has consumed
+    /// `replayed_position` of the `target_position` journal entries
+    /// the mirror confirmed for the outgoing epoch, so a mutation
+    /// append is refused until replay catches up.
+    #[error(
+        "replay barrier not cleared: replay consumed position {replayed_position} \
+         of mirror-confirmed position {target_position} for epoch {outgoing_epoch}"
+    )]
+    NotCleared {
+        /// Journal position replay has consumed so far.
+        replayed_position: u64,
+        /// Mirror-confirmed position the barrier targets.
+        target_position: u64,
+        /// The outgoing writer's epoch the target belongs to.
+        outgoing_epoch: u64,
+    },
+    /// A mirror position receipt names an epoch other than the
+    /// current write-lease epoch: a stale-epoch receipt is refused
+    /// and never clears — or moves — the barrier.
+    #[error(
+        "mirror position receipt is for epoch {receipt_epoch}, \
+         but the write lease is at epoch {current_epoch}"
+    )]
+    StaleEpoch {
+        /// The epoch the receipt names.
+        receipt_epoch: u64,
+        /// The write-lease epoch in force.
+        current_epoch: u64,
+    },
+    /// A mirror position receipt names a writer other than the
+    /// current write-lease holder.
+    #[error(
+        "mirror position receipt names writer {receipt_writer:?}, \
+         but the write lease is held by {current_holder:?}"
+    )]
+    WriterMismatch {
+        /// The writer the receipt names.
+        receipt_writer: String,
+        /// The write-lease holder in force.
+        current_holder: String,
+    },
+    /// A mirror position receipt for the current epoch confirms a
+    /// position behind the newest receipt already recorded for that
+    /// epoch: confirmed positions are monotonic within an epoch.
+    #[error(
+        "mirror position receipt position {receipt_position} regresses \
+         behind the confirmed position {confirmed_position} for epoch {epoch}"
+    )]
+    PositionRegressed {
+        /// The position the refused receipt confirms.
+        receipt_position: u64,
+        /// The newest position already confirmed for the epoch.
+        confirmed_position: u64,
+        /// The epoch both receipts belong to.
+        epoch: u64,
+    },
 }
 
 /// The journal-resident write lease for one world (design #2819,

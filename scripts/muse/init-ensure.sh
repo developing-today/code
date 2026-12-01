@@ -308,34 +308,77 @@ except Exception:
   fi
 } 2>/dev/null || true
 
-# --- 1Password reachability (2026-11-24, ENV-HARDEN item 5) ---
+# --- 1Password provisioning + reachability (2026-11-24 ENV-HARDEN item 5;
+# seat-local provisioning added for #17140 item 2) ---
 # The secrets-broker leg loads the Bitwarden side; the 1Password side
 # was only ever reached on demand (sync jobs fetch the broker-held
 # service-account token when they run), so a cold start never proved
 # OP answers — Drew's order is that init ends with BOTH stores
-# loaded/reachable. This leg proves it once per boot: the token is
-# fetched BY NAME (onepassword.service-account-token) from the local
-# broker into this block's environment only — never written to disk,
-# never printed — and `op vault list` must answer with it. Boot-
-# stamped under ~/.cache/op-ensure/<boot_id> so repeat preludes cost
-# one stat. The outcome is one line in the init log; a failure warns
-# there and is retried on the next prelude (no stamp on failure).
-# Best-effort: never prints, never changes the exit contract.
+# loaded/reachable. A seat is not fully provisioned until the 1Password
+# route also answers WITHOUT the broker it is meant to back up, so this
+# leg provisions the seat's own service-account token file first:
+# when ~/.config/op/service-account-token is missing or empty, the
+# token is fetched BY NAME (onepassword.service-account-token) through
+# the working chain and written there with mode 0600 (temp file in the
+# same directory + rename, so a partial write never leaves a truncated
+# token behind). The value is never printed and never logged. The
+# per-boot reachability proof then reads the token from that seat-local
+# file only — no broker involvement — and `op vault list` must answer
+# with it. If the proof fails against a pre-existing file (a rotated
+# token), the file is re-provisioned by name once and the proof retried
+# once. Boot-stamped under ~/.cache/op-ensure/<boot_id> so repeat
+# preludes cost one stat. The outcome is one line in the init log; a
+# failure warns there and is retried on the next prelude (no stamp on
+# failure). Best-effort: never prints, never changes the exit contract.
 {
   OP_STAMP_DIR=/home/hatch/.cache/op-ensure
   OP_BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
   if [ ! -f "$OP_STAMP_DIR/$OP_BOOT" ]; then
     OP_FLEET="${FLEET_BIN_OK:-/home/hatch/tools/fleet}"
-    OP_TOKEN=$(timeout 30 "$OP_FLEET" secrets get onepassword.service-account-token 2>/dev/null || true)
-    if [ -n "$OP_TOKEN" ] &&
-      OP_SERVICE_ACCOUNT_TOKEN="$OP_TOKEN" timeout 30 /home/hatch/tools/bin/op vault list >/dev/null 2>&1; then
+    OP_TOKEN_FILE=/home/hatch/.config/op/service-account-token
+    op_provision_token_file() {
+      OP_FETCHED=$(timeout 30 "$OP_FLEET" secrets get onepassword.service-account-token 2>/dev/null || true)
+      if [ -n "$OP_FETCHED" ]; then
+        mkdir -p "$(dirname "$OP_TOKEN_FILE")"
+        OP_TMP=$(mktemp "$(dirname "$OP_TOKEN_FILE")/.service-account-token.XXXXXX" 2>/dev/null || true)
+        if [ -n "$OP_TMP" ]; then
+          chmod 600 "$OP_TMP" 2>/dev/null || true
+          printf '%s\n' "$OP_FETCHED" >"$OP_TMP" &&
+            mv -f "$OP_TMP" "$OP_TOKEN_FILE" &&
+            chmod 600 "$OP_TOKEN_FILE" 2>/dev/null
+        fi
+      fi
+      OP_FETCHED=""
+    }
+    op_proof_from_token_file() {
+      [ -s "$OP_TOKEN_FILE" ] || return 1
+      OP_LOCAL_TOKEN=$(cat "$OP_TOKEN_FILE" 2>/dev/null || true)
+      [ -n "$OP_LOCAL_TOKEN" ] || return 1
+      OP_SERVICE_ACCOUNT_TOKEN="$OP_LOCAL_TOKEN" timeout 30 /home/hatch/tools/bin/op vault list >/dev/null 2>&1
+      OP_RC=$?
+      OP_LOCAL_TOKEN=""
+      return $OP_RC
+    }
+    OP_PREEXISTING=0
+    [ -s "$OP_TOKEN_FILE" ] && OP_PREEXISTING=1
+    [ "$OP_PREEXISTING" = 0 ] && op_provision_token_file
+    if op_proof_from_token_file; then
+      OP_PROOF_OK=1
+    elif [ "$OP_PREEXISTING" = 1 ]; then
+      # A pre-existing file that no longer answers may hold a rotated
+      # token: re-provision by name once and retry the proof once.
+      op_provision_token_file
+      op_proof_from_token_file && OP_PROOF_OK=1 || OP_PROOF_OK=0
+    else
+      OP_PROOF_OK=0
+    fi
+    if [ "${OP_PROOF_OK:-0}" = 1 ]; then
       mkdir -p "$OP_STAMP_DIR"
       : >"$OP_STAMP_DIR/$OP_BOOT"
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: 1Password reachable (broker-held service account; op vault list OK)" >>"$LOG"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: 1Password provisioned + reachable (seat-local service-account token file; op vault list OK)" >>"$LOG"
     else
-      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING 1Password reachability check failed (op vault list via broker-held service-account token)" >>"$LOG"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init-ensure: WARNING 1Password reachability check failed (op vault list via seat-local service-account token file)" >>"$LOG"
     fi
-    OP_TOKEN=""
   fi
 } 2>/dev/null || true
 

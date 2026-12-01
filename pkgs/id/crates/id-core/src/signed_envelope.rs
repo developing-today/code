@@ -78,6 +78,15 @@ impl PayloadId {
         ContentId::of_bytes(profile, raw_payload).map(Self)
     }
 
+    /// Wraps a payload ID read from a signed reference or a
+    /// durable record (the [`EnvelopeId::from_content_id`]
+    /// analogue; issue #17179's ledger adapter reads payload IDs
+    /// back from its record this way).
+    #[must_use]
+    pub const fn from_content_id(id: ContentId) -> Self {
+        Self(id)
+    }
+
     /// The underlying content ID.
     #[must_use]
     pub const fn content_id(&self) -> &ContentId {

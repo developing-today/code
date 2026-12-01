@@ -2772,9 +2772,21 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // #15142: 64 cases, not the 256 default — each case signs and
+        // inserts ~8 board objects (measured 22.6s at 256 cases in
+        // isolation, run 46325434537); same trade-off as the other
+        // crypto-heavy proptests in this workspace. The additional-rule
+        // vec is capped at 2 additional rules, not 5: every rule pays
+        // one sign plus a verify per graph on insert, and the two
+        // fixed revision-1 rules below carry the legal-duplicate
+        // regression, so 2..4 rules per case keep the revision
+        // tie-break variety at roughly half of the sign + verify
+        // bundle (measured 7.767s at 0..5 additional in isolation,
+        // run 46458153268).
         #[test]
         fn rules_resolution_is_independent_of_insertion_order(
-            additional in prop::collection::vec((1_u64..=3, "[a-z0-9]{0,8}"), 0..6)
+            additional in prop::collection::vec((1_u64..=3, "[a-z0-9]{0,8}"), 0..3)
         ) {
             let owner = key(41);
             // One signed board object for both graphs: signing it twice

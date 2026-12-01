@@ -2,7 +2,7 @@
 
 The aggregator dashboard is a Bun application: routing in `pm-stack/aggregator/src/server.ts`, the page manifest in `pm-stack/aggregator/src/pages.ts`, renderers in `pm-stack/aggregator/src/render.ts`. It binds `127.0.0.1:4870` and the tailnet address. In public it sits behind the console gate at `pm.security.cab`: the console proxies non-`/console` GET and HEAD paths to the dashboard for a signed-in owner.
 
-This chapter covers all 29 aggregator routes in the survey census: the 23 manifest pages in `PAGES` (`pages.ts`) and the 6 detail and sub-routes under them. Manifest entries carry a navigation group from `PAGE_GROUPS` in the same file — Overview, Work, Ops, System — and a curation flag, `nav: primary` or `nav: dropdown` (the #1497 curation). Every entry below follows the same shape: what the page is, its inputs, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. The HTTP and API surface behind these pages is in [Aggregator HTTP routes and API](aggregator-routes.md); the phone surface is in [The console, view by view](console-views.md).
+This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (`pages.ts`) and the 7 detail and sub-routes under them. (The original survey census of 2026-11-23 counted 23 pages and 29 routes; the census was re-verified against `pages.ts` on 2026-11-30, #17260.) Manifest entries carry a navigation group from `PAGE_GROUPS` in the same file — Overview, Work, Ops, System — and a curation flag, `nav: primary` or `nav: dropdown` (the #1497 curation). Every entry below follows the same shape: what the page is, its inputs, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. The HTTP and API surface behind these pages is in [Aggregator HTTP routes and API](aggregator-routes.md); the phone surface is in [The console, view by view](console-views.md).
 
 ## `/` — Overview
 
@@ -36,15 +36,36 @@ This chapter covers all 29 aggregator routes in the survey census: the 23 manife
 
 - **What it is:** The index of every raised decision set (#8867): new today, this week, the rolling last 7 days, and all sets, with open-question counts per set. Manifest group Overview, `nav: primary` (promoted in #9354, per the comment in `pages.ts`).
 - **Inputs:** Each row opens the set's own page, `/decisions/&lt;setId&gt;` (below).
-- **Defaults:** `pages.ts` declares no `api:` twin for this page — one of only three manifest pages without one. The server implements a decisions API regardless; see D7 in the Sources note and [The question sets, enumerated](question-sets.md).
+- **Defaults:** `pages.ts` declares no `api:` twin for this page — one of only two manifest pages without one (the other is `/pages`). The server implements a decisions API regardless; see D7 in the Sources note and [The question sets, enumerated](question-sets.md).
 - **Behaviour:** The index is a navigation surface over the decision sets; answering happens on the per-set page or in the console. The index has four views, chosen with `?view=` (`handleDecisionsIndex` in `server-decision-routes.ts`; `decisionSetsForView` in `decisions.ts`): `today` (raised on the current America/Chicago calendar day), `week` (the current Chicago calendar week, Monday–Sunday), `recent` (raised in the rolling last 7 days), and `all` (everything). Since the decision-set aging policy landed (#14064, PR #14413), `recent` is the default view, so the landing view is the current workload, not the backlog; a set whose raise time cannot be parsed appears only in `all`. Every set also carries an aging status (`decisionSetAging` in `decisions.ts`): `settled` (nothing open — settled wins over idle), `abandoned` (still open but idle a full 7 days since its last activity — the latest resolution time, else its raise time; a set with no datable instant ages as `active`, never retired undated), else `active`. The `all` view renders the abandoned sets as a fold, with their set ids and a dismiss-all backed by `POST /api/decisions/dismiss` (see [Aggregator HTTP routes and API](aggregator-routes.md)).
 - **Failure shapes:** None recorded in the survey.
+
+## `/needs-user` — Needs user
+
+- **What it is:** The open questions waiting on the user (#14084), in answering order. Manifest group Overview, `nav: dropdown`. (Added in the 2026-11-30 census re-verification, #17260; not in the 2026-11-23 survey.)
+- **Inputs:** Machine twin: `/api/needs-user`. Each row carries a priority select (P1–P5 or none) that posts to `POST /api/needs-user/<ledgerId>/priority`.
+- **Behaviour:** Rendered by `renderNeedsUserPage` in `server-pages.ts` (route in `server-decision-routes.ts`): each question shows when it was raised, its source, and how many issues wait on the answer; the order is the priority the user set, then how many issues wait on each answer, then age (the `pages.ts` blurb). When the stage store is unavailable the priority selects render disabled and the page says priorities can't be set right now.
+- **Failure shapes:** An empty queue renders "Nothing is waiting on you."
 
 ## `/reports` — Reports
 
 - **What it is:** Review report versions and resolve prose conflicts without overwriting stored text. Manifest group Work, `nav: dropdown`.
 - **Inputs:** Machine twin: `/api/reports.json`. Writes: `POST /api/reports/resolve` and `POST /api/reports/late-update`.
 - **Behaviour:** A conflict resolves by choosing a stored version; the stored text itself is not overwritten. This is the aggregator's `/reports` route, distinct from the console's on-demand prose reports at `#more/reports` (see [The console, view by view](console-views.md)).
+- **Failure shapes:** None recorded in the survey.
+
+## `/spaces` — Project spaces
+
+- **What it is:** The four stable project landings — Fleet, PM stack, Atlas, ID (#12351). Manifest group Work, `nav: dropdown`. (Added in the 2026-11-30 census re-verification, #17260.)
+- **Inputs:** Machine twin: `/api/spaces.json`.
+- **Behaviour:** Served from `project-spaces-serving.ts` over the pure model in `project-spaces-timeline.ts`: one landing per space, its sections (exists, wanted, in-progress, designed, inspiration, end state, open research) carried as structural facts and sibling-space links. Space prose has no source feed yet, so every content section renders visibly unavailable rather than invented — the module never fills a missing section.
+- **Failure shapes:** None recorded; a section the caller did not supply renders as "not available" by design.
+
+## `/timeline` — Timeline
+
+- **What it is:** The reports timeline over the stored C7 report records: quarter, then month, week, day — the current quarter first and always discoverable (#12351). Manifest group Work, `nav: dropdown`. (Added in the 2026-11-30 census re-verification, #17260.)
+- **Inputs:** Machine twin: `/api/timeline.json`.
+- **Behaviour:** Built at request time from the stored C7 records by `buildTimelineIndex` in `project-spaces-timeline.ts` (rendered by `renderTimeline` in `project-spaces-serving.ts`). Membership is by the records' stored period starts converted to America/Chicago wall dates; uncertain boundaries are never presented as exact. Nodes carry record ids, design refs, and special report references — the index owns no records itself.
 - **Failure shapes:** None recorded in the survey.
 
 ## `/board` — Board
@@ -163,7 +184,7 @@ This chapter covers all 29 aggregator routes in the survey census: the 23 manife
 
 - **What it is:** The `pages.ts` manifest rendered as a page: every registered view in one place. Manifest group System, `nav: dropdown`.
 - **Inputs:** `pages.ts` declares no twin for this page.
-- **Behaviour:** This page is the manifest's self-listing; this chapter's 23 manifest entries are its content.
+- **Behaviour:** This page is the manifest's self-listing; this chapter's 26 manifest entries are its content.
 - **Failure shapes:** None recorded in the survey.
 
 ## `/item/&lt;subject&gt;` — Item detail
@@ -207,6 +228,13 @@ This chapter covers all 29 aggregator routes in the survey census: the 23 manife
 - **What it is:** One decision set's answer page, reached from `/decisions` and from the decision-set push. The model is in the header of `pm-stack/aggregator/src/decisions.ts`.
 - **Inputs:** The token in the URL, `?t=&lt;token&gt;`, is part of the address. Answers post to `/api/decisions/&lt;setId&gt;/submit`, `/defer`, and `/request-info`, with draft and edit events to `/api/decisions/&lt;setId&gt;/events`.
 - **Behaviour:** The page is the answer surface for a set: one push covers the whole set and its tap opens this page. Parent by navigation is the `/decisions` manifest page. D8: `SUBROUTE_PARENTS` does not list this page, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry that `/api/health` reports.
+- **Failure shapes:** None recorded in the survey.
+
+## `/reports/incident/<id>` — C6 incident page
+
+- **What it is:** One evidence-backed incident page per health-hook incident (#15019, C6). Recorded in `SUBROUTE_PARENTS` in `pages.ts` with parent `/alerts`; the incident cards on `/alerts` link here, and incident pages cross-link each other from Related incidents. (Added in the 2026-11-30 census re-verification, #17260.)
+- **Inputs:** The incident id in the path. Assembled by `incident-page.ts` as a `c6.page-data/v1` page-data envelope, rendered phone-first.
+- **Behaviour:** The facts come from the canonical C3 healthHook records stored on the alerts ledger's opened/closed event details (#12602) — never from the thin audit projection; identity joins on `healthHook.incidentId` / `healthHook.recoveryOf`. Sections, in render order: current-state, story, timeline-attempts, findings, related, root-cause, remediation, comments-questions. Anything the records do not show is labelled unknown or provisional, never filled in.
 - **Failure shapes:** None recorded in the survey.
 
 ## `/projects` — Redirect, not a page

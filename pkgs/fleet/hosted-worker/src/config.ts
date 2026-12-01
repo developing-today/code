@@ -19,8 +19,9 @@
 
 import type { RpValidationConfig } from "./jwt.ts";
 import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
-import { parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
+import { CompositeTenancyDirectory, parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
 export const HOSTED_VERSION = "0.1.0";
@@ -39,6 +40,13 @@ export interface HostedEnv {
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
   TENANCY_FIXTURE_JSON?: string;
+  /** Additive tenancy records (#17074): the same fixture shape as
+   * TENANCY_FIXTURE_JSON, consulted after it (the primary wins on a
+   * key collision). A secret, set per issuance, so a per-caller
+   * service token is recorded — and later revoked — without
+   * rewriting the primary fixture, whose contents are not readable
+   * back from the Worker. Never logged; health reports booleans. */
+  TENANCY_EXTRA_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -64,11 +72,11 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent → the webhook
    * receiver fails closed (503), like unconfigured auth. */
   GITHUB_WEBHOOK_SECRET?: string;
-  /** Ingestion scope (#12590): the repos the scheduled sweeper
-   * re-scans, comma-separated owner/name — "in-scope repos" in
-   * #9060 §16's terms (all repos the fleet works in). The sweep
-   * route may name repos per request instead; this is the
-   * scheduled run's standing scope. */
+  /** Ingestion scope (#12590): the repos the sweeper re-scans,
+   * comma-separated owner/name — "in-scope repos" in #9060 §16's
+   * terms (all repos the fleet works in). The sweep route may
+   * name repos per request instead; this is the standing scope
+   * a scope-less sweep call falls back to. */
   INGESTION_REPOS?: string;
   /** Metadata DB id (#12592): the one database a direct-read token
    * may be bound to. A plain identifier, not a secret. */
@@ -112,6 +120,18 @@ export interface HostedEnv {
    *  their own RP/agent JWT or kv-scoped service token, never this
    *  data-plane credential. */
   KV_LIBSQL_AUTH_TOKEN?: string;
+  /** Granted fleet-kv group databases (#13316): a JSON object mapping
+   *  database name → libsql:// or https:// URL (wrangler [vars]). The
+   *  group door forwards a pipeline to a named database only when a
+   *  kv_grants row on the shared primary authorizes it. Unset or
+   *  malformed → no group databases; the group door fails closed
+   *  (503 group_db_unprovisioned). */
+  KV_GROUP_LIBSQL_URLS?: string;
+  /** Auth tokens for KV_GROUP_LIBSQL_URLS (secret bindings, never
+   *  committed): a JSON object mapping database name → Turso auth
+   *  token. A database with no entry is reached without a token
+   *  (unauthenticated local endpoints). Held by the Worker only. */
+  KV_GROUP_LIBSQL_AUTH_TOKENS?: string;
   /** The fleet-queue D1 database, by binding (#14866): the queue
    *  verbs run against it through D1QueueStore when the binding is
    *  present \u2014 the Cloudflare-first data plane. A binding, not a
@@ -132,6 +152,15 @@ export interface HostedEnv {
    * value: present when the deployed shape carries it (wrangler.toml
    * declares it; local dev and tests inject their own or none). */
   BRIDGE?: { fetch(request: Request): Promise<Response> };
+  /** The secrets door's Cloudflare-side store (#17180): a KV
+   * namespace binding holding the by-name secret entries the sync
+   * path keeps current from the vaults. A binding, not a value:
+   * present when the deployed shape carries it (wrangler.toml
+   * declares it in the deployment slice); its presence selects
+   * KvSecretsStore in buildDeps, absent it the fixture store
+   * stands in (local/dev semantics). Entry values are never
+   * logged or reported; health and capabilities name no entry. */
+  SECRETS_KV?: KvNamespaceLike;
   /** The PM stack's bridge credential (#14373): minted on the bridge
    * for service:pm-stack, held as a Worker secret. A secret,
    * referenced by name only; never logged. Absent or short → the
@@ -205,8 +234,8 @@ export interface HostedConfig {
   webhookSecret: string | null;
   /** The sweeper's standing repo scope (#12590), parsed from
    * INGESTION_REPOS: owner/name entries only, in listed order.
-   * Empty when unconfigured — the scheduled sweep then has
-   * nothing to scan and the sweep route must be given repos. */
+   * Empty when unconfigured — a scope-less sweep call then
+   * fails closed and the sweep route must be given repos. */
   ingestionRepos: string[];
   /** Direct-Turso read-path configuration (#12592), or null when no
    * (valid) DB ids / mint material are set. Independent of auth,
@@ -232,6 +261,10 @@ export interface HostedConfig {
   /** The auth token for kvLibsqlUrl (secret); null for an
    *  unauthenticated local endpoint. */
   kvLibsqlAuthToken: string | null;
+  /** Granted group databases (#13316) by database name, parsed from
+   *  KV_GROUP_LIBSQL_URLS / KV_GROUP_LIBSQL_AUTH_TOKENS; empty when
+   *  unset or malformed — the group door then fails closed (503). */
+  kvGroupLibsql: Record<string, { url: string; authToken: string | null }>;
   /** The PM bridge credential (#14373), or null when unset or too
    * short to be one — the bridge door then fails closed (503). The
    * value is held only to be presented to the bridge; it is never
@@ -332,17 +365,26 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
       }
     : null;
 
-  let tenancy: TenancyDirectory | null = null;
-  if (env.TENANCY_FIXTURE_JSON) {
+  // Tenancy sources in precedence order: the primary fixture, then
+  // the additive extra source (#17074). A malformed source is a
+  // configuration failure for that source only — it contributes no
+  // records; if no source parses, tenancy stays null so auth fails
+  // closed and health shows tenancy unconfigured.
+  const tenancyDirs: TenancyDirectory[] = [];
+  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON]) {
+    if (!raw) continue;
     try {
-      tenancy = parseTenancyFixture(env.TENANCY_FIXTURE_JSON);
+      tenancyDirs.push(parseTenancyFixture(raw));
     } catch {
-      // A malformed tenancy fixture is a configuration failure, not a
-      // per-request one: leave tenancy null so auth fails closed and
-      // health shows tenancy unconfigured.
-      tenancy = null;
+      // See the note above: this source contributes nothing.
     }
   }
+  const tenancy: TenancyDirectory | null =
+    tenancyDirs.length === 0
+      ? null
+      : tenancyDirs.length === 1
+        ? tenancyDirs[0]
+        : new CompositeTenancyDirectory(tenancyDirs);
 
   return {
     version: HOSTED_VERSION,
@@ -361,6 +403,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     queueLibsqlAuthToken: parseQueueLibsqlUrl(env.QUEUE_LIBSQL_AUTH_TOKEN),
     kvLibsqlUrl: parseQueueLibsqlUrl(env.KV_LIBSQL_URL),
     kvLibsqlAuthToken: parseQueueLibsqlUrl(env.KV_LIBSQL_AUTH_TOKEN),
+    kvGroupLibsql: parseKvGroupLibsql(env.KV_GROUP_LIBSQL_URLS, env.KV_GROUP_LIBSQL_AUTH_TOKENS),
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
   };
@@ -389,6 +432,43 @@ function parseQueueLibsqlFile(raw: string | undefined): string | null {
 function parseQueueLibsqlUrl(raw: string | undefined): string | null {
   const trimmed = raw?.trim();
   return trimmed ? trimmed : null;
+}
+
+/** The group-database name rule (fleet-kv's grants::valid_name,
+ * mirrored in src/kv-door.ts): a letter, then letters, digits or
+ * dashes, at most 63 characters. */
+const KV_GROUP_DATABASE_NAME = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
+
+/** Parses the group-database maps (#13316): KV_GROUP_LIBSQL_URLS names
+ * each provisioned group database's URL; KV_GROUP_LIBSQL_AUTH_TOKENS
+ * carries the matching tokens. Anything malformed — bad JSON, a bad
+ * name, a blank URL — drops that entry (or the whole map), so a
+ * misconfigured deployment fails closed at the group door instead of
+ * forwarding to an unintended database. */
+function parseKvGroupLibsql(
+  urlsRaw: string | undefined,
+  tokensRaw: string | undefined,
+): Record<string, { url: string; authToken: string | null }> {
+  const parseMap = (raw: string | undefined): Record<string, string> => {
+    if (!raw?.trim()) return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+      return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
+    } catch {
+      return {};
+    }
+  };
+  const tokens = parseMap(tokensRaw);
+  const groups: Record<string, { url: string; authToken: string | null }> = {};
+  for (const [name, url] of Object.entries(parseMap(urlsRaw))) {
+    if (!KV_GROUP_DATABASE_NAME.test(name)) continue;
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) continue;
+    const token = tokens[name]?.trim();
+    groups[name] = { url: trimmedUrl, authToken: token ? token : null };
+  }
+  return groups;
 }
 
 /** The PM bridge credential (#14373): present only when the secret
