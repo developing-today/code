@@ -514,12 +514,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "unit job",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The canonical test workflow is disabled; Nix sandbox exclusions are documented under #2686."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite; Nix sandbox exclusions are documented under #2686. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.go.e2e",
@@ -528,12 +528,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "e2e job",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The only registered shard venue is disabled_manually (#1994)."
+      "reason": "The mcpx-test shard venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite (#1994). The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.go.stress",
@@ -542,12 +542,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "stress-pr / stress-nightly",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "Non-gating flake-detection venue is disabled (#1973)."
+      "reason": "The mcpx workflow's non-gating flake-detection venue is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite (#1973). The earlier disabled claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.gotest-report",
@@ -556,12 +556,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "test / Unit and end-to-end tests",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The registered mcpx workflow is disabled_manually."
+      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-untracked",
@@ -570,13 +570,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "Affected-test selector regressions",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "related_issues": [3320],
-      "reason": "The registered mcpx-test workflow is disabled_manually."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-run-injection",
@@ -585,13 +585,13 @@
       "venue": {
         "workflow": ".github/workflows/mcpx-test.yml",
         "job_step": "Affected run-injection regressions (#5649)",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
       "related_issues": [5649],
-      "reason": "The registered mcpx-test workflow is disabled_manually."
+      "reason": "The mcpx-test workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main runs concluded failure (2026-11-30T20:20:21Z, 2026-11-29T16:21:17Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898)."
     },
     {
       "id": "mcpx.scripts.affected-embeds",
@@ -614,12 +614,12 @@
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
         "job_step": "plugin / bun test",
-        "state": "disabled_manually",
+        "state": "active",
         "dispatchable": true
       },
       "status": "uncovered-in-fact",
       "phase3_issue": 6187,
-      "reason": "The registered v1 plugin workflow is disabled_manually.",
+      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
       "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
     },
     {
