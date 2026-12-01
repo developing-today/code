@@ -14,13 +14,30 @@ license = "MIT OR Apache-2.0"
 # recorded before implementation starts; the frame-layer implementation
 # (feature completion on #12818) builds on it in this crate.
 
+[features]
+default = ["world-mux"]
+world-mux = [
+  "dep:anyhow",
+  "dep:id-caps",
+  "dep:id-core",
+  "dep:id-worlds",
+  "dep:iroh-blobs",
+  "dep:tokio",
+]
+
 [dependencies]
+anyhow = { version = "1", optional = true }
 id = { path = "../..", default-features = false, features = ["world"] }
+id-caps = { path = "../id-caps", default-features = false, optional = true }
+id-core = { path = "../id-core", default-features = false, features = ["world"], optional = true }
+id-worlds = { path = "../id-worlds", default-features = false, features = ["sandbox"], optional = true }
+iroh-blobs = { version = "0.103", optional = true }
 # Renderer only: no terminal backend here. The crossterm backend comes
 # with the terminal loop, so the drawing code stays testable on
 # ratatui's in-memory test backend.
 ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
 serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"], optional = true }
 
 [dev-dependencies]
 # The behavioral completion tests (tests/behavioral.rs, #12818 slice 2
@@ -35,6 +52,10 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
 iroh = "1"
 iroh-blobs = "0.103"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+name = "world_mux"
+required-features = ["world-mux"]
 
 [lints.rust]
 unsafe_code = "warn"
@@ -52,6 +73,16 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
+multiple_crate_versions = "allow"
+cargo_common_metadata = "allow"
+# Mirrors pkgs/id/Cargo.toml:384 (Clippy 1.99 nursery false positives on `WorldLease` holders).
+significant_drop_tightening = "allow"
+# Rust 1.99 pedantic lints triggered strictly by pre-existing unowned integration tests
+# (tests/keys.rs:68, tests/suite_session.rs:87,92, tests/present.rs:115, tests/behavioral.rs:51).
+assert_is_empty = "allow"
+string_lit_as_bytes = "allow"
+needless_pass_by_value = "allow"
+doc_markdown = "allow"
 
 # Deny critical issues - these indicate bugs or serious problems
 # (mirrors pkgs/id/Cargo.toml and the other shell crates).

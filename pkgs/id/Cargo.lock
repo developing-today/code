@@ -5637,7 +5637,10 @@ dependencies = [
 name = "id-tui-shell"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "id",
+ "id-caps",
+ "id-core",
  "id-worlds",
  "iroh",
  "iroh-blobs",
