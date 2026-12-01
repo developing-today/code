@@ -2818,6 +2818,25 @@
         17775
       ],
       "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "acpx.wrapper",
+      "paths": [
+        "home/openclaw/acpx/muse-agent-acp-wrapper.test.mjs"
+      ],
+      "invocation": "node --test home/openclaw/acpx/muse-agent-acp-wrapper.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/acpx-wrapper-tests.yml",
+        "job_step": "acpx-wrapper-tests / Run the acpx muse wrapper suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14757,
+        17916
+      ],
+      "notes": "Boundary-external suite: wired by #14757 in acpx-wrapper-tests.yml (dispatch + nightly) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. ACP<->MSP adapter regression suite (#1721 gates, #5762 home-resolution probes); the run step fails if the suite file is missing. Registered by #17916 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
