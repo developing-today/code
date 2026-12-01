@@ -157,6 +157,16 @@ jobs:
         run: |
           test -f nixos/services/pm-stack/follow-main-timer.test.sh
           bash nixos/services/pm-stack/follow-main-timer.test.sh
+      # The keyring-auto-unlock suite (#17824, split from #17799)
+      # needs dbus-run-session + gnome-keyring whose fresh-state
+      # locked-collection behaviour matches the deployed system; that
+      # is the nixpkgs-packaged daemon, not Ubuntu's (run 46531762776
+      # on #17824). The runner script executes the suite under this
+      # repo's locked nixpkgs in this nix-provided job.
+      - name: Test the keyring auto-unlock suite (#17824)
+        run: |
+          test -f .github/scripts/run-keyring-auto-unlock-test.sh
+          bash .github/scripts/run-keyring-auto-unlock-test.sh
 
   flake-check:
     name: "full (main tier): Nix flake evaluation"
