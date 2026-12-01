@@ -1592,6 +1592,25 @@
       "notes": "Registered by #17950 (boundary-external orphan census, lane 0900-IC): the board-games artifact-reuse contract suite was already wired in id-roc-game.yml (active; latest main runs 46492359694 and 46243588413 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "ci.id-check-guards",
+      "paths": [
+        ".github/scripts/id-pr-checks-matrix.test.sh",
+        ".github/scripts/check-id-source-snapshot.test.sh",
+        ".github/scripts/check-id-pr-checks.test.sh",
+        ".github/scripts/check-crash-gate-coverage.test.sh"
+      ],
+      "invocation": "bash .github/scripts/id-pr-checks-matrix.test.sh (per-file; check-crash-gate-coverage.test.sh is invoked directly, as id-check.yml runs them)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "basic: guard PR check list / Test matrix normalization, Test source-snapshot guard behavior, Contract tests for the PR check list guard, Test the crash-gate coverage guard enumeration",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17913],
+      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually — so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
