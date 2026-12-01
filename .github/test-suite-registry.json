@@ -755,6 +755,20 @@
       "notes": "Truthed by #17850: the reaper safety-gate suite was already wired in the dedicated worktree-reaper-tests.yml workflow (job tests asserts the file exists and fails on zero unittest discovery before running the suite) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "infra.worktree-janitor",
+      "paths": ["infra/worktree-janitor/tests/test_worktree_janitor.py"],
+      "invocation": "python3 infra/worktree-janitor/tests/test_worktree_janitor.py",
+      "venue": {
+        "workflow": ".github/workflows/worktree-janitor.yml",
+        "job_step": "test / Run deletion-safety tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17938],
+      "notes": "Registered by #17938: the janitor deletion-safety suite was already wired in the dedicated worktree-janitor.yml workflow (job test, step 'Run deletion-safety tests' asserts the file exists before running it; nightly schedule plus workflow_dispatch) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.cargo-target-janitor",
       "paths": ["infra/cargo-target-janitor/tests/test_cargo_target_janitor.py"],
       "invocation": "python3 infra/cargo-target-janitor/tests/test_cargo_target_janitor.py",
