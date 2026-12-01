@@ -34,7 +34,8 @@ chmod 700 "\${T}/run" "\${T}/home"
 cat > "\${T}/inner.sh" <<'INNER'
 set -uo pipefail
 echo "inner uid=\$(id -u) home=\${HOME}"
-printf 'probe-password-17824\n' | gnome-keyring-daemon --login >"\${T}/login.out" 2>"\${T}/login.err" || echo "login rc=\$?"
+export G_MESSAGES_DEBUG=all
+printf 'probe-password-17824\n' | gnome-keyring-daemon --login --components=secrets >"\${T}/login.out" 2>"\${T}/login.err"; echo "login rc=\$?"
 echo "--- login.out ---"; cat "\${T}/login.out"
 echo "--- login.err ---"; cat "\${T}/login.err"
 echo "--- keyrings dir ---"; ls -la "\${HOME}/.local/share/keyrings/" 2>&1
