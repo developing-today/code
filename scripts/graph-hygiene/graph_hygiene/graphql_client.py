@@ -14,13 +14,20 @@ Verified against GitHub's GraphQL schema (2026-11-30):
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 import json
 import re
 import subprocess
+from collections.abc import Callable, Sequence
 from typing import Any
 
-from .models import CommentRef, GraphSnapshot, IssueNode, IssueRef, LabelRef, utc_now_iso
+from .models import (
+    CommentRef,
+    GraphSnapshot,
+    IssueNode,
+    IssueRef,
+    LabelRef,
+    utc_now_iso,
+)
 
 _AUTH_RE = re.compile(
     r"(HTTP 401|Bad credentials|not logged into any GitHub hosts|authentication required)",

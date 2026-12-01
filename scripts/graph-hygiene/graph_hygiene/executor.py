@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from datetime import datetime, timezone
-import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -170,7 +170,7 @@ def run_plan(
     validate_batch_size(batch_size)
     validate_cooldown_minutes(cooldown_minutes)
 
-    started_dt = now_utc or datetime.now(timezone.utc)
+    started_dt = now_utc or datetime.now(UTC)
     started_iso = utc_now_iso(started_dt)
 
     # Filter by --only-issue if requested

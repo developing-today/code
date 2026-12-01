@@ -19,10 +19,10 @@ Operator Script Argument Contract (`doc/agents/operator-script-argument-contract
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 # Ensure co-located `graph_hygiene` package imports cleanly regardless of CWD
@@ -31,9 +31,19 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from graph_hygiene.executor import run_plan
-from graph_hygiene.graphql_client import GitHubGraphQLClient, GraphQLError, PermissionBlockedError
+from graph_hygiene.graphql_client import (
+    GitHubGraphQLClient,
+    GraphQLError,
+    PermissionBlockedError,
+)
 from graph_hygiene.manifests import load_class_c_ledger, load_p0_p3_manifests
-from graph_hygiene.models import AuditRecord, GraphSnapshot, PlannedAction, parse_iso_utc, utc_now_iso
+from graph_hygiene.models import (
+    AuditRecord,
+    GraphSnapshot,
+    PlannedAction,
+    parse_iso_utc,
+    utc_now_iso,
+)
 from graph_hygiene.p0_audit import plan_p0_audit
 from graph_hygiene.p0_blockers import plan_p0_blockers
 from graph_hygiene.p1_edges import plan_p1_edges
@@ -444,8 +454,10 @@ def _compute_graph_metrics(snapshot: GraphSnapshot) -> dict[str, Any]:
 def _format_human_summary(record: AuditRecord) -> str:
     lines = [
         f"=== graph-hygiene [{record.command}] mode={record.mode} repo={record.repo} ===",
-        f"Batch cap: {record.batch_size} | Cooldown: {record.cooldown_minutes}m | "
-        f"Tarjan SCC cycles: pre={len(record.pre_tarjan_cycles)}, post={len(record.post_tarjan_cycles)}",
+        (
+            f"Batch cap: {record.batch_size} | Cooldown: {record.cooldown_minutes}m | "
+            f"Tarjan SCC cycles: pre={len(record.pre_tarjan_cycles)}, post={len(record.post_tarjan_cycles)}"
+        ),
         f"Counts: {json.dumps(record.counts, sort_keys=True)}",
     ]
     if record.metadata:
@@ -493,7 +505,7 @@ def main(
     if args.apply and args.command in {"verify-dag", "class-c"}:
         parser.error(f"subcommand {args.command!r} is strictly read-only and does not accept --apply.")
 
-    now_utc = args.now_utc or datetime.now(timezone.utc)
+    now_utc = args.now_utc or datetime.now(UTC)
     manifests = load_p0_p3_manifests()
     needs_prs = args.command in {"p0-audit", "p3-hierarchy", "class-c"}
 

@@ -5,11 +5,11 @@ Test oracle: golden sample_graph.json fixture & P0-P3 playbook invariants.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
@@ -27,7 +27,7 @@ class TestP0Modules(unittest.TestCase):
     def setUp(self) -> None:
         self.snapshot = GraphSnapshot.load_fixture(FIXTURE_PATH)
         self.manifest = load_p0_p3_manifests()
-        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
     def test_p0_2_handles_14866_slices_and_respects_user_review(self) -> None:
         actions = plan_p0_2(self.snapshot, self.manifest, now_utc=self.now)

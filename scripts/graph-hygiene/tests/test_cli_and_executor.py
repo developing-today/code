@@ -7,14 +7,14 @@ All temporary files are written strictly inside `tempfile.TemporaryDirectory()`.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -237,9 +237,8 @@ class TestCLIAndExecutor(unittest.TestCase):
         ]
         for argv in bad_argvs:
             stderr_buf = io.StringIO()
-            with patch("sys.stderr", stderr_buf):
-                with self.assertRaises(SystemExit) as ctx:
-                    hygiene.main(argv)
+            with patch("sys.stderr", stderr_buf), self.assertRaises(SystemExit) as ctx:
+                hygiene.main(argv)
             self.assertEqual(ctx.exception.code, 2, f"Expected exit 2 for argv={argv}")
 
     def test_cli_offline_subcommands_and_audit_log_in_tempdir(self) -> None:
@@ -277,7 +276,7 @@ class TestCLIAndExecutor(unittest.TestCase):
 
     def test_executor_enforces_batch_cap_and_handles_http_403_gracefully(self) -> None:
         snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
-        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
         # Create 5 eligible remove_blocked_by actions, cap at batch_size=2
         actions = [
@@ -365,7 +364,7 @@ class TestCLIAndExecutor(unittest.TestCase):
 
     def test_executor_apply_dispatches_all_mutation_types(self) -> None:
         snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
-        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
         recorded_mutations: list[tuple[str, dict[str, object]]] = []
 
         def fake_ok_runner(cmd: list[str], *, input: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -496,15 +495,13 @@ class TestCLIAndExecutor(unittest.TestCase):
             ["--apply", "p3-hierarchy", "--dry-run"],
         ):
             stderr_buf = io.StringIO()
-            with patch("sys.stderr", stderr_buf):
-                with self.assertRaises(SystemExit) as ctx:
-                    hygiene.build_parser().parse_args(argv)
+            with patch("sys.stderr", stderr_buf), self.assertRaises(SystemExit) as ctx:
+                hygiene.build_parser().parse_args(argv)
             self.assertEqual(ctx.exception.code, 2, f"Expected parser exit 2 for {argv}")
 
             stderr_buf2 = io.StringIO()
-            with patch("sys.stderr", stderr_buf2):
-                with self.assertRaises(SystemExit) as ctx2:
-                    hygiene.main(argv)
+            with patch("sys.stderr", stderr_buf2), self.assertRaises(SystemExit) as ctx2:
+                hygiene.main(argv)
             self.assertEqual(ctx2.exception.code, 2, f"Expected main exit 2 for {argv}")
 
         # Merging --only-issue before AND after subcommand must not silently drop earlier values
@@ -520,7 +517,7 @@ class TestCLIAndExecutor(unittest.TestCase):
 
         snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
         manifest = load_p0_p3_manifests()
-        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
         # 1. P1.1 STEP 1 removeBlockedBy(6067, 6073) fails with RateLimitError ->
         #    STEP 2 addBlockedBy MUST NEVER be sent to client, and post_tarjan_cycles == []
@@ -636,7 +633,7 @@ class TestCLIAndExecutor(unittest.TestCase):
         from graph_hygiene.safety import ProjectsV2ForbiddenError, SafetyStopError
 
         snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
-        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
         # 1. ProjectsV2 rejected in BOTH dry-run AND apply
         pv2_act = PlannedAction(
