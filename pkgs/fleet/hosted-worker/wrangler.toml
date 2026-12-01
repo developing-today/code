@@ -76,6 +76,15 @@ id = "88d6c91485c9492bb51b04ba914fc76b"
 # call fails closed.
 # INGESTION_REPOS = "developing-today/code"
 
+# Decision-events publishing (#18231 item 2): the decisions door
+# publishes a door-raised set's definitions to the decision-events
+# Worker when DECISION_EVENTS_WEBHOOK_URL (a plain var, set per
+# environment at deployment) and DECISION_EVENTS_WEBHOOK_SECRET
+# (a Worker secret, resolved by name
+# `cloudflare.decision-events.webhook-secret` and installed via
+# `wrangler versions secret put`, never in this file) are both
+# configured. Absent either, the door publishes nothing.
+
 # No cron triggers: the scheduled ingestion sweep (the Worker
 # half of dual ingestion, #12590; design §7.3) is retired
 # (C2-S4, #17079; design D8 — it ran inert for its whole life:

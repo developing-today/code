@@ -31,6 +31,7 @@ import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
+import { httpDecisionEventsPublisher } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 
@@ -205,6 +206,20 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    // Decision-events publishing (#18231 item 2): wired only when
+    // both the decision-events Worker webhook URL (a plain var) and
+    // its shared secret (a Worker secret, resolved by name
+    // `cloudflare.decision-events.webhook-secret` outside this repo)
+    // are configured; absent either, the decisions door publishes
+    // nothing, exactly its pre-slice posture.
+    ...(env.DECISION_EVENTS_WEBHOOK_URL && env.DECISION_EVENTS_WEBHOOK_SECRET
+      ? {
+          decisionEvents: httpDecisionEventsPublisher({
+            webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
+            webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+          }),
+        }
+      : {}),
   };
 }
 
