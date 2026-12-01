@@ -163,12 +163,6 @@ jobs:
       # is the nixpkgs-packaged daemon, not Ubuntu's (run 46531762776
       # on #17824). The runner script executes the suite under this
       # repo's locked nixpkgs in this nix-provided job.
-      - name: PROBE keyring fixture minting (#17824, temporary)
-        run: |
-          sudo mkdir -p /etc/dbus-1
-          sudo install -m 0644 .github/scripts/dbus-session.conf /etc/dbus-1/session.conf
-          REV=$(python3 -c 'import json; print(json.load(open("flake.lock"))["nodes"]["nixpkgs"]["locked"]["rev"])')
-          nix shell "github:NixOS/nixpkgs/${REV}#gnome-keyring" "github:NixOS/nixpkgs/${REV}#keyutils" "github:NixOS/nixpkgs/${REV}#dbus" "github:NixOS/nixpkgs/${REV}#systemd" --command bash .github/scripts/keyring-probe-inner.sh
       - name: Test the keyring auto-unlock suite (#17824)
         run: |
           test -f .github/scripts/run-keyring-auto-unlock-test.sh

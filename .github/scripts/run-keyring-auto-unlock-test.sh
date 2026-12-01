@@ -3,16 +3,31 @@
 # acceptance suite (code#17824, split from #17799/#17747; the suite is
 # the code#10724 oracle).
 #
-# Why a nix venue: with Ubuntu's packaged gnome-keyring the suite
-# starts but leg 1 fails — a daemon started against a scratch HOME
-# does not present the fresh default collection as Locked=true
-# (firsthand: scripts-test run 46531762776, recorded on #17824). On
-# the deployed NixOS system the same suite passes: the locked
-# fresh-state presentation is a property of the nixpkgs-packaged
-# gnome-keyring. This runner therefore executes the suite under the
-# repo flake's own locked nixpkgs (gnome-keyring, keyutils, dbus,
-# systemd for busctl) — the deployed packages — instead of weakening
-# leg 1's assertion to fit a foreign package.
+# Why this venue: the suite's leg 1 pins the deployed bug state — a
+# freshly started gnome-keyring daemon presenting its default (login)
+# collection LOCKED. That state exists only when a real login.keyring
+# file is present for the daemon to load: with no keyring file (every
+# stock CI runner, any package lineage — Ubuntu 46.2, nixpkgs 46.2 and
+# nixpkgs 50 all probed firsthand, runs 46531762776 / 46539163536 /
+# 46537825474) the daemon instead presents an ephemeral unlocked
+# default and leg 1 fails on environment, not on the mechanism.
+#
+# This runner reproduces the deployed state faithfully, the fixture
+# route named on #17824:
+#   1. Under the repo flake.lock nixpkgs pin, pipe a known fixture
+#      password to `gnome-keyring-daemon --unlock` in a scratch home:
+#      the daemon mints a genuine login.keyring encrypted with that
+#      password (firsthand, nix-ci run 46541326232: login.keyring +
+#      user.keystore created; a restarted daemon then resolves the
+#      default collection to .../collection/login, Locked=true).
+#   2. Run the suite with XDG_DATA_HOME pointed at the fixture data
+#      dir (the suite sets HOME/XDG_RUNTIME_DIR itself but leaves
+#      XDG_DATA_HOME to the environment), so the suite's daemon loads
+#      the fixture keyring and leg 1 sees the deployed restart state.
+#      Leg 3 is unaffected in outcome: the unlocker feeds the suite's
+#      random cached password, which is not the fixture password, so
+#      the collection stays locked and the still-locked report stands.
+# Leg 1's assertion is unchanged; nothing in the suite is modified.
 #
 # The nixpkgs dbus-daemon reads its session configuration from the
 # compiled-in sysconfdir (/etc/dbus-1/session.conf), which a stock
@@ -57,20 +72,40 @@ else
 fi
 
 # The nixpkgs pin is read from this repo's flake.lock (the `nixpkgs`
-# node): leg 1's locked-fresh-state presentation is a property of
-# that pin's gnome-keyring. The follows-chain head (gnome-keyring 50)
-# presents the fresh default collection unlocked and fails leg 1 —
-# firsthand, nix-ci run 46537825474 on this branch.
+# node) so the venue tracks the deployed-era package set.
 NIXPKGS_REV="$(python3 -c 'import json; print(json.load(open("flake.lock"))["nodes"]["nixpkgs"]["locked"]["rev"])')"
 [ -n "${NIXPKGS_REV}" ] || {
   echo "could not read nixpkgs rev from flake.lock" >&2
   exit 1
 }
+
+# Fixture password for the minted login.keyring: a CI-only constant
+# protecting an empty keyring that exists for one job run.
+FIXTURE_PW="keyring-ci-fixture-password"
+export KEYRING_CI_STAGE="${STAGE}"
+export KEYRING_CI_FIXTURE_PW="${FIXTURE_PW}"
+export KEYRING_CI_SUITE="${ROOT}/${SUITE}"
+
 exec nix shell "github:NixOS/nixpkgs/${NIXPKGS_REV}#gnome-keyring" \
   "github:NixOS/nixpkgs/${NIXPKGS_REV}#keyutils" \
   "github:NixOS/nixpkgs/${NIXPKGS_REV}#dbus" \
   "github:NixOS/nixpkgs/${NIXPKGS_REV}#systemd" \
-  --command env \
-  STASH_BIN="${STAGE}/keyring-password-stash" \
-  UNLOCK_BIN="${STAGE}/keyring-auto-unlock" \
-  bash "${SUITE}"
+  --command bash -c '
+    set -euo pipefail
+    FIX_HOME="${KEYRING_CI_STAGE}/fixture-home"
+    FIX_DATA="${KEYRING_CI_STAGE}/fixture-data"
+    FIX_RUN="${KEYRING_CI_STAGE}/fixture-run"
+    mkdir -p "${FIX_HOME}" "${FIX_DATA}" "${FIX_RUN}"
+    chmod 700 "${FIX_RUN}"
+    env HOME="${FIX_HOME}" XDG_RUNTIME_DIR="${FIX_RUN}" XDG_DATA_HOME="${FIX_DATA}" \
+      dbus-run-session -- bash -c "printf %s \"\${KEYRING_CI_FIXTURE_PW}\" | gnome-keyring-daemon --unlock >/dev/null"
+    [ -f "${FIX_DATA}/keyrings/login.keyring" ] || {
+      echo "fixture mint failed: no login.keyring under ${FIX_DATA}/keyrings" >&2
+      exit 1
+    }
+    echo "fixture: minted ${FIX_DATA}/keyrings/login.keyring"
+    env STASH_BIN="${KEYRING_CI_STAGE}/keyring-password-stash" \
+      UNLOCK_BIN="${KEYRING_CI_STAGE}/keyring-auto-unlock" \
+      XDG_DATA_HOME="${FIX_DATA}" \
+      bash "${KEYRING_CI_SUITE}"
+  '
