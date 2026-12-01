@@ -98,22 +98,22 @@ machines:
       last_seen: '2026-11-29T18:55:26Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-01T05:25:00Z'
+        reported_at: '2026-12-01T05:54:18Z'
         reachable:
           state: failed
           ssh: true
           opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 1.09
+          load15: 4.43
           cpu_cores: 16
-          load15_per_core: 0.068
+          load15_per_core: 0.277
         disk_headroom:
           state: ok
           volume: worktree (home)
           total_gb: 250
-          free_gb: 83
-          free_pct: 33.1
+          free_gb: 80
+          free_pct: 32.0
         sessions:
           state: unknown
           reason: attach API HTTP None
