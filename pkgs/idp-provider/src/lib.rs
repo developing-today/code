@@ -47,7 +47,12 @@
 //! sign-in path by default, standalone on the holder's explicit
 //! choice) and list / rename / revoke / attach / detach /
 //! rebind, under the same session + rate-limit discipline as the
-//! pending-claim surface.
+//! pending-claim surface. Session establishment (slice 3 of
+//! #13973, #18178) hangs off `/account/passkeys/login`: a verified
+//! passkey assertion mints the same account session a door login
+//! mints, scoped by the credential's binding — a standalone
+//! passkey on its own, a path-bound passkey for exactly its
+//! attached providers.
 //!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
@@ -411,6 +416,14 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/passkeys/revoke",
             axum::routing::post(account::passkeys_revoke),
+        )
+        .route(
+            "/account/passkeys/login/begin",
+            axum::routing::post(account::passkeys_login_begin),
+        )
+        .route(
+            "/account/passkeys/login/finish",
+            axum::routing::post(account::passkeys_login_finish),
         )
         .with_state(state)
 }

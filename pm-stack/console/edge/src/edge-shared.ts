@@ -31,8 +31,10 @@ export interface MachineKey {
 
 /** One enrolled second machine's last report, as kept under
  * `mhost:<kid>`. The sections it reported join the shared copies (as
- * the first machine's do); what is per-machine is when it last
- * reported, the time its reports carry, and what it says of itself. */
+ * the first machine's do) — its sessions alone are kept as its own
+ * copy, `sessions:<kid>`, and shown by machine (#13491); what is
+ * per-machine is when it last reported, the time its reports carry,
+ * and what it says of itself. */
 export interface MachineHost {
   seen: number;
   seq: number;
@@ -426,6 +428,15 @@ export class Mirrors {
     }
     this.kept.set(name, found);
     return found;
+  }
+
+  /** Drop a kept copy whole: its index and every piece, so a later
+   * read finds nothing, as if it had never been kept. */
+  async forget(name: string): Promise<void> {
+    const before = (await this.kv.get(`m:${name}`)) as { chunks: number } | undefined;
+    for (let i = 0; i < (before?.chunks ?? 0); i++) await this.kv.delete(`m:${name}:${i}`);
+    await this.kv.delete(`m:${name}`);
+    this.kept.set(name, null);
   }
 
   /** Keep a copy of a section. `own` says this side read it itself. */
