@@ -248,6 +248,20 @@ because the three shared files were never provisioned for it. Note that the
 older Bitwarden name `secrets-broker.token` is a _different_ value and is
 never used as the client token.
 
+The 1Password service-account token is a fourth provisioned file, owned
+by a different layer: the seat's Muse `init-ensure` prelude
+(`scripts/muse/init-ensure.sh`, #17140 item 2, PR #18129). When
+`~/.config/op/service-account-token` is missing or empty, the prelude
+fetches the name `onepassword.service-account-token` through the working
+secrets chain and writes it mode 0600 via a temp file plus rename; the
+value is never printed or logged. The per-boot reachability proof then
+runs from that seat-local file only — no broker involvement — so a cold
+seat proves its 1Password route independently of the broker it is meant
+to back up. When a pre-existing file fails the proof (the rotated-token
+case), the prelude re-provisions by name once and retries the proof
+once. A seat is not fully provisioned until both stores answer locally:
+the Bitwarden route and this file's `op vault list`.
+
 What the binary itself provisions at runtime is narrower: `fleet init`
 _spawns_ the sandbox secrets broker (which then reads its own daemon token
 file), and the brokers read their token files per startup or per request.
