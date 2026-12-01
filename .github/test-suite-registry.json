@@ -1437,6 +1437,26 @@
       "notes": "Wired by #17803: the three exporters watchdog suites beside watchdog-state (oneshot entry #6032, rung-4 escalation hand-off #6033, CDP wedge probe #10630; 42 tests) were run by no workflow and unregistered; pm-stack-tests.yml gains a guarded step running all three from pm-stack/aggregator per the exporters README invocation, each file asserted to exist first."
     },
     {
+      "id": "pm-stack.notify-relay",
+      "paths": [
+        "pm-stack/notify-relay/test/answers.test.ts",
+        "pm-stack/notify-relay/test/event.test.ts",
+        "pm-stack/notify-relay/test/push.test.ts",
+        "pm-stack/notify-relay/test/relay.test.ts",
+        "pm-stack/notify-relay/test/version.test.ts"
+      ],
+      "invocation": "cd pm-stack/notify-relay && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-aggregator-tests.yml",
+        "job_step": "notify-relay / Run notify-relay tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17926],
+      "notes": "Registered by #17926: the pm-notify edge relay suite was already wired in pm-aggregator-tests.yml (job notify-relay runs bun test over the whole test directory, followed by a typecheck step) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "github-backup.python",
       "paths": ["infra/github-backup/tests/test_*.py"],
       "invocation": "Run each matched Python file; fail if the glob is empty",
