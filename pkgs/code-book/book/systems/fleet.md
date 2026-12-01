@@ -18,30 +18,43 @@ live capacity data across GitHub Actions copies of the fleet repositories;
 and agent coordination — a mailbox, enrolment, a health check, and one rule
 (the intake ladder) for what an agent works on next.
 
-## Current state (2026-11-23)
+## Current state (2026-11-30T11:28Z)
 
+- **Active P0 emergency (`#14866`):** Cloudflare-first Workers + D1 cutover
+  (`priority/critical`, 12 sub-issues) is actively shifting live queue and
+  hosted coordination onto D1 (`#14941`/`#14948` closed; `#14942`, `#14987`,
+  and unlabelled `fleet-hosted` follow-on `#17168` open).
+- **Live issue census (`2026-11-30T11:28Z`):** **184** strict 9-label open
+  issues = **114 Fleet Platform + 70 `pm-orchestration`** (reconciling
+  `PR-04`'s `10:27Z` snapshot of `185` after `#17074` closed at `11:01Z`),
+  plus **10** open issues in sister repo `dezren39/fleet` (`#35–#39`, `#87`,
+  `#88`, `#127`, `#128`, `#133`, after `#144` closed at `10:27:28Z`) and
+  `0` in `developing-today/fleet` (`hasIssuesEnabled: false`).
+- **Top native graph roots:** `#9434` (`14` direct / `51` transitive
+  dependents, PR `#13341` merged) and parked root `#8581` (`5` direct / `21`
+  transitive, awaiting owner decision) remain open; former high-fan-out roots
+  `#9443` and `#9491` both closed on `2026-11-30T09:12Z`.
 - The queue is the project's execution substrate and its correctness work is
-  merged-list item 1: in flight and substantially landed. The repair verb for
-  quarantined packets shipped (PR #13218) and a production drain of 37 repairs
-  ran on broker generation 6; the double-serve defect (#13091) is fixed; the
-  fleet book's roadmap puts reconciling the production repair cohort first,
-  ahead of any queue-policy change.
-- The fleet-static rollout completed on 2026-11-23: the static binary was
-  published, the laptop queue broker flipped to generation 6 (generation 5
-  kept as rollback), and placement criterion 1 was proven across seats
-  (#13146, closed).
+  merged-list item 1: substantially landed on the original broker line
+  (repair verb PR `#13218`, `#13091`, `#13146`, `#13191`, `#12236`, `#4986`
+  closed) and now executing the `#14866` D1 hosted queue cutover.
 - Any enrolled agent, of any kind, can claim any queue job under any name —
-  the lane ruling implemented 2026-11-22 (#12544, PR #12558) and verified live.
-- The quota plane's staged acceptance is in flight (item 28): observation
-  history is accumulating, with the first seven-day interval elapsing
-  2026-11-30.
+  the lane ruling implemented 2026-11-22 (`#12544`, PR `#12558`) and verified
+  live.
+- **Item 28 S3 deadline elapsed:** the quota plane's first seven-day
+  observation interval (**`2026-11-30T02:30:06.420Z`**) **has elapsed** (~9
+  hours before Census B2) and awaits weekly-review execution on `#13591`
+  alongside `#12694` and `#9155` (`#5504` and `#13081` closed).
 
 ## Where its detail lives
 
 - Book: the [Fleet book](https://developing-today.github.io/code/fleet/) —
-  sources at `pkgs/fleet/book/`, including its own programme roadmap and
-  issue map (190 open fleet issues in its 2026-11-23 census).
-- This programme's slice: the fleet book's [high-level
+  86 chapters, sources at `pkgs/fleet/book/`.
+- Canonical issue map: the Fleet book's [programme issue
+  map](https://developing-today.github.io/code/fleet/operations/program-issue-map.html)
+  (consolidated single source separating Fleet Platform from
+  `pm-orchestration`).
+- This programme's slice: the Fleet book's [high-level
   roadmap](https://developing-today.github.io/code/fleet/development/high-level-roadmap.html)
   carries fleet's share of the merged list (items 1, 2, 3 and 28 in full).
 - Programme tracker: [#13272](https://github.com/developing-today/code/issues/13272).

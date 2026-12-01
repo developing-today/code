@@ -2,6 +2,8 @@
 
 _Research snapshot of November 23, 2026. Code and issue observations refer to the cited revisions and collection times._
 
+> **Live reconciliation (`2026-11-30T10:26:14Z`, see [Current ID issue map](current-issue-map.md)):** The historical November 23 benchmark tables below remain unchanged, while several dependency chains listed in this snapshot have since closed: `#13087` (10× run, closed `2026-11-26`), `#6377` (Web UI decoupling), hosted-worlds v1 `#10693–#10696` and `#10698`, discovery `#10705–#10709`, and jurisdiction `#3399–#3404` plus `#2285`. Remaining open work includes the `#6281 → #6304 → #6305 → #6306 → #6307` scale spine, `#13088` (100× feasibility), new hub-ceiling trackers `#15056` (256 open-worlds cap) and `#16266` (1,024 session cap), `#10697`, `#10712` (unblocked), `#5528`, `#3898 → #3899`, and `#9935`.
+
 The [What the scale measurements establish and which experiment comes next](research-measurement.md) distinguishes the process-lifetime high-water mark from the cost of an individual phase and records the historical join-time approval boundary.
 
 This review used main `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`, the GitHub REST issue census, and the linked issue comments on November 23, 2026. The benchmark values are previously recorded results. This review ran no benchmarks, approved no held work and made no production change.

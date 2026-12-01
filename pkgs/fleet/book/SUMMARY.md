@@ -100,4 +100,3 @@
 - [Operational verification](research/operational-verification.md)
 - [Remote verification, fork convergence and releases](research/builds-and-releases.md)
 - [Quota decisions, operator status and service contracts](research/quota-status-integration.md)
-- [Fleet issue map for November 23, 2026](research/issue-map.md)

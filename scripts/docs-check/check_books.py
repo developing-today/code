@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Validate all 7 mdBook documentation books and repository doc invariants.
+
+Strict #3352 Operator Script Argument Contract:
+  All flags are parsed strictly via `argparse` before any filesystem I/O.
+  Unknown flags, invalid `--book` slugs, or stray positional arguments exit 2.
+
+Flags:
+  --repo-root <PATH>       Repository root (default: auto-detected 2 levels up)
+  --book <SLUG>            Repeatable book filter (atlas, code-book, fleet, id,
+                           lab, mcpx, pm-stack). Always loads all 7 books' Pages
+                           mount table so cross-book URLs are validated accurately.
+  --json                   Emit machine-readable JSON report to stdout.
+  --strict-no-baseline     Disable narrow pre-existing upstream allowlists.
+  --skip-repo-invariants   Skip pkgs/mcpx/README.md symlink and single
+                           doc/agents/priority-playbook.md checks (for isolated
+                           single-book test fixtures).
+
+Exit codes:
+  0  All checks passed (0 errors)
+  1  One or more validation errors found
+  2  CLI argument / usage error (#3352)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from docs_check.books import (  # noqa: E402
+    BOOKS,
+    BOOKS_BY_SLUG,
+    EXTRA_REPO_MARKDOWN_FILES,
+    LoadedBook,
+    build_pages_url_index,
+    get_book_specs,
+    load_book,
+)
+from docs_check.markdown_checks import (  # noqa: E402
+    ValidationFinding,
+    check_book_markdown,
+    check_markdown_file,
+)
+from docs_check.repo_invariants import check_repo_invariants  # noqa: E402
+
+
+def _default_repo_root() -> Path:
+    return _SCRIPT_DIR.parent.parent
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="check_books.py",
+        description=(
+            "Validate mdBook book.toml, SUMMARY.md, H1 alignment, relative & "
+            "cross-book links, Markdown tables, Mermaid fences, and repo doc invariants."
+        ),
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=_default_repo_root(),
+        help="Repository root directory (default: auto-detected).",
+    )
+    parser.add_argument(
+        "--book",
+        action="append",
+        dest="books",
+        choices=list(BOOKS_BY_SLUG.keys()),
+        metavar="SLUG",
+        help=(
+            "Validate only the specified book slug (repeatable). "
+            f"Choices: {', '.join(BOOKS_BY_SLUG.keys())}."
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit machine-readable JSON report to stdout.",
+    )
+    parser.add_argument(
+        "--strict-no-baseline",
+        action="store_true",
+        help="Disable narrow pre-existing upstream baseline allowlists.",
+    )
+    parser.add_argument(
+        "--skip-repo-invariants",
+        action="store_true",
+        help="Skip repo-wide symlink and priority-playbook invariants.",
+    )
+    return parser
+
+
+def run_validation(
+    repo_root: Path,
+    *,
+    selected_slugs: list[str] | None = None,
+    strict_no_baseline: bool = False,
+    skip_repo_invariants: bool = False,
+) -> dict[str, object]:
+    """Execute all configured docs-check validators and return a structured report."""
+    repo_resolved = repo_root.resolve()
+    selected_specs = get_book_specs(selected_slugs)
+
+    # Always load all 7 books to construct the full cross-book Pages URL map,
+    # even when checking a single `--book <slug>`.
+    all_loaded: list[LoadedBook] = []
+    loaded_by_slug: dict[str, LoadedBook] = {}
+    for spec in BOOKS:
+        loaded = load_book(repo_resolved, spec)
+        all_loaded.append(loaded)
+        loaded_by_slug[spec.slug] = loaded
+
+    valid_pages_paths, _ = build_pages_url_index(all_loaded)
+
+    errors: list[ValidationFinding] = []
+    baseline_notes: list[ValidationFinding] = []
+    anchor_cache: dict[Path, set[str]] = {}
+    checked_md_files = 0
+    checked_chapters = 0
+
+    for spec in selected_specs:
+        loaded = loaded_by_slug[spec.slug]
+        for check_name, rel_path, lineno, msg in loaded.errors:
+            errors.append(ValidationFinding(check_name, rel_path, lineno, msg))
+
+        checked_chapters += sum(1 for e in loaded.entries if not e.is_draft)
+        if loaded.src_dir.is_dir():
+            checked_md_files += sum(
+                1
+                for p in loaded.src_dir.rglob("*.md")
+                if p.resolve() != loaded.summary_path.resolve()
+            )
+
+        errors.extend(
+            check_book_markdown(
+                loaded,
+                repo_resolved,
+                valid_pages_paths,
+                anchor_cache=anchor_cache,
+                strict_no_baseline=strict_no_baseline,
+                baseline_notes=baseline_notes,
+            )
+        )
+
+    # Check standalone repo work-graph Markdown files (e.g. pkgs/bedside-and-away/WORK-GRAPH.md)
+    # when running full-repo validation.
+    if not selected_slugs:
+        for extra_rel in EXTRA_REPO_MARKDOWN_FILES:
+            extra_path = repo_resolved / extra_rel
+            if extra_path.is_file():
+                checked_md_files += 1
+                errors.extend(
+                    check_markdown_file(
+                        extra_path,
+                        repo_resolved,
+                        valid_pages_paths,
+                        anchor_cache=anchor_cache,
+                        strict_no_baseline=strict_no_baseline,
+                        baseline_notes=baseline_notes,
+                    )
+                )
+
+    if not skip_repo_invariants:
+        errors.extend(check_repo_invariants(repo_resolved))
+
+    return {
+        "ok": len(errors) == 0,
+        "repo_root": str(repo_resolved),
+        "books_checked": [spec.slug for spec in selected_specs],
+        "chapters_checked": checked_chapters,
+        "markdown_files_checked": checked_md_files,
+        "strict_no_baseline": strict_no_baseline,
+        "skip_repo_invariants": skip_repo_invariants,
+        "error_count": len(errors),
+        "baseline_note_count": len(baseline_notes),
+        "errors": [item.to_dict() for item in errors],
+        "baseline_notes": [item.to_dict() for item in baseline_notes],
+        "_error_objects": errors,
+        "_baseline_objects": baseline_notes,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    report = run_validation(
+        args.repo_root,
+        selected_slugs=args.books,
+        strict_no_baseline=args.strict_no_baseline,
+        skip_repo_invariants=args.skip_repo_invariants,
+    )
+    errors: list[ValidationFinding] = report.pop("_error_objects")  # type: ignore[assignment]
+    baseline_notes: list[ValidationFinding] = report.pop("_baseline_objects")  # type: ignore[assignment]
+
+    if args.as_json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        books_list = ", ".join(report["books_checked"])  # type: ignore[arg-type]
+        if errors:
+            for item in errors:
+                print(f"ERROR {item.format_line()}", file=sys.stderr)
+            print(
+                f"FAIL: {len(errors)} error(s) across books [{books_list}] "
+                f"({report['chapters_checked']} chapters, "
+                f"{report['markdown_files_checked']} markdown files).",
+                file=sys.stderr,
+            )
+        else:
+            for note in baseline_notes:
+                print(f"NOTE  {note.format_line()}", file=sys.stderr)
+            print(
+                f"OK: 0 errors across books [{books_list}] "
+                f"({report['chapters_checked']} chapters, "
+                f"{report['markdown_files_checked']} markdown files, "
+                f"{len(baseline_notes)} upstream baseline note(s))."
+            )
+
+    return 0 if not errors else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

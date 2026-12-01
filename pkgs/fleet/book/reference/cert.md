@@ -1,4 +1,4 @@
-# `fleet cert`
+# fleet cert
 
 `fleet cert` (alias `fleet pki`) is the CLI over the library-first
 `fleet-cert` PKI/X.509 API. It manages CA hierarchy material, leaf

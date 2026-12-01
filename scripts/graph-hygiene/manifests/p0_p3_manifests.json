@@ -1,0 +1,192 @@
+{
+  "schema_version": "1.0.0",
+  "repo": "developing-today/code",
+  "p0_2": {
+    "umbrella_issue": 14866,
+    "slice_issues": [14942, 14943, 14944, 14945, 14946, 14947, 14948, 14949, 14950, 14951, 14952],
+    "related_issues": [14084, 14968, 14107, 14863],
+    "prose_edges": [
+      {"blocked": 14945, "blocker": 14084, "context": "CF-5 after #14084 S4 push unification"},
+      {"blocked": 14968, "blocker": 14084, "context": "Blocked on #14084 S4 push unification"},
+      {"blocked": 14949, "blocker": 14107, "context": "CF-9 blocked by #14107"},
+      {"blocked": 14949, "blocker": 14863, "context": "CF-9 blocked by #14863"}
+    ]
+  },
+  "p0_3": {
+    "landed_roots": [
+      {
+        "issue": 9434,
+        "pr": 13341,
+        "commit": "4b9df02f7a9ba833afb885feeecde9a4dcb8fe96",
+        "title": "CEN-04 schema owner migration compatibility",
+        "artifact": "design_cen04_schema_owner_migration_compatibility.md"
+      },
+      {
+        "issue": 9443,
+        "pr": 14705,
+        "commit": "69c9d221c4407a5d96748f252608d024c1018ade",
+        "title": "DEP-03 hard-dependency DAG design record",
+        "artifact": "DEP-03 hard-dependency DAG design record (#14705)"
+      },
+      {
+        "issue": 9491,
+        "pr": 15186,
+        "commit": "39a3108c2f07cade41b55170e85455bc0b957671",
+        "title": "SEL-01 selector implementation",
+        "artifact": "pkgs/fleet/crates/fleet-queue/src/work/selection.rs"
+      }
+    ]
+  },
+  "p0_4": {
+    "parked_root": 8581,
+    "closed_root": 9084,
+    "closed_root_dependents": [10155, 10156, 10170, 10171, 10173, 10194, 10253]
+  },
+  "p0_5": {
+    "baseline_silently_unblocked": [6276, 8231, 9091, 10279, 14403],
+    "prose_rollout_gate_holds": {
+      "14403": {
+        "prose_blockers": [9155, 13685],
+        "reason": "Appendix E.1 #40-#41 prose rollout gates #9155 and #13685; prune closed #14400 edge but hold removing status/blocked until rollout gates are resolved or wired"
+      }
+    },
+    "d5_c_stale_blocked": [
+      {"issue": 1241, "reason": "opencode#560 closed; Xaltha close-ready"},
+      {"issue": 2292, "reason": "cited #2064/#2043 closed"},
+      {"issue": 4825, "reason": "cited #1259 closed"},
+      {"issue": 7612, "reason": "decision:v1 posted"},
+      {"issue": 9157, "reason": "children #13725/#13727/#13728 closed"},
+      {"issue": 10357, "reason": "design PR #14192 merged; remainder on #14191"},
+      {"issue": 10973, "reason": "Xaltha close-ready"},
+      {"issue": 12448, "reason": "dezren39/darwin-nix#2047 closed"},
+      {"issue": 15515, "reason": "Xaltha close-ready, PR #15540 landed"}
+    ]
+  },
+  "p0_6": {
+    "umbrella_exceptions": [1400],
+    "baseline_violations": [1400, 5203, 9448, 9517, 14251, 14943, 14946]
+  },
+  "p0_7": {
+    "xaltha_close_ready_issues": [
+      1071, 1072, 1111, 1241, 9476, 10142, 10392, 10497, 10880, 10973, 11321,
+      12238, 12699, 13490, 13583, 13657, 13872, 14151, 14166, 14189, 15515, 16606
+    ],
+    "personal_ruleset_issues": [
+      12341, 12345, 12346, 12347, 12354, 12355, 12356, 12357, 12358, 12359
+    ],
+    "draft_prs": [
+      {"pr": 16943, "refs_issue": 13793, "downstream": [13794, 13795, 13796]}
+    ],
+    "external_secret_sync_issue": 16050
+  },
+  "p1_1": {
+    "description": "Lab switch cycle-inversion safe flip (#6073 <-> #6067/#6068)",
+    "remove_edges": [
+      {"blocked": 6067, "blocker": 6073},
+      {"blocked": 6067, "blocker": 6074},
+      {"blocked": 6067, "blocker": 6075}
+    ],
+    "add_edges": [
+      {"blocked": 6073, "blocker": 6067},
+      {"blocked": 6073, "blocker": 6068},
+      {"blocked": 6074, "blocker": 6073},
+      {"blocked": 6075, "blocker": 6073},
+      {"blocked": 6075, "blocker": 6074}
+    ],
+    "keep_edges": [
+      {"blocked": 6068, "blocker": 6067},
+      {"blocked": 6077, "blocker": 6073},
+      {"blocked": 6077, "blocker": 6074},
+      {"blocked": 6077, "blocker": 6075}
+    ]
+  },
+  "p1_3": {
+    "appendix_e1_edges": [
+      {"id": 1, "blocked": 1810, "blocker": 1080, "classification": "cycle-safe", "context": "gated on epic #1080 (physical hardware-stats pass)"},
+      {"id": 2, "blocked": 2841, "blocker": 1858, "classification": "cycle-safe", "context": "after (1)-(4) landed or waived on #1858"},
+      {"id": 3, "blocked": 3016, "blocker": 16561, "classification": "cycle-safe", "context": "Blocker 1: #16561"},
+      {"id": 4, "blocked": 3016, "blocker": 16797, "classification": "cycle-safe", "context": "Blocker 2: #16797"},
+      {"id": 5, "blocked": 5203, "blocker": 5030, "classification": "cycle-safe", "context": "blocked by #5030 design review"},
+      {"id": 6, "blocked": 6071, "blocker": 6073, "classification": "cycle-safe", "context": "Celestia DX010 after Dell switch 1 (#6073)"},
+      {"id": 7, "blocked": 6073, "blocker": 6067, "classification": "inversion", "context": "DO NOT WIRE BEFORE P1.1 FLIP (2-node cycle trap)"},
+      {"id": 8, "blocked": 6073, "blocker": 6068, "classification": "inversion", "context": "DO NOT WIRE BEFORE P1.1 FLIP (3-node cycle trap)"},
+      {"id": 9, "blocked": 6074, "blocker": 6073, "classification": "cycle-safe", "context": "Dell switch 2 after Dell switch 1 (#6073)"},
+      {"id": 10, "blocked": 6075, "blocker": 6073, "classification": "cycle-safe", "context": "Dell switch 3 after #6073"},
+      {"id": 11, "blocked": 6075, "blocker": 6074, "classification": "cycle-safe", "context": "Dell switch 3 after #6074"},
+      {"id": 12, "blocked": 1086, "blocker": 6077, "classification": "cycle-safe", "context": "#6077 before #1086 cluster bring-up"},
+      {"id": 13, "blocked": 1087, "blocker": 6077, "classification": "cycle-safe", "context": "#6077 before #1087 cluster bring-up"},
+      {"id": 14, "blocked": 7574, "blocker": 7572, "classification": "cycle-safe", "context": "Spill v2 Phase 3 gated on Phase 1 (#7572)"},
+      {"id": 15, "blocked": 7574, "blocker": 7573, "classification": "cycle-safe", "context": "Spill v2 Phase 3 gated on Phase 2 (#7573)"},
+      {"id": 16, "blocked": 7938, "blocker": 1831, "classification": "cycle-safe", "context": "Blocked by #1831"},
+      {"id": 17, "blocked": 9158, "blocker": 9155, "classification": "cycle-safe", "context": "Summit domain starter gated on #9155"},
+      {"id": 18, "blocked": 9163, "blocker": 9155, "classification": "cycle-safe", "context": "PKI root-key custody gated on #9155"},
+      {"id": 19, "blocked": 9506, "blocker": 9178, "classification": "cycle-safe", "context": "Gated on #9178"},
+      {"id": 20, "blocked": 9563, "blocker": 1342, "classification": "cycle-safe", "context": "Gated on #1342 (A/B pool tests)"},
+      {"id": 21, "blocked": 9801, "blocker": 9399, "classification": "cycle-safe", "context": "Gated on #9399 (capability declarations)"},
+      {"id": 22, "blocked": 9935, "blocker": 3898, "classification": "cycle-safe", "context": "Phase 3 blocked on #3898 alone"},
+      {"id": 23, "blocked": 9963, "blocker": 1384, "classification": "cycle-safe", "context": "Depends on Phase 2 from #1384"},
+      {"id": 24, "blocked": 10665, "blocker": 10054, "classification": "cycle-safe", "context": "Blocked by v3 spike step #10054"},
+      {"id": 25, "blocked": 12538, "blocker": 8581, "classification": "cycle-safe", "context": "Fleet unification dispatch tracker waiting on #8581"},
+      {"id": 26, "blocked": 12538, "blocker": 8583, "classification": "cycle-safe", "context": "Fleet unification dispatch tracker waiting on #8583"},
+      {"id": 27, "blocked": 13088, "blocker": 6304, "classification": "cycle-safe", "context": "Gated on first 10x run (#6304 breakdown)"},
+      {"id": 28, "blocked": 13415, "blocker": 13411, "classification": "cycle-safe", "context": "Depends on federated-login #13411"},
+      {"id": 29, "blocked": 13415, "blocker": 13414, "classification": "cycle-safe", "context": "Depends on federated-login #13414"},
+      {"id": 30, "blocked": 13461, "blocker": 14250, "classification": "cycle-safe", "context": "No first mesh snapshot yet (#14250)"},
+      {"id": 31, "blocked": 13504, "blocker": 14257, "classification": "cycle-safe", "context": "Blocked on TURSO_PLATFORM_API_TOKEN for #14257"},
+      {"id": 32, "blocked": 13685, "blocker": 9155, "classification": "cycle-safe", "context": "Follows #9155 production gate"},
+      {"id": 33, "blocked": 13724, "blocker": 9155, "classification": "cycle-safe", "context": "Cert dns live apply gated on #9155"},
+      {"id": 34, "blocked": 13726, "blocker": 9155, "classification": "cycle-safe", "context": "After clearing #9155 gate"},
+      {"id": 35, "blocked": 13796, "blocker": 13411, "classification": "cycle-safe", "context": "Depends on federation door #13411"},
+      {"id": 36, "blocked": 13796, "blocker": 13414, "classification": "cycle-safe", "context": "Depends on federation door #13414"},
+      {"id": 37, "blocked": 13880, "blocker": 14037, "classification": "cycle-safe", "context": "Epic blocked on open child build #14037"},
+      {"id": 38, "blocked": 14191, "blocker": 14189, "classification": "cycle-safe", "context": "Build 5/5 blocked on sibling capture #14189"},
+      {"id": 39, "blocked": 14257, "blocker": 13496, "classification": "cycle-safe", "context": "Blocked on Drewry's answer on #13496"},
+      {"id": 40, "blocked": 14403, "blocker": 9155, "classification": "cycle-safe", "context": "Follows #9155 production gate"},
+      {"id": 41, "blocked": 14403, "blocker": 13685, "classification": "cycle-safe", "context": "After #13685 design accepted"},
+      {"id": 42, "blocked": 14404, "blocker": 9155, "classification": "cycle-safe", "context": "Follows #9155 production gate"},
+      {"id": 43, "blocked": 14404, "blocker": 13685, "classification": "cycle-safe", "context": "After #13685 design accepted"},
+      {"id": 44, "blocked": 14405, "blocker": 9155, "classification": "cycle-safe", "context": "Follows #9155 production gate"},
+      {"id": 45, "blocked": 14405, "blocker": 13685, "classification": "cycle-safe", "context": "After #13685 design accepted"},
+      {"id": 46, "blocked": 14945, "blocker": 14084, "classification": "cycle-safe", "context": "After #14084 S4 (push unification)"},
+      {"id": 47, "blocked": 14968, "blocker": 14084, "classification": "cycle-safe", "context": "Blocked on #14084 S4 (push unification)"},
+      {"id": 48, "blocked": 14987, "blocker": 14942, "classification": "cycle-safe", "context": "CF-2b cutover co-gated with #14942"},
+      {"id": 49, "blocked": 15539, "blocker": 16050, "classification": "cycle-safe", "context": "R2 credential sync #16050 gates #15539"},
+      {"id": 50, "blocked": 15575, "blocker": 16762, "classification": "cycle-safe", "context": "Blocked on #16762 seat transport"},
+      {"id": 51, "blocked": 16207, "blocker": 15539, "classification": "cycle-safe", "context": "Freshness alert gated on publisher #15539"},
+      {"id": 52, "blocked": 16207, "blocker": 16050, "classification": "cycle-safe", "context": "Freshness alert gated on R2 sync #16050"}
+    ],
+    "book_gates": [
+      {"id": "B1", "book": "atlas", "blocked": 13107, "blocker": 13105, "classification": "cycle-safe", "context": "Atlas D1 Hot Cache: #13107 measurement report waits on #13105 read-path integration"},
+      {"id": "B2", "book": "bedside-and-away", "blocked": 11757, "blocker": 11754, "classification": "cycle-safe", "context": "Bedside & Away: #11757 negative-test suite depends on #11754 guest claim & sign-in linking"},
+      {"id": "B3", "book": "lab-id", "blocked": 10697, "blocker": 1086, "classification": "cycle-safe", "context": "Lab -> ID Hosted Worlds: #10697 deployment pack gated on Lab #1086 TALM + Talos bootstrap"},
+      {"id": "B4", "book": "mcpx", "blocked": 15397, "blocker": 9963, "classification": "cycle-safe", "context": "MCPX Criterion 4: #15397 follow-up of #9963 (closed/skipped when endpoints closed)"}
+    ],
+    "appendix_e2_cross_repo": [
+      {"id": 1, "blocked": "developing-today/code#11711", "blocker": "developing-today-forks/opencode#2638", "context": "universe/waiting-on-upstream mirror"},
+      {"id": 2, "blocked": "developing-today/code#16368", "blocker": "dezren39/fleet#128", "context": "bearer enrollment gates e2e leg"},
+      {"id": 3, "blocked": "developing-today/code#15423", "blocker": "dezren39/fleet#128", "context": "gates latency measurement"},
+      {"id": 4, "blocked": "developing-today-forks/opencode#2638", "blocker": "developing-today/code#6992", "context": "pm-dispatch 502 blocks fork tracker"},
+      {"id": 5, "blocked": "developing-today-forks/openchamber#1450", "blocker": "developing-today/code#6992", "context": "pm-dispatch 502 blocks fork tracker"},
+      {"id": 6, "blocked": "developing-today-forks/openchamber#1642", "blocker": "developing-today/code#6992", "context": "pm-dispatch 502 blocks fork tracker"},
+      {"id": 7, "blocked": "developing-today-forks/opencode#2677", "blocker": "developing-today-forks/opencode#2785", "context": "aarch64 build gated on fork Actions restoration"}
+    ]
+  },
+  "p3_1": {
+    "sub_issue_cap_issue": 1184,
+    "sub_issue_cap_unblocks": 9060,
+    "sub_issue_cap_limit": 100,
+    "design_mill": {
+      "target_parent": 10389,
+      "source_parent": 8986,
+      "children_to_reparent": [10390, 10392, 10393],
+      "existing_children": [10394, 10395, 10405]
+    },
+    "reparent_targets": {}
+  },
+  "p3_2": {
+    "stale_draft_prs": [
+      {"pr": 14826, "target_closed_issue": 14665, "reason": "Draft PR targeting closed issue #14665"},
+      {"pr": 13371, "target_closed_issue": 13349, "reason": "Draft PR targeting closed issue #13349 (refs closed #3016)"}
+    ]
+  }
+}

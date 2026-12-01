@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
@@ -100,6 +103,7 @@ type Adoption struct {
 	// tests, and the Server's orderly exit paths (Server keeps the
 	// committed Adoption for exactly this, #298).
 	orphanWG sync.WaitGroup
+	stateDir string
 	logf     func(string, ...any)
 }
 
@@ -130,7 +134,12 @@ func (r *Registry) Adopt(hs []pool.PoolHandoff) (*Adoption, error) {
 			byID[p.PoolID()] = p
 		}
 	}
-	a := &Adoption{byPool: map[*pool.Pool][]*pool.Adopted{}, seq: map[*pool.Pool]int{}, logf: r.logf}
+	a := &Adoption{
+		byPool:   map[*pool.Pool][]*pool.Adopted{},
+		seq:      map[*pool.Pool]int{},
+		stateDir: r.supervisorStateDir(),
+		logf:     r.logf,
+	}
 	for _, h := range hs {
 		ads, err := pool.Adopt(h.Instances)
 		a.all = append(a.all, ads...)
@@ -199,6 +208,10 @@ func (a *Adoption) Attach() {
 	for _, o := range a.orphans {
 		o.Close()
 	}
+	stateDir := a.stateDir
+	if stateDir == "" {
+		stateDir = mcpclient.StateDir()
+	}
 	for _, o := range a.supervisedOrphans {
 		// The lane's server changed or left the config: its old
 		// child is stale, and the successor's pool (if any) must
@@ -206,8 +219,8 @@ func (a *Adoption) Attach() {
 		// its supervisor now that the handoff has committed —
 		// the predecessor has detached, so nothing else serves
 		// it. A missing socket just means it is already gone.
-		sock := mcpclient.SupervisorSocketPathForInstance(mcpclient.StateDir(), o.server, pool.SupervisedLaneKey(o.key, o.legacy))
-		if err := mcpclient.TerminateSupervisorSocket(sock); err != nil && a.logf != nil {
+		sock := mcpclient.SupervisorSocketPathForInstance(stateDir, o.server, pool.SupervisedLaneKey(o.key, o.legacy))
+		if err := terminateSupervisedOrphanWithRetry(sock); err != nil && a.logf != nil {
 			a.logf("takeover: terminating stale supervised child for %s: %v", o.server, err)
 		}
 	}
@@ -341,6 +354,32 @@ func adoptSupervisedWithDetachRetry(ctx context.Context, adopt func(context.Cont
 	return false
 }
 
+// terminateSupervisedOrphanWithRetry sends a terminate handshake to sock,
+// retrying transient "supervisor in use" / "already attached" refusals until
+// adoptDetachRetryBudget expires. After a takeover commits, the predecessor
+// closes its supervisor socket asynchronously, so the supervisor may not have
+// cleared its attachment on EOF yet when Attach runs. Missing or refused
+// sockets mean the supervisor is already gone and return nil.
+func terminateSupervisedOrphanWithRetry(sock string) error {
+	deadline := time.Now().Add(adoptDetachRetryBudget)
+	for {
+		err := mcpclient.TerminateSupervisorSocket(sock)
+		if err == nil ||
+			errors.Is(err, os.ErrNotExist) ||
+			errors.Is(err, syscall.ENOENT) ||
+			errors.Is(err, syscall.ECONNREFUSED) {
+			return nil
+		}
+		refusedInUse := mcpclient.IsSupervisorRefusal(err) &&
+			(strings.Contains(err.Error(), "supervisor in use") ||
+				strings.Contains(err.Error(), "already attached"))
+		if !refusedInUse || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(adoptDetachRetryInterval)
+	}
+}
+
 // ReapOrphanedSupervisors runs the reap half of the #9963
 // adopt-or-reap scan at daemon startup: a supervisor socket no
 // configured supervised server maps to belongs to a server that
@@ -356,5 +395,5 @@ func (r *Registry) ReapOrphanedSupervisors() {
 			configured = append(configured, name)
 		}
 	}
-	mcpclient.ScanSupervisorSockets(mcpclient.StateDir(), configured, r.logf)
+	mcpclient.ScanSupervisorSockets(r.supervisorStateDir(), configured, r.logf)
 }

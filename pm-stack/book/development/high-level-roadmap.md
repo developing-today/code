@@ -43,6 +43,14 @@ goal_ is a goal that marks a shift. Status words are the census's: done,
 in flight, designed, not started — each with its evidence. Where the
 record has no timing, this chapter says so; no date in it is invented.
 
+## Priority override: `priority/critical` `#14866` (Workers + D1 Cloudflare-first emergency)
+
+In the original `2026-11-23` merged-list ordering, PM stack completion sat in **Tier 5** behind execution, physical, data, search, and ID substrates because PM coordinated those tiers rather than blocking them. On `2026-11-25`, **`priority/critical` [#14866](https://github.com/developing-today/code/issues/14866)** (*program: move PM Stack, queues, and all unblocked services to Workers + D1 (Cloudflare-first)*) overrode that pacing assumption:
+
+- **Workers aggregator no-go retired:** `#14866` (alongside [#14107](https://github.com/developing-today/code/issues/14107)) directly overturns the earlier `2026-11-11` design-register decision (P1.12 in [PM stack research and implementation roadmap](program-roadmap.md)) that ruled no-go on moving the aggregator to Cloudflare Workers.
+- **Turso `fleet-queue` retention superseded:** CF-2 ([#14942](https://github.com/developing-today/code/issues/14942)) and CF-2b ([#14987](https://github.com/developing-today/code/issues/14987)) cut the live `fleet-queue` plane over to D1, and CF-5e ([#15561](https://github.com/developing-today/code/issues/15561)) moves the push registry tables from `fleet-platform` Turso to D1 — superseding `#13844`'s earlier `"fleet-queue stays on Turso"` boundary.
+- **Current execution footprint (`2026-11-30T10:27Z`):** Two of twelve direct sub-issues have closed — CF-1 ([#14941](https://github.com/developing-today/code/issues/14941), closed `2026-11-25`) and CF-8 ([#14948](https://github.com/developing-today/code/issues/14948), closed `2026-11-25`) — leaving **10 open direct slices** (`#14942`–`#14947`, `#14949`–`#14952`) and **6 open follow-on slices** (`#14967`–`#14970`, `#14987`, `#15561`).
+
 ## Item 26 — PM stack completion: backlog as derived state, hosted PM, push end-to-end
 
 - **Type:** capability set.

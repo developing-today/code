@@ -366,12 +366,18 @@ func (p *Pool) replaceable(in *Instance) bool {
 
 // drain waits until the calls running on in have finished, or d has passed,
 // and reports whether they all did. Each call's end broadcasts the pool's
-// condition variable, so the wait is woken by the last one; a timer wakes it
-// at the deadline.
+// condition variable, so the wait is woken by the last one; a timer marks the
+// window expired under p.mu and wakes it at the deadline.
 func (p *Pool) drain(in *Instance, d time.Duration) bool {
-	deadline := time.Now().Add(d)
+	if d <= 0 {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return in.holders == 0
+	}
+	expired := false
 	timer := time.AfterFunc(d, func() {
 		p.mu.Lock()
+		expired = true
 		p.cond.Broadcast()
 		p.mu.Unlock()
 	})
@@ -379,7 +385,7 @@ func (p *Pool) drain(in *Instance, d time.Duration) bool {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for in.holders > 0 && time.Now().Before(deadline) {
+	for in.holders > 0 && !expired {
 		p.cond.Wait()
 	}
 	return in.holders == 0

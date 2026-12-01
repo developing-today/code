@@ -278,6 +278,7 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 		p, shared := byPoolID[id]
 		if !shared {
 			p = pool.New(s)
+			p.StateDir = paths.State
 			byPoolID[id] = p
 		}
 		r.pools[s.Name] = p
@@ -291,6 +292,17 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 	}
 	r.warnDeadArgumentRules()
 	return r, nil
+}
+
+// supervisorStateDir returns the state directory supervisor sockets live under:
+// the registry's configured paths.State when set, falling back to
+// mcpclient.StateDir() so paths.state overrides propagate to supervised
+// transports, takeover orphan termination, and startup reaping.
+func (r *Registry) supervisorStateDir() string {
+	if r.paths.State != "" {
+		return r.paths.State
+	}
+	return mcpclient.StateDir()
 }
 
 // warnDeadArgumentRules logs each argument rule (#1986) that matches

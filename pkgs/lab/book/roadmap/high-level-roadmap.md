@@ -37,8 +37,22 @@ are invented anywhere in it.
   [#6073](https://github.com/developing-today/code/issues/6073),
   [#6074](https://github.com/developing-today/code/issues/6074),
   [#6075](https://github.com/developing-today/code/issues/6075);
-  fabric epic
-  [#1084](https://github.com/developing-today/code/issues/1084);
+  edge routing
+  [#6067](https://github.com/developing-today/code/issues/6067)
+  and mesh Wi-Fi
+  [#6068](https://github.com/developing-today/code/issues/6068)
+  (sequencing between `#6073` and `#6067/#6068` is an unreconciled
+  cycle-inversion trap — see
+  [Issue map and dependency graph](issue-map.md));
+  cluster interconnect
+  [#6077](https://github.com/developing-today/code/issues/6077)
+  (native-blocked on `#6073–#6075`; prose-gates `#1086` and `#1087`);
+  former fabric epic
+  [#1084](https://github.com/developing-today/code/issues/1084)
+  (closed `2026-11-10` via PR `#7763`, `doc/network-topology.md` —
+  online addressing/egress plan complete; physical cabling and
+  NIC/switch verification continue under `#1080`/`#1097`, with a
+  stale closed `blockedBy` edge still on `#1086`);
   NIC/switch verification
   [#1097](https://github.com/developing-today/code/issues/1097).
 - **Status today:** **not started (planned).** At census B,
@@ -72,7 +86,8 @@ are invented anywhere in it.
   basement-cluster deployment pack
   [#10697](https://github.com/developing-today/code/issues/10697);
   the fleet agent enrolment family around
-  [#12236](https://github.com/developing-today/code/issues/12236).
+  [#12236](https://github.com/developing-today/code/issues/12236)
+  (closed `2026-11-29`).
   There is **no dedicated implementation issue** for auto-join
   itself — see [Boot and auto-join](../cluster/boot-and-auto-join.md).
 - **Status today:** **not started.** Record: no OS installed on
@@ -101,12 +116,20 @@ are invented anywhere in it.
   tiers).
 - **Most related:** the TALM + Talos bootstrap epic
   [#1086](https://github.com/developing-today/code/issues/1086);
+  cluster interconnect
+  [#6077](https://github.com/developing-today/code/issues/6077)
+  (prose-gates `#1086` and `#1087`);
+  Cozystack bring-up and platform networking Phase 2
+  [#14017](https://github.com/developing-today/code/issues/14017)
+  (native-blocked by `#1086`);
   `planning/roadmaps/basement-cluster.md` (the current programme
   doc; the v1.9-era test cluster in `doc/talos-addresses.md` is
   torn down, confirmed by Drew 2026-10-26); the ID deployment
   pack [#10697](https://github.com/developing-today/code/issues/10697).
   Programme parent:
   [#1817](https://github.com/developing-today/code/issues/1817).
+  Full live dependency DAG:
+  [Issue map and dependency graph](issue-map.md).
 - **Status today:** **designed / not started.** Design and
   per-node disk config exist (`infra/cluster/`; the TALM flow is
   the one proven piece — see
@@ -185,4 +208,5 @@ of each item lives in its primary book.
   plus the Lab Space plus the AliExpress inventory issue
   [#13910](https://github.com/developing-today/code/issues/13910),
   coordinated on
-  [#13905](https://github.com/developing-today/code/issues/13905).
+  [#13905](https://github.com/developing-today/code/issues/13905)
+  (closed `2026-11-26`).
