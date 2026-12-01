@@ -967,6 +967,25 @@
       "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "desktop-commander.worker",
+      "paths": [
+        "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/promote.test.ts",
+        "pkgs/desktop-commander/worker/test/proxy.test.ts",
+        "pkgs/desktop-commander/worker/test/version.test.ts"
+      ],
+      "invocation": "npm ci && npm test (vitest run) && npm run typecheck, in pkgs/desktop-commander/worker",
+      "venue": {
+        "workflow": ".github/workflows/desktop-commander-worker-tests.yml",
+        "job_step": "test / Run Worker tests",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [17906],
+      "reason": "Wired suite registered by #17906: desktop-commander-worker-tests.yml (active; push to main + pull_request on pkgs/desktop-commander/worker/**) runs npm ci, npm test (vitest) and npm run typecheck in pkgs/desktop-commander/worker; latest main run completed/success 2026-11-30T06:08:10Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
       "id": "pm-service.tenant-store",
       "paths": ["pm-stack/pm-service/test/tenant-store.test.ts"],
       "invocation": "cd pm-stack/pm-service && bun test",
