@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 17,
+  "uncovered_count": 15,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -786,10 +786,15 @@
       "id": "pm-stack.tailnet-bindings",
       "paths": ["pm-stack/scripts/tailnet-bindings.test.sh"],
       "invocation": "bash pm-stack/scripts/tailnet-bindings.test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 5993,
-      "reason": "No workflow invokes this suite; self-skip must not count as green (#5993)."
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test tailnet-bindings script",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5993, 17860],
+      "notes": "Truthed by #17860: the tailnet-bindings suite was already wired in pm-stack-tests.yml (step asserts the file exists, runs it, and fails the job on a non-zero exit or a SKIP line — the self-skip the old reason worried about cannot count as green there) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "opencode-config-normalize",
@@ -838,11 +843,16 @@
         "pm-stack/opencode-usage-export/opencode-usage-export.test.mjs",
         "pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs"
       ],
-      "invocation": "Node/Bun tests; exact per-package commands not established",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6084,
-      "reason": "Two exporter suites have no venue."
+      "invocation": "node --test pm-stack/opencode-usage-export/opencode-usage-export.test.mjs && node --test pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test opencode-usage-export suite; test / Test cloudflare-export suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6084, 17860],
+      "notes": "Truthed by #17860: both exporter suites were already wired in pm-stack-tests.yml (dedicated node --test steps under a Node 24 setup step) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "github-backup.worker",
