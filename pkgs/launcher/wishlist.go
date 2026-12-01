@@ -621,12 +621,16 @@ func (s *remoteSession) notifyWindowChanges(session *gossh.Session, done <-chan 
 
 func forwardAgent(agt agent.Agent, session *gossh.Session, client *gossh.Client) error {
 	if agt == nil {
-		return fmt.Errorf("no agent available to forward")
+		log.Info("requested ForwardAgent, but no agent is available")
+		return nil
 	}
-	if err := agent.ForwardToAgentClient(client, agt); err != nil {
+	if err := agent.RequestAgentForwarding(session); err != nil {
 		return fmt.Errorf("failed to forward agent: %w", err)
 	}
-	return agent.RequestAgentForwarding(session)
+	if err := agent.ForwardToAgent(client, agt); err != nil {
+		return fmt.Errorf("failed to forward agent: %w", err)
+	}
+	return nil
 }
 
 func createSession(conf *gossh.ClientConfig, e *Endpoint, env ...string) (*gossh.Session, *gossh.Client, closers, error) {
