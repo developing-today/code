@@ -24,6 +24,7 @@ on:
         pkgs/fleet/tests/**,
         pkgs/fleet/archer-slack/**,
         pkgs/fleet/crates/fleet-queue/src/turso_queue/**,
+        pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py,
         pkgs/fleet/laptop-agent.py,
         .github/workflows/fleet-python-tests.yml,
       ]
@@ -63,3 +64,18 @@ jobs:
             exit 1
           fi
           echo "fleet Python tests: all $count files passed."
+      # The bundle-cap counting oracle for the fleet-queue broker's
+      # BUNDLE_CLAIM_COUNT_SQL (#11333) is a behavioural unittest suite
+      # that extracts the production SQL and runs it against fabricated
+      # events. Its Rust sibling test asserts the SQL string statically
+      # and cites this file as the behavioural run, but no harness ever
+      # executed it (#18063). It is stdlib-only (sqlite3) and hermetic.
+      - name: fleet-queue bundle-cap SQL oracle (#18063)
+        run: |
+          t=pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the bundle-cap SQL oracle was not run."
+            exit 1
+          fi
+          echo "== $t"
+          python3 -I "$t"

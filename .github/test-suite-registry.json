@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -511,6 +511,65 @@
       "notes": "Regression suite for the just-recipes drift guard: asserts failures for changed parameter flags, dependency arguments, alias targets, and malformed JSON. Registered per the Codex review finding on PR #6360 (2026-11-08); the other suites named in the earlier Codex round (mcpx gotest-report, mcpx affected-untracked, production-line-limit, id-bench compare) were already registered."
     },
     {
+      "id": "id.scripts.build-sh-test",
+      "paths": ["pkgs/id/scripts/build-sh-test.sh"],
+      "invocation": "bash scripts/build-sh-test.sh (build-sh-test flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / build-sh-test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the build.sh variant-handling fixture suite (#6869 regression pins; stubs cargo and exercises every variant) has its own pkgs/id flake check and a row in .github/scripts/id-pr-checks.txt, so id-check.yml runs it on PRs, but no registry entry named it in any status; checker discovery is pattern-based and did not surface it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.prod-lines-check-test",
+      "paths": ["pkgs/id/scripts/prod-lines-check-test.sh"],
+      "invocation": "prod-lines-check flake check: just prod-lines-check runs bash scripts/prod-lines-check.sh && bash scripts/prod-lines-check-test.sh (pkgs/id/justfile + pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / prod-lines-check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the test suite for the production module-size guard (#1411) runs inside the prod-lines-check flake check via the just recipe, but no registry entry named it in any status. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.test-shard-sandbox-test",
+      "paths": ["pkgs/id/scripts/test-shard-sandbox-test.sh"],
+      "invocation": "bash scripts/test-shard-sandbox-test.sh (test-shard-0 flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / test-shard-0",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the sandbox gate suite for the test-shard runner runs as the first step of the test-shard-0 flake check; the id.rust.integration entry names the runner invocation (bash scripts/test-shard-sandbox.sh <shard> 4) but not this suite's path. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.roc-parity",
+      "paths": [
+        "pkgs/id/scripts/key-parity-test.sh",
+        "pkgs/id/scripts/term-parity-test.sh"
+      ],
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check, via .github/scripts/id-pr-checks.txt) runs bash scripts/key-parity-test.sh and bash scripts/term-parity-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / roc-test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the key-parity suite (kitty-disambiguate-v1 corpus vs the actual Roc decoder, #787 Slice D) and the term-parity suite (paint-primary fixtures vs the Roc Term contract, #14861 slice 2) execute inside scripts/roc-test.sh, whose invocation the id.roc.library entry names, but neither suite's path was named by any registry entry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "mcpx.go.unit",
       "paths": ["pkgs/mcpx/**/*.go"],
       "path_excludes": ["pkgs/mcpx/internal/e2e/**"],
@@ -759,6 +818,120 @@
       "notes": "Registered by #17941: the fleet-queue-backup systemd entry-point suites (5 files at registration: export arguments, export run record, install-units main-checkout, install-units worktree, update checkout) were already wired in the dedicated fleet-queue-backup-tests.yml workflow (job test, step 'systemd entry-point tests (#17723)' runs every systemd/test-*.sh file under bash and fails on zero matches) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "lib.run-switch",
+      "paths": [
+        "lib/run-switch.test.sh"
+      ],
+      "invocation": "bash lib/run-switch.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run run-switch regression tests (#7667)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        7667,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.roc-test-args",
+      "paths": [
+        "pkgs/id/scripts/roc-test-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/roc-test-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id roc-test argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.rebuild-roc-examples-args",
+      "paths": [
+        "pkgs/id/scripts/rebuild-roc-examples-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/rebuild-roc-examples-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id rebuild-roc-examples argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.five-minute-path-args",
+      "paths": [
+        "pkgs/id/scripts/five-minute-path-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/five-minute-path-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id five-minute-path argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "identity.provider.core-static",
+      "paths": [
+        "pkgs/identity/provider/core-static-test.sh"
+      ],
+      "invocation": "bash pkgs/identity/provider/core-static-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run identity provider core static confinement regression tests (#6180)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6180,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "infra.github-backup.systemd",
+      "paths": [
+        "infra/github-backup/systemd/drain-wrapper.test.sh",
+        "infra/github-backup/systemd/test-freshness-arguments.sh",
+        "infra/github-backup/systemd/test-r2-arguments.sh",
+        "infra/github-backup/systemd/test-rehost-arguments.sh"
+      ],
+      "invocation": "bash infra/github-backup/systemd/drain-wrapper.test.sh; bash infra/github-backup/systemd/test-freshness-arguments.sh; bash infra/github-backup/systemd/test-r2-arguments.sh; bash infra/github-backup/systemd/test-rehost-arguments.sh (each step test -f guards its file first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drain-wrapper credential fallback tests (#5222) + Run github-backup freshness/r2/rehost argument contract tests (#17724)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [5222, 17724, 18026],
+      "notes": "Registered by #18026 (boundary-external census remainder, lane 0900-IU): the github-backup systemd argument-contract suites (4 files at registration: drain-wrapper credential fallback, freshness arguments, r2 arguments, rehost arguments) were already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, four dedicated steps each bash-ing one file after a test -f guard) but had no registry row at all — the family's python and worker suites are registered (github-backup.python/.worker/.rehost-worker) while these shell suites were not, and the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.worktree-reaper",
       "paths": ["infra/worktree-reaper/tests/test_worktree_reaper.py"],
       "invocation": "python3 -m unittest discover -s infra/worktree-reaper/tests -p test_worktree_reaper.py -v",
@@ -895,6 +1068,24 @@
         17989
       ],
       "notes": "Registered by #17989: the restore rehearsal driver suite was already wired in pm-stack-tests.yml (job test, step 'Test the restore rehearsal driver') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.restore-rehearsal-args",
+      "paths": [
+        "pm-stack/scripts/restore-rehearsal-args.test.py"
+      ],
+      "invocation": "python3 -I pm-stack/scripts/restore-rehearsal-args.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test restore-rehearsal argument contract suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18010
+      ],
+      "notes": "Wired and registered by #18010: the restore-rehearsal argument contract suite (the #3352 argv contract for restore-rehearsal.sh, hermetic — temporary HOME, fake commands on PATH, real restore-point gate) was run by no workflow and had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). pm-stack-tests.yml job test gains a guarded step asserting the file exists before running it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.pm-git-sync-quarantine",
@@ -1112,9 +1303,10 @@
       "id": "github-backup.worker",
       "paths": [
         "infra/github-backup/worker/test/index.test.mjs",
-        "infra/github-backup/worker/test/release-version.test.mjs"
+        "infra/github-backup/worker/test/release-version.test.mjs",
+        "infra/github-backup/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs",
+      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs infra/github-backup/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "Run the github-backup Worker tests (node --test)",
@@ -1180,6 +1372,22 @@
       "status": "mapped",
       "related_issues": [9860, 17929],
       "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "decision-events-worker.release-version-resolver",
+      "paths": [
+        "pm-stack/decision-events-worker/scripts/test-version-resolver.mjs"
+      ],
+      "invocation": "cd pm-stack/decision-events-worker && npm run test:release",
+      "venue": {
+        "workflow": ".github/workflows/decision-events-worker-release.yml",
+        "job_step": "release decision-events Worker / Run Worker tests and typecheck",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18076],
+      "notes": "Added by #18076: the version-resolver suite runs via the package's own test:release script (node scripts/test-version-resolver.mjs) in the decision-events-worker-release.yml step 'Run Worker tests and typecheck' but had no registry entry in any status; the sibling decision-events-worker entry covers only the bun test suite in its pm-stack-tests.yml venue. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "desktop-commander.worker",
@@ -1447,7 +1655,7 @@
     },
     {
       "id": "chat.go",
-      "paths": ["pkgs/chat/main_test.go"],
+      "paths": ["pkgs/chat/main_test.go", "pkgs/chat/session_cleanup_test.go"],
       "invocation": "cd pkgs/chat && go test ./...",
       "venue": {
         "workflow": ".github/workflows/go-modules-build.yml",
@@ -1456,8 +1664,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [6099, 17859],
-      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim."
+      "related_issues": [6099, 17859, 18047],
+      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim. Path list completed by #18047: session_cleanup_test.go (package main, same directory) runs under the same go test ./... invocation but was named by no registry path."
     },
     {
       "id": "ready-for-agent.shell",
@@ -1475,7 +1683,7 @@
     },
     {
       "id": "pm-stack.aggregator",
-      "paths": ["pm-stack/aggregator/test/*.test.ts", "pm-stack/aggregator/src/*.test.ts"],
+      "paths": ["pm-stack/aggregator/test/*.test.ts", "pm-stack/aggregator/src/*.test.ts", "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"],
       "invocation": "cd pm-stack/aggregator && bun test",
       "venue": {
         "workflow": ".github/workflows/pm-aggregator-tests.yml",
@@ -1537,6 +1745,23 @@
       "status": "mapped"
     },
     {
+      "id": "pm-stack.console.android-release",
+      "paths": [
+        "pm-stack/console/android/release.test.sh",
+        "pm-stack/console/android/release-built.test.sh"
+      ],
+      "invocation": "bash pm-stack/console/android/release.test.sh; bash pm-stack/console/android/release-built.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test the Android app's release script + Test the Android app's sign-and-release script",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18067],
+      "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh — the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh — which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.platform",
       "paths": ["pm-stack/platform/*.test.ts"],
       "invocation": "cd pm-stack/platform && bun test",
@@ -1589,6 +1814,23 @@
       "phase3_issue": 6187,
       "related_issues": [5951, 17875],
       "notes": "Truthed by #17875: both this suite and pm-stack.grist.choice-options run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites' (the registered job_step names 'Python claimant test step' / 'Python Grist test step' do not exist in the workflow), and a successful post-change run is now evidenced — pm-stack-tests run 46528348927 concluded success overall with that step successful, read firsthand from the jobs API. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.claimant.test-claimant",
+      "paths": [
+        "pm-stack/opencode-claimant/test_claimant.py",
+        "pm-stack/opencode-claimant/test/test_claimant.py"
+      ],
+      "invocation": "python3 -m unittest pm-stack/opencode-claimant/test_claimant.py pm-stack/opencode-claimant/test/test_claimant.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test claimant and grist Python suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [7670, 18061],
+      "notes": "Registered by #18061: both test_claimant suites (#7670) run in the same pm-stack-tests.yml step as pm-stack.claimant.poll, whose entry names only test_poll.py; no claimant entry named either file, so the suites were invisible to the registry."
     },
     {
       "id": "pm-stack.claimant.explicit-dispatch",
@@ -1804,7 +2046,7 @@
     },
     {
       "id": "repo-universe.python",
-      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py"],
+      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py", "scripts/fleet/repo-universe/test_pull_in.py"],
       "invocation": "python3 -m unittest discover -s scripts/fleet/repo-universe -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/repo-universe-tests.yml",
@@ -1813,7 +2055,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5945]
+      "related_issues": [5945, 18048],
+      "notes": "Path list completed by #18048: test_pull_in.py runs under this entry's unittest discover invocation (it discovers every test_*.py in scripts/fleet/repo-universe) but was named by no registry path. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "agent-backup.shell",
@@ -1861,7 +2104,8 @@
       "id": "cf-container-hello.python",
       "paths": [
         "pkgs/cf-container-hello/test/test_probe_hardening.py",
-        "pkgs/cf-container-hello/test/test_name_decode.py"
+        "pkgs/cf-container-hello/test/test_name_decode.py",
+        "pkgs/cf-container-hello/test/test_version_route.py"
       ],
       "invocation": "cd pkgs/cf-container-hello && npm test (python3 -m unittest discover -s test -p 'test_*.py')",
       "venue": {
@@ -1872,7 +2116,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18041],
+      "notes": "Path list completed by #18041: test_version_route.py runs under this entry's unittest discover invocation (npm test discovers every test_*.py in pkgs/cf-container-hello/test) but was named by no registry path. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "cold-store-reaper.python",
@@ -1896,7 +2141,11 @@
       "paths": [
         "pkgs/cold-store-reaper/worker/test/run-local-proof.mjs",
         "pkgs/cold-store-reaper/worker/test/range-ignored.test.mjs",
-        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs"
+        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response-properties.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/job-body.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/version-route.test.mjs"
       ],
       "invocation": "cd pkgs/cold-store-reaper/worker && npm ci && npm test",
       "venue": {
@@ -1907,7 +2156,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18060],
+      "notes": "Paths truthed up by #18060: the entry named only 3 of the 7 files the venue runs — the worker-proof job's npm test script in pkgs/cold-store-reaper/worker/package.json also executes token-response.test.mjs, token-response-properties.test.mjs, job-body.test.mjs and version-route.test.mjs, which are now named."
     },
     {
       "id": "lab-ops-hub",
@@ -1915,7 +2165,8 @@
         "pkgs/lab-ops-hub/test/*.test.ts",
         "pkgs/lab-ops-hub/test/test_container_validate.py",
         "pkgs/lab-ops-hub/test/test_html5_entity_corpus.py",
-        "pkgs/lab-ops-hub/test/test_extractor_parity.py"
+        "pkgs/lab-ops-hub/test/test_extractor_parity.py",
+        "pkgs/lab-ops-hub/test/test_version_route.py"
       ],
       "invocation": "npm test (TypeScript and Python suites)",
       "venue": {
@@ -1926,8 +2177,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17876],
-      "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+      "related_issues": [17876, 18041],
+      "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim. Path list completed by #18041: test_version_route.py runs under the entry's test:py unittest discover (every test_*.py in pkgs/lab-ops-hub/test) but was named by no registry path."
     },
     {
       "id": "github.board-games-artifact-reuse",
@@ -2171,6 +2422,139 @@
       },
       "status": "mapped",
       "related_issues": [17748, 17758]
+    },
+    {
+      "id": "scripts.fleet-completion-usage",
+      "paths": [
+        "scripts/test_fleet_completion_usage.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_completion_usage.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run completed-cohort usage measurement tests (#2140)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2140,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-binding-history",
+      "paths": [
+        "scripts/test_fleet_binding_history.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_binding_history.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run binding-history collector tests (#2140)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2140,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.ainventory-gather",
+      "paths": [
+        "scripts/test_ainventory_gather.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_ainventory_gather.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run ainventory gather tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-machine-watchdog",
+      "paths": [
+        "scripts/test_fleet_machine_watchdog.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_watchdog.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet machine watchdog tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-schedule-registry-roster",
+      "paths": [
+        "scripts/test_fleet_schedule_registry_roster.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_schedule_registry_roster.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet schedule registry roster tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.id-gate",
+      "paths": [
+        "scripts/id/test_gate.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/id -p 'test_gate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id gate planner tests (#17717)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17717,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.id-affected-crates",
+      "paths": [
+        "scripts/id/test_affected_crates.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id affected-crates tests (#17717)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17717,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "scripts.fleet-dns-cold-start",
@@ -2433,6 +2817,45 @@
         "pkgs/atlas-search/crates/atlas-core/tests/parity.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/id_publication_conformance.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/repo_docs.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/aggregate.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/boundary_wiring.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_fingerprint.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_first_observed.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_profile.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_provenance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_unpushed.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/citation_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/classify.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/content_stores.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/derived_visibility.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/derived_visibility_federation.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/diagnostic_fixture.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/disclosure.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/embedding_identity.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/eval_cli.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/exit_codes.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/flags.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/gate.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/github_comments_checkpoint.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/join.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/manifest.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/placement_model.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/plain_tree_detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/remediation.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/reports.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/row_detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/shards.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/source_registry.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/stage.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/version_output.rs",
+        "pkgs/atlas-search/crates/atlas-search/tests/version_output.rs",
         "pkgs/atlas-search/crates/**/src/**"
       ],
       "invocation": "cd pkgs/atlas-search && cargo test --workspace --all-targets",
@@ -2444,7 +2867,23 @@
       },
       "status": "mapped",
       "phase2_issue": 6185,
-      "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot)."
+      "related_issues": [18058],
+      "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot).",
+      "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests — 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
+    },
+    {
+      "id": "atlas-search.github-comments-oracle",
+      "paths": ["pkgs/atlas-search/tests/test_github_comments_checkpoint.py"],
+      "invocation": "cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments && python3 -I pkgs/atlas-search/tests/test_github_comments_checkpoint.py pkgs/atlas-search/target/debug/atlas-github-comments",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-pr.yml",
+        "job_step": "atlas-search / Run the GitHub-comments checkpoint oracle against the built collector",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17794, 18058],
+      "notes": "Registered by #18058: the checkpoint oracle (#17794) is wired in atlas-search-pr.yml, which builds the collector CLI and passes it as argv[1]; the atlas-search.python entry (venue atlas-search-python-tests.yml) explicitly excluded it as not its venue, and no other entry named it, so it was invisible to the registry."
     },
     {
       "id": "atlas-search.python",
@@ -2511,7 +2950,13 @@
     },
     {
       "id": "fleet.rust",
-      "paths": ["pkgs/fleet/crates/**/src/**", "pkgs/fleet/crates/*/tests/*.rs"],
+      "paths": [
+        "pkgs/fleet/crates/**/src/**",
+        "pkgs/fleet/crates/*/tests/*.rs",
+        "pkgs/fleet/crates/fleet-queue/tests/implementation_repo_sql.py",
+        "pkgs/fleet/crates/fleet-queue/tests/quarantine_atomic_sql.py",
+        "pkgs/fleet/crates/fleet-queue/tests/claim_contention.py"
+      ],
       "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked",
       "venue": {
         "workflow": ".github/workflows/fleet-rust-tests.yml",
@@ -2520,7 +2965,22 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [8941]
+      "related_issues": [8941, 18063],
+      "notes": "Paths truthed up by #18063: three fleet-queue Python SQL regressions ship as test data executed by Rust test harnesses in crates/fleet-queue/src/turso_queue.rs (implementation_repo_sql_and_budget_matrix, quarantine_atomic_sql_10671, claim_contention_sql_oracle_13602) and are now named; the fourth, bundle_cap_sql.py, is run by no harness and is registered separately as fleet-queue.bundle-cap-sql with its own venue."
+    },
+    {
+      "id": "fleet-queue.bundle-cap-sql",
+      "paths": ["pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py"],
+      "invocation": "python3 -I pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "fleet-queue bundle-cap SQL oracle (#18063)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [11333, 18063],
+      "notes": "Registered and wired by #18063: the behavioural bundle-cap counting oracle for BUNDLE_CLAIM_COUNT_SQL (#11333) was invoked by no harness — its Rust sibling test bundle_cap_count_sql_counts_only_ordinary_picks_11333 asserts the SQL string statically and cites this file as where the behavioural run lives, but nothing executed it. fleet-python-tests.yml now runs it as its own fail-loud step."
     },
     {
       "id": "pmo.contract-conformance",
@@ -2579,6 +3039,20 @@
       "status": "mapped",
       "notes": "Wired by #17793: the hermetic dot-bridge site build/staging contract suite (prepare-site-source argument refusal, build/validate stale-artifact and symlink refusal, clean build, Worker test.mjs) now runs as an explicit scripts-test step. The package's two Python suites were wired separately by #17745.",
       "related_issues": [17793]
+    },
+    {
+      "id": "doc.graph-encoding-bakeoff",
+      "paths": ["doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/test_validate_real_encoding_bakeoff.py"],
+      "invocation": "python3 -I -m unittest discover -s doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph -p 'test_validate_real_encoding_bakeoff.py' -v && python3 -I doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/validate_real_encoding_bakeoff.py --check-committed",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run graph encoding bake-off report check (#10219)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it, and also runs the bake-off validator with --check-committed against the committed results) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18055 (boundary-external census, lane 0900-JO). The registry records configuration, not an automatic coverage claim.",
+      "related_issues": [10219, 18055]
     },
     {
       "id": "fleet.book.backup-inventory",
@@ -2670,6 +3144,24 @@
       "status": "uncovered",
       "phase2_issue": 6185,
       "reason": "Embedded test module found; no test manifest or workflow invocation confirmed."
+    },
+    {
+      "id": "pkgs.bedside-and-away",
+      "paths": [
+        "pkgs/bedside-and-away/tests/*.mjs",
+        "pkgs/bedside-and-away/scripts/check.mjs",
+        "pkgs/bedside-and-away/external/test.mjs"
+      ],
+      "invocation": "npm test (node scripts/test.mjs) in pkgs/bedside-and-away — runs scripts/check.mjs, external/test.mjs, then every tests/*.mjs in its own process except tests/local-server.mjs (a manual dev server, not a test)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run bedside-and-away package tests (#18070)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18004, 18070],
+      "notes": "Wired by #18070 (lane 0900-JO): registered uncovered by #18004 (boundary-external census remainder, lane 0900-IU) — the runner was confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs) but no CI venue executed it; the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test. The suite now runs as an explicit scripts-test step on the runner's preinstalled Node/npm, in the sibling explicit-suite style. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pkgs.idp-provider.rust",
@@ -3156,6 +3648,34 @@
       "reason": "mcpx-test.yml runs this suite (step 'Run-seed wrapper regressions (#1949)'). Row was stale; updated by #10330 triage."
     },
     {
+      "id": "mcpx.scripts.darwin-compile-check",
+      "paths": ["pkgs/mcpx/scripts/darwin-compile-check.sh"],
+      "invocation": "bash scripts/darwin-compile-check.sh (working-directory pkgs/mcpx)",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "test + stress-pr / Darwin compile gate",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18090],
+      "reason": "Registered by #18090 (boundary-external census, lane 0900-JV): the darwin cross-compile gate runs as a named step in two mcpx.yml jobs, against a single exception list that must empty as #237's compile fix lands, but no registry entry named it in any status while sibling pkgs/mcpx/scripts suites (conformance, tier2-containers, the Python suites) were registered. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "mcpx.scripts.openapi-sdk-check",
+      "paths": ["pkgs/mcpx/scripts/openapi-sdk-check.sh"],
+      "invocation": "bash scripts/openapi-sdk-check.sh (in the mcpx.yml lint job's SDK-generation proof step)",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "lint / OpenAPI SDK-generation proof (#1851)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18090],
+      "reason": "Registered by #18090 (boundary-external census, lane 0900-JV): the proof generates one client from the current /v1 spec and compiles it, so spec drift that breaks generated SDK consumers fails in the lint job, but no registry entry named it in any status. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "mcpx.scripts.e2e-shard-packer-test",
       "paths": ["pkgs/mcpx/scripts/tests/test_e2e_shard_packer.py"],
       "invocation": "python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_e2e_shard_packer.py' -v",
@@ -3192,6 +3712,101 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "fleet.ci-silence.check",
+      "paths": [
+        "scripts/fleet/ci-silence/test_check_silence.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet ci-silence checker tests (#17716)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17716,
+        18033
+      ],
+      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.conductor-silence.check",
+      "paths": [
+        "scripts/fleet/conductor-silence/test_check_conductor.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet/conductor-silence -p 'test_check_conductor.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet conductor-silence checker tests (#17716)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17716,
+        18033
+      ],
+      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.event-drain",
+      "paths": [
+        "scripts/fleet/event-drain/test_drain_events.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet/event-drain -p 'test_drain_events.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet event-drain tests (#17716)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17716,
+        18033
+      ],
+      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.tip-hygiene.check",
+      "paths": [
+        "scripts/fleet/tip-hygiene/test_check_tip.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet/tip-hygiene -p 'test_check_tip.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet tip-hygiene checker tests (#17716)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17716,
+        18033
+      ],
+      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.queue-transport-alert.check",
+      "paths": [
+        "scripts/fleet/queue-transport-alert/test_check_transport.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet/queue-transport-alert -p 'test_check_transport.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run queue transport alert contract tests (#6369)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6369,
+        18033
+      ],
+      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "fleet.python-client",
@@ -3257,6 +3872,101 @@
       "status": "mapped",
       "related_issues": [2176, 17963],
       "notes": "Registered by #17963: the failure-classifier contract suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step running unittest discover over scripts/tests) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-bootstrap",
+      "paths": [
+        "scripts/tests/test_fleet_bootstrap.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_fleet_bootstrap.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet per-seat bootstrap contract tests (#12236)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        12236,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.muse-bootstrap-check-op",
+      "paths": [
+        "scripts/tests/test_muse_bootstrap_check_op.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_check_op.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run muse bootstrap check-op contract tests (#13048)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        13048,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.dependabot-npm-targets",
+      "paths": [
+        "scripts/tests/test_dependabot_npm_targets.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Dependabot npm target regression tests (#14164)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14164,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.orchestration-pass-retirement",
+      "paths": [
+        "scripts/tests/test_orchestration_pass_retirement.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_orchestration_pass_retirement.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run orchestration-pass retirement record contract tests (#2136)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2136,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.hardware-doc-init",
+      "paths": [
+        "scripts/tests/test_hardware_doc_init.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run hardware-doc-init branch-routing regression tests (#7597)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        7597,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "nixos.turso-mesh-snapshots",
@@ -3676,7 +4386,10 @@
         "pm-stack/opencode-claimant/run_hermetic_tests.py",
         "pm-stack/opencode-claimant/test_claimant_args.py",
         "pm-stack/opencode-claimant/test_harness_safety.py",
-        "pm-stack/opencode-claimant/test_poll_transport.py"
+        "pm-stack/opencode-claimant/test_poll_transport.py",
+        "pm-stack/opencode-claimant/test_babysitter.py",
+        "pm-stack/opencode-claimant/test_nudges.py",
+        "pm-stack/opencode-claimant/test_prompt_constants.py"
       ],
       "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py",
       "venue": {
@@ -3690,6 +4403,25 @@
         17976
       ],
       "notes": "Added by #17976: the claimant hermetic runner and its three standalone unittest suites run in the pm-stack-tests.yml step 'Test claimant hermetic runner and standalone suites' (the step asserts each file exists before running it, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch). Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) this step concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.claimant.migrations",
+      "paths": [
+        "pm-stack/opencode-claimant/test/test_migration_0026.sh",
+        "pm-stack/opencode-claimant/test/test_migration_0027.sh"
+      ],
+      "invocation": "bash pm-stack/opencode-claimant/test/test_migration_0026.sh && bash pm-stack/opencode-claimant/test/test_migration_0027.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test claimant migration 0026/0027 shell runners (#17787)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18051
+      ],
+      "notes": "Added by #18051: the claimant migration shell runners (hermetic throwaway-Postgres runners for migrations 0026 and 0027) run in the pm-stack-tests.yml step 'Test claimant migration 0026/0027 shell runners (#17787)' (the step asserts each file exists before running it and locates the Postgres binaries under /usr/lib/postgresql/*/bin, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch, pm-stack.claimant.hermetic). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.nix-ci-shell-checks",
@@ -3854,6 +4586,300 @@
         18012
       ],
       "notes": "Boundary-external suites: wired by #17718 in scripts-test.yml (each file asserted to exist, then run individually) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18012 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "identity.go",
+      "paths": [
+        "pkgs/identity/auth/auth_logging_test.go",
+        "pkgs/identity/web/auth_logging_test.go",
+        "pkgs/identity/cmd/ssh/layout_test.go",
+        "pkgs/identity/cmd/ssh/metrics_test.go",
+        "pkgs/identity/cmd/ssh/ssh_logging_test.go"
+      ],
+      "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",
+      "venue": {
+        "workflow": ".github/workflows/identity-build.yml",
+        "job_step": "build / Test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17783,
+        18027
+      ],
+      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all five suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "note-submission.rust",
+      "paths": [
+        "pkgs/note-submission/tests/pipeline.rs",
+        "pkgs/note-submission/tests/routing.rs"
+      ],
+      "invocation": "cargo test --manifest-path pkgs/note-submission/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/note-submission-pr.yml",
+        "job_step": "test / Test note-submission",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18028
+      ],
+      "notes": "Boundary-external suite: wired in note-submission-pr.yml (push to main path-filtered to pkgs/note-submission/**, plus dispatch; job 'basic: note-submission package tests') but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18028 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.health-hooks",
+      "paths": [
+        "pm-stack/health-hooks/test_run.py"
+      ],
+      "invocation": "python3 -I pm-stack/health-hooks/test_run.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired by #17779 in pm-stack-tests.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.provider-usage",
+      "paths": [
+        "pm-stack/provider-usage/test_reconcile.py"
+      ],
+      "invocation": "python3 -I pm-stack/provider-usage/test_reconcile.py (step requires the 'all reconcile fixture tests pass' line in the output)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired by #17779 in pm-stack-tests.yml (the step asserts the file exists and requires its pass line, so a green run cannot be a silently skipped suite) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.shared-schema",
+      "paths": [
+        "pm-stack/shared-schema/test_ainventory_turso_guards.py",
+        "pm-stack/shared-schema/test_orchestration_writer_args.py",
+        "pm-stack/shared-schema/test_orchestration_writer_turso.py",
+        "pm-stack/shared-schema/test-migration.sh",
+        "pm-stack/shared-schema/test-orchestration-migration.sh"
+      ],
+      "invocation": "python3 -I per Python suite file; bash pm-stack/shared-schema/test-migration.sh and bash pm-stack/shared-schema/test-orchestration-migration.sh (all in the one #17779 step)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suites: wired by #17779 in pm-stack-tests.yml (the step asserts each file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.shared-schema.turso-migrations",
+      "paths": [
+        "pm-stack/shared-schema/test_turso_migrations.py"
+      ],
+      "invocation": "python3 pm-stack/shared-schema/test_turso_migrations.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-store-migrate.yml",
+        "job_step": "stand-in / Migration test suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14256,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired in pm-store-migrate.yml (dispatch-only; the stand-in job runs the full migration test suite as its CI proof before any real-store apply) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.drift-census",
+      "paths": [
+        "scripts/test_drift_census.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_drift_census.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drift census core tests (#14134 U1)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14134,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.drift-census-report",
+      "paths": [
+        "scripts/fleet/test_drift_census_report.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drift census report tests (#14134 U1 slice 2)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14134,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "lib.sops-atomic-writers",
+      "paths": [
+        "lib/sops-atomic-writers.test.sh"
+      ],
+      "invocation": "bash lib/sops-atomic-writers.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run sops atomic writers regression tests (#6555)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6555,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "infra.dns",
+      "paths": [
+        "infra/dns/test_save_atomic.sh",
+        "infra/dns/test_compress_logs_failure.sh"
+      ],
+      "invocation": "bash infra/dns/test_save_atomic.sh; bash infra/dns/test_compress_logs_failure.sh (each step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dns save atomic encryption tests (#17727) + Run dns compress-logs failure-path tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18030
+      ],
+      "notes": "Boundary-external suites: wired by #17727 in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "sigterm-witness.check",
+      "paths": [
+        "pkgs/sigterm-witness/check.sh",
+        "pkgs/sigterm-witness/sigterm-witness.c"
+      ],
+      "invocation": "bash ./check.sh ./sigterm-witness (pkgs/sigterm-witness/package.nix checkPhase, doCheck = true, when the derivation is built)",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [
+        8777,
+        10386,
+        18046
+      ],
+      "reason": "Registered by #18046 (boundary-external census, lane 0900-JN): the suite is wired only as the Nix checkPhase of the sigterm-witness derivation, which is consumed solely by nixos/services/pm-stack/default.nix via callPackage for the laptop NixOS configuration; no GitHub Actions workflow builds that derivation or names the suite, so no registry-mappable venue executes it in CI. It runs when the laptop configuration is built. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
+    },
+    {
+      "id": "just-recipes-root.drift-guard",
+      "paths": [
+        "scripts/just-recipes-root-check-test.sh",
+        "scripts/just-recipes-root-check.sh"
+      ],
+      "invocation": "just-recipes-root-drift root flake check (lib/default.nix): the runCommand copies justfile, root.just, just-recipes.json, pkgs/id/justfile and both scripts into a tree, then runs bash scripts/just-recipes-root-check.sh and bash scripts/just-recipes-root-check-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run just-recipes root drift-guard tests (#18080)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        8029,
+        10948,
+        18064,
+        18080
+      ],
+      "notes": "Wired by #18080 (lane 0900-JZ): registered uncovered by #18064 (boundary-external census, lane 0900-JN) — the suite executed only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow named that check or the suite (nix-ci.yml runs the full flake check nightly without naming it). The suite's own test invocation (bash scripts/just-recipes-root-check-test.sh, hermetic bash+jq against a stub just binary) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "dot-bridge.python",
+      "paths": [
+        "pkgs/dot-bridge/chatgpt/test_server.py",
+        "pkgs/dot-bridge/slack/test_bridge.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v; python3 -I -m unittest discover -s pkgs/dot-bridge/slack -p 'test_bridge.py' -v (each step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dot-bridge chatgpt server regression tests (#17745) + Run dot-bridge slack bridge regression tests (#17745)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17745,
+        18044
+      ],
+      "notes": "Boundary-external suites: wired by #17745 in scripts-test.yml but never entered in the registry (the only dot-bridge entry was dot-bridge.site.test-helpers); check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18044 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.fleet-monitor.content-creation-gap",
+      "paths": [
+        "pm-stack/fleet-monitor/test_content_creation_gap.py"
+      ],
+      "invocation": "python3 -m unittest test_content_creation_gap.py (working-directory pm-stack/fleet-monitor; the step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test content-creation gap monitor adapter",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        16510,
+        18045
+      ],
+      "notes": "Boundary-external suite: wired in pm-stack-tests.yml as its own step but never entered in the registry (the fleet-monitor entries covered only its epic-close and review-loop siblings); check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18045 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pkarr-worker.gha-publish",
+      "paths": [
+        "pkgs/pkarr-worker/gha-publish.test.mjs"
+      ],
+      "invocation": "node --test gha-publish.test.mjs (working-directory pkgs/pkarr-worker)",
+      "venue": {
+        "workflow": ".github/workflows/pkarr-worker-deploy.yml",
+        "job_step": "deploy / Validate requested operation and offline release contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18050
+      ],
+      "notes": "Boundary-external suite: wired in pkarr-worker-deploy.yml but never entered in the registry; it is not part of the pkarr-worker vitest suite (vitest.config.ts includes only test/worker.test.ts, test/deploy-*.test.ts and test/worker.retention.test.ts). check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18050 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
