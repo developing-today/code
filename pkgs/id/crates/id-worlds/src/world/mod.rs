@@ -42,6 +42,7 @@ pub mod hotness;
 mod http_fetch;
 mod journal;
 mod metrics;
+pub mod native_handoff;
 mod provider_broker;
 mod replica;
 mod replication;
@@ -94,6 +95,11 @@ pub use journal::{
     JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
     JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
     TrustDecision, WorldJournal, journal_version_required_by,
+};
+pub use native_handoff::{
+    HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
+    NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
+    serve_native_peer,
 };
 pub use metrics::{
     HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,

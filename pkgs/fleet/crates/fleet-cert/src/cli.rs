@@ -42,7 +42,7 @@ Groups and verbs (spec §6.1 tree; status as built):
   bundle   inspect
   format   convert | verify
   inventory list | show | search | audit
-  key      generate | inspect
+  key      generate | inspect | import | export | rotate
   publish  plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
@@ -2146,8 +2146,8 @@ const NOT_BUILT: &[(&str, &str)] = &[
         "live AIA/CDP publication status (production-gated; local staging apply is supported)",
     ),
     (
-        "key import/export/escrow/restore/rotate",
-        "remaining standalone key ceremonies (spec §6.1)",
+        "key escrow/restore",
+        "remaining standalone key ceremonies (spec §6.1); import, export (public half) and rotate are built",
     ),
     (
         "format",
@@ -2283,7 +2283,7 @@ fn doctor_cmd(_args: &[String], json_out: bool) -> Result<i32> {
         "  openssl (independent validator): {}\n",
         openssl.as_deref().unwrap_or("not found")
     ));
-    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public), format (convert/verify: PEM/DER certificate+key, PKCS#12, JWK), chain, revoke, crl, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/verify read-only, apply to local staging), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
+    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public/rotate), format (convert/verify: PEM/DER certificate+key, PKCS#12, JWK), chain, revoke, crl, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/verify read-only, apply to local staging), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
     text.push_str("  not built yet (tracked as child issues under #9157):\n");
     for (name, what) in NOT_BUILT {
         text.push_str(&format!("    {name} — {what}\n"));

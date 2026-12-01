@@ -515,6 +515,37 @@ jobs:
             python3 -I "$t"
           done
 
+      # Python suites for #17775: pm-stack/alignment-handler/
+      # test_handler.py (11 tests) and pm-stack/fleet-monitor/
+      # test_epic_close_check.py (6 tests) + test_review_loop_checks.py
+      # (20 tests) were run by no workflow. The fleet-monitor's third
+      # suite (test_content_creation_gap.py) is wired above; these are
+      # its two unwired siblings plus the alignment handler. Each suite
+      # imports its module the way the monitor's own suites do, so they
+      # run from their own directories; the files are asserted to exist
+      # first, so a green run cannot be a silently skipped suite.
+      - name: Test alignment-handler Python suite
+        working-directory: pm-stack/alignment-handler
+        run: |
+          set -euo pipefail
+          if [ ! -f test_handler.py ]; then
+            echo "::error::Missing suite file pm-stack/alignment-handler/test_handler.py — the alignment-handler suite was not run."
+            exit 1
+          fi
+          python3 -m unittest test_handler.py
+
+      - name: Test fleet-monitor epic-close and review-loop Python suites
+        working-directory: pm-stack/fleet-monitor
+        run: |
+          set -euo pipefail
+          for t in test_epic_close_check.py test_review_loop_checks.py; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file pm-stack/fleet-monitor/$t — the fleet-monitor suites were not run in full."
+              exit 1
+            fi
+          done
+          python3 -m unittest test_epic_close_check.py test_review_loop_checks.py
+
       # Bun suite for #6091: pm-stack/opencode-claimant/
       # test/install.test.mjs (13 tests, the #3278 typo'd-flag
       # install guard) was run by no workflow — #5951 wired only
