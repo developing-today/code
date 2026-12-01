@@ -67,6 +67,7 @@ pub mod policy;
 pub mod port_adapter;
 pub mod range;
 pub mod read_authority;
+pub mod reference_generation;
 pub mod related_links;
 pub mod search;
 pub mod session_checkpoint;

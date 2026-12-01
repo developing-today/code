@@ -35,9 +35,11 @@
 //! Per the issue's rollback rule, the safe state is always "keep
 //! every object": every refusal leaves all records untouched.
 //!
-//! The crate root does not declare this module yet (slice 9110-09
-//! wires the public exports); `tests/reference_generation.rs`
-//! includes it by path, as with `graph_gc`. It depends only on the
+//! The crate root declares this module (`pub mod
+//! reference_generation;`, wired under #18209 after the C9137-01
+//! landing broke the module-reach ratchet on main);
+//! `tests/reference_generation.rs` includes it by path, as with
+//! `graph_gc`. Slice 9110-09 still owns the facade re-exports. It depends only on the
 //! standard library: content and payload IDs are the 32-byte IDs the
 //! caller has already verified.
 
