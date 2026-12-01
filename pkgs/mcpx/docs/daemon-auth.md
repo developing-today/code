@@ -67,13 +67,19 @@ The unix socket stays filesystem-permission authentication: 0600, owner-only. A 
 - `auth.mode` is registered with `off` as the default. `off` is the #1975 gate unchanged and does not consult keys. `permissive` and `required` resolve `Bearer mcpx_key_...` against the store and refuse an unknown or revoked key with 401 in either mode. `required` refuses every HTTP caller with no valid credential. The unix socket needs no key in either mode (section 2.4). `transport.bearerToken`, when set, is honoured in every mode as the virtual key `legacy-transport-token` (owner, ceiling `full`), resolved in memory rather than written into the store.
 - An authenticated request carries its (key ID, user, label, ceiling, `capability_ref`) on the request context. The chat-completions proxy never forwards a keyed request's Authorization header upstream.
 - The local CLI supports `mcpx auth key create|list|revoke`. Create requires a user and label, defaults to the `discovery` ceiling, and prints the raw key only once; `auth.json` stores only the hash. List exposes public metadata without the secret or hash. Keys are managed through the local state directory, never over unauthenticated HTTP. A lost key cannot be recovered: create a replacement, update its caller, then revoke the old key by its public ID.
-- Still open after the initial upstream-tool enforcement step: namespace filtering, gateway-tool mapping and quotas; client migration (slice 6); and the door mapping (slice 7).
+- Still open after the initial upstream-tool enforcement step: gateway-tool mapping and quotas; client migration (slice 6); and the door mapping (slice 7).
 
 ### 2.7.2 Tool-call ceiling enforcement
 
 - `auth.capabilityCeilings` defaults to three named policies: `full` allows all upstream tools (including the legacy transport-token identity), while `discovery` and `admin` allow no upstream tool calls.
 - The daemon resolves the authenticated key's named ceiling and checks its `namespace:tool` allowlist in each registry call entry point before invoking an upstream tool. A local MCP request that re-enters the daemon preserves its validated key for the nested call. A missing policy, unknown ceiling, malformed JSON, duplicate ceiling name, or denied tool fails closed with a permission refusal. Anonymous calls keep their existing behavior.
 - This slice does not implement namespace filtering, quota charging, program invocation policy, or front-door mapping.
+
+### 2.7.3 Namespace and catalog filtering
+
+- The listing surfaces now apply the same ceiling as tool calls: `GET /v1/namespaces`, `GET /v1/tools`, and `GET /v1/search` resolve the authenticated key's ceiling and drop everything it does not permit. A keyed caller sees only the tools its ceiling's allowlist names; a namespace with no permitted tool is absent from the namespace listing, and the tool count on a listed namespace counts only the permitted tools.
+- Anonymous callers keep the unfiltered listings, and a `*` ceiling (including the legacy transport-token identity's `full`) lists everything. A keyed caller whose ceiling cannot be resolved fails closed on listings with the same permission refusal shape as a denied call.
+- Still open after this slice: gateway-tool mapping and quotas; client migration (slice 6); and the door mapping (slice 7).
 
 ### 2.8 Non-goals
 
