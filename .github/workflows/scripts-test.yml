@@ -333,6 +333,10 @@ jobs:
         run: |
           test -f scripts/tests/test_openchamber_start.py
           python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+      - name: Run id Android shell structural tests (#17917)
+        run: |
+          test -f pkgs/id/android/check-android-shell.sh
+          bash pkgs/id/android/check-android-shell.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
