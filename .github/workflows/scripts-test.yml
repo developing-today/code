@@ -66,6 +66,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
           bash .github/scripts/main-broken-find-existing.test.sh
+      - name: Run just-recipes root drift-guard tests (#18080)
+        run: |
+          test -f scripts/just-recipes-root-check-test.sh
+          bash scripts/just-recipes-root-check-test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
