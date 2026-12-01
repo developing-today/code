@@ -225,6 +225,20 @@
       "status": "mapped"
     },
     {
+      "id": "id.roc-web-wasm.renderer",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs (after build-apps.sh builds the four apps in place, staging pkgs/id/apps/<app>/web/<app>-web.wasm)",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Run roc-web-wasm renderer tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18185],
+      "notes": "Registered by #18185 (lane 0737-A-M): the node:test suite over web/runtime.mjs, web/renderer.mjs and web/embed.mjs landed in f07fb7a01 with no venue and no registry row — check-suite-registry.sh failed on main with it as the only violation. It runs in the web-wasm job of id-roc-game.yml, the venue that already builds its wasm fixtures (build-apps.sh) and runs the sibling smoke.mjs suite. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "id.examples.plaza-sdk",
       "paths": ["pkgs/id/examples/rust-world/src/**"],
       "invocation": "cargo test --manifest-path examples/rust-world/Cargo.toml (test-rust-examples flake check)",
