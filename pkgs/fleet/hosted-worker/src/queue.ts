@@ -4786,6 +4786,433 @@ async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req):
 }
 
 // ---------------------------------------------------------------------------
+// Reprioritize + the recheck pair (#18274, slice of #18230): the
+// update/recheck family's remaining door slices, after repair
+// (#18272) and manual-only-update (#18282). resume-update and
+// resolution-backfill stay native-only: the door's task row does
+// not model resume_session_id or the resolution columns yet, so
+// those two need a store column extension first (the #18257
+// pattern), not just routes.
+//
+// Reprioritize is the door port of the native verb_reprioritize
+// (turso_queue/lifecycle.rs, #14100/#16857): resolve the target
+// against the fleet.queue v1 profile, refuse terminal tasks,
+// CAS on the stored priority, mirror the target into
+// payload.priority when the packet states one, stamp
+// progress.reprioritize_sync_pending and record the
+// reprioritize_sync_outbox intent when the task is issue-linked
+// (the broker's sync worker fulfills it — the door never writes
+// GitHub), and audit `reprioritized` with marks. One transport
+// divergence, by construction: the native verb couples the task
+// mutation, the event and the outbox insert in one libsql
+// transaction; the door's seam is the conditional update, so the
+// event and the outbox row follow the landed update (the same
+// seam every other door verb writes through).
+// ---------------------------------------------------------------------------
+
+/** The fleet.queue v1 profile (validate.rs PRIORITY_PROFILE):
+ *  the design scale plus Drew's ratified 15/25 bands. */
+const PRIORITY_PROFILE = [10, 15, 20, 25, 30, 40, 50, 70, 90];
+
+/** Mirror of validate.rs resolve_priority: an integer on the
+ *  profile (numeric strings accepted and parsed); anything else
+ *  fails with the native profile errors. */
+function resolvePriorityOrFail(raw: Json | undefined): number {
+  let n: number | null = null;
+  if (typeof raw === "number" && Number.isInteger(raw)) {
+    n = raw;
+  } else if (typeof raw === "string" && /^[+-]?[0-9]+$/.test(raw.trim())) {
+    n = Number.parseInt(raw.trim(), 10);
+  }
+  if (n !== null) {
+    if (PRIORITY_PROFILE.includes(n)) return n;
+    fail(2, `priority: ${n} is not on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90]`);
+  }
+  fail(
+    2,
+    "priority: must be an integer on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90] (10, 15, 20, 25, 30, 40, 50, 70, 90)",
+  );
+}
+
+/** Mirror of validate.rs category_for_priority: ≤10 critical ·
+ *  11–30 high · 31–50 normal · ≥51 low. */
+function categoryForPriority(n: number): string {
+  if (n <= 10) return "critical";
+  if (n <= 30) return "high";
+  if (n <= 50) return "normal";
+  return "low";
+}
+
+/** Mirror of validate.rs band_label_for_priority: the ratified
+ *  bands project to their own labels (15 → expedite, 25 →
+ *  next-up); every other step projects by category. */
+function bandLabelForPriority(n: number): string {
+  if (n === 15) return "expedite";
+  if (n === 25) return "next-up";
+  return `priority/${categoryForPriority(n)}`;
+}
+
+async function verbReprioritize(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs.
+  const workerRaw = str(req["worker"]);
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const to = resolvePriorityOrFail(req["priority"]);
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `reprioritize_task: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `reprioritize_task: task ${taskId} is terminal (${status})`);
+  }
+  const from = row.priority ?? 90;
+  if (from === to) {
+    return ok({ row });
+  }
+  const payload = taskPayload(row);
+  const issue: Json = payload["issue"] ?? null;
+  const repoRaw = payload["repo"];
+  const repo = typeof repoRaw === "string" && repoRaw !== "" ? repoRaw : null;
+  const issueNumber = isObj(issue) ? intOrNull((issue as JsonObject)["number"]) : null;
+  const linked = repo !== null && issueNumber !== null && issueNumber > 0;
+  const category = categoryForPriority(to);
+  const set: Partial<TaskRow> = { priority: to, updated_at: nowIso(env) };
+  if (isObj(row.payload) && "priority" in (row.payload as JsonObject)) {
+    set.payload = { ...payload, priority: to };
+  }
+  if (linked) {
+    set.progress = { ...progressOf(row), reprioritize_sync_pending: true };
+  }
+  const updated = await store.conditionalUpdateTask(taskId, { priority: from, status }, set);
+  if (!updated) {
+    fail(2, `reprioritize_task: task ${taskId} priority changed concurrently; retry`);
+  }
+  if (linked) {
+    const now = nowIso(env);
+    await store.insertReprioritizeSync({
+      task_id: taskId,
+      repo: repo as string,
+      issue: issueNumber as number,
+      category,
+      label: bandLabelForPriority(to),
+      state: "pending",
+      attempts: 0,
+      available_at: now,
+      last_error_class: null,
+      created_at: now,
+      updated_at: now,
+    });
+  }
+  await emitMarked(store, env, actor, row, "reprioritized", {
+    from,
+    to,
+    category,
+    issue,
+    actor,
+    reason,
+    sync: linked ? "github-pending" : "no issue linked",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh });
+}
+
+// ---------------------------------------------------------------------------
+// Quarantine recheck (#18274, slice of #18230): the door port of
+// the native verb_quarantine_recheck (turso_queue/admin.rs,
+// #10648) — every blocked, dep-free row whose recorded error is
+// a claim-path quarantine is re-run through the claim guard (the
+// same claimGuardReason oracle the door's claim path runs); a
+// row whose error no longer reproduces is requeued. Lane-blocked
+// rows are excluded (#10714): a lane block owns the row.
+//
+// The native transition is one snapshot-guarded SQL statement
+// (quarantine_transition.sql: the exact selected row + latest
+// event, lease-free, the latest event a quarantine `blocked`
+// event). The door's seam equivalent is one
+// conditionalUpdateTask guarded on the row's status, recorded
+// error, updated_at and lease-free fields, preceded by the same
+// latest-event check over eventsForTask; a guard failure rotates
+// the row like the native no-write outcomes (a bare updated_at
+// touch, #9609) and reports release_raced.
+// ---------------------------------------------------------------------------
+
+/** Mirror of admin.rs lane_blocked: a lane block recorded in
+ *  progress or result (blocked_via "lane", or a non-empty
+ *  blocker / reason_class). */
+function laneBlocked(row: TaskRow): boolean {
+  const marksLane = (v: Json): boolean => {
+    if (!isObj(v)) return false;
+    const o = v as JsonObject;
+    return (
+      o["blocked_via"] === "lane" ||
+      (typeof o["blocker"] === "string" && o["blocker"] !== "") ||
+      (typeof o["reason_class"] === "string" && o["reason_class"] !== "")
+    );
+  };
+  return marksLane(row.progress) || marksLane(row.result);
+}
+
+type QuarantineVerdict = { kind: "not_applicable" } | { kind: "release" } | { kind: "still"; reason: string };
+
+/** Mirror of admin.rs quarantine_recheck_verdict. */
+function quarantineRecheckVerdict(env: QueueEnv, row: TaskRow): QuarantineVerdict {
+  if (row.status !== "blocked") return { kind: "not_applicable" };
+  if (depBlockActive(row)) return { kind: "not_applicable" };
+  if (laneBlocked(row)) return { kind: "not_applicable" };
+  const recorded = row.last_error ?? "";
+  if (!recorded.startsWith("quarantined by claim path")) return { kind: "not_applicable" };
+  const reason = claimGuardReason(env, row);
+  return reason === null ? { kind: "release" } : { kind: "still", reason };
+}
+
+/** The native transition's latest-event guard: the task's
+ *  newest event is a `blocked` event stamped by the claim-path
+ *  quarantine or by an earlier recheck. */
+async function quarantineProvenanceCurrent(store: QueueStore, taskId: number): Promise<boolean> {
+  const events = await store.eventsForTask(taskId);
+  const last = events[events.length - 1];
+  if (!last || last.kind !== "blocked" || !isObj(last.detail)) return false;
+  const via = (last.detail as JsonObject)["via"];
+  return via === "claim_payload_quarantine" || via === "quarantine_recheck";
+}
+
+/** Rotation touch (#9609): a row the rechecker evaluated and
+ *  left blocked without any other write gets updated_at bumped
+ *  — deliberately no event — so the pass's updated_at window
+ *  advances past it. */
+async function touchRecheckCursor(store: QueueStore, env: QueueEnv, id: number): Promise<void> {
+  const row = await store.getTask(id);
+  if (row !== null && row.status === "blocked") {
+    await store.updateTask(id, { updated_at: nowIso(env) });
+  }
+}
+
+/** Mirror of admin.rs quarantine_recheck_one. Returns the
+ *  outcome name ("released" / "still_quarantined" /
+ *  "not_applicable" / "release_raced"). */
+async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<string> {
+  const recorded = row.last_error ?? "";
+  const verdict = quarantineRecheckVerdict(env, row);
+  if (verdict.kind === "not_applicable") {
+    await touchRecheckCursor(store, env, row.id);
+    return "not_applicable";
+  }
+  if (verdict.kind === "release") {
+    const provenance = await quarantineProvenanceCurrent(store, row.id);
+    const updated =
+      provenance &&
+      (await store.conditionalUpdateTask(
+        row.id,
+        { status: "blocked", last_error: row.last_error, updated_at: row.updated_at, worker_id: null, lease_until: null },
+        { status: "queued", last_error: null, updated_at: nowIso(env) },
+      ));
+    if (!updated) {
+      await touchRecheckCursor(store, env, row.id);
+      return "release_raced";
+    }
+    await emit(store, env, "quarantine-rechecker", row.id, "unblocked", {
+      reason: "recorded claim-path quarantine no longer reproduces; packet passes the claim guard (#10648 recheck)",
+      via: "quarantine_recheck",
+      discarded_error: recorded,
+    });
+    return "released";
+  }
+  if (verdict.reason !== recorded) {
+    const provenance = await quarantineProvenanceCurrent(store, row.id);
+    const updated =
+      provenance &&
+      (await store.conditionalUpdateTask(
+        row.id,
+        { status: "blocked", last_error: row.last_error, updated_at: row.updated_at, worker_id: null, lease_until: null },
+        { last_error: verdict.reason, updated_at: nowIso(env) },
+      ));
+    if (!updated) {
+      await touchRecheckCursor(store, env, row.id);
+      return "release_raced";
+    }
+    await emit(store, env, "quarantine-rechecker", row.id, "blocked", {
+      reason: verdict.reason,
+      via: "quarantine_recheck",
+    });
+  } else {
+    await touchRecheckCursor(store, env, row.id);
+  }
+  return "still_quarantined";
+}
+
+/** Mirror of admin.rs run_quarantine_rechecks: the blocked,
+ *  claim-path-quarantined rows, oldest-updated first. */
+async function runQuarantineRechecks(
+  store: QueueStore,
+  env: QueueEnv,
+  limit: number,
+): Promise<JsonObject> {
+  const all = await store.allTasks();
+  const rows = all
+    .filter((r) => r.status === "blocked" && (r.last_error ?? "").startsWith("quarantined by claim path"))
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
+    .slice(0, Math.max(0, limit));
+  let checked = 0;
+  let released = 0;
+  let stillQuarantined = 0;
+  let raced = 0;
+  for (const row of rows) {
+    const outcome = await quarantineRecheckOne(store, env, row);
+    if (outcome === "released") {
+      checked += 1;
+      released += 1;
+    } else if (outcome === "still_quarantined") {
+      checked += 1;
+      stillQuarantined += 1;
+    } else if (outcome === "release_raced") {
+      raced += 1;
+    }
+  }
+  return { checked, released, still_quarantined: stillQuarantined, raced };
+}
+
+async function verbQuarantineRecheck(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId !== null) {
+    const row = await store.getTask(taskId);
+    if (row === null) return ok({ row: { task_id: taskId, outcome: "no_such_task" } });
+    if (row.status !== "blocked") return ok({ row: { task_id: taskId, outcome: "not_blocked" } });
+    const outcome = await quarantineRecheckOne(store, env, row);
+    const after = await store.getTask(taskId);
+    return ok({ row: { task_id: taskId, outcome, row: after } });
+  }
+  return ok({ row: await runQuarantineRechecks(store, env, intOrNull(req["limit"]) ?? 200) });
+}
+
+// ---------------------------------------------------------------------------
+// Time recheck (#18274, slice of #18230): the door port of the
+// native verb_time_recheck (turso_queue/admin_time.rs, #14212)
+// — a blocked row whose ready_condition is {"kind": "time",
+// "until": …} and whose time has passed is requeued, clearing
+// every wait field the condition owned. Two owners outrank the
+// timer, exactly as they outrank the quarantine rechecker: a
+// dep record (the dep rechecker owns the row) and a lane block.
+// An unparseable `until` is never due, so a malformed condition
+// surfaces instead of releasing early.
+// ---------------------------------------------------------------------------
+
+/** Mirror of admin_time.rs time_until_unix: parse a stored
+ *  ready_condition `until` to unix seconds. Stored values
+ *  arrive as `2026-11-16T00:14:04Z` or with a numeric ±HH:MM
+ *  offset and an optional fractional-seconds part; the head
+ *  must be a full YYYY-MM-DDTHH:MM:SS. Returns null for
+ *  anything else. */
+function timeUntilUnix(raw: string): number | null {
+  let head = raw;
+  let offsetSecs = 0;
+  if (raw.endsWith("Z")) {
+    head = raw.slice(0, -1);
+  } else if (raw.length > 6) {
+    const h = raw.slice(0, raw.length - 6);
+    const off = raw.slice(raw.length - 6);
+    if ((off[0] === "+" || off[0] === "-") && off[3] === ":") {
+      const oh = Number.parseInt(off.slice(1, 3), 10);
+      const om = Number.parseInt(off.slice(4, 6), 10);
+      if (Number.isNaN(oh) || Number.isNaN(om)) return null;
+      offsetSecs = (off[0] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
+      head = h;
+    }
+  }
+  const dot = head.indexOf(".");
+  if (dot >= 0) {
+    const frac = head.slice(dot + 1);
+    if (frac === "" || !/^[0-9]+$/.test(frac)) return null;
+    head = head.slice(0, dot);
+  }
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(head)) return null;
+  const u = parseRfc3339Epoch(`${head}Z`);
+  return u === null ? null : u - offsetSecs;
+}
+
+type TimeVerdict = "not_applicable" | "release" | "not_due";
+
+/** Mirror of admin_time.rs time_recheck_verdict. */
+function timeRecheckVerdict(row: TaskRow, nowUnix: number): TimeVerdict {
+  if (row.status !== "blocked") return "not_applicable";
+  if (depBlockActive(row) || laneBlocked(row)) return "not_applicable";
+  const condition = isObj(row.ready_condition) ? (row.ready_condition as JsonObject) : null;
+  if (condition === null || condition["kind"] !== "time") return "not_applicable";
+  const untilRaw = condition["until"];
+  const until = typeof untilRaw === "string" ? timeUntilUnix(untilRaw) : null;
+  return until !== null && until <= nowUnix ? "release" : "not_due";
+}
+
+/** Mirror of admin_time.rs time_recheck_one. Returns the
+ *  outcome name ("released" / "not_due" / "not_applicable" /
+ *  "release_raced"). */
+async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<string> {
+  const verdict = timeRecheckVerdict(row, env.nowEpoch());
+  if (verdict === "not_applicable") return "not_applicable";
+  if (verdict === "not_due") return "not_due";
+  const condition: Json = isObj(row.ready_condition) ? (row.ready_condition as Json) : null;
+  const updated = await store.conditionalUpdateTask(
+    row.id,
+    { status: "blocked" },
+    { status: "queued", not_before: null, park_kind: null, wait_kind: null, ready_condition: null, updated_at: nowIso(env) },
+  );
+  if (!updated) return "release_raced";
+  await emit(store, env, "time-rechecker", row.id, "unblocked", {
+    reason: "blocked until a time that has passed; the wait lapsed (#14212)",
+    via: "time_recheck",
+    discarded_condition: condition,
+  });
+  return "released";
+}
+
+/** Mirror of admin_time.rs run_time_rechecks: every blocked
+ *  row carrying a time ready_condition, oldest-updated first. */
+async function runTimeRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
+  const all = await store.allTasks();
+  const rows = all
+    .filter(
+      (r) =>
+        r.status === "blocked" &&
+        isObj(r.ready_condition) &&
+        (r.ready_condition as JsonObject)["kind"] === "time",
+    )
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
+    .slice(0, Math.max(0, limit));
+  let checked = 0;
+  let released = 0;
+  let notDue = 0;
+  let raced = 0;
+  for (const row of rows) {
+    const outcome = await timeRecheckOne(store, env, row);
+    if (outcome === "released") {
+      checked += 1;
+      released += 1;
+    } else if (outcome === "not_due") {
+      checked += 1;
+      notDue += 1;
+    } else if (outcome === "release_raced") {
+      raced += 1;
+    }
+  }
+  return { checked, released, not_due: notDue, raced };
+}
+
+async function verbTimeRecheck(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId !== null) {
+    const row = await store.getTask(taskId);
+    if (row === null) return ok({ row: { task_id: taskId, outcome: "no_such_task" } });
+    if (row.status !== "blocked") return ok({ row: { task_id: taskId, outcome: "not_blocked" } });
+    const outcome = await timeRecheckOne(store, env, row);
+    const after = await store.getTask(taskId);
+    return ok({ row: { task_id: taskId, outcome, row: after } });
+  }
+  return ok({ row: await runTimeRechecks(store, env, intOrNull(req["limit"]) ?? 200) });
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
 
@@ -4873,6 +5300,13 @@ export const QUEUE_VERBS = [
   // #18282: manual-only-update — the update/recheck family's
   // second slice (slice of #18230).
   "manual-only-update",
+  // #18274: reprioritize + the recheck pair — the update/recheck
+  // family's remaining door slices (slice of #18230);
+  // resume-update and resolution-backfill stay native-only
+  // pending their store column extensions.
+  "reprioritize",
+  "quarantine-recheck",
+  "time-recheck",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4972,6 +5406,12 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbRepair(store, env, req);
       case "manual-only-update":
         return await verbManualOnlyUpdate(store, env, req);
+      case "reprioritize":
+        return await verbReprioritize(store, env, req);
+      case "quarantine-recheck":
+        return await verbQuarantineRecheck(store, env, req);
+      case "time-recheck":
+        return await verbTimeRecheck(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

@@ -48,6 +48,7 @@ import type {
   OutboxSnapshot,
   LinkRow,
   NoteRow,
+  ReprioritizeSyncRow,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -60,6 +61,10 @@ import {
   LINK_INSERT_COLS,
   NOTE_COLS,
   NOTE_INSERT_COLS,
+  REPRIORITIZE_SYNC_COLS,
+  REPRIORITIZE_SYNC_INSERT_COLS,
+  encodeReprioritizeSyncValue,
+  readReprioritizeSync,
   TASK_COLS,
   TASK_INSERT_COLS,
   encodeNoteLinkValue,
@@ -811,6 +816,20 @@ export class HranaQueueStore implements QueueStore {
       removedAt, removedBy, id,
     );
     return res.affectedRowCount === 1;
+  }
+
+  async insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = REPRIORITIZE_SYNC_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    const res = await this.exec(
+      `INSERT INTO reprioritize_sync_outbox (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeReprioritizeSyncValue(c, rec[c])),
+    );
+    const id = res.lastInsertRowId ?? failWhere("insertReprioritizeSync lost the inserted row id");
+    const { rows } = await this.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = ?`, id);
+    if (rows.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
+    return readReprioritizeSync(rows[0] as Record<string, unknown>);
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

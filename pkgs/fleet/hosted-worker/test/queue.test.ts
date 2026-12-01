@@ -1593,3 +1593,219 @@ test("manual-only-update: bound worker path, terminal refusal, usage errors (#18
   assert.equal(missing["ok"], false);
   assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
 });
+
+// ---------------------------------------------------------------------------
+// Reprioritize + the recheck pair (#18274, slice of #18230): the
+// door ports of the native verb_reprioritize
+// (turso_queue/lifecycle.rs), verb_quarantine_recheck and
+// verb_time_recheck (turso_queue/admin.rs / admin_time.rs).
+// Oracles mirror the native contracts: the v1 profile resolution
+// and its error strings, the CAS + sync-intent side effects, the
+// claim-guard verdict for quarantined rows, and the time
+// condition's due test over both stored timestamp shapes.
+// ---------------------------------------------------------------------------
+
+test("reprioritize: change lands with marks, sync intent and pending flag (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7801));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  assert.equal((enq["row"] as JsonObject)["priority"], 30);
+  const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, worker: "alice", priority: 15, reason: "expedite it" });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  const row = res["row"] as JsonObject;
+  assert.equal(row["priority"], 15);
+  assert.equal(((row["progress"] as JsonObject)["reprioritize_sync_pending"]), true);
+  const sync = store.reprioritizeSyncRows();
+  assert.equal(sync.length, 1);
+  assert.equal(sync[0]!["repo"], "developing-today/code");
+  assert.equal(sync[0]!["issue"], 7801);
+  assert.equal(sync[0]!["category"], "high");
+  assert.equal(sync[0]!["label"], "expedite");
+  assert.equal(sync[0]!["state"], "pending");
+  const events = await store.eventsForTask(id);
+  const ev = events.filter((e) => e.kind === "reprioritized");
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0]!.detail["from"], 30);
+  assert.equal(ev[0]!.detail["to"], 15);
+  assert.equal(ev[0]!.detail["category"], "high");
+  assert.equal(ev[0]!.detail["sync"], "github-pending");
+  assert.equal(ev[0]!.detail["actor"], "alice");
+  assert.equal(ev[0]!.detail["reason"], "expedite it");
+});
+
+test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7802));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const noop = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 30 });
+  assert.equal(noop["ok"], true, JSON.stringify(noop));
+  assert.equal((await store.eventsForTask(id)).filter((e) => e.kind === "reprioritized").length, 0);
+  assert.equal(store.reprioritizeSyncRows().length, 0);
+
+  const offProfile = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 42 });
+  assert.equal(offProfile["ok"], false);
+  assert.ok(String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"), String(offProfile["error"]));
+  const notNumeric = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "high" });
+  assert.equal(notNumeric["ok"], false);
+  assert.ok(String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"), String(notNumeric["error"]));
+  const asString = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "20" });
+  assert.equal(asString["ok"], true, JSON.stringify(asString));
+  assert.equal((asString["row"] as JsonObject)["priority"], 20);
+
+  const missing = await verb(store, hostedEnv(), "reprioritize", { task_id: 99999, priority: 20 });
+  assert.equal(missing["ok"], false);
+  assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
+
+  // A queue-only task (no repo/issue in its payload): the change
+  // lands, the event names the absent link, no sync intent.
+  const plain = await store.insertTask({
+    ...(await store.getTask(id))!,
+    id: undefined as unknown as number,
+    dedupe_key: "queue-only:7803",
+    payload: { schema: "repo-task/v1" },
+    priority: 40,
+    status: "queued",
+    worker_id: null,
+  });
+  const q = await verb(store, hostedEnv(), "reprioritize", { task_id: plain.id, priority: 70 });
+  assert.equal(q["ok"], true, JSON.stringify(q));
+  const qEvents = (await store.eventsForTask(plain.id)).filter((e) => e.kind === "reprioritized");
+  assert.equal(qEvents.length, 1);
+  assert.equal(qEvents[0]!.detail["sync"], "no issue linked");
+  assert.equal(qEvents[0]!.detail["category"], "low");
+  assert.equal(store.reprioritizeSyncRows().length, 1); // only the linked task's row
+
+  await store.updateTask(id, { status: "done" });
+  const terminal = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 20 });
+  assert.equal(terminal["ok"], false);
+  assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
+});
+
+test("quarantine-recheck: a quarantine that no longer reproduces releases the row (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7804));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  await store.updateTask(id, {
+    status: "blocked",
+    last_error: "quarantined by claim path: payload missing/empty (#5444)",
+  });
+  await store.appendEvent(null, id, "blocked", { reason: "quarantined by claim path: payload missing/empty (#5444)", via: "claim_payload_quarantine" }, iso(clock));
+  const res = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  const row = res["row"] as JsonObject;
+  assert.equal(row["outcome"], "released");
+  const after = (row["row"] as JsonObject);
+  assert.equal(after["status"], "queued");
+  assert.equal(after["last_error"], null);
+  const events = await store.eventsForTask(id);
+  const unblocked = events.filter((e) => e.kind === "unblocked");
+  assert.equal(unblocked.length, 1);
+  assert.equal(unblocked[0]!.worker_id, "quarantine-rechecker");
+  assert.equal(unblocked[0]!.detail["via"], "quarantine_recheck");
+  assert.equal(
+    unblocked[0]!.detail["discarded_error"],
+    "quarantined by claim path: payload missing/empty (#5444)",
+  );
+});
+
+test("quarantine-recheck: a reproducing quarantine refreshes the recorded error; the pass counts outcomes (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7805));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  // Break the packet (empty payload) so the guard still refuses,
+  // with a stale recorded reason the recheck must refresh.
+  await store.updateTask(id, {
+    status: "blocked",
+    payload: {},
+    last_error: "quarantined by claim path: an older wording",
+  });
+  await store.appendEvent(null, id, "blocked", { reason: "quarantined by claim path: an older wording", via: "claim_payload_quarantine" }, iso(clock));
+  const one = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal(one["ok"], true, JSON.stringify(one));
+  const oneRow = one["row"] as JsonObject;
+  assert.equal(oneRow["outcome"], "still_quarantined");
+  assert.equal(
+    (oneRow["row"] as JsonObject)["last_error"],
+    "quarantined by claim path: payload missing/empty (#5444)",
+  );
+  const blockedEvents = (await store.eventsForTask(id)).filter((e) => e.kind === "blocked");
+  assert.equal(blockedEvents[blockedEvents.length - 1]!.detail["via"], "quarantine_recheck");
+
+  const pass = await verb(store, hostedEnv(), "quarantine-recheck", {});
+  assert.equal(pass["ok"], true, JSON.stringify(pass));
+  const counts = pass["row"] as JsonObject;
+  assert.equal(counts["checked"], 1);
+  assert.equal(counts["still_quarantined"], 1);
+  assert.equal(counts["released"], 0);
+
+  const missing = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: 99999 });
+  assert.equal((missing["row"] as JsonObject)["outcome"], "no_such_task");
+  const enq3 = await enqueue(store, nativeEnv(), fixPacket(7809));
+  const id3 = (enq3["row"] as JsonObject)["id"] as number;
+  const notBlocked = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id3 });
+  assert.equal((notBlocked["row"] as JsonObject)["outcome"], "not_blocked");
+});
+
+test("time-recheck: a lapsed time condition requeues and clears the wait fields (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7806));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  await store.updateTask(id, {
+    status: "blocked",
+    not_before: "2025-12-01T00:00:00Z",
+    park_kind: "until_time",
+    wait_kind: "time",
+    ready_condition: { kind: "time", until: "2025-12-31T23:59:59Z" },
+  });
+  const res = await verb(store, hostedEnv(), "time-recheck", { task_id: id });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  const row = res["row"] as JsonObject;
+  assert.equal(row["outcome"], "released");
+  const after = row["row"] as JsonObject;
+  assert.equal(after["status"], "queued");
+  assert.equal(after["not_before"], null);
+  assert.equal(after["park_kind"], null);
+  assert.equal(after["wait_kind"], null);
+  assert.equal(after["ready_condition"], null);
+  const unblocked = (await store.eventsForTask(id)).filter((e) => e.kind === "unblocked");
+  assert.equal(unblocked.length, 1);
+  assert.equal(unblocked[0]!.worker_id, "time-rechecker");
+  assert.equal(unblocked[0]!.detail["via"], "time_recheck");
+  assert.deepEqual(unblocked[0]!.detail["discarded_condition"], { kind: "time", until: "2025-12-31T23:59:59Z" });
+});
+
+test("time-recheck: not-due, offset/fraction shapes, malformed until, and the pass (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7807));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  await store.updateTask(id, {
+    status: "blocked",
+    ready_condition: { kind: "time", until: "2026-06-01T00:00:00Z" },
+  });
+  const future = await verb(store, hostedEnv(), "time-recheck", { task_id: id });
+  assert.equal((future["row"] as JsonObject)["outcome"], "not_due");
+  assert.equal((await store.getTask(id))?.status, "blocked");
+
+  // The offset + fraction stored shape: 2025-12-31T23:30 at
+  // -00:30 is 2026-01-01T00:00:00Z — exactly the test clock, so
+  // the condition is due (until <= now).
+  await store.updateTask(id, {
+    ready_condition: { kind: "time", until: "2025-12-31T23:30:00.500-00:30" },
+  });
+  const offset = await verb(store, hostedEnv(), "time-recheck", { task_id: id });
+  assert.equal((offset["row"] as JsonObject)["outcome"], "released", JSON.stringify(offset));
+
+  const enq2 = await enqueue(store, nativeEnv(), fixPacket(7808));
+  const id2 = (enq2["row"] as JsonObject)["id"] as number;
+  await store.updateTask(id2, {
+    status: "blocked",
+    ready_condition: { kind: "time", until: "not a timestamp" },
+  });
+  const malformed = await verb(store, hostedEnv(), "time-recheck", { task_id: id2 });
+  assert.equal((malformed["row"] as JsonObject)["outcome"], "not_due");
+  const pass = await verb(store, hostedEnv(), "time-recheck", {});
+  const counts = pass["row"] as JsonObject;
+  assert.equal(counts["checked"], 1);
+  assert.equal(counts["not_due"], 1);
+  assert.equal(counts["released"], 0);
+});
