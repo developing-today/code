@@ -1816,6 +1816,23 @@
       "notes": "Truthed by #17875: both this suite and pm-stack.grist.choice-options run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites' (the registered job_step names 'Python claimant test step' / 'Python Grist test step' do not exist in the workflow), and a successful post-change run is now evidenced — pm-stack-tests run 46528348927 concluded success overall with that step successful, read firsthand from the jobs API. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.claimant.test-claimant",
+      "paths": [
+        "pm-stack/opencode-claimant/test_claimant.py",
+        "pm-stack/opencode-claimant/test/test_claimant.py"
+      ],
+      "invocation": "python3 -m unittest pm-stack/opencode-claimant/test_claimant.py pm-stack/opencode-claimant/test/test_claimant.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test claimant and grist Python suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [7670, 18061],
+      "notes": "Registered by #18061: both test_claimant suites (#7670) run in the same pm-stack-tests.yml step as pm-stack.claimant.poll, whose entry names only test_poll.py; no claimant entry named either file, so the suites were invisible to the registry."
+    },
+    {
       "id": "pm-stack.claimant.explicit-dispatch",
       "paths": [
         "pm-stack/opencode-claimant/test_launch_one.py",
@@ -2124,7 +2141,11 @@
       "paths": [
         "pkgs/cold-store-reaper/worker/test/run-local-proof.mjs",
         "pkgs/cold-store-reaper/worker/test/range-ignored.test.mjs",
-        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs"
+        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response-properties.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/job-body.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/version-route.test.mjs"
       ],
       "invocation": "cd pkgs/cold-store-reaper/worker && npm ci && npm test",
       "venue": {
@@ -2135,7 +2156,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18060],
+      "notes": "Paths truthed up by #18060: the entry named only 3 of the 7 files the venue runs — the worker-proof job's npm test script in pkgs/cold-store-reaper/worker/package.json also executes token-response.test.mjs, token-response-properties.test.mjs, job-body.test.mjs and version-route.test.mjs, which are now named."
     },
     {
       "id": "lab-ops-hub",
@@ -2795,6 +2817,45 @@
         "pkgs/atlas-search/crates/atlas-core/tests/parity.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/id_publication_conformance.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/repo_docs.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/aggregate.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/boundary_wiring.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_fingerprint.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_first_observed.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_profile.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_provenance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_unpushed.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/citation_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/classify.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/content_stores.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/derived_visibility.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/derived_visibility_federation.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/diagnostic_fixture.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/disclosure.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/embedding_identity.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/eval_cli.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/exit_codes.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/flags.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/gate.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/github_comments_checkpoint.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/join.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/manifest.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/placement_model.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/plain_tree_detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/remediation.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/reports.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/row_detection.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/shards.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/source_registry.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/stage.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/version_output.rs",
+        "pkgs/atlas-search/crates/atlas-search/tests/version_output.rs",
         "pkgs/atlas-search/crates/**/src/**"
       ],
       "invocation": "cd pkgs/atlas-search && cargo test --workspace --all-targets",
@@ -2806,7 +2867,23 @@
       },
       "status": "mapped",
       "phase2_issue": 6185,
-      "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot)."
+      "related_issues": [18058],
+      "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot).",
+      "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests — 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
+    },
+    {
+      "id": "atlas-search.github-comments-oracle",
+      "paths": ["pkgs/atlas-search/tests/test_github_comments_checkpoint.py"],
+      "invocation": "cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments && python3 -I pkgs/atlas-search/tests/test_github_comments_checkpoint.py pkgs/atlas-search/target/debug/atlas-github-comments",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-pr.yml",
+        "job_step": "atlas-search / Run the GitHub-comments checkpoint oracle against the built collector",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17794, 18058],
+      "notes": "Registered by #18058: the checkpoint oracle (#17794) is wired in atlas-search-pr.yml, which builds the collector CLI and passes it as argv[1]; the atlas-search.python entry (venue atlas-search-python-tests.yml) explicitly excluded it as not its venue, and no other entry named it, so it was invisible to the registry."
     },
     {
       "id": "atlas-search.python",
@@ -2873,7 +2950,13 @@
     },
     {
       "id": "fleet.rust",
-      "paths": ["pkgs/fleet/crates/**/src/**", "pkgs/fleet/crates/*/tests/*.rs"],
+      "paths": [
+        "pkgs/fleet/crates/**/src/**",
+        "pkgs/fleet/crates/*/tests/*.rs",
+        "pkgs/fleet/crates/fleet-queue/tests/implementation_repo_sql.py",
+        "pkgs/fleet/crates/fleet-queue/tests/quarantine_atomic_sql.py",
+        "pkgs/fleet/crates/fleet-queue/tests/claim_contention.py"
+      ],
       "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked",
       "venue": {
         "workflow": ".github/workflows/fleet-rust-tests.yml",
@@ -2882,7 +2965,22 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [8941]
+      "related_issues": [8941, 18063],
+      "notes": "Paths truthed up by #18063: three fleet-queue Python SQL regressions ship as test data executed by Rust test harnesses in crates/fleet-queue/src/turso_queue.rs (implementation_repo_sql_and_budget_matrix, quarantine_atomic_sql_10671, claim_contention_sql_oracle_13602) and are now named; the fourth, bundle_cap_sql.py, is run by no harness and is registered separately as fleet-queue.bundle-cap-sql with its own venue."
+    },
+    {
+      "id": "fleet-queue.bundle-cap-sql",
+      "paths": ["pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py"],
+      "invocation": "python3 -I pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "fleet-queue bundle-cap SQL oracle (#18063)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [11333, 18063],
+      "notes": "Registered and wired by #18063: the behavioural bundle-cap counting oracle for BUNDLE_CLAIM_COUNT_SQL (#11333) was invoked by no harness — its Rust sibling test bundle_cap_count_sql_counts_only_ordinary_picks_11333 asserts the SQL string statically and cites this file as where the behavioural run lives, but nothing executed it. fleet-python-tests.yml now runs it as its own fail-loud step."
     },
     {
       "id": "pmo.contract-conformance",
