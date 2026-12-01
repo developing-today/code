@@ -759,6 +759,25 @@
       "notes": "Registered by #17941: the fleet-queue-backup systemd entry-point suites (5 files at registration: export arguments, export run record, install-units main-checkout, install-units worktree, update checkout) were already wired in the dedicated fleet-queue-backup-tests.yml workflow (job test, step 'systemd entry-point tests (#17723)' runs every systemd/test-*.sh file under bash and fails on zero matches) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "infra.github-backup.systemd",
+      "paths": [
+        "infra/github-backup/systemd/drain-wrapper.test.sh",
+        "infra/github-backup/systemd/test-freshness-arguments.sh",
+        "infra/github-backup/systemd/test-r2-arguments.sh",
+        "infra/github-backup/systemd/test-rehost-arguments.sh"
+      ],
+      "invocation": "bash infra/github-backup/systemd/drain-wrapper.test.sh; bash infra/github-backup/systemd/test-freshness-arguments.sh; bash infra/github-backup/systemd/test-r2-arguments.sh; bash infra/github-backup/systemd/test-rehost-arguments.sh (each step test -f guards its file first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drain-wrapper credential fallback tests (#5222) + Run github-backup freshness/r2/rehost argument contract tests (#17724)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [5222, 17724, 18026],
+      "notes": "Registered by #18026 (boundary-external census remainder, lane 0900-IU): the github-backup systemd argument-contract suites (4 files at registration: drain-wrapper credential fallback, freshness arguments, r2 arguments, rehost arguments) were already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, four dedicated steps each bash-ing one file after a test -f guard) but had no registry row at all — the family's python and worker suites are registered (github-backup.python/.worker/.rehost-worker) while these shell suites were not, and the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.worktree-reaper",
       "paths": ["infra/worktree-reaper/tests/test_worktree_reaper.py"],
       "invocation": "python3 -m unittest discover -s infra/worktree-reaper/tests -p test_worktree_reaper.py -v",
