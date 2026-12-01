@@ -644,6 +644,12 @@ export class Edge {
       if (shared.own && away) return new Stamped(shared.data, shared.at, REFUSED_READ);
       return new Stamped(shared.data, shared.at, this.confirmed["sessions"]?.error ?? null);
     }
+    // One machine reporting: its copy is served exactly as it was
+    // reported — the by-machine shape appears only when a second
+    // machine's sessions join it.
+    if (parts.length === 1) {
+      return new Stamped(parts[0].data, parts[0].at, this.confirmed["sessions"]?.error ?? null);
+    }
     const moving: Record<string, unknown>[] = [];
     const waiting: Record<string, unknown>[] = [];
     const machines: { name: string; moving: number; waiting: number }[] = [];
