@@ -741,6 +741,20 @@
       "notes": "Truthed by #17858: the pacing regression suite was already wired in scripts-test.yml (dedicated step running unittest discover over infra/fleet-paperwork/tests) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "infra.fleet-queue-backup.systemd",
+      "paths": ["infra/fleet-queue-backup/systemd/test-*.sh"],
+      "invocation": "for t in infra/fleet-queue-backup/systemd/test-*.sh; do bash \"$t\"; done (zero matched files fails the step)",
+      "venue": {
+        "workflow": ".github/workflows/fleet-queue-backup-tests.yml",
+        "job_step": "test / systemd entry-point tests (#17723)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [17723, 17941],
+      "notes": "Registered by #17941: the fleet-queue-backup systemd entry-point suites (5 files at registration: export arguments, export run record, install-units main-checkout, install-units worktree, update checkout) were already wired in the dedicated fleet-queue-backup-tests.yml workflow (job test, step 'systemd entry-point tests (#17723)' runs every systemd/test-*.sh file under bash and fails on zero matches) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.worktree-reaper",
       "paths": ["infra/worktree-reaper/tests/test_worktree_reaper.py"],
       "invocation": "python3 -m unittest discover -s infra/worktree-reaper/tests -p test_worktree_reaper.py -v",
