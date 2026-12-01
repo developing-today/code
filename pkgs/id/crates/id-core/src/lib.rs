@@ -36,6 +36,7 @@ pub mod connectivity;
 pub mod content_id;
 pub mod discovery;
 pub mod durable_write;
+pub mod existence_receipt;
 pub mod frames;
 pub mod freshness;
 pub mod graph;
@@ -74,6 +75,7 @@ pub mod sanctions_store;
 pub mod seed_phrase;
 pub mod signed_envelope;
 pub mod social_object;
+pub mod stream_record;
 pub mod swarm;
 pub mod sync_method;
 pub mod text;
@@ -85,6 +87,8 @@ pub mod typed_value;
 mod unicode;
 pub use unicode::is_format_char;
 pub mod waiting;
+pub mod world_definition;
+pub mod world_key_status;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
