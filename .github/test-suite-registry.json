@@ -755,6 +755,34 @@
       "notes": "Truthed by #17850: the reaper safety-gate suite was already wired in the dedicated worktree-reaper-tests.yml workflow (job tests asserts the file exists and fails on zero unittest discovery before running the suite) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "infra.worktree-janitor",
+      "paths": ["infra/worktree-janitor/tests/test_worktree_janitor.py"],
+      "invocation": "python3 infra/worktree-janitor/tests/test_worktree_janitor.py",
+      "venue": {
+        "workflow": ".github/workflows/worktree-janitor.yml",
+        "job_step": "test / Run deletion-safety tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17934],
+      "notes": "Registered by #17934: the janitor deletion-safety suite was already wired in the dedicated worktree-janitor.yml workflow (job test asserts the file exists before running it; scheduled main runs green 2026-11-30T20:28:12Z and 2026-11-29T16:27:04Z, Actions API read by lane 0900-HX) but had no registry entry in any status. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "infra.pm-cloudflare",
+      "paths": ["infra/pm-cloudflare/test_apply.py"],
+      "invocation": "python3 -I infra/pm-cloudflare/test_apply.py -v",
+      "venue": {
+        "workflow": ".github/workflows/pm-cloudflare-config.yml",
+        "job_step": "validate / Validate repository applier and laptop tunnel boundary",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17936],
+      "notes": "Registered by #17936: the pm-cloudflare applier suite was already wired in pm-cloudflare-config.yml (validate job, state and model tests; latest main run green 2026-11-28T12:56:59Z, Actions API read by lane 0900-HX) but had no registry entry in any status. The same step also runs pm-stack/console/scripts/test_expose.py, which is registered under the pm-stack console entry. infra/pm-cloudflare/test_model.py is not invoked by any workflow and is not in this entry's paths. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.cargo-target-janitor",
       "paths": ["infra/cargo-target-janitor/tests/test_cargo_target_janitor.py"],
       "invocation": "python3 infra/cargo-target-janitor/tests/test_cargo_target_janitor.py",
@@ -1394,6 +1422,20 @@
       "status": "mapped",
       "related_issues": [6178],
       "notes": "Workflow YAML also has a push-to-main path filter; no trigger changes are part of Phase 1."
+    },
+    {
+      "id": "agent-backup.turso-client",
+      "paths": ["pkgs/agent-backup/test_turso_client.py"],
+      "invocation": "python3 -I pkgs/agent-backup/test_turso_client.py -v",
+      "venue": {
+        "workflow": ".github/workflows/agent-backup-tests.yml",
+        "job_step": "agent-backup-tests / Run the turso_client session regression suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17802, 17935],
+      "notes": "Registered by #17935: the turso_client session regression suite (wired for #17802; the step asserts the file exists before running it; scheduled main run green 2026-11-30T20:15:49Z, Actions API read by lane 0900-HX) had no registry entry in any status — only the sibling shell suite is registered as agent-backup.shell. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "openai-cred-watchdog.python",
