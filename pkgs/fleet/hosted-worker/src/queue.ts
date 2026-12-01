@@ -4403,6 +4403,254 @@ async function verbLinkList(store: QueueStore, env: QueueEnv, req: Req): Promise
 }
 
 // ---------------------------------------------------------------------------
+// Repair (#18272, slice of #18230): the door port of the native
+// repair verb (turso_queue/repair.rs, #13191) — in-place repair
+// of quarantined / malformed task packets. The update/recheck
+// family's first slice: repair is self-contained (one task, no
+// sweep machinery, no GitHub-sync side effect).
+//
+// The contract is the native one, unchanged: run the packet
+// validators (the same validatePacket oracle the claim guard
+// runs) and fix only defect classes whose correct value can be
+// re-derived by performing the check the field attests to —
+// today the dedupe stamp (payload.dedupe checked_at/basis),
+// repaired by re-performing the dedupe check live. Anything else
+// is unrepairable: the verb fails, lists the defects, and mutates
+// nothing. Repairs are computed and re-validated in memory first;
+// the write lands only when the repaired packet passes validation
+// clean, as one status-guarded conditional update plus the
+// `repaired` timeline event.
+//
+// State rules (native parity): repair loads a task in a
+// non-terminal state (blocked, queued, parked, handed_off); a
+// claimed task is never mutated under its worker; cancelled and
+// failed tasks stay revive's job. On success a blocked task
+// returns to queued, or stays blocked with its recorded deps and
+// holds intact when it carries them; the quarantine error is
+// discarded.
+//
+// One transport divergence, by construction: the native verb
+// wraps the repair in one libsql transaction and reconciles a
+// lost COMMIT response by operation id (#13579). The door's
+// store seam has no multi-statement transaction; the
+// status-guarded conditionalUpdateTask is the atomic unit here
+// (the same seam every other door verb writes through), so a
+// state change mid-repair refuses the write instead of landing
+// it, and there is no commit outcome to reconcile.
+// ---------------------------------------------------------------------------
+
+/** The basis a repair stamp records: the repair verb performed
+ * the dedupe check itself, at repair time (#13191). Mirror of
+ * REPAIR_DEDUPE_BASIS in turso_queue/repair.rs. */
+const REPAIR_DEDUPE_BASIS =
+  "fleet queue repair: dedupe re-checked live at repair time; no other live task holds this work identity or dedupe key";
+
+/** Mirror of DEDUPE_STAMP_ERROR in the native validate.rs: the
+ * one defect class repair can fix. The string is the validator's
+ * own (queue-validate.ts pushes it literally). */
+const DEDUPE_STAMP_ERROR = "payload.dedupe: must have checked_at and basis as non-empty strings";
+
+const QUARANTINE_PREFIX = "quarantined by claim path";
+
+/** #13579: an independent hold on a blocked row. A lane or manual
+ * block records its blocker and reason in progress, and a
+ * dependency block keeps a live dep record; any of these must
+ * survive a payload repair. */
+function repairHoldActive(row: TaskRow): boolean {
+  const progress = progressOf(row);
+  return (
+    depBlockActive(row) ||
+    progress["blocked_via"] !== undefined ||
+    progress["blocker"] !== undefined ||
+    progress["reason_class"] !== undefined
+  );
+}
+
+/** Another live, valid task holding this row's dedupe key in the
+ * same queue, if any. The key half of the dedupe re-check: a
+ * quarantined (invalid) row never counts as a holder — it
+ * carries no servable work, the same rule the enqueue identity
+ * check applies (#10627) — and the candidate never counts
+ * itself. */
+async function liveDedupeKeyHolder(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<TaskRow | null> {
+  const key = row.dedupe_key ?? "";
+  if (key === "") return null;
+  const rows = await store.tasksByDedupe(row.queue, key);
+  for (const r of rows) {
+    if (r.id === row.id) continue;
+    if (!LIVE_STATUSES.includes(r.status)) continue;
+    if (claimGuardReason(env, r) === null) return r;
+  }
+  return null;
+}
+
+async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? 0;
+  const worker = str(req["worker"]) ?? "";
+  const reason = str(req["reason"]) ?? "";
+  const dryRun = req["dry_run"] === true;
+  const opId = `repair:${taskId}:${nowIso(env)}:${worker}`;
+  const row = await store.getTask(taskId);
+  if (row === null) fail(5, `repair_task: task ${taskId} does not exist`);
+  const status = row.status;
+  if (status === "claimed") {
+    const holder = row.worker_id !== null && row.worker_id !== "" ? row.worker_id : "a worker";
+    fail(5, `repair_task: task ${taskId} is claimed by ${holder}; repair never mutates a task a worker holds`);
+  }
+  if (status === "cancelled" || status === "failed") {
+    fail(
+      5,
+      `repair_task: task ${taskId} is ${status}; repair does not restore a ${status} task — revive it first (\`fleet queue revive ${taskId}\`), then repair`,
+    );
+  }
+  if (status === "done") {
+    fail(5, `repair_task: task ${taskId} is done (terminal); there is nothing to repair`);
+  }
+  if (!["blocked", "queued", "parked", "handed_off"].includes(status)) {
+    fail(5, `repair_task: task ${taskId} is ${status}; repair does not handle that state`);
+  }
+  // The defect list is the claim guard's own oracle, itemized:
+  // claim and repair can never disagree about what is broken.
+  const [defects] = validatePacket(row as unknown as Json, env.nowEpoch());
+  if (defects.length === 0) {
+    return ok({
+      row: { task_id: taskId, outcome: "no_defects", defects, repairs: [], dry_run: dryRun, status, row },
+    });
+  }
+  const unrepairable = defects.filter((d) => d !== DEDUPE_STAMP_ERROR);
+  if (unrepairable.length > 0) {
+    fail(
+      5,
+      `repair_task: task ${taskId} has defects repair cannot fix: ${unrepairable.join("; ")}; repairs never invent content, and nothing was changed`,
+    );
+  }
+  // The one repairable class today: the dedupe stamp.
+  // Re-perform the dedupe check live before stamping.
+  const checks: string[] = [];
+  const identity = workIdentity(row);
+  if (identity !== null) {
+    const holder = await liveIdentityHolder(store, env, identity);
+    if (holder !== null) {
+      fail(
+        5,
+        `repair_task: task ${taskId}: dedupe re-check found a live duplicate — task ${holder.id} already holds work identity ${identity.key} (status ${holder.status}, queue ${holder.queue}); stamping checked_at/basis would be a false attestation, and nothing was changed`,
+      );
+    }
+    checks.push(`work identity ${identity.key}`);
+  }
+  const keyHolder = await liveDedupeKeyHolder(store, env, row);
+  if (keyHolder !== null) {
+    fail(
+      5,
+      `repair_task: task ${taskId}: dedupe re-check found a live duplicate — task ${keyHolder.id} already holds dedupe key ${row.dedupe_key ?? ""} in this queue (status ${keyHolder.status}); stamping checked_at/basis would be a false attestation, and nothing was changed`,
+    );
+  }
+  if ((row.dedupe_key ?? "") !== "") {
+    checks.push(`dedupe key ${row.dedupe_key ?? ""}`);
+  }
+  if (checks.length === 0) {
+    fail(
+      5,
+      `repair_task: task ${taskId} carries neither a work identity nor a dedupe key; the dedupe stamp cannot be honestly re-derived, and nothing was changed`,
+    );
+  }
+  // Stamp in memory, then re-validate the whole packet: the
+  // write below happens only for a packet that passes clean, so
+  // a repair can never leave a half-fixed row.
+  const stamp = nowIso(env);
+  const payload = taskPayload(row);
+  if (!isObj(row.payload)) {
+    fail(5, `repair_task: task ${taskId}: payload is not an object; nothing was changed`);
+  }
+  const repairedPayload = clone(payload);
+  const dedupeRaw = repairedPayload["dedupe"];
+  const dedupe: JsonObject = isObj(dedupeRaw) ? dedupeRaw : {};
+  dedupe["checked_at"] = stamp;
+  dedupe["basis"] = REPAIR_DEDUPE_BASIS;
+  repairedPayload["dedupe"] = dedupe;
+  const repairedRow: TaskRow = { ...row, payload: repairedPayload };
+  const [errors] = validatePacket(repairedRow as unknown as Json, env.nowEpoch());
+  if (errors.length > 0) {
+    fail(5, `repair_task: task ${taskId}: repaired packet still fails validation: ${errors.join("; ")}; nothing was changed`);
+  }
+  const guard = claimGuardReason(env, repairedRow);
+  if (guard !== null) {
+    fail(5, `repair_task: task ${taskId}: repaired packet still fails the claim guard: ${guard}; nothing was changed`);
+  }
+  const repairs = [
+    {
+      field: "payload.dedupe",
+      defect: DEDUPE_STAMP_ERROR,
+      action: "stamped checked_at/basis by re-performing the dedupe check live",
+      checked_at: stamp,
+      basis: REPAIR_DEDUPE_BASIS,
+      checks,
+    },
+  ];
+  // Restore: a blocked task with a dep record stays blocked on
+  // its deps (the dep rechecker owns its release); any other
+  // blocked task returns to queued. The quarantine error is
+  // discarded — the packet it named is fixed. A non-blocked task
+  // keeps its state and any unrelated recorded error.
+  // #13579: a blocked row is released only on positive
+  // claim-quarantine provenance with no independent hold
+  // (lane/manual block metadata, or a live dep block). Any other
+  // blocked row keeps its status, error and metadata.
+  const recordedError = row.last_error ?? "";
+  const quarantined = recordedError.startsWith(QUARANTINE_PREFIX);
+  const restoreStatus = status === "blocked" ? (quarantined && !repairHoldActive(row) ? "queued" : "blocked") : status;
+  const newError: string | null =
+    restoreStatus === "blocked" ? (recordedError !== "" ? recordedError : null) : quarantined || recordedError === "" ? null : recordedError;
+  if (dryRun) {
+    return ok({
+      row: {
+        task_id: taskId,
+        outcome: "dry_run",
+        defects,
+        repairs,
+        dry_run: true,
+        status,
+        status_after: restoreStatus,
+        row,
+      },
+    });
+  }
+  const updated = await store.conditionalUpdateTask(taskId, { status }, {
+    payload: repairedPayload,
+    status: restoreStatus,
+    last_error: newError,
+    updated_at: nowIso(env),
+  });
+  if (!updated) {
+    fail(5, `repair_task: task ${taskId} changed state while repair ran; nothing was changed`);
+  }
+  await emitMarked(store, env, worker, row, "repaired", {
+    via: "repair_task_turso",
+    operator: worker,
+    reason,
+    defects,
+    repairs,
+    status_before: status,
+    status_after: restoreStatus,
+    discarded_error: recordedError,
+    operation_id: opId,
+  });
+  const after = (await store.getTask(taskId)) as TaskRow;
+  return ok({
+    row: {
+      task_id: taskId,
+      outcome: "repaired",
+      defects,
+      repairs,
+      dry_run: false,
+      status_before: status,
+      status_after: restoreStatus,
+      row: after,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
 
@@ -4484,6 +4732,9 @@ export const QUEUE_VERBS = [
   "link-add",
   "link-remove",
   "link-list",
+  // #18272: repair — the update/recheck family's first slice
+  // (slice of #18230); the rest of the family stays native-only.
+  "repair",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4579,6 +4830,8 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbLinkRemove(store, env, req);
       case "link-list":
         return await verbLinkList(store, env, req);
+      case "repair":
+        return await verbRepair(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
