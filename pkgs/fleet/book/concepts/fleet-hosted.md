@@ -214,7 +214,8 @@ route (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
 is the sync path's write side, keeping that store current from the
 vaults — sync answers name entries only, never a value. The door has
 its own service-token scope: a token scoped to `secrets` only, recorded
-through the tenancy plane's additive source (#17074); a token scoped to
+through the tenancy plane's additive sources (#17074; the secrets-door
+token itself sits in the second additive source, #17141); a token scoped to
 any other door is refused here, and a secrets-scoped token is refused
 at every other door. The store is the `SECRETS_KV` namespace binding
 when declared, else the fixture store (local/dev semantics); with no
