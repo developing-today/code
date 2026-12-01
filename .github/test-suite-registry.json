@@ -3142,6 +3142,20 @@
       "reason": "An end2end/package.json and tests/shell.nix exist, but runner and venue were not confirmed."
     },
     {
+      "id": "web-gen-api-axum.facade",
+      "paths": ["pkgs/web-gen-api-axum/tests/facade_paths.rs"],
+      "invocation": "cargo test --manifest-path pkgs/web-gen-api-axum/Cargo.toml --locked --features ssr --all-targets",
+      "venue": {
+        "workflow": ".github/workflows/web-gen-api-axum-pr.yml",
+        "job_step": "test / Test web-gen-api-axum",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #18110 (lane 0900-JO): the facade contract test from the crate split (#8969) — it references each pre-split public path through the start-axum facade, so a dropped or renamed re-export fails at compile time; gated on the ssr feature. The crate is standalone (own Cargo.lock, not in the root workspace), no workflow mentioned the package, and the only other registry row for it (web-gen-api-axum.e2e) covers the separate Playwright scaffold spec. Green on main before wiring, verified firsthand by fleet dispatch run 46559244375 (facade_paths_resolve ok, 1 passed). The new workflow mirrors the note-submission-pr.yml precedent. The registry records configuration, not an automatic coverage claim.",
+      "related_issues": [8969, 18110]
+    },
+    {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
       "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
