@@ -2672,6 +2672,17 @@
       "reason": "Embedded test module found; no test manifest or workflow invocation confirmed."
     },
     {
+      "id": "pkgs.idp-provider.rust",
+      "paths": [
+        "pkgs/idp-provider/tests/*.rs"
+      ],
+      "invocation": "cargo test in pkgs/idp-provider (10 integration test files at registration: account, consumer, doors, endpoints, flow, passkey_surface, passkeys, rollover, saml_rollover, saml_sso); the default.nix buildRustPackage route would run them at build time but nothing consumes that derivation",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18005],
+      "reason": "Registered by #18005 (boundary-external census remainder, lane 0900-IU): no venue executes this suite — no workflow file mentions idp-provider, the crate is not referenced by the root flake.nix so no flake check builds it, and nothing outside pkgs/idp-provider itself and docs references the crate. It runs only when a human runs cargo test in the package by hand (corroborated by #17728: the package once could not build and its test suite never ran). Boundary-external: the checker's on-disk discovery scans only pkgs/id + pkgs/mcpx, so the omission was invisible to it."
+    },
+    {
       "id": "mcpx-fix-test-guard.shell",
       "paths": [".github/scripts/check-mcpx-fix-test.test.sh"],
       "invocation": "bash .github/scripts/check-mcpx-fix-test.test.sh",
