@@ -1709,6 +1709,20 @@
       "status": "mapped"
     },
     {
+      "id": "pm-stack.aggregator.browser",
+      "paths": ["pm-stack/aggregator/test/browser/mobile-work-view.spec.ts"],
+      "invocation": "cd pm-stack/aggregator && bunx playwright test --config playwright.config.ts --grep pmo_mob_03/04",
+      "venue": {
+        "workflow": ".github/workflows/pm-aggregator-tests.yml",
+        "job_step": "browser acceptance (MOB-00) job, Run browser acceptance (MOB-00 contract test) step",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18109, 9467],
+      "notes": "Registered by #18109: the MOB-00 Playwright browser-acceptance spec was executed by the pm-aggregator-tests browser job (playwright.config.ts testDir is test/browser, whose only spec is this file) but named by no registry path — the pm-stack.aggregator entry names only the bun test suites. Separate entry because the invocation is Playwright/Chromium, not bun test."
+    },
+    {
       "id": "nixos.pm-stack.aggregator-readiness",
       "paths": ["nixos/services/pm-stack/pm-aggregator-backend-ready.test.sh"],
       "invocation": "bash nixos/services/pm-stack/pm-aggregator-backend-ready.test.sh",
