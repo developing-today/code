@@ -3290,6 +3290,101 @@
       "notes": "Registered by #17963: the failure-classifier contract suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step running unittest discover over scripts/tests) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.fleet-bootstrap",
+      "paths": [
+        "scripts/tests/test_fleet_bootstrap.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_fleet_bootstrap.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet per-seat bootstrap contract tests (#12236)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        12236,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.muse-bootstrap-check-op",
+      "paths": [
+        "scripts/tests/test_muse_bootstrap_check_op.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_check_op.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run muse bootstrap check-op contract tests (#13048)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        13048,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.dependabot-npm-targets",
+      "paths": [
+        "scripts/tests/test_dependabot_npm_targets.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Dependabot npm target regression tests (#14164)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14164,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.orchestration-pass-retirement",
+      "paths": [
+        "scripts/tests/test_orchestration_pass_retirement.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_orchestration_pass_retirement.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run orchestration-pass retirement record contract tests (#2136)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2136,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.hardware-doc-init",
+      "paths": [
+        "scripts/tests/test_hardware_doc_init.py"
+      ],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run hardware-doc-init branch-routing regression tests (#7597)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        7597,
+        18031
+      ],
+      "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "nixos.turso-mesh-snapshots",
       "paths": ["nixos/home/turso_mesh_verify_snapshots_test.py"],
       "invocation": "python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v",
