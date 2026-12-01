@@ -117,7 +117,8 @@ jobs:
         run: |
           for test_file in \
             infra/github-backup/worker/test/index.test.mjs \
-            infra/github-backup/worker/test/release-version.test.mjs; do
+            infra/github-backup/worker/test/release-version.test.mjs \
+            infra/github-backup/worker/test/version.test.mjs; do
             if [ ! -f "$test_file" ]; then
               echo "::error::Worker test file missing: $test_file — the suite was not run."
               exit 1
@@ -125,5 +126,6 @@ jobs:
           done
           node --test \
             infra/github-backup/worker/test/index.test.mjs \
-            infra/github-backup/worker/test/release-version.test.mjs
+            infra/github-backup/worker/test/release-version.test.mjs \
+            infra/github-backup/worker/test/version.test.mjs
           echo "github-backup Worker tests passed."
