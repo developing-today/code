@@ -810,11 +810,13 @@ async fn index_handler(
         Html(render_main_page_wrapper(&content))
     } else {
         let view = super::default_home::normalize_default_view(query.view.as_deref());
-        let zero_js_only = query.mode.as_deref() == Some("zero-js");
-        Html(super::default_home::render_default_home_html(
+        let zero_js_only =
+            query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+        Html(super::default_home::render_default_home_html_with_doc(
             &state.default_home,
             view,
             zero_js_only,
+            query.doc_id.as_deref(),
         ))
     }
 }

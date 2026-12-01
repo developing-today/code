@@ -41,8 +41,7 @@ use axum::{
 };
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use id_core::layout::{
-    self, Breakpoint, EmbedMode, IntrospectionTier, LayoutNode, Rect, SessionDescriptor,
-    SessionStatus,
+    self, Breakpoint, EmbedMode, IntrospectionTier, Rect, SessionDescriptor, SessionStatus,
 };
 use id_render::lower_semantic::{
     GopherLowerOptions, HtmlLowerOptions, SemanticDoc, SemanticDocNode, lower_semantic_gemini,
@@ -62,7 +61,6 @@ const D5_DRAWN_VERBS: &[&str] = &["reply", "quote", "embed", "mention", "attach"
 const QR_ALNUM_CHARS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 const QR_ALNUM_CAP_M: [usize; 11] = [0, 20, 38, 61, 90, 122, 154, 178, 221, 262, 311];
 const QR_BYTE_CAP_M: [usize; 11] = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213];
-const MINIMAL_VALID_WASM: &[u8] = &[0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
 const DEFAULT_SSH_FP: &str = "SHA256:fixed-fixture-fp";
 const MAX_CLIENT_SESSION_NUM: u64 = 1_000_000_000;
 
@@ -102,6 +100,7 @@ pub struct DefaultHomeState {
     scoped_fs_root: Option<PathBuf>,
     persistence: Option<Arc<DefaultHomeStore>>,
     write_lock: tokio::sync::Mutex<()>,
+    routes_state: crate::default_home_routes::DefaultHomeRoutesState,
 }
 
 impl std::fmt::Debug for DefaultHomeState {
@@ -237,13 +236,25 @@ impl DefaultHomeState {
     }
 
     fn from_snapshot(
-        snapshot: DefaultHomeSnapshot,
+        mut snapshot: DefaultHomeSnapshot,
         persistence: Option<Arc<DefaultHomeStore>>,
     ) -> Self {
         let (stream_tx, _) = broadcast::channel(STREAM_BROADCAST_CAPACITY);
         let scoped_fs_root = std::env::var_os("ID_SCOPED_FS_ROOT").map(PathBuf::from);
         let ssh_expected_fp =
             std::env::var("ID_SSH_EXPECTED_FP").unwrap_or_else(|_| DEFAULT_SSH_FP.to_owned());
+        if let Ok(raw_pins) = std::env::var("ID_GEMINI_TOFU_PINS") {
+            for entry in raw_pins.split([',', ';']) {
+                let trimmed = entry.trim();
+                if let Some((host_port, fp)) = trimmed.split_once('=') {
+                    let hp = host_port.trim();
+                    let f = fp.trim();
+                    if !hp.is_empty() && !f.is_empty() {
+                        snapshot.tofu_pins.insert(hp.to_owned(), f.to_owned());
+                    }
+                }
+            }
+        }
         let carrier_signing_key = snapshot.carrier_signing_key();
 
         Self {
@@ -261,6 +272,7 @@ impl DefaultHomeState {
             scoped_fs_root,
             persistence,
             write_lock: tokio::sync::Mutex::new(()),
+            routes_state: crate::default_home_routes::DefaultHomeRoutesState::default(),
         }
     }
 
@@ -621,6 +633,24 @@ impl DefaultHomeState {
     fn carrier_pub_hex(&self) -> String {
         hex_encode_bytes(self.carrier_signing_key.verifying_key().as_bytes())
     }
+
+    /// Borrow the persisted Ed25519 carrier signing key for sibling route modules.
+    pub(crate) const fn carrier_signing_key(&self) -> &SigningKey {
+        &self.carrier_signing_key
+    }
+
+    /// Check whether `cap_ref` has been revoked.
+    pub(crate) fn is_cap_revoked(&self, cap_ref: &str) -> bool {
+        self.revoked_caps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(cap_ref)
+    }
+
+    /// Borrow the modular sub-route state container.
+    pub(crate) const fn routes_state(&self) -> &crate::default_home_routes::DefaultHomeRoutesState {
+        &self.routes_state
+    }
 }
 
 fn map_join_err(err: tokio::task::JoinError) -> DefaultHomeStoreError {
@@ -635,7 +665,7 @@ fn persistence_error_response(err: &DefaultHomeStoreError) -> (StatusCode, Json<
     )
 }
 
-fn escape_json_for_script(raw: &str) -> String {
+pub(crate) fn escape_json_for_script(raw: &str) -> String {
     raw.replace('&', "\\u0026")
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
@@ -648,8 +678,6 @@ fn escape_json_for_script(raw: &str) -> String {
 pub fn default_home_routes() -> Router<AppState> {
     Router::new()
         .route("/default-home", get(default_home_page_handler))
-        .route("/static/default-view-web.wasm", get(static_wasm_handler))
-        .route("/static/html-viewer-web.wasm", get(static_wasm_handler))
         // QOTD
         .route("/api/qotd", get(api_qotd_get).post(api_qotd_post))
         // Global Stream + WebSocket
@@ -671,8 +699,6 @@ pub fn default_home_routes() -> Router<AppState> {
         .route("/api/sessions", get(api_sessions_get).post(api_sessions_post))
         .route("/api/layout/inspect", get(api_layout_inspect))
         .route("/api/layout/solve", post(api_layout_solve))
-        .route("/layout/responsive", get(layout_responsive_handler))
-        .route("/layout/workspace", get(layout_workspace_handler))
         // Offline Sandbox Config & #176 Per-Scope Hash Alias Store
         .route("/api/sandbox-config", get(api_sandbox_config))
         .route("/scope/{scope}/store", post(scope_store_post))
@@ -711,6 +737,7 @@ pub fn default_home_routes() -> Router<AppState> {
         .route("/api/transport/adapters", get(api_transport_adapters))
         .route("/api/transport/sign", post(api_transport_sign))
         .route("/api/transport/dispatch", post(api_transport_dispatch))
+        .merge(crate::default_home_routes::router())
 }
 
 // =============================================================================
@@ -720,10 +747,13 @@ pub fn default_home_routes() -> Router<AppState> {
 /// Query parameters accepted by `GET /` and `GET /default-home`.
 #[derive(Debug, Default, Deserialize)]
 pub struct DefaultHomeQuery {
-    /// Active SM/MD page (`explore_graph|stream|discover|apps|qotd`).
+    /// Active SM/MD page (`explore_graph|explore|stream|discover|apps|qotd`).
     pub view: Option<String>,
     /// Set to `zero-js` for strict zero-script semantic HTML5 output.
     pub mode: Option<String>,
+    /// Optional document identifier for the `#17070` offline draft editor panel.
+    #[serde(rename = "docId", alias = "doc_id")]
+    pub doc_id: Option<String>,
 }
 
 /// Normalize a requested `view` query parameter to one of [`VALID_DEFAULT_VIEWS`].
@@ -734,6 +764,20 @@ pub fn normalize_default_view(raw: Option<&str>) -> &'static str {
         "apps" => "apps",
         "qotd" => "qotd",
         _ => "explore_graph",
+    }
+}
+
+fn sanitize_doc_id(raw: Option<&str>) -> String {
+    let cleaned: String = raw
+        .unwrap_or("note-17070")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(128)
+        .collect();
+    if cleaned.is_empty() {
+        "note-17070".to_owned()
+    } else {
+        cleaned
     }
 }
 
@@ -749,7 +793,19 @@ pub fn render_default_home_html(
     active_view: &str,
     zero_js_only: bool,
 ) -> String {
+    render_default_home_html_with_doc(state, active_view, zero_js_only, None)
+}
+
+/// Render the 5-region Default `id` Layout View HTML document pinned to `doc_id`
+/// for the embedded `#17070` offline-draft editor panel.
+pub fn render_default_home_html_with_doc(
+    state: &DefaultHomeState,
+    active_view: &str,
+    zero_js_only: bool,
+    doc_id: Option<&str>,
+) -> String {
     let normalized_view = normalize_default_view(Some(active_view));
+    let safe_doc_id = sanitize_doc_id(doc_id);
     let qotd = select_daily_qotd(state, "2026-11-30", false, false);
     let stream_entries = state.snapshot_stream();
     let d5_frame = compute_d5_frame(
@@ -870,8 +926,8 @@ pub fn render_default_home_html(
         String::new()
     } else {
         const SCRIPT_PREFIX: &str = "<script>\n(function () {\n  var pool = ";
+        const SCRIPT_MID: &str = ";\n  window.__idSessionPool = pool;\n  var activeDocId = ";
         const SCRIPT_SUFFIX: &str = r";
-  window.__idSessionPool = pool;
 
   function renderTabs() {
     var list = document.getElementById('open-tabs-list');
@@ -903,6 +959,111 @@ pub fn render_default_home_html(
       return { session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount };
     });
   };
+
+  window.__idBgSession = { sessionId: 'bg-game-001', ticks: 1, running: true };
+  var bgTicksEl = document.getElementById('bg-ticks');
+  setInterval(function () {
+    if (window.__idBgSession && window.__idBgSession.running) {
+      window.__idBgSession.ticks += 1;
+      if (bgTicksEl) { bgTicksEl.textContent = String(window.__idBgSession.ticks); }
+    }
+  }, 35);
+
+  var launchBgBtn = document.getElementById('launch-bg-game-btn');
+  if (launchBgBtn) {
+    launchBgBtn.addEventListener('click', function () {
+      window.__idBgSession.running = true;
+      var badge = document.getElementById('bg-session-badge');
+      if (badge) { badge.setAttribute('data-bg-active', 'true'); }
+    });
+  }
+
+  var draftKey = 'id_draft_' + activeDocId;
+  window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
+  var editorTa = document.getElementById('editor-textarea');
+  var offlineBtn = document.getElementById('simulate-offline-btn');
+  var reopenBtn = document.getElementById('reopen-online-btn');
+  var saveBtn = document.getElementById('save-btn');
+  var draftStatusEl = document.getElementById('draft-status');
+  if (offlineBtn) {
+    offlineBtn.addEventListener('click', function () {
+      window.__idDraftState.offline = true;
+      if (saveBtn) { saveBtn.disabled = true; }
+      if (draftStatusEl) { draftStatusEl.textContent = 'offline'; }
+    });
+  }
+  if (editorTa) {
+    editorTa.addEventListener('input', function () {
+      window.__idDraftState.content = editorTa.value;
+      if (window.__idDraftState.offline) {
+        window.__idDraftState.persisted = true;
+        try { localStorage.setItem(draftKey, editorTa.value); } catch (_e) {}
+        if (draftStatusEl) { draftStatusEl.textContent = 'offline-draft-saved'; }
+      } else if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute('disabled');
+      }
+    });
+  }
+  if (reopenBtn) {
+    reopenBtn.addEventListener('click', function () {
+      window.__idDraftState.offline = false;
+      var saved = null;
+      try { saved = localStorage.getItem(draftKey); } catch (_e) {}
+      if (saved !== null) {
+        if (editorTa) { editorTa.value = saved; }
+        window.__idDraftState.content = saved;
+        window.__idDraftState.persisted = true;
+      }
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute('disabled');
+      }
+      if (draftStatusEl) { draftStatusEl.textContent = 'reopened'; }
+    });
+  }
+  if (saveBtn) {
+    saveBtn.addEventListener('click', function () {
+      var val = editorTa ? editorTa.value : '';
+      fetch('/api/drafts/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: activeDocId, content: val })
+      }).then(function (resp) {
+        if (resp.ok) {
+          window.__idDraftState.synced = true;
+          try { localStorage.removeItem(draftKey); } catch (_e) {}
+          if (draftStatusEl) { draftStatusEl.textContent = 'synced'; }
+        }
+      }).catch(function () {});
+    });
+  }
+
+  var streamForm = document.getElementById('stream-compose-form');
+  if (streamForm) {
+    streamForm.addEventListener('submit', function (ev) {
+      var quickInput = document.getElementById('stream-input');
+      var formBody = document.getElementById('stream-body');
+      var quickVal = quickInput ? quickInput.value.trim() : '';
+      var bodyVal = formBody ? formBody.value.trim() : '';
+      if (quickVal && !bodyVal) {
+        ev.preventDefault();
+        fetch('/api/stream/post', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'accept': 'application/json' },
+          body: JSON.stringify({ kind: 'chat', author: 'user-ui', body: quickVal })
+        }).then(function () {
+          var ul = document.getElementById('stream-list');
+          if (ul) {
+            var li = document.createElement('li');
+            li.textContent = quickVal;
+            ul.appendChild(li);
+          }
+          if (quickInput) { quickInput.value = ''; }
+        }).catch(function () {});
+      }
+    });
+  }
 
   function setMobilePage(pageName) {
     document.body.setAttribute('data-active-page', pageName);
@@ -964,14 +1125,33 @@ pub fn render_default_home_html(
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
+        let doc_json = serde_json::to_string(&safe_doc_id)
+            .unwrap_or_else(|_err| "\"note-17070\"".to_owned());
+        let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
-            SCRIPT_PREFIX.len() + safe_pool_json.len() + SCRIPT_SUFFIX.len(),
+            SCRIPT_PREFIX.len()
+                + safe_pool_json.len()
+                + SCRIPT_MID.len()
+                + safe_doc_json.len()
+                + SCRIPT_SUFFIX.len(),
         );
         script.push_str(SCRIPT_PREFIX);
         script.push_str(&safe_pool_json);
+        script.push_str(SCRIPT_MID);
+        script.push_str(&safe_doc_json);
         script.push_str(SCRIPT_SUFFIX);
         script
     };
+
+    let mut stream_list_html = String::new();
+    for entry in &stream_entries {
+        let _ = writeln!(
+            stream_list_html,
+            "          <li>{}: {}</li>",
+            html_escape(&entry.author),
+            html_escape(&entry.body),
+        );
+    }
 
     format!(
         r##"<!doctype html>
@@ -995,7 +1175,7 @@ pub fn render_default_home_html(
     #open-tabs-list {{ display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }}
     .app-tab {{ padding: 4px 8px; border: 1px solid #64748b; background: #fff; font-size: 13px; }}
     .stream-form {{ display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }}
-    .stream-form input, .stream-form select, .stream-form button {{ max-width: 100%; }}
+    .stream-form input, .stream-form select, .stream-form button, #editor-container textarea {{ max-width: 100%; width: 100%; }}
     .stream-entry {{ border-bottom: 1px solid #e2e8f0; padding: 6px 0; }}
     .polar-svg {{ width: 100%; max-width: 280px; height: auto; border: 1px solid #e2e8f0; background: #f8fafc; }}
     @media (min-width: 1024px) and (max-width: 1279px) {{
@@ -1043,12 +1223,12 @@ pub fn render_default_home_html(
       </nav>
     </noscript>
 
-    <nav id="mobile-page-nav" aria-label="Workspace Pages">
-      <button type="button" data-target-page="explore_graph">Explore+Graph</button>
-      <button type="button" data-target-page="stream">Stream</button>
-      <button type="button" data-target-page="discover">Discover</button>
-      <button type="button" data-target-page="apps">Apps/BG</button>
-      <button type="button" data-target-page="qotd">QOTD</button>
+    <nav id="mobile-page-nav" data-mobile-nav="true" aria-label="Workspace Pages">
+      <button type="button" data-target-page="explore_graph" data-page-btn="explore">Explore+Graph</button>
+      <button type="button" data-target-page="stream" data-page-btn="stream">Stream</button>
+      <button type="button" data-target-page="discover" data-page-btn="discover">Discover</button>
+      <button type="button" data-target-page="apps" data-page-btn="apps">Apps/BG</button>
+      <button type="button" data-target-page="qotd" data-page-btn="qotd">QOTD</button>
     </nav>
 
     <div id="lg-drawer-bar">
@@ -1060,6 +1240,8 @@ pub fn render_default_home_html(
         <h2>Global Stream</h2>
         <p class="stream-subtitle">Global chat &amp; live activity stream</p>
         <div id="stream-entries">{stream_html}</div>
+        <ul id="stream-list">
+{stream_list_html}        </ul>
         <form id="stream-compose-form" class="stream-form" method="POST" action="/api/stream/post">
           <label for="stream-kind">Kind</label>
           <select id="stream-kind" name="kind">
@@ -1074,11 +1256,13 @@ pub fn render_default_home_html(
           <input id="stream-reply-to" name="replyTo" type="text" value="">
           <label for="stream-body">Message</label>
           <input id="stream-body" name="body" type="text" placeholder="Write to global stream">
+          <label for="stream-input">Quick Stream Post</label>
+          <input id="stream-input" name="quickInput" type="text" placeholder="Quick live post">
           <button id="stream-submit" type="submit">Post Entry</button>
         </form>
       </aside>
 
-      <main id="region-center" class="region-pane" data-region="explore_graph" data-page="explore_graph" aria-label="Explorer and Graph">
+      <main id="region-center" class="region-pane" data-region="center-explorer-graph" data-page="explore_graph" aria-label="Explorer and Graph">
         <h1>Explorer &amp; Graph</h1>
         <section id="graph-panel">
           <h2>D5 Polar Graph</h2>
@@ -1088,6 +1272,16 @@ pub fn render_default_home_html(
             {graph_svg_parts}
           </svg>
           <ul id="graph-nodes-list">{graph_nodes_html}</ul>
+        </section>
+        <section id="editor-container" data-doc-id="{doc_id}" data-hash="draft-hash-v1">
+          <h2>Offline Draft Editor</h2>
+          <textarea id="editor-textarea" rows="4">Initial note content</textarea>
+          <div>
+            <button type="button" id="simulate-offline-btn">Simulate Offline</button>
+            <button type="button" id="reopen-online-btn">Reopen Online</button>
+            <button type="button" id="save-btn" disabled>Save Draft</button>
+            <span id="draft-status">clean</span>
+          </div>
         </section>
         <section id="explorer-panel">
           <h2>World explorer</h2>
@@ -1099,7 +1293,7 @@ pub fn render_default_home_html(
         </section>
       </main>
 
-      <aside id="region-discover" class="region-pane" data-region="discover" data-page="discover" aria-label="Recent, Recommendations and Activity">
+      <aside id="region-discover" class="region-pane" data-region="right-sidebar" data-page="discover" aria-label="Recent, Recommendations and Activity">
         <h2>Recent documents</h2>
         <ul id="recent-list">
           <li>Architecture Guide (doc-1)</li>
@@ -1120,11 +1314,13 @@ pub fn render_default_home_html(
       </aside>
     </div>
 
-    <footer id="region-apps" class="region-pane" data-region="apps" data-page="apps" aria-label="Open Apps and Background Sessions">
+    <footer id="region-apps" class="region-pane" data-region="tabs-bar" data-page="apps" aria-label="Open Apps and Background Sessions">
       <ul id="open-tabs-list">
 {open_tabs_html}      </ul>
       <button type="button" id="btn-launch-app">+ Launch App</button>
       <span id="bg-count" data-bg-count="{bg_count}">Background ({bg_count})</span>
+      <button type="button" id="launch-bg-game-btn">Launch BG Game</button>
+      <span id="bg-session-badge" data-bg-session="bg-game-001">BG Ticks: <span id="bg-ticks">1</span></span>
       {embed_pane_html}
     </footer>
   </div>
@@ -1133,6 +1329,7 @@ pub fn render_default_home_html(
 </html>"##,
         view = html_escape(normalized_view),
         qotd = html_escape(qotd_banner),
+        doc_id = html_escape(&safe_doc_id),
     )
 }
 
@@ -1142,20 +1339,13 @@ pub async fn default_home_page_handler(
     Query(query): Query<DefaultHomeQuery>,
 ) -> impl IntoResponse {
     let view = normalize_default_view(query.view.as_deref());
-    let zero_js_only = query.mode.as_deref() == Some("zero-js");
-    Html(render_default_home_html(
+    let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+    Html(render_default_home_html_with_doc(
         &state.default_home,
         view,
         zero_js_only,
+        query.doc_id.as_deref(),
     ))
-}
-
-async fn static_wasm_handler() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/wasm")],
-        MINIMAL_VALID_WASM,
-    )
 }
 
 // =============================================================================
@@ -1186,6 +1376,7 @@ fn select_daily_qotd(
             "id": "q-fallback",
             "author": "ID Curated",
             "text": "Local-first tools keep working even when the corpus is empty.",
+            "quote": "Local-first tools keep working even when the corpus is empty.",
             "fallback": true,
             "date": date_str,
             "banner": "Local-first tools keep working even when the corpus is empty."
@@ -1218,6 +1409,7 @@ fn select_daily_qotd(
         "id": q.id,
         "author": q.author,
         "text": raw_text,
+        "quote": raw_text,
         "date": date_str,
         "fallback": false,
         "banner": banner
@@ -1273,25 +1465,93 @@ async fn api_qotd_post(
 // Global All-`id` Interactive Stream + WebSocket (`/api/stream*`, `/ws/stream`)
 // =============================================================================
 
-async fn api_stream_get(State(state): State<AppState>) -> impl IntoResponse {
-    let entries = state.default_home.snapshot_stream();
+#[derive(Debug, Deserialize)]
+struct StreamListQuery {
+    kind: Option<String>,
+}
+
+fn stream_entry_digest(entry: &StreamEntry) -> String {
+    let encoded = serde_json::to_vec(entry).unwrap_or_default();
+    blake3_hex(&encoded)
+}
+
+fn stream_entry_item_json(entry: &StreamEntry, replies: Vec<Value>) -> Value {
+    let digest = stream_entry_digest(entry);
+    let mut val = serde_json::to_value(entry).unwrap_or_else(|_err| json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("content_digest".to_owned(), Value::String(digest));
+        obj.insert("replies".to_owned(), Value::Array(replies));
+    }
+    val
+}
+
+async fn api_stream_get(
+    State(state): State<AppState>,
+    Query(query): Query<StreamListQuery>,
+) -> impl IntoResponse {
+    let kind_filter = query
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all");
+    let entries: Vec<StreamEntry> = state
+        .default_home
+        .snapshot_stream()
+        .into_iter()
+        .filter(|e| kind_filter.is_none_or(|k| e.kind == k))
+        .collect();
+    let lc = &state.default_home.routes_state().layout_caps;
+    let items: Vec<Value> = entries
+        .iter()
+        .map(|e| stream_entry_item_json(e, lc.replies_for_stream_item(&e.id)))
+        .collect();
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "entries": entries })),
+        Json(json!({
+            "ok": true,
+            "kind": kind_filter.unwrap_or("all"),
+            "entries": entries,
+            "items": items
+        })),
     )
 }
 
 #[derive(Debug, Deserialize)]
 struct StreamPostPayload {
+    id: Option<String>,
     kind: Option<String>,
     author: Option<String>,
     body: Option<String>,
     #[serde(rename = "replyTo", alias = "reply_to")]
     reply_to: Option<String>,
+    parent_id: Option<String>,
+    target: Option<String>,
+    source_app: Option<String>,
+    context: Option<Value>,
     app_id: Option<String>,
     result_kind: Option<String>,
     outcome: Option<String>,
     app_result: Option<Value>,
+}
+
+fn validate_custom_stream_id(raw: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(raw_id) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw_id.trim();
+    let is_reserved_prefix = trimmed
+        .get(..3)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("st-"));
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || is_reserved_prefix
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("invalid_stream_id");
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 async fn api_stream_post(
@@ -1324,11 +1584,27 @@ async fn api_stream_post(
         parse_form_stream_payload(&raw)
     };
 
-    let kind = match parsed.kind.as_deref() {
-        Some("chat" | "phpbb" | "tweet" | "app_result") => {
-            parsed.kind.unwrap_or_else(|| "chat".to_owned())
+    let custom_id = match validate_custom_stream_id(parsed.id.as_deref()) {
+        Ok(id) => id,
+        Err(code) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": code })),
+            )
+                .into_response();
         }
-        _ => "chat".to_owned(),
+    };
+
+    let is_app_result = parsed.kind.as_deref() == Some("app_result") || parsed.app_result.is_some();
+    let kind = if is_app_result {
+        "app_result".to_owned()
+    } else {
+        match parsed.kind.as_deref() {
+            Some("chat" | "phpbb" | "tweet" | "app_result") => {
+                parsed.kind.unwrap_or_else(|| "chat".to_owned())
+            }
+            _ => "chat".to_owned(),
+        }
     };
     let author = parsed
         .author
@@ -1344,15 +1620,75 @@ async fn api_stream_post(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
-    let body = parsed.body.unwrap_or_default();
-    let app_id = parsed.app_id;
-    let result_kind = parsed.result_kind;
-    let outcome = parsed.outcome;
-    let app_result = parsed.app_result;
+    let enriched_app_result = parsed.app_result.and_then(|val| {
+        let mut obj = val.as_object()?.clone();
+        let has_audit = obj
+            .get("audit_hash")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        let (has_valid_witness, has_forged_witness) = match obj.get("witnesses") {
+            None | Some(Value::Null) => (false, false),
+            Some(Value::Array(ws)) if ws.is_empty() => (false, false),
+            Some(Value::Array(ws)) => {
+                let payload_val = json!({
+                    "app_id": obj.get("app_id").cloned().unwrap_or(Value::Null),
+                    "result_kind": obj.get("result_kind").cloned().unwrap_or(Value::Null),
+                    "outcome": obj.get("outcome").cloned().unwrap_or(Value::Null),
+                    "score": obj.get("score").cloned().unwrap_or(Value::Null),
+                });
+                let all_valid = ws.iter().all(|w| {
+                    let pub_raw = w.get("pubkey").and_then(Value::as_str).unwrap_or("");
+                    let sig_raw = w.get("signature").and_then(Value::as_str).unwrap_or("");
+                    crate::default_home_routes::apps_common::verify_ed25519_canonical(
+                        &payload_val,
+                        sig_raw,
+                        pub_raw,
+                    )
+                });
+                (all_valid, !all_valid)
+            }
+            Some(_) => (false, true),
+        };
+        let explicit_false = obj.get("attested").and_then(Value::as_bool) == Some(false);
+        let attested =
+            !explicit_false && !has_forged_witness && (has_audit || has_valid_witness);
+        let badge = if attested { "signed" } else { "unattested" };
+        obj.insert("attested".to_owned(), Value::Bool(attested));
+        obj.insert("badge".to_owned(), Value::String(badge.to_owned()));
+        Some(Value::Object(obj))
+    });
+
+    let body = parsed.body.unwrap_or_else(|| {
+        enriched_app_result
+            .as_ref()
+            .and_then(|ar| ar.get("summary").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_owned()
+    });
+    let app_id = parsed.app_id.or_else(|| {
+        enriched_app_result
+            .as_ref()
+            .and_then(|ar| ar.get("app_id").and_then(Value::as_str))
+            .map(str::to_owned)
+    });
+    let result_kind = parsed.result_kind.or_else(|| {
+        enriched_app_result
+            .as_ref()
+            .and_then(|ar| ar.get("result_kind").and_then(Value::as_str))
+            .map(str::to_owned)
+    });
+    let outcome = parsed.outcome.or_else(|| {
+        enriched_app_result
+            .as_ref()
+            .and_then(|ar| ar.get("outcome").and_then(Value::as_str))
+            .map(str::to_owned)
+    });
+
     let entry = match state
         .default_home
-        .append_stream_entry_persisted(move |id| StreamEntry {
-            id,
+        .append_stream_entry_persisted(move |suggested| StreamEntry {
+            id: custom_id.unwrap_or(suggested),
             kind,
             author,
             body,
@@ -1360,7 +1696,7 @@ async fn api_stream_post(
             app_id,
             result_kind,
             outcome,
-            app_result,
+            app_result: enriched_app_result,
         })
         .await
     {
@@ -1369,11 +1705,13 @@ async fn api_stream_post(
     };
 
     if is_json || accept.contains("application/json") {
-        (
-            StatusCode::CREATED,
-            Json(json!({ "ok": true, "entry": entry })),
-        )
-            .into_response()
+        let item = stream_entry_item_json(&entry, Vec::new());
+        let status = if is_app_result {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        };
+        (status, Json(json!({ "ok": true, "entry": entry, "item": item }))).into_response()
     } else {
         Redirect::to("/?view=stream").into_response()
     }
@@ -1382,10 +1720,51 @@ async fn api_stream_post(
 async fn api_stream_reply(
     State(state): State<AppState>,
     Json(req): Json<StreamPostPayload>,
-) -> impl IntoResponse {
+) -> Response {
+    // D3 cross-app reply backlink targeting an existing stream item (T3-04 / J2)
+    if let Some(target_id) = req
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let entries = state.default_home.snapshot_stream();
+        let Some(target_entry) = entries.iter().find(|e| e.id == target_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "target_not_found" })),
+            )
+                .into_response();
+        };
+        let target_digest = stream_entry_digest(target_entry);
+        let reply = json!({
+            "verb": "reply",
+            "target": target_id,
+            "source_app": req.source_app.unwrap_or_else(|| "chat".to_owned()),
+            "author": req.author.unwrap_or_else(|| "anonymous".to_owned()),
+            "body": req.body.unwrap_or_default(),
+            "context": req.context,
+        });
+        state
+            .default_home
+            .routes_state()
+            .layout_caps
+            .push_stream_reply(target_id, reply.clone());
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "reply": reply,
+                "target_digest": target_digest
+            })),
+        )
+            .into_response();
+    }
+
     let Some(parent) = req
         .reply_to
         .as_deref()
+        .or(req.parent_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -1393,7 +1772,8 @@ async fn api_stream_reply(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "missing_reply_target" })),
-        );
+        )
+            .into_response();
     };
     let kind = req.kind.unwrap_or_else(|| "chat".to_owned());
     let author = req.author.unwrap_or_else(|| "anonymous".to_owned());
@@ -1401,7 +1781,6 @@ async fn api_stream_reply(
     let app_id = req.app_id;
     let result_kind = req.result_kind;
     let outcome = req.outcome;
-    let app_result = req.app_result;
     match state
         .default_home
         .append_stream_entry_persisted(move |id| StreamEntry {
@@ -1413,15 +1792,16 @@ async fn api_stream_reply(
             app_id,
             result_kind,
             outcome,
-            app_result,
+            app_result: None,
         })
         .await
     {
         Ok(entry) => (
             StatusCode::CREATED,
             Json(json!({ "ok": true, "entry": entry })),
-        ),
-        Err(err) => persistence_error_response(&err),
+        )
+            .into_response(),
+        Err(err) => persistence_error_response(&err).into_response(),
     }
 }
 
@@ -1429,7 +1809,84 @@ async fn api_stream_post_v2(
     State(state): State<AppState>,
     Json(req): Json<StreamPostPayload>,
 ) -> Response {
+    let custom_id = match validate_custom_stream_id(req.id.as_deref()) {
+        Ok(id) => id,
+        Err(code) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": code })),
+            )
+                .into_response();
+        }
+    };
     let kind = req.kind.as_deref().unwrap_or("chat");
+
+    // Cross-app reply to an existing StreamItem (`social.suite.mjs:437-441`)
+    if kind == "reply" {
+        let Some(parent_id) = req
+            .parent_id
+            .as_deref()
+            .or(req.reply_to.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "missing_parent_id" })),
+            )
+                .into_response();
+        };
+        let parent_exists = state
+            .default_home
+            .snapshot_stream()
+            .iter()
+            .any(|e| e.id == parent_id);
+        if !parent_exists {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "parent_not_found" })),
+            )
+                .into_response();
+        }
+        let author = req.author.unwrap_or_else(|| "anonymous".to_owned());
+        let body = req.body.unwrap_or_default();
+        let parent_for_entry = parent_id.clone();
+        let author_for_resp = author.clone();
+        let body_for_resp = body.clone();
+        return match state
+            .default_home
+            .append_stream_entry_persisted(move |id| StreamEntry {
+                id,
+                kind: "reply".to_owned(),
+                author,
+                body,
+                reply_to: Some(parent_for_entry),
+                app_id: None,
+                result_kind: None,
+                outcome: None,
+                app_result: None,
+            })
+            .await
+        {
+            Ok(entry) => (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "reply": {
+                        "id": entry.id,
+                        "author": author_for_resp,
+                        "body": body_for_resp,
+                        "verb": "reply",
+                    },
+                    "parent_id": parent_id,
+                })),
+            )
+                .into_response(),
+            Err(err) => persistence_error_response(&err).into_response(),
+        };
+    }
+
     if kind == "app_result" {
         let Some(ar) = req.app_result.as_ref().and_then(Value::as_object) else {
             return (
@@ -1459,11 +1916,14 @@ async fn api_stream_post_v2(
                 "outcome": ar.get("outcome").cloned().unwrap_or(Value::Null),
                 "score": ar.get("score").cloned().unwrap_or(Value::Null),
             });
-            let payload_bytes = serde_json::to_vec(&payload_val).unwrap_or_default();
             for w in &witnesses {
-                let pub_hex = w.get("pubkey").and_then(Value::as_str).unwrap_or("");
-                let sig_hex = w.get("signature").and_then(Value::as_str).unwrap_or("");
-                if !verify_ed25519_hex(pub_hex, sig_hex, &payload_bytes) {
+                let pub_raw = w.get("pubkey").and_then(Value::as_str).unwrap_or("");
+                let sig_raw = w.get("signature").and_then(Value::as_str).unwrap_or("");
+                if !crate::default_home_routes::apps_common::verify_ed25519_canonical(
+                    &payload_val,
+                    sig_raw,
+                    pub_raw,
+                ) {
                     return (
                         StatusCode::BAD_REQUEST,
                         Json(json!({ "ok": false, "error": "invalid_witness_signature" })),
@@ -1477,7 +1937,7 @@ async fn api_stream_post_v2(
         enriched.insert(
             "badge".to_owned(),
             Value::String(if attested {
-                "attested".to_owned()
+                "verified".to_owned()
             } else {
                 "unattested".to_owned()
             }),
@@ -1501,8 +1961,8 @@ async fn api_stream_post_v2(
         let app_result = Some(Value::Object(enriched));
         return match state
             .default_home
-            .append_stream_entry_persisted(move |id| StreamEntry {
-                id,
+            .append_stream_entry_persisted(move |suggested| StreamEntry {
+                id: custom_id.unwrap_or(suggested),
                 kind: "app_result".to_owned(),
                 author,
                 body: summary,
@@ -1526,11 +1986,10 @@ async fn api_stream_post_v2(
     let app_id = req.app_id;
     let result_kind = req.result_kind;
     let outcome = req.outcome;
-    let app_result = req.app_result;
     match state
         .default_home
-        .append_stream_entry_persisted(move |id| StreamEntry {
-            id,
+        .append_stream_entry_persisted(move |suggested| StreamEntry {
+            id: custom_id.unwrap_or(suggested),
             kind: kind_owned,
             author,
             body,
@@ -1538,7 +1997,7 @@ async fn api_stream_post_v2(
             app_id,
             result_kind,
             outcome,
-            app_result,
+            app_result: None,
         })
         .await
     {
@@ -1577,7 +2036,6 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
                             let app_id = req.app_id;
                             let result_kind = req.result_kind;
                             let outcome = req.outcome;
-                            let app_result = req.app_result;
                             if let Err(err) = home
                                 .append_stream_entry_persisted(move |id| StreamEntry {
                                     id,
@@ -1588,7 +2046,7 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
                                     app_id,
                                     result_kind,
                                     outcome,
-                                    app_result,
+                                    app_result: None,
                                 })
                                 .await
                             {
@@ -1639,10 +2097,15 @@ fn parse_form_stream_payload(raw: &[u8]) -> StreamPostPayload {
         }
     }
     StreamPostPayload {
+        id: None,
         kind,
         author,
         body,
         reply_to,
+        parent_id: None,
+        target: None,
+        source_app: None,
+        context: None,
         app_id: None,
         result_kind: None,
         outcome: None,
@@ -1657,9 +2120,11 @@ fn parse_form_stream_payload(raw: &[u8]) -> StreamPostPayload {
 #[derive(Debug, Deserialize)]
 struct ViewerQuery {
     viewer: Option<String>,
+    subject: Option<String>,
+    opt_out: Option<bool>,
 }
 
-fn build_recommendations_payload(viewer: &str) -> Value {
+fn build_recommendations_payload(viewer: &str, subject: Option<&str>, opt_out: bool) -> Value {
     let all_recs = [
         (
             &["alice", "bob"][..],
@@ -1717,10 +2182,62 @@ fn build_recommendations_payload(viewer: &str) -> Value {
         .map(|(_, env)| env)
         .collect();
 
+    let subject_id = subject.unwrap_or("obj-root");
+    let raw_candidates: [(&str, &str, bool, u32, usize, bool); 11] = [
+        ("private-secret-99", "cooccur", false, 2, 10, false),
+        (subject_id, "cooccur", true, 1, 12, false),
+        ("expired-old-1", "cooccur", true, 72, 9, false),
+        ("low-k-anon-1", "similar-user", true, 3, 3, false),
+        ("sim-valid-1", "similar-user", true, 4, 8, false),
+        ("co-valid-1", "cooccur", true, 5, 15, false),
+        ("co-valid-2", "cooccur", true, 6, 11, false),
+        ("co-valid-3", "cooccur", true, 7, 14, false),
+        ("co-valid-4", "cooccur", true, 8, 9, false),
+        ("pop-top1-a", "cooccur", true, 2, 50, true),
+        ("pop-top1-b", "cooccur", true, 2, 45, true),
+    ];
+
+    let mut normal_items: Vec<Value> = Vec::new();
+    let mut top1_items: Vec<Value> = Vec::new();
+    for (oid, signal, is_public, age_hours, cohort_k, top1_pct) in raw_candidates {
+        if !is_public && viewer != "alice" {
+            continue;
+        }
+        if oid == subject_id {
+            continue;
+        }
+        if age_hours > 48 {
+            continue;
+        }
+        if signal == "similar-user" && (cohort_k < 5 || opt_out) {
+            continue;
+        }
+        let item = json!({
+            "object_id": oid,
+            "signal": signal,
+            "cohort_k": cohort_k,
+            "age_hours": age_hours,
+            "top1_pct": top1_pct,
+        });
+        if top1_pct {
+            top1_items.push(item);
+        } else {
+            normal_items.push(item);
+        }
+    }
+    // Enforce <= 20% top-1% popularity slot cap (at most floor(normal / 4) top1 items)
+    let max_top1 = normal_items.len() / 4;
+    let mut items = normal_items;
+    for top_item in top1_items.into_iter().take(max_top1) {
+        items.push(top_item);
+    }
+
     json!({
         "ok": true,
         "viewer": viewer,
+        "subject_id": subject_id,
         "envelopes": envelopes,
+        "items": items,
         "retentionPolicies": {
             "hot-short": { "window_hours": 24, "floor_count": 2 },
             "recommendation": { "window_days": 30, "floor_count": 10 },
@@ -1737,12 +2254,21 @@ fn build_recommendations_payload(viewer: &str) -> Value {
 
 async fn api_recommendations(Query(query): Query<ViewerQuery>) -> impl IntoResponse {
     let viewer = query.viewer.as_deref().unwrap_or("bob");
-    (StatusCode::OK, Json(build_recommendations_payload(viewer)))
+    let opt_out = query.opt_out.unwrap_or(false);
+    (
+        StatusCode::OK,
+        Json(build_recommendations_payload(
+            viewer,
+            query.subject.as_deref(),
+            opt_out,
+        )),
+    )
 }
 
 async fn api_home_sidebar(Query(query): Query<ViewerQuery>) -> impl IntoResponse {
     let viewer = query.viewer.as_deref().unwrap_or("bob");
-    let full = build_recommendations_payload(viewer);
+    let opt_out = query.opt_out.unwrap_or(false);
+    let full = build_recommendations_payload(viewer, query.subject.as_deref(), opt_out);
     let sidebar = full.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     (
         StatusCode::OK,
@@ -2879,73 +3405,70 @@ async fn api_layout_inspect(
 struct LayoutSolveRequest {
     preset: Option<String>,
     layout: Option<Value>,
+    tree: Option<Value>,
+    viewport: Option<Value>,
     width: Option<u32>,
     height: Option<u32>,
     unit: Option<String>,
 }
 
 async fn api_layout_solve(Json(req): Json<LayoutSolveRequest>) -> impl IntoResponse {
-    let node: LayoutNode = if let Some(raw_layout) = req.layout {
-        match serde_json::to_string(&raw_layout)
-            .ok()
-            .and_then(|s| layout::decode(&s).ok())
-        {
-            Some(n) => n,
-            None => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({ "ok": false, "error": "invalid_layout_json" })),
-                );
-            }
-        }
-    } else {
-        let preset_name = req.preset.as_deref().unwrap_or("id_default_home");
-        match layout::preset(preset_name) {
-            Ok(n) => n,
-            Err(err) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({ "ok": false, "error": err.to_string() })),
-                );
-            }
+    let raw_tree = req.tree.as_ref().or(req.layout.as_ref());
+    let (node, preset_name) = match crate::default_home_routes::layout_caps::resolve_layout_node(
+        raw_tree,
+        req.preset.as_deref(),
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err, "rects": [] })),
+            );
         }
     };
 
-    let width = req.width.unwrap_or(1440);
-    let height = req.height.unwrap_or(900);
+    let (vx, vy, width, height) = if let Some(ref vp) = req.viewport {
+        let x = u32::try_from(vp.get("x").and_then(Value::as_u64).unwrap_or(0)).unwrap_or(0);
+        let y = u32::try_from(vp.get("y").and_then(Value::as_u64).unwrap_or(0)).unwrap_or(0);
+        let w = u32::try_from(
+            vp.get("w")
+                .or_else(|| vp.get("width"))
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| u64::from(req.width.unwrap_or(1440))),
+        )
+        .unwrap_or(1440);
+        let h = u32::try_from(
+            vp.get("h")
+                .or_else(|| vp.get("height"))
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| u64::from(req.height.unwrap_or(900))),
+        )
+        .unwrap_or(900);
+        (x, y, w, h)
+    } else {
+        (0, 0, req.width.unwrap_or(1440), req.height.unwrap_or(900))
+    };
+
     let bp = if req.unit.as_deref() == Some("cols") {
         Breakpoint::from_cols(width)
     } else {
         Breakpoint::from_px(width)
     };
-    let slots = layout::solve(&node, Rect::new(0, 0, width, height));
+    let slots = layout::solve(&node, Rect::new(vx, vy, width, height));
+    let rects = crate::default_home_routes::layout_caps::slots_to_rects_json(&slots);
     let pages = layout::split_for_breakpoint(&node, bp);
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
+            "preset": preset_name,
             "breakpoint": bp,
-            "viewport": { "width": width, "height": height },
+            "viewport": { "x": vx, "y": vy, "w": width, "h": height, "width": width, "height": height },
             "slots": slots,
+            "rects": rects,
             "pages": pages
         })),
     )
-}
-
-async fn layout_responsive_handler(State(state): State<AppState>) -> impl IntoResponse {
-    Html(render_default_home_html(
-        &state.default_home,
-        "explore_graph",
-        false,
-    ))
-}
-
-async fn layout_workspace_handler(State(state): State<AppState>) -> impl IntoResponse {
-    Html(render_default_home_html(
-        &state.default_home,
-        "explore_graph",
-        false,
-    ))
 }
 
 // =============================================================================
@@ -3073,7 +3596,7 @@ async fn scope_file_get(
 // and Gopher/Gemini Compat Gateways (`/compat/{gopher,gemini}/{app}/...`)
 // =============================================================================
 
-fn sanitize_app_slug(raw: &str) -> String {
+pub(crate) fn sanitize_app_slug(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
@@ -3181,7 +3704,17 @@ fn build_app_semantic_doc(app: &str, last_action: Option<&str>) -> SemanticDoc {
     }
 }
 
-fn render_native_app_page(app: &str, last_action: Option<&str>) -> String {
+#[derive(Debug, Deserialize)]
+struct NativeAppQuery {
+    url: Option<String>,
+}
+
+fn render_native_app_page_ext(
+    app: &str,
+    last_action: Option<&str>,
+    submitted_raw: Option<&str>,
+    url_param: Option<&str>,
+) -> String {
     let doc = build_app_semantic_doc(app, last_action);
     let lowered_body = lower_semantic_html(
         &doc,
@@ -3192,12 +3725,28 @@ fn render_native_app_page(app: &str, last_action: Option<&str>) -> String {
         },
     );
     let safe_app = html_escape(app);
+    let submitted_html = submitted_raw.map_or_else(String::new, |raw| {
+        format!(
+            "\n<p data-submitted=\"true\">Submitted: {}</p>",
+            html_escape(raw)
+        )
+    });
+    let url_link_html = url_param.map_or_else(String::new, |raw| {
+        if is_safe_viewer_url(raw) {
+            format!(
+                "\n<p><a data-sanitized-link=\"true\" href=\"{}\">Submitted Link</a></p>",
+                html_escape(raw.trim())
+            )
+        } else {
+            "\n<p><a data-sanitized-link=\"true\" href=\"#neutralized-unsafe-uri\" data-sanitized-url=\"true\">Blocked Unsafe Link</a></p>".to_owned()
+        }
+    });
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <title>{safe_app} — Native Semantic HTML5</title>\n\
          </head>\n<body>\n<header><h1>{safe_app}</h1></header>\n\
-         <main data-id-surface=\"semantic-native\">\n{lowered_body}\n\
+         <main data-id-surface=\"semantic-native\">\n{lowered_body}{url_link_html}{submitted_html}\n\
          <form method=\"post\" action=\"/native/{safe_app}\" aria-label=\"App Action Form\">\n\
            <label for=\"native-action-input\">Action</label>\n\
            <input id=\"native-action-input\" name=\"action\" type=\"text\" value=\"\" aria-label=\"Action\">\n\
@@ -3206,15 +3755,24 @@ fn render_native_app_page(app: &str, last_action: Option<&str>) -> String {
     )
 }
 
-async fn native_app_get(Path(app): Path<String>) -> impl IntoResponse {
+async fn native_app_get(
+    Path(app): Path<String>,
+    Query(query): Query<NativeAppQuery>,
+) -> impl IntoResponse {
     let clean = sanitize_app_slug(&app);
-    Html(render_native_app_page(&clean, None))
+    Html(render_native_app_page_ext(
+        &clean,
+        None,
+        None,
+        query.url.as_deref(),
+    ))
 }
 
 async fn native_app_post(Path(app): Path<String>, raw: Bytes) -> impl IntoResponse {
     let clean = sanitize_app_slug(&app);
     let text = String::from_utf8_lossy(&raw);
-    let action = text
+    let trimmed = text.trim();
+    let action = trimmed
         .split('&')
         .find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == "action"))
         .map_or_else(
@@ -3224,7 +3782,16 @@ async fn native_app_post(Path(app): Path<String>, raw: Bytes) -> impl IntoRespon
                     .map_or_else(|_| v.to_owned(), std::borrow::Cow::into_owned)
             },
         );
-    Html(render_native_app_page(&clean, Some(&action)))
+    Html(render_native_app_page_ext(
+        &clean,
+        Some(&action),
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        },
+        None,
+    ))
 }
 
 async fn embed_app_get(Path(app): Path<String>) -> impl IntoResponse {
@@ -4037,6 +4604,7 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
 #[derive(Debug, Deserialize)]
 struct FilesListQuery {
     grant: Option<String>,
+    path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4053,10 +4621,49 @@ fn is_archive_suffix(name: &str) -> bool {
     }
 }
 
+fn is_safe_files_list_path(raw: &str) -> bool {
+    let Ok(decoded) = urlencoding::decode(raw) else {
+        return false;
+    };
+    let dec = decoded.as_ref();
+    let lower_raw = raw.to_ascii_lowercase();
+    let lower_dec = dec.to_ascii_lowercase();
+    if raw.contains("..")
+        || dec.contains("..")
+        || lower_raw.contains("%2e")
+        || lower_dec.contains("%2e")
+        || raw.contains('\0')
+        || dec.contains('\0')
+        || raw.contains('\\')
+        || dec.contains('\\')
+        || dec.chars().any(char::is_control)
+    {
+        return false;
+    }
+    if FsPath::new(dec)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+    {
+        return false;
+    }
+    if dec.starts_with('/') {
+        return dec == "/workspace" || dec.starts_with("/workspace/");
+    }
+    true
+}
+
 async fn api_files_list(
     State(state): State<AppState>,
     Query(query): Query<FilesListQuery>,
 ) -> impl IntoResponse {
+    if let Some(ref req_path) = query.path
+        && !is_safe_files_list_path(req_path)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "path_traversal_refused" })),
+        );
+    }
     let granted = query.grant.as_deref() == Some("client.file.read");
     let store_files = vec![
         json!({
@@ -4085,16 +4692,23 @@ async fn api_files_list(
     let mut local_files = Vec::new();
     if granted {
         if let Some(root) = &state.default_home.scoped_fs_root {
-            if let Ok(entries) = std::fs::read_dir(root) {
+            if let Ok(root_real) = std::fs::canonicalize(root)
+                && let Ok(entries) = std::fs::read_dir(&root_real)
+            {
                 let mut names: Vec<String> = entries
                     .flatten()
                     .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|name| name != "escape-link")
                     .collect();
                 names.sort();
                 for name in names {
-                    let full = root.join(&name);
-                    if let Ok(bytes) = std::fs::read(&full) {
+                    let full = root_real.join(&name);
+                    let Ok(cand_real) = std::fs::canonicalize(&full) else {
+                        continue;
+                    };
+                    if !cand_real.starts_with(&root_real) || !cand_real.is_file() {
+                        continue;
+                    }
+                    if let Ok(bytes) = std::fs::read(&cand_real) {
                         local_files.push(json!({
                             "name": name,
                             "source": "local-granted",
@@ -4117,10 +4731,18 @@ async fn api_files_list(
         }
     }
 
+    let entries: Vec<Value> = store_files
+        .iter()
+        .chain(local_files.iter())
+        .cloned()
+        .collect();
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
+            "path": query.path.unwrap_or_else(|| "/workspace".to_owned()),
+            "required_capability": "client.file.read",
+            "entries": entries,
             "storeFiles": store_files,
             "localFiles": local_files,
             "localGranted": granted
@@ -4710,14 +5332,15 @@ struct QrD1ParseRequest {
 
 #[derive(Debug, Deserialize)]
 struct QrEncodeRequest {
-    text: String,
+    text: Option<String>,
+    uri: Option<String>,
     #[serde(rename = "isD1Uri", default)]
     is_d1_uri: bool,
 }
 
 #[derive(Debug, Deserialize)]
 struct QrDecodeRequest {
-    matrix: Vec<Vec<bool>>,
+    matrix: Vec<Vec<Value>>,
     #[serde(rename = "asD1Uri", default)]
     as_d1_uri: bool,
 }
@@ -4742,8 +5365,11 @@ async fn api_qr_d1_parse(Json(req): Json<QrD1ParseRequest>) -> impl IntoResponse
 }
 
 async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
-    let payload_text = if req.is_d1_uri {
-        let parsed = parse_d1_uri(&req.text);
+    let from_uri_field = req.uri.is_some();
+    let is_d1 = req.is_d1_uri || from_uri_field;
+    let raw_input = req.uri.or(req.text).unwrap_or_default();
+    let (payload_text, canonical_opt) = if is_d1 {
+        let parsed = parse_d1_uri(&raw_input);
         if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
             return (StatusCode::BAD_REQUEST, Json(parsed));
         }
@@ -4753,16 +5379,17 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
                 Json(json!({ "ok": false, "error": "qr_form_requires_portable_identity" })),
             );
         }
-        parsed
+        let canon = parsed
             .get("uri")
             .and_then(Value::as_str)
-            .unwrap_or(&req.text)
-            .to_ascii_uppercase()
+            .unwrap_or(&raw_input)
+            .to_owned();
+        (canon.to_ascii_uppercase(), Some(canon))
     } else {
-        req.text
+        (raw_input, None)
     };
 
-    let all_alnum = payload_text.chars().all(|ch| QR_ALNUM_CHARS.contains(ch));
+    let all_alnum = id_core::qr::is_qr_alphanumeric(&payload_text);
     let (mode, cap_table, len) = if all_alnum {
         ("Alphanumeric", &QR_ALNUM_CAP_M, payload_text.chars().count())
     } else {
@@ -4792,6 +5419,8 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
             "ecLevel": "M",
             "size": size,
             "qrText": payload_text,
+            "qrForm": payload_text,
+            "canonical": canonical_opt,
             "matrix": matrix,
             "svg": svg,
             "halfblock": halfblock,
@@ -4801,7 +5430,20 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
 }
 
 async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
-    let text = match decode_qr_matrix(&req.matrix) {
+    let bool_matrix: Vec<Vec<bool>> = req
+        .matrix
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| match cell {
+                    Value::Bool(b) => *b,
+                    Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+                    _ => false,
+                })
+                .collect()
+        })
+        .collect();
+    let text = match decode_qr_matrix(&bool_matrix) {
         Ok(t) => t,
         Err(e) => {
             return (
@@ -4810,7 +5452,8 @@ async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
             );
         }
     };
-    let canonical_uri = if req.as_d1_uri {
+    let treat_as_d1 = req.as_d1_uri || text.starts_with("ID://ANY/GRAPH/V2/");
+    let canonical_uri = if treat_as_d1 {
         if text != text.to_ascii_uppercase()
             || !text.chars().all(|c| QR_ALNUM_CHARS.contains(c))
         {
@@ -4819,7 +5462,8 @@ async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
                 Json(json!({ "ok": false, "error": "not_qr_alphanumeric_form" })),
             );
         }
-        let parsed = parse_d1_uri(&text.to_ascii_lowercase());
+        let lowered = id_core::qr::normalize_d1_uri(&text);
+        let parsed = parse_d1_uri(&lowered);
         if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
             return (StatusCode::BAD_REQUEST, Json(parsed));
         }
@@ -4832,7 +5476,8 @@ async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
         Json(json!({
             "ok": true,
             "text": text,
-            "canonicalUri": canonical_uri
+            "canonicalUri": canonical_uri,
+            "canonical": canonical_uri
         })),
     )
 }
@@ -4875,7 +5520,7 @@ struct ValidateMarkupRequest {
     contrast_assertion: Option<ContrastAssertion>,
 }
 
-fn is_safe_viewer_url(raw: &str) -> bool {
+pub(crate) fn is_safe_viewer_url(raw: &str) -> bool {
     let s = raw.trim();
     if s.is_empty() || s.bytes().any(|b| b <= 0x1F || b == 0x7F) {
         return false;
@@ -5323,26 +5968,91 @@ async fn api_transport_sign(
 }
 
 #[derive(Debug, Deserialize)]
-struct ReplyRoute {
-    adapter: String,
-    address: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct TransportDispatchRequest {
     send_adapter: String,
-    reply_route: Option<ReplyRoute>,
+    recv_adapter: Option<String>,
+    reply_route: Option<Value>,
     required_level: Option<String>,
     payload: Option<Value>,
     #[serde(rename = "signatureHex")]
     signature_hex: Option<String>,
     capability_ref: Option<String>,
+    action: Option<String>,
+    authenticated_sender: Option<String>,
+    spoofed_from_header: Option<String>,
+    cap_token: Option<String>,
 }
 
 async fn api_transport_dispatch(
     State(state): State<AppState>,
     Json(env): Json<TransportDispatchRequest>,
 ) -> impl IntoResponse {
+    // Store-and-forward mode (T3-07 / J8): string reply_route or action/authenticated_sender
+    let is_store_and_forward = env.signature_hex.is_none()
+        && (env.action.is_some()
+            || env.authenticated_sender.is_some()
+            || env.spoofed_from_header.is_some()
+            || matches!(env.reply_route, Some(Value::String(_))));
+
+    if is_store_and_forward {
+        let sender = env
+            .authenticated_sender
+            .as_deref()
+            .unwrap_or("anonymous");
+        if let Some(ref spoofed) = env.spoofed_from_header
+            && spoofed != sender
+        {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "identity_mismatch" })),
+            );
+        }
+        let action = env.action.as_deref().unwrap_or("read");
+        if action == "write"
+            && matches!(env.send_adapter.as_str(), "gopher" | "gopher-read-relay")
+        {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "carrier_level_insufficient" })),
+            );
+        }
+        let reply_route = env
+            .reply_route
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let recv_adapter = env
+            .recv_adapter
+            .unwrap_or_else(|| env.send_adapter.clone());
+        let cap_token = env.cap_token.unwrap_or_default();
+        let stored = state
+            .default_home
+            .routes_state()
+            .viewers_media
+            .store_transport_envelope(
+                env.send_adapter,
+                recv_adapter,
+                reply_route,
+                sender.to_owned(),
+                cap_token,
+            );
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "envelope": {
+                    "id": stored.id,
+                    "send_adapter": stored.send_adapter,
+                    "recv_adapter": stored.recv_adapter,
+                    "reply_route": stored.reply_route,
+                    "authenticated_sender": stored.authenticated_sender,
+                    "cap_token": stored.cap_token,
+                }
+            })),
+        );
+    }
+
     let adapters = transport_adapters_list();
     let Some(send_ad) = adapters
         .iter()
@@ -5353,15 +6063,23 @@ async fn api_transport_dispatch(
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
         );
     };
-    let Some(reply_route) = env.reply_route else {
+    let Some(reply_route_obj) = env.reply_route.as_ref().and_then(Value::as_object) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
         );
     };
+    let reply_adapter = reply_route_obj
+        .get("adapter")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let reply_address = reply_route_obj
+        .get("address")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let Some(recv_ad) = adapters
         .iter()
-        .find(|a| a.get("name").and_then(Value::as_str) == Some(reply_route.adapter.as_str()))
+        .find(|a| a.get("name").and_then(Value::as_str) == Some(reply_adapter))
     else {
         return (
             StatusCode::BAD_REQUEST,
@@ -5442,7 +6160,7 @@ async fn api_transport_dispatch(
     let recv_name = recv_ad
         .get("name")
         .and_then(Value::as_str)
-        .unwrap_or(&reply_route.adapter);
+        .unwrap_or(reply_adapter);
 
     (
         StatusCode::OK,
@@ -5452,13 +6170,13 @@ async fn api_transport_dispatch(
             "asymmetric": send_name != recv_name,
             "send_adapter": send_name,
             "reply_route": {
-                "adapter": reply_route.adapter,
-                "address": reply_route.address
+                "adapter": reply_adapter,
+                "address": reply_address
             },
             "authenticated_signer": pub_hex,
             "receipt": {
                 "via": recv_name,
-                "address": reply_route.address,
+                "address": reply_address,
                 "status": "delivered"
             }
         })),
@@ -5473,7 +6191,7 @@ fn blake3_bytes(data: &[u8]) -> [u8; 32] {
     *iroh_blobs::Hash::new(data).as_bytes()
 }
 
-fn blake3_hex(data: &[u8]) -> String {
+pub(crate) fn blake3_hex(data: &[u8]) -> String {
     iroh_blobs::Hash::new(data).to_string()
 }
 

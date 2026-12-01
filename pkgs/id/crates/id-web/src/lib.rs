@@ -50,6 +50,7 @@ mod collab;
 mod collab_steps;
 mod content_mode;
 pub mod default_home;
+pub(crate) mod default_home_routes;
 mod explore;
 pub mod gallery;
 mod groups;
