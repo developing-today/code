@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 15,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1372,6 +1372,22 @@
       "status": "mapped",
       "related_issues": [9860, 17929],
       "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "decision-events-worker.release-version-resolver",
+      "paths": [
+        "pm-stack/decision-events-worker/scripts/test-version-resolver.mjs"
+      ],
+      "invocation": "cd pm-stack/decision-events-worker && npm run test:release",
+      "venue": {
+        "workflow": ".github/workflows/decision-events-worker-release.yml",
+        "job_step": "release decision-events Worker / Run Worker tests and typecheck",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18076],
+      "notes": "Added by #18076: the version-resolver suite runs via the package's own test:release script (node scripts/test-version-resolver.mjs) in the decision-events-worker-release.yml step 'Run Worker tests and typecheck' but had no registry entry in any status; the sibling decision-events-worker entry covers only the bun test suite in its pm-stack-tests.yml venue. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "desktop-commander.worker",
@@ -3039,10 +3055,15 @@
         "pkgs/bedside-and-away/external/test.mjs"
       ],
       "invocation": "npm test (node scripts/test.mjs) in pkgs/bedside-and-away — runs scripts/check.mjs, external/test.mjs, then every tests/*.mjs in its own process except tests/local-server.mjs (a manual dev server, not a test)",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [18004],
-      "reason": "Registered by #18004 (boundary-external census remainder, lane 0900-IU): the runner is confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs), but no CI venue executes it — the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test, and no other workflow mentions the package. The suite runs only when a human runs npm test locally. Boundary-external: the checker's on-disk discovery scans only pkgs/id + pkgs/mcpx, so the omission was invisible to it."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run bedside-and-away package tests (#18070)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18004, 18070],
+      "notes": "Wired by #18070 (lane 0900-JO): registered uncovered by #18004 (boundary-external census remainder, lane 0900-IU) — the runner was confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs) but no CI venue executed it; the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test. The suite now runs as an explicit scripts-test step on the runner's preinstalled Node/npm, in the sibling explicit-suite style. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pkgs.idp-provider.rust",
@@ -4662,14 +4683,20 @@
         "scripts/just-recipes-root-check.sh"
       ],
       "invocation": "just-recipes-root-drift root flake check (lib/default.nix): the runCommand copies justfile, root.just, just-recipes.json, pkgs/id/justfile and both scripts into a tree, then runs bash scripts/just-recipes-root-check.sh and bash scripts/just-recipes-root-check-test.sh",
-      "venue": null,
-      "status": "uncovered",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run just-recipes root drift-guard tests (#18080)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [
         8029,
         10948,
-        18064
+        18064,
+        18080
       ],
-      "reason": "Registered by #18064 (boundary-external census, lane 0900-JN): the suite executes only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow names that check or the suite (nix-ci.yml runs the full flake check nightly without naming it), so there is no registry-mappable venue today. The pkgs/id counterpart is registered separately as id.just-recipes.drift-guard. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
+      "notes": "Wired by #18080 (lane 0900-JZ): registered uncovered by #18064 (boundary-external census, lane 0900-JN) — the suite executed only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow named that check or the suite (nix-ci.yml runs the full flake check nightly without naming it). The suite's own test invocation (bash scripts/just-recipes-root-check-test.sh, hermetic bash+jq against a stub just binary) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "dot-bridge.python",
