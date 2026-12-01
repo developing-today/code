@@ -1575,6 +1575,23 @@
       "status": "mapped"
     },
     {
+      "id": "pm-stack.console.android-release",
+      "paths": [
+        "pm-stack/console/android/release.test.sh",
+        "pm-stack/console/android/release-built.test.sh"
+      ],
+      "invocation": "bash pm-stack/console/android/release.test.sh; bash pm-stack/console/android/release-built.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test the Android app's release script + Test the Android app's sign-and-release script",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18067],
+      "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh — the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh — which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.platform",
       "paths": ["pm-stack/platform/*.test.ts"],
       "invocation": "cd pm-stack/platform && bun test",
