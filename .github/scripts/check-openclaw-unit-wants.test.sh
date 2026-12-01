@@ -40,6 +40,11 @@
 # and enforcement rests on the *-proxy.service name pattern, which the
 # resurrection cases exercise directly.
 #
+# The suite also pins the guard's #18289 half: the embedding unit's
+# loud failure. A Condition* back on openclaw-embedding, a dropped
+# ExecStartPre model check, or a dropped gateway Requires on the
+# embedding unit each fail, naming #18289.
+#
 # Run: .github/scripts/check-openclaw-unit-wants.test.sh
 set -uo pipefail
 
@@ -75,6 +80,41 @@ fixture() {
 # unit's model-file condition).
 drop_secrets_condition() {
   sed -i '\#ConditionPathExists = "/run/secrets/openclaw/gateway-token"#d' "$1"
+}
+
+# add_embedding_condition FILE — put a ConditionPathExists back on the
+# openclaw-embedding unit (the #18289 silent-skip shape).
+add_embedding_condition() {
+  sed -i '\#Local embedding server for OpenClaw memory#a\      ConditionPathExists = "/home/user/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf";' "$1"
+}
+
+# drop_gateway_requires FILE — remove the gateway unit's Requires list
+# (the #18289 hard dependency on openclaw-embedding).
+drop_gateway_requires() {
+  local file=$1 tmp
+  tmp="$(mktemp "$TMP_ROOT/dropreq.XXXXXX")"
+  awk '
+    index($0, "systemd.user.services.openclaw-gateway = {") { inunit = 1 }
+    inunit && !done && $0 ~ /^[[:space:]]*Requires = \[$/ { inreq = 1; done = 1; next }
+    inreq { if ($0 == "      ];") inreq = 0; next }
+    { print }
+  ' "$file" >"$tmp"
+  mv "$tmp" "$file"
+}
+
+# drop_embedding_check FILE — remove the embedding unit's ExecStartPre
+# model-check block (from its `ExecStartPre = toString (` line through
+# the closing `      );` line).
+drop_embedding_check() {
+  local file=$1 tmp
+  tmp="$(mktemp "$TMP_ROOT/dropcheck.XXXXXX")"
+  awk '
+    index($0, "systemd.user.services.openclaw-embedding = {") { inunit = 1 }
+    inunit && !done && $0 ~ /ExecStartPre = toString/ { incheck = 1; done = 1; next }
+    incheck { if ($0 == "      );") incheck = 0; next }
+    { print }
+  ' "$file" >"$tmp"
+  mv "$tmp" "$file"
 }
 
 # provision_host FILE HOST — add the amd secrets import to HOST's block
@@ -274,6 +314,22 @@ no_hosts="$(fixture no-hosts)"
 rm "$no_hosts/nixos/hosts/default.nix"
 expect_fail "a missing hosts file fails instead of passing" "$no_hosts" \
   "nixos/hosts/default.nix" "not found"
+
+# --- the #18289 embedding loud failure --------------------------------------
+emb_condition="$(fixture emb-condition)"
+add_embedding_condition "$emb_condition/home/openclaw/default.nix"
+expect_fail "a Condition* back on the embedding unit is caught" "$emb_condition" \
+  "Condition" "#18289" "openclaw-embedding"
+
+emb_check="$(fixture emb-check)"
+drop_embedding_check "$emb_check/home/openclaw/default.nix"
+expect_fail "a dropped embedding ExecStartPre model check is caught" "$emb_check" \
+  "openclaw-embedding-model-check" "#18289"
+
+gw_requires="$(fixture gw-requires)"
+drop_gateway_requires "$gw_requires/home/openclaw/default.nix"
+expect_fail "a dropped gateway Requires on the embedding unit is caught" "$gw_requires" \
+  "Require" "openclaw-embedding.service" "#18289"
 
 echo
 if [[ $failures -ne 0 ]]; then
