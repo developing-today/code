@@ -518,9 +518,11 @@ export function inspectRouteRules(config) {
     }
   };
   // Warnings never fail the check. The designation coverage mode
-  // (code#17199 scope 2) reports here while it is warning-first; it
-  // becomes an error once the cataloguing pass reaches zero
-  // undesignated routable models (design migration step 5).
+  // (code#17199 scope 2) reported here while it was warning-first;
+  // the cataloguing pass reached zero undesignated routable models,
+  // so coverage findings are errors now (design migration step 5,
+  // flipped by lane 2107-N). The warnings channel remains for any
+  // future warning-first mode.
   const warnings = [];
   const warningSet = new Set();
   const addWarning = (warning) => {
@@ -869,13 +871,13 @@ export function inspectRouteRules(config) {
         // positive check"): every routable model id -- one that
         // resolves in any pool's targets, the same resolution the walk
         // above performs -- must have a model_designations entry.
-        // Warning-first: findings land in warnings, not issues, until
-        // the cataloguing pass reaches zero undesignated routable
-        // models, when this becomes an error (design migration step 5).
+        // Was warning-first until the cataloguing pass reached zero
+        // undesignated routable models; findings are errors now
+        // (design migration step 5).
         for (const modelId of [...routableModels].sort()) {
           if (!isObject(designations[modelId])) {
-            addWarning(
-              `designation coverage: routable model "${modelId}" has no model_designations entry (warning-first per code#17199; becomes an error once the cataloguing pass reaches zero undesignated routable models)`,
+            addIssue(
+              `designation coverage: routable model "${modelId}" has no model_designations entry`,
             );
           }
         }
