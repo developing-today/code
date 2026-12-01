@@ -998,6 +998,34 @@
       "related_issues": [14261]
     },
     {
+      "id": "pm-service.suites-remainder",
+      "paths": [
+        "pm-stack/pm-service/test/active-version.test.ts",
+        "pm-stack/pm-service/test/agent-credentials.test.ts",
+        "pm-stack/pm-service/test/board-do.test.ts",
+        "pm-stack/pm-service/test/check-health.test.mjs",
+        "pm-stack/pm-service/test/d1-store.test.ts",
+        "pm-stack/pm-service/test/dashboard.test.ts",
+        "pm-stack/pm-service/test/front-door.test.ts",
+        "pm-stack/pm-service/test/read-api-async.test.ts",
+        "pm-stack/pm-service/test/read-api-program.test.ts",
+        "pm-stack/pm-service/test/read-api-search.test.ts",
+        "pm-stack/pm-service/test/read-api-waves.test.ts",
+        "pm-stack/pm-service/test/session.test.ts",
+        "pm-stack/pm-service/test/worker-surface-c.test.ts"
+      ],
+      "invocation": "cd pm-stack/pm-service && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test pm-service suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17928],
+      "notes": "Registered by #17928: the pm-stack-tests step runs a bare bun test over the whole pm-stack/pm-service/test directory (18 files), but the registry's five pm-service entries named only tenant-store, collector, read-api, dual-edition-conformance, and worker-auth — these 13 files were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "opencode-claimant.install",
       "paths": ["pm-stack/opencode-claimant/test/install.test.mjs"],
       "invocation": "cd pm-stack/opencode-claimant && bun test test/install.test.mjs",
