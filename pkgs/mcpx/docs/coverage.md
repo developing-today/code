@@ -19,7 +19,7 @@ from older docs:
   registry, public and internal, with types, defaults, flag
   names and environment names;
 - `mcpx openapi` — the /v1 document the binary prints with no
-  daemon running (94 paths, 109 operations);
+  daemon running (96 paths, 111 operations);
 - `go doc` for the public library package, and the source tree
   for the settings registry, the internal packages and the
   design records.
@@ -123,8 +123,8 @@ another machine](./remote.md).
 
 ## The /v1 API
 
-The printed OpenAPI document has **94 paths and 109
-operations**. 82 paths appear literally in the book (in
+The printed OpenAPI document has **96 paths and 111
+operations**. 84 paths appear literally in the book (in
 [The /v1 HTTP API](./http-api.md) and the parity table). The
 other 12 are the instances of the one templated family the
 API chapter names, `POST /v1/tools/{tool}` — one path per

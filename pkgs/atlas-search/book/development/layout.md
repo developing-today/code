@@ -30,8 +30,9 @@ pkgs/atlas-search/
   fixtures/              parity fixtures and their generators
   test-vectors/          pinned known-answer test vectors
   onnxruntime/           the vendored ONNX Runtime Nix package
-  docs/                  the three package-local design/operations notes
-  tests/                 package-level tests (currently one Python test)
+  docs/                  the four package-local design/operations notes,
+                         plus the book-coverage checker pair
+  tests/                 package-level tests (currently three Python tests)
 ```
 
 ### `crates/` — the four crates
