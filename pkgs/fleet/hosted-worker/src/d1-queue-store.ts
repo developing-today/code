@@ -39,6 +39,8 @@ import type {
   StalenessRow,
   LedgerRow,
   LeaseRow,
+  LinkRow,
+  NoteRow,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -47,8 +49,13 @@ import {
   LIBSQL_QUEUE_SCHEMA,
   LEDGER_COLS,
   LEDGER_INSERT_COLS,
+  LINK_COLS,
+  LINK_INSERT_COLS,
+  NOTE_COLS,
+  NOTE_INSERT_COLS,
   TASK_COLS,
   TASK_INSERT_COLS,
+  encodeNoteLinkValue,
   encodeTaskValue,
   LANE_SHARE_ROWS_SQL,
   eventCountSql,
@@ -65,6 +72,8 @@ import {
   jsonValue,
   readEvent,
   readLedger,
+  readLink,
+  readNote,
   readTask,
   textOrNull,
   toStoredJson,
@@ -611,6 +620,87 @@ export class D1QueueStore implements QueueStore {
     if (rows.length === 0) return null;
     const parsed = jsonValue(rows[0]["labels"], "labels");
     return Array.isArray(parsed) ? parsed.filter((l): l is string => typeof l === "string") : [];
+  }
+
+  async insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = NOTE_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    const res = await this.exec(
+      `INSERT INTO task_notes (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c])),
+    );
+    const id = res.lastInsertRowId ?? failWhere("insertNote lost the inserted row id");
+    const got = await this.getNote(id);
+    return got ?? failWhere("insertNote lost the inserted row");
+  }
+
+  async getNote(id: number): Promise<NoteRow | null> {
+    const { rows } = await this.exec(`SELECT ${NOTE_COLS} FROM task_notes WHERE id = ?`, id);
+    return rows.length === 0 ? null : readNote(rows[0] as Record<string, unknown>);
+  }
+
+  async listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]> {
+    const removed = includeRemoved ? "" : " AND deleted_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${NOTE_COLS} FROM task_notes WHERE task_id = ?${removed} ORDER BY id ASC`,
+      taskId,
+    );
+    return rows.map((r) => readNote(r as Record<string, unknown>));
+  }
+
+  async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE task_notes SET body = ?, edited_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      body, editedAt, id, author,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE task_notes SET deleted_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      deletedAt, id, author,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = LINK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    await this.exec(
+      `INSERT OR IGNORE INTO queue_links (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c])),
+    );
+    const got = await this.getLink(row.task_id, row.link_kind, row.link_key, true);
+    return got ?? failWhere("insertLink lost the inserted row");
+  }
+
+  async getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ? AND link_kind = ? AND link_key = ?${removed} ORDER BY id DESC LIMIT 1`,
+      taskId, linkKind, linkKey,
+    );
+    return rows.length === 0 ? null : readLink(rows[0] as Record<string, unknown>);
+  }
+
+  async listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ?${removed} ORDER BY id ASC`,
+      taskId,
+    );
+    return rows.map((r) => readLink(r as Record<string, unknown>));
+  }
+
+  async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
+      removedAt, removedBy, id,
+    );
+    return res.affectedRowCount === 1;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {
