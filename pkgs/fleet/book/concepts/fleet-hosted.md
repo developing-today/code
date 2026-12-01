@@ -7,13 +7,14 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts nine front doors over one shared auth/tenancy plumbing
+Worker puts ten front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
-set — **stamping, query, queue, ingestion, sync** — and four added
+set — **stamping, query, queue, ingestion, sync** — and five added
 since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
-the kv reference chapter), and **secrets** (#17180, covered by its own
-section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
+the kv reference chapter), **secrets** (#17180, covered by its own
+section in this chapter below), and **decisions** (#18224, covered by
+its own section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
@@ -37,7 +38,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all nine doors
+is true of the code — `/capabilities` reports all ten doors
 `state: "live"` and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
@@ -77,9 +78,11 @@ source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
 collision, so issuance and revocation never rewrite the primary),
 `TENANCY_EXTRA_2_JSON` (the second additive source, #17141: records
-issued from the secrets-door deployment on, consulted last — a new
+issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
+`TENANCY_EXTRA_3_JSON` (the third additive source, #18224: records
+issued from the decisions-door deployment on, consulted last),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
@@ -93,9 +96,10 @@ open.
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The four later doors are covered below the five:
+record names them. The five later doors are covered below the five:
 bridge and kv-upload in their own section, kv by the kv reference
-chapter, and secrets in its own section in this chapter.
+chapter, and secrets and decisions in their own sections in this
+chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -222,6 +226,43 @@ when declared, else the fixture store (local/dev semantics); with no
 store wired the door answers 503. Wiring the native fleet-secrets
 chain through this door is #17181.
 
+## The decisions door
+
+The decisions door (#18224, `src/decisions-door.ts`,
+`src/d1-decisions-store.ts`, `src/routes/decisions.ts`) is the hosted
+producer path for Decision Sets v2 (#9335), added after the secrets
+door. Decision-set submits otherwise run only through the laptop PM
+aggregator, so a set could not be raised — and no set page link
+issued — while the laptop leg was down; this door is that gap's fix,
+a first slice of the #14866 programme. `POST /v1/decisions/sets`
+accepts the aggregator's own submit envelope and validates it with a
+mirror of the aggregator's validator: create is idempotent on setId
+(exactly one `set.created` event per fresh set — the one
+push-equivalent), and `--refresh` replaces a standing set's contents
+while preserving its token and pageUrl and carrying resolutions over
+by qid. `GET /v1/decisions/sets/<setId>` reads a set back;
+`GET /v1/decisions/feed` answers every stored resolution in the
+fleet feed's `decisionResolutions[]` record shape, so the ledger
+pipeline can source door sets laptop-free; `POST
+/v1/decisions/sets/<setId>/retire` closes a set without deleting it.
+The set page itself is served by the door — `GET
+/decisions/<setId>?t=<token>` and its answers endpoint are public
+routes whose authority is the set's per-set token, the aggregator
+page's own trust model; answers recorded there land as resolutions
+in the door store, first resolution wins. The door has its own
+service-token scope: a token scoped to `decisions` only, recorded in
+the third additive tenancy source (#18224); a token scoped to any
+other door is refused here, and a decisions-scoped token is refused
+at every other door. The store is namespaced `decisions_*` tables in
+the `QUEUE_D1` binding's database when declared (the #15456
+precedent — no new binding), else the fixture store (local/dev
+semantics); with no store wired the door answers 503. The seat-side
+client is `decisions-cli.ts` in the package, with resolution order
+local aggregator → this door → laptop. Wiring the pending-questions
+job's submit step through the client, and publishing door-set
+definitions to the decision-events pipeline, are follow-ups recorded
+on #18224.
+
 ## The bridge and kv-upload doors
 
 The bridge door (#14373, `src/routes/bridge.ts`, engine
@@ -311,15 +352,17 @@ supervised step, recorded on #12592.
 
 `src/worker.ts` wires fixture, in-memory, module-scope
 implementations of the store interfaces wherever a production
-binding has not replaced them. The queue store is the one seam
-production has replaced so far:
+binding has not replaced them. The queue store was the first seam
+production replaced; the decisions store (#18224) resolves over the
+same `QUEUE_D1` binding:
 
 | Seam in the Worker                                                                                                             | Production home                                                                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FixtureSessionRegistry`                                                                                                       | The session registry's production store                                                                                                                                    |
 | `FixtureMetadataStore`                                                                                                         | The #9074 metadata database                                                                                                                                                |
 | `FixtureQueueStore`                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` and `TENANCY_EXTRA_2_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
+| `FixtureDecisionsStore`                                                                                                        | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON`, `TENANCY_EXTRA_2_JSON` and `TENANCY_EXTRA_3_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
 `wrangler.toml` declares the `QUEUE_D1` binding, the bridge
 service binding, and the secrets door's `SECRETS_KV` KV namespace
@@ -331,7 +374,7 @@ call fails closed. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 40 test files with no network and
+`npm test` runs node --test over 41 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 

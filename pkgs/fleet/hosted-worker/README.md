@@ -284,6 +284,29 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   assigned by the deployment slice), else the fixture store
   (local/dev semantics); no store wired → 503. Wiring the native
   fleet-secrets chain through this door is #17181.
+- **Decisions door** (#18224, `src/decisions-door.ts`,
+  `src/d1-decisions-store.ts`, `src/routes/decisions.ts`): the
+  hosted producer path for Decision Sets v2 (#9335) — `POST
+  /v1/decisions/sets` takes the PM aggregator's submit envelope
+  (create idempotent on setId, one `set.created` event per fresh
+  set; `--refresh` replaces contents, preserves token/pageUrl,
+  carries resolutions by qid), `GET /v1/decisions/sets/<setId>`
+  reads a set back, `GET /v1/decisions/feed` answers resolutions
+  in the fleet feed's `decisionResolutions[]` shape, and `POST
+  /v1/decisions/sets/<setId>/retire` closes a set without deleting
+  it. The set page is served by the door itself: `GET
+  /decisions/<setId>?t=<token>` and `POST
+  /decisions/<setId>/answers` are public routes whose authority is
+  the set's per-set token; answers land as resolutions, first
+  resolution wins. Its own door id: a service token scoped to
+  `decisions` only, recorded in the third additive tenancy source
+  (`TENANCY_EXTRA_3_JSON`); a token scoped to any other door is
+  refused here, and a decisions-scoped token is refused at every
+  other door. Store: namespaced `decisions_*` tables in the
+  `QUEUE_D1` binding's database when declared, else the fixture
+  store (local/dev semantics); no store wired → 503. The
+  seat-side client is `decisions-cli.ts` (resolution order:
+  local aggregator → this door → laptop).
 
 ## What is a stub
 
