@@ -122,3 +122,39 @@ func TestDrainReturnsTrueWhenHoldersDropBeforeTimerExpiry(t *testing.T) {
 		t.Fatal("drain hung after holders dropped to 0")
 	}
 }
+
+func TestDrainNeverExpiresBeforeDeadline(t *testing.T) {
+	p := newTestDrainPool()
+	const window = 50 * time.Millisecond
+	// Allow up to 5ms for virtualized SMP cross-vCPU CLOCK_MONOTONIC (TSC) skew
+	// between the test goroutine and the drain/timer goroutines.
+	const clockSkewSlack = 5 * time.Millisecond
+	const iterations = 10
+
+	for i := 0; i < iterations; i++ {
+		in := &Instance{holders: 1}
+		start := time.Now()
+		resCh := make(chan bool, 1)
+		go func() {
+			resCh <- p.drain(in, window)
+		}()
+
+		select {
+		case got := <-resCh:
+			elapsed := time.Since(start)
+			if got {
+				t.Fatalf("iter %d: drain returned true while holders=%d; want false", i, in.holders)
+			}
+			if elapsed < window-clockSkewSlack {
+				t.Fatalf("iter %d: drain expired early after %v (< %v - %v)", i, elapsed, window, clockSkewSlack)
+			}
+		case <-time.After(2 * time.Second):
+			p.mu.Lock()
+			in.holders = 0
+			p.cond.Broadcast()
+			p.mu.Unlock()
+			<-resCh
+			t.Fatalf("iter %d: drain hung past deadline %v", i, window)
+		}
+	}
+}

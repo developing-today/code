@@ -25,7 +25,7 @@ func startSlowTermSupervisor(t *testing.T, name string) (string, int, <-chan err
 			Command:    "/bin/sh",
 			Args: []string{
 				"-c",
-				`trap 'sleep 0.3; exit 0' TERM; printf '{"ready":true}\n'; sleep 30 & wait $!`,
+				`child=""; trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi; sleep 0.3; if [ -n "$child" ]; then kill -KILL "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi; exit 0' TERM; sleep 30 & child=$!; printf '{"ready":true}\n'; wait "$child"`,
 			},
 			InheritEnv: true,
 		})
@@ -57,7 +57,7 @@ func startSlowTermSupervisor(t *testing.T, name string) (string, int, <-chan err
 		t.Fatalf("supervisor reported invalid child pid %d", childPID)
 	}
 	t.Cleanup(func() {
-		if pidAlive(childPID) {
+		if !errors.Is(syscall.Kill(-childPID, 0), syscall.ESRCH) || pidAlive(childPID) {
 			_ = syscall.Kill(-childPID, syscall.SIGKILL)
 		}
 	})
@@ -96,6 +96,25 @@ func terminateOnceDetached(t *testing.T, sock string) {
 	}
 }
 
+// assertProcessGroupDead verifies that neither the child leader nor any
+// grandchild in its process group (-childPID) survives RunSupervisor's exit.
+func assertProcessGroupDead(t *testing.T, childPID int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pgErr := syscall.Kill(-childPID, 0)
+		pidErr := syscall.Kill(childPID, 0)
+		if errors.Is(pgErr, syscall.ESRCH) && errors.Is(pidErr, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(-childPID, syscall.SIGKILL)
+			t.Fatalf("child pid/pgid %d still alive after RunSupervisor exited (pgid err=%v, pid err=%v)", childPID, pgErr, pidErr)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // TestTerminateSupervisorUnlinksSocketBeforeReply verifies that
 // (*supervisor).handleTerminate unlinks the Unix socket synchronously before
 // writing its OK reply: immediately upon TerminateSupervisorSocket returning
@@ -120,9 +139,7 @@ func TestTerminateSupervisorUnlinksSocketBeforeReply(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunSupervisor did not exit after terminate")
 	}
-	if err := syscall.Kill(childPID, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("child pid %d still alive after RunSupervisor exited: %v", childPID, err)
-	}
+	assertProcessGroupDead(t, childPID)
 }
 
 // TestTerminateSupervisorDoesNotRemoveReplacementSocket verifies that if a
@@ -159,9 +176,7 @@ func TestTerminateSupervisorDoesNotRemoveReplacementSocket(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("old RunSupervisor did not exit after terminate")
 	}
-	if err := syscall.Kill(childPID, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("old child pid %d still alive after RunSupervisor exited: %v", childPID, err)
-	}
+	assertProcessGroupDead(t, childPID)
 
 	afterInfo, err := os.Stat(sock)
 	if err != nil {

@@ -4,9 +4,9 @@ name: mcpx docs
 
 # Build the mcpx book (#1941, Approach C) and publish it to GitHub Pages.
 #
-# Validation and Nix builds run on pushes to main, path-filtered pull
-# requests targeting main, the nightly schedule, and manual dispatch
-# (matching the sibling docs workflows). Pushes to main and manual
+# Validation and Nix builds run on pushes to main, the nightly schedule,
+# and manual dispatch (matching the sibling docs workflows and
+# .github/ci-policy.md main-only policy). Pushes to main and manual
 # dispatches deploy the build to Pages via the Actions artifact flow:
 # Pages source for this repository is "GitHub Actions"
 # (build_type=workflow), no generated HTML is ever committed, and no

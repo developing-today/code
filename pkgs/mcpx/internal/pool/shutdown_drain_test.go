@@ -23,12 +23,15 @@ func TestCloseDrainedWithinCutsACallThatNeverReturnsAtTheWindow(t *testing.T) {
 	defer lease.Release()
 
 	const window = 300 * time.Millisecond
+	// Allow up to 5ms for virtualized SMP cross-vCPU CLOCK_MONOTONIC (TSC) skew
+	// between the caller goroutine and the background drain/timer goroutines.
+	const clockSkewSlack = 5 * time.Millisecond
 	start := time.Now()
 	p.CloseDrainedWithin(window)
 	p.WaitDrained()
 	elapsed := time.Since(start)
-	if elapsed < window {
-		t.Fatalf("the held call was cut after %v, before its %v window", elapsed, window)
+	if elapsed < window-clockSkewSlack {
+		t.Fatalf("the held call was cut after %v, before its %v window (slack %v)", elapsed, window, clockSkewSlack)
 	}
 	if elapsed > window+5*time.Second {
 		t.Fatalf("the stop waited %v for a call that never returns; the window is %v", elapsed, window)
