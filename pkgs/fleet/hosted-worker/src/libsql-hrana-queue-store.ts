@@ -36,6 +36,10 @@ import type {
   LaneRow,
   LedgerRow,
   LeaseRow,
+  OutboxCircuitRow,
+  OutboxListFilter,
+  OutboxRow,
+  OutboxSnapshot,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -49,6 +53,11 @@ import {
   encodeTaskValue,
   eventCountSql,
   eventListSql,
+  OUTBOX_COLS,
+  OUTBOX_INSERT_COLS,
+  encodeOutboxValue,
+  outboxListSql,
+  readOutbox,
   taskPageSql,
   failWhere,
   intOrNull,
@@ -394,6 +403,65 @@ export class HranaQueueStore implements QueueStore {
       limit,
     );
     return rows.map((r) => readEvent(r as Record<string, unknown>));
+  }
+
+  async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
+    const { where, args } = outboxListSql(filter);
+    const { rows } = await this.exec(
+      `SELECT ${OUTBOX_COLS} FROM creation_outbox${where} ORDER BY created_at ASC LIMIT ?`,
+      ...args,
+      limit,
+    );
+    return rows.map((r) => readOutbox(r as Record<string, unknown>));
+  }
+
+  async outboxSnapshot(): Promise<OutboxSnapshot> {
+    const counts = await this.exec("SELECT state, COUNT(*) AS n FROM creation_outbox GROUP BY state");
+    const agg = await this.exec(
+      "SELECT MIN(created_at) AS oldest FROM creation_outbox WHERE state IN ('pending', 'uncertain')",
+    );
+    const total = await this.exec("SELECT COALESCE(SUM(attempt_count), 0) AS attempts FROM creation_outbox");
+    const lastErr = await this.exec(
+      "SELECT last_error_class FROM creation_outbox WHERE last_error_class IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    );
+    const circuit = await this.exec(
+      "SELECT open_until, last_error_class FROM creation_outbox_circuit WHERE id = 1",
+    );
+    return {
+      stateCounts: counts.rows.map((r) => ({
+        state: textOrNull(r["state"], "state") ?? "",
+        count: Number(r["n"]),
+      })),
+      oldestPendingAt: agg.rows.length > 0 ? textOrNull(agg.rows[0]["oldest"], "oldest") : null,
+      totalAttempts: total.rows.length > 0 ? Number(total.rows[0]["attempts"]) : 0,
+      lastErrorClass:
+        lastErr.rows.length > 0 ? textOrNull(lastErr.rows[0]["last_error_class"], "last_error_class") : null,
+      circuitOpenUntil:
+        circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["open_until"], "open_until") : null,
+      circuitLastErrorClass:
+        circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["last_error_class"], "last_error_class") : null,
+    };
+  }
+
+  async insertOutbox(row: OutboxRow): Promise<void> {
+    const rec = row as unknown as Record<string, unknown>;
+    const placeholders = OUTBOX_INSERT_COLS.map(() => "?").join(", ");
+    await this.exec(
+      `INSERT INTO creation_outbox (${OUTBOX_INSERT_COLS.join(", ")}) VALUES (${placeholders})`,
+      ...OUTBOX_INSERT_COLS.map((c) => encodeOutboxValue(c, rec[c])),
+    );
+  }
+
+  async upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void> {
+    await this.exec(
+      "INSERT INTO creation_outbox_circuit (id, consecutive_rate_limits, open_until, last_error_class, updated_at) " +
+        "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET consecutive_rate_limits = excluded.consecutive_rate_limits, " +
+        "open_until = excluded.open_until, last_error_class = excluded.last_error_class, updated_at = excluded.updated_at",
+      row.consecutive_rate_limits,
+      row.open_until,
+      row.last_error_class,
+      row.updated_at,
+    );
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {

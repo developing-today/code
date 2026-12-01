@@ -7,9 +7,8 @@
 // repo_task_lane_ledger, events plus their indexes); CREATE TABLE IF
 // NOT EXISTS is idempotent against the live fleet-queue DB, where
 // every table already exists with these names and shapes. Tables
-// owned by other doors (the github-ci mirror, creation_outbox,
-// placement_sessions, actions_exec_*, merge_intents) are NOT created
-// here — the mirror in particular is a read model maintained by its
+// owned by other doors (the github-ci mirror, placement_sessions,
+// actions_exec_*, merge_intents) are NOT created here — the mirror in particular is a read model maintained by its
 // own Worker (pkgs/github-ci/worker/mirror.sql); mirrorLabels reads
 // it and throws when the read itself fails, exactly the "never gates
 // work" contract the verb engine relies on (it warns and proceeds).
@@ -43,6 +42,10 @@ import type {
   LaneRow,
   LedgerRow,
   LeaseRow,
+  OutboxCircuitRow,
+  OutboxListFilter,
+  OutboxRow,
+  OutboxSnapshot,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -116,6 +119,29 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
   `CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id)`,
   `CREATE INDEX IF NOT EXISTS events_kind_ts ON events(kind, created_at)`,
   `CREATE INDEX IF NOT EXISTS events_created ON events(created_at)`,
+  // The creation outbox (#18257): native core.rs SCHEMA verbatim,
+  // so a door-created database holds the outbox with its native
+  // name and shape, and against the live fleet-queue DB these are
+  // IF-NOT-EXISTS no-ops over the broker's own tables — the door
+  // reads the one outbox, never a copy.
+  `CREATE TABLE IF NOT EXISTS creation_outbox (
+    id TEXT PRIMARY KEY, repo TEXT NOT NULL, kind TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '{}', dedup_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL, producer TEXT,
+    state TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL, available_at TEXT NOT NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 8,
+    last_error_class TEXT, lease_owner TEXT, lease_until TEXT,
+    github_number INTEGER, github_url TEXT, completed_at TEXT)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS creation_outbox_dedupe
+    ON creation_outbox(repo, dedup_key)`,
+  `CREATE INDEX IF NOT EXISTS creation_outbox_due
+    ON creation_outbox(state, available_at, created_at)`,
+  `CREATE TABLE IF NOT EXISTS creation_outbox_circuit (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    consecutive_rate_limits INTEGER NOT NULL DEFAULT 0,
+    open_until TEXT, last_error_class TEXT, updated_at TEXT NOT NULL)`,
 ];
 
 // core.rs TASK_COLS / LEDGER_COLS order: the SELECT column order the
@@ -361,6 +387,61 @@ export function eventListSql(filter: EventListFilter): { where: string; args: Sq
   return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args };
 }
 
+// Native OUTBOX_COLS order (turso_queue/stacks_outbox.rs): the
+// SELECT column order readOutbox relies on.
+export const OUTBOX_COLS =
+  "id, repo, kind, payload, dedup_key, payload_hash, producer, state, created_at, available_at, " +
+  "attempt_count, max_attempts, last_error_class, lease_owner, lease_until, " +
+  "github_number, github_url, completed_at";
+export const OUTBOX_INSERT_COLS = OUTBOX_COLS.split(", ");
+
+export function readOutbox(r: Record<string, unknown>): OutboxRow {
+  return {
+    id: textOrNull(r["id"], "id") ?? "",
+    repo: textOrNull(r["repo"], "repo") ?? "",
+    kind: textOrNull(r["kind"], "kind") ?? "",
+    payload: jsonValue(r["payload"], "payload"),
+    dedup_key: textOrNull(r["dedup_key"], "dedup_key") ?? "",
+    payload_hash: textOrNull(r["payload_hash"], "payload_hash") ?? "",
+    producer: textOrNull(r["producer"], "producer"),
+    state: textOrNull(r["state"], "state") ?? "",
+    created_at: textOrNull(r["created_at"], "created_at") ?? "",
+    available_at: textOrNull(r["available_at"], "available_at") ?? "",
+    attempt_count: intOrNull(r["attempt_count"], "attempt_count") ?? 0,
+    max_attempts: intOrNull(r["max_attempts"], "max_attempts") ?? 0,
+    last_error_class: textOrNull(r["last_error_class"], "last_error_class"),
+    lease_owner: textOrNull(r["lease_owner"], "lease_owner"),
+    lease_until: textOrNull(r["lease_until"], "lease_until"),
+    github_number: intOrNull(r["github_number"], "github_number"),
+    github_url: textOrNull(r["github_url"], "github_url"),
+    completed_at: textOrNull(r["completed_at"], "completed_at"),
+  };
+}
+
+/** Encode one outbox value for storage: payload as canonical JSON
+ *  text, counts as integers, everything else as stored text. */
+export function encodeOutboxValue(col: string, v: unknown): SqlParam {
+  if (col === "payload") return toStoredJson(v as Json);
+  if (col === "attempt_count" || col === "max_attempts" || col === "github_number") return intOrNull(v, col);
+  return textOrNull(v, col);
+}
+
+/** WHERE clause + args for the bounded outbox page (#18257):
+ *  repo / state exact, the native verb_outbox_list predicates. */
+export function outboxListSql(filter: OutboxListFilter): { where: string; args: SqlParam[] } {
+  const conds: string[] = [];
+  const args: SqlParam[] = [];
+  if (filter.repo !== undefined) {
+    conds.push("repo = ?");
+    args.push(filter.repo);
+  }
+  if (filter.state !== undefined) {
+    conds.push("state = ?");
+    args.push(filter.state);
+  }
+  return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args };
+}
+
 /** The production QueueStore over an open embedded libSQL/SQLite
  *  connection holding the fleet-queue schema (file-backed local
  *  libSQL for tests/local dev; the same tables as the fleet-queue
@@ -589,6 +670,72 @@ export class LibSQLQueueStore implements QueueStore {
       )
       .toArray()
       .map((r) => readEvent(r as Record<string, unknown>));
+  }
+
+  async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
+    const { where, args } = outboxListSql(filter);
+    return this.db
+      .exec(
+        `SELECT ${OUTBOX_COLS} FROM creation_outbox${where} ORDER BY created_at ASC LIMIT ?`,
+        ...args,
+        limit,
+      )
+      .toArray()
+      .map((r) => readOutbox(r as Record<string, unknown>));
+  }
+
+  async outboxSnapshot(): Promise<OutboxSnapshot> {
+    const counts = this.db
+      .exec("SELECT state, COUNT(*) AS n FROM creation_outbox GROUP BY state")
+      .toArray() as Array<Record<string, unknown>>;
+    const agg = this.db
+      .exec(
+        "SELECT MIN(created_at) AS oldest FROM creation_outbox WHERE state IN ('pending', 'uncertain')",
+      )
+      .toArray()[0] as Record<string, unknown>;
+    const total = this.db
+      .exec("SELECT COALESCE(SUM(attempt_count), 0) AS attempts FROM creation_outbox")
+      .toArray()[0] as Record<string, unknown>;
+    const lastErr = this.db
+      .exec(
+        "SELECT last_error_class FROM creation_outbox WHERE last_error_class IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+      )
+      .toArray()[0] as Record<string, unknown> | undefined;
+    const circuit = this.db
+      .exec("SELECT open_until, last_error_class FROM creation_outbox_circuit WHERE id = 1")
+      .toArray()[0] as Record<string, unknown> | undefined;
+    return {
+      stateCounts: counts.map((r) => ({
+        state: textOrNull(r["state"], "state") ?? "",
+        count: intOrNull(r["n"], "n") ?? 0,
+      })),
+      oldestPendingAt: textOrNull(agg["oldest"], "oldest"),
+      totalAttempts: intOrNull(total["attempts"], "attempts") ?? 0,
+      lastErrorClass: lastErr ? textOrNull(lastErr["last_error_class"], "last_error_class") : null,
+      circuitOpenUntil: circuit ? textOrNull(circuit["open_until"], "open_until") : null,
+      circuitLastErrorClass: circuit ? textOrNull(circuit["last_error_class"], "last_error_class") : null,
+    };
+  }
+
+  async insertOutbox(row: OutboxRow): Promise<void> {
+    const rec = row as unknown as Record<string, unknown>;
+    const placeholders = OUTBOX_INSERT_COLS.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT INTO creation_outbox (${OUTBOX_INSERT_COLS.join(", ")}) VALUES (${placeholders})`,
+      ...OUTBOX_INSERT_COLS.map((c) => encodeOutboxValue(c, rec[c])),
+    );
+  }
+
+  async upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void> {
+    this.db.exec(
+      "INSERT INTO creation_outbox_circuit (id, consecutive_rate_limits, open_until, last_error_class, updated_at) " +
+        "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET consecutive_rate_limits = excluded.consecutive_rate_limits, " +
+        "open_until = excluded.open_until, last_error_class = excluded.last_error_class, updated_at = excluded.updated_at",
+      row.consecutive_rate_limits,
+      row.open_until,
+      row.last_error_class,
+      row.updated_at,
+    );
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {

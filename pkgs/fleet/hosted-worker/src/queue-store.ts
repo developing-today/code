@@ -193,6 +193,68 @@ export interface EventListFilter {
   since?: string;
 }
 
+/** One creation-outbox row (#18257): the native creation_outbox
+ *  columns (turso_queue OUTBOX_COLS) verbatim — the broker's
+ *  GitHub-sync backlog the door now models so its read-only pair
+ *  (outbox-list / outbox-metrics) can serve the same shapes the
+ *  native verbs serve. payload travels parsed, like every other
+ *  JSON column here; timestamps stay ISO text, as stored. */
+export interface OutboxRow {
+  id: string;
+  repo: string;
+  kind: string;
+  payload: Json;
+  dedup_key: string;
+  payload_hash: string;
+  producer: string | null;
+  state: string;
+  created_at: string;
+  available_at: string;
+  attempt_count: number;
+  max_attempts: number;
+  last_error_class: string | null;
+  lease_owner: string | null;
+  lease_until: string | null;
+  github_number: number | null;
+  github_url: string | null;
+  completed_at: string | null;
+}
+
+/** The persisted outbox circuit-breaker row (native
+ *  creation_outbox_circuit, id = 1): every drainer — and now the
+ *  door's metrics read — sees the same circuit. */
+export interface OutboxCircuitRow {
+  consecutive_rate_limits: number;
+  open_until: string | null;
+  last_error_class: string | null;
+  updated_at: string;
+}
+
+/** Filters for the outbox page (#18257): repo and state exact,
+ *  the native verb_outbox_list predicates. */
+export interface OutboxListFilter {
+  repo?: string;
+  state?: string;
+}
+
+/** Aggregates for the outbox-metrics verb (#18257), computed in
+ *  the store like HealthSnapshot — never a full outbox load in
+ *  the verb. lastErrorClass is the newest-created row's non-null
+ *  class (the native metrics_of takes the last non-null class in
+ *  table order; rows arrive in created order in practice), and
+ *  the circuit fields ride along so the verb can apply the
+ *  native fallback (row class, else circuit class) and the
+ *  circuit-open check against its own clock. */
+export interface OutboxSnapshot {
+  stateCounts: Array<{ state: string; count: number }>;
+  /** Oldest created_at among pending/uncertain rows (null when none). */
+  oldestPendingAt: string | null;
+  totalAttempts: number;
+  lastErrorClass: string | null;
+  circuitOpenUntil: string | null;
+  circuitLastErrorClass: string | null;
+}
+
 export interface QueueStore {
   /** Insert a task row; returns the stored row (id assigned). */
   insertTask(row: Omit<TaskRow, "id">): Promise<TaskRow>;
@@ -280,6 +342,22 @@ export interface QueueStore {
    */
   mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null>;
 
+  /** Bounded outbox page (#18257): repo/state exact predicates
+   *  with created_at ASC order and the limit applied in the
+   *  store, the native verb_outbox_list shape. */
+  listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]>;
+  /** Outbox aggregates for the metrics verb (#18257), computed
+   *  in the store — see OutboxSnapshot. */
+  outboxSnapshot(): Promise<OutboxSnapshot>;
+  /** Insert one outbox row (#18257): the store seam the outbox
+   *  writer (broker drainer today, a future door replication leg)
+   *  populates through. NOT a door verb — no outbox write verb is
+   *  door-served by this slice; the door stays a reader. */
+  insertOutbox(row: OutboxRow): Promise<void>;
+  /** Upsert the singleton circuit row (#18257), same seam as
+   *  insertOutbox: writer-side only, never a door verb. */
+  upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -296,6 +374,8 @@ export class FixtureQueueStore implements QueueStore {
   private workers = new Map<string, JsonObject>();
   private checkpoints = new Map<string, Json>();
   private events: EventRow[] = [];
+  private outbox: OutboxRow[] = [];
+  private outboxCircuit: OutboxCircuitRow | null = null;
   private mirror = new Map<string, string[]>();
   private nextTaskId = 1;
   private nextLedgerId = 1;
@@ -598,6 +678,53 @@ export class FixtureQueueStore implements QueueStore {
     const before = this.events.length;
     this.events = this.events.filter((e) => !(e.created_at < cutoffIso));
     return before - this.events.length;
+  }
+
+  async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
+    return this.outbox
+      .filter(
+        (r) =>
+          (filter.repo === undefined || r.repo === filter.repo) &&
+          (filter.state === undefined || r.state === filter.state),
+      )
+      .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0))
+      .slice(0, limit)
+      .map((r) => clone(r));
+  }
+
+  async outboxSnapshot(): Promise<OutboxSnapshot> {
+    const counts = new Map<string, number>();
+    let oldestPendingAt: string | null = null;
+    let totalAttempts = 0;
+    let lastErrorClass: string | null = null;
+    let lastErrorAt = "";
+    for (const r of this.outbox) {
+      counts.set(r.state, (counts.get(r.state) ?? 0) + 1);
+      if (r.state === "pending" || r.state === "uncertain") {
+        if (oldestPendingAt === null || r.created_at < oldestPendingAt) oldestPendingAt = r.created_at;
+      }
+      totalAttempts += r.attempt_count;
+      if (r.last_error_class !== null && r.created_at >= lastErrorAt) {
+        lastErrorClass = r.last_error_class;
+        lastErrorAt = r.created_at;
+      }
+    }
+    return {
+      stateCounts: [...counts.entries()].map(([state, count]) => ({ state, count })),
+      oldestPendingAt,
+      totalAttempts,
+      lastErrorClass,
+      circuitOpenUntil: this.outboxCircuit?.open_until ?? null,
+      circuitLastErrorClass: this.outboxCircuit?.last_error_class ?? null,
+    };
+  }
+
+  async insertOutbox(row: OutboxRow): Promise<void> {
+    this.outbox.push(clone(row));
+  }
+
+  async upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void> {
+    this.outboxCircuit = clone(row);
   }
 
   async mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null> {

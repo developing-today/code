@@ -25,7 +25,9 @@
 // claim+lane+bind, all present here), the sweep and
 // quarantine-recheck background verbs (dep-recheck IS ported,
 // including wake's forced recheck), merge-intent stack verbs,
-// creation-outbox verbs, signal-count, coverage. The sweep's
+// the creation-outbox WRITE verbs (the read-only pair
+// outbox-list/outbox-metrics IS ported, #18257), signal-count,
+// coverage. The sweep's
 // absence does not extend to claim eligibility: #13091's
 // parked-term exclusion IS ported in eligibleDefault (#16424) —
 // broker-owned-condition and person_answer parks are withheld
@@ -48,6 +50,7 @@ import {
   type DepObs,
   type EventRow,
   type LedgerRow,
+  type OutboxRow,
   type QueueDepProbe,
   type QueueStore,
   type TaskRow,
@@ -3879,6 +3882,67 @@ async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promi
   return ok({ row: { rows, task_id: taskId } });
 }
 
+function outboxRowJson(r: OutboxRow): JsonObject {
+  return {
+    id: r.id,
+    repo: r.repo,
+    kind: r.kind,
+    payload: r.payload,
+    dedup_key: r.dedup_key,
+    payload_hash: r.payload_hash,
+    producer: r.producer,
+    state: r.state,
+    created_at: r.created_at,
+    available_at: r.available_at,
+    attempt_count: r.attempt_count,
+    max_attempts: r.max_attempts,
+    last_error_class: r.last_error_class,
+    lease_owner: r.lease_owner,
+    lease_until: r.lease_until,
+    github_number: r.github_number,
+    github_url: r.github_url,
+    completed_at: r.completed_at,
+  };
+}
+
+// The outbox read-only pair (#18257): the door serves the native
+// broker's list/metrics shapes over the creation_outbox rows its
+// store now models. Read-only by design — no outbox write verb
+// (enqueue/claim/resolve) is door-served; the sync writer stays
+// the native drainer.
+async function verbOutboxList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const repo = str(req["repo"]);
+  const state = str(req["state"]);
+  const rows = (await store.listOutbox({ repo, state }, 200)).map(outboxRowJson);
+  return ok({ rows });
+}
+
+async function verbOutboxMetrics(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void req;
+  const snap = await store.outboxSnapshot();
+  const count = (state: string): number =>
+    snap.stateCounts.find((c) => c.state === state)?.count ?? 0;
+  const now = env.nowEpoch();
+  const oldestEpoch = snap.oldestPendingAt !== null ? parseRfc3339Epoch(snap.oldestPendingAt) : null;
+  const oldestAge = oldestEpoch !== null ? Math.max(0, now - oldestEpoch) : null;
+  const circuitEpoch = snap.circuitOpenUntil !== null ? parseRfc3339Epoch(snap.circuitOpenUntil) : null;
+  const circuitOpen = circuitEpoch !== null && circuitEpoch > now;
+  return ok({
+    row: {
+      pending: count("pending"),
+      leased: count("leased"),
+      uncertain: count("uncertain"),
+      done: count("done"),
+      blocked: count("blocked"),
+      oldest_pending_age_seconds: oldestAge,
+      total_attempts: snap.totalAttempts,
+      last_error_class: snap.lastErrorClass ?? snap.circuitLastErrorClass,
+      circuit_open_until: circuitOpen ? snap.circuitOpenUntil : null,
+    },
+  });
+}
+
 async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
   const keepDays = clampRange(intOr(req["keep_days"], 30), 1, 3650);
   const cutoff = iso(env.nowEpoch() - keepDays * 86400);
@@ -3947,6 +4011,12 @@ export const QUEUE_VERBS = [
   // door's original verb for the same handler is "timeline". Serving
   // both names keeps the client's broker path working at the door.
   "events-list",
+  // The outbox read-only pair (#18257): list + metrics over the
+  // creation_outbox rows the door's store models. The write verbs
+  // (outbox-enqueue/claim/resolve) stay native-only — the door
+  // never becomes a second sync writer.
+  "outbox-list",
+  "outbox-metrics",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4014,6 +4084,10 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbEventsPrune(store, env, req);
       case "events-list":
         return await verbEventsList(store, env, req);
+      case "outbox-list":
+        return await verbOutboxList(store, env, req);
+      case "outbox-metrics":
+        return await verbOutboxMetrics(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
