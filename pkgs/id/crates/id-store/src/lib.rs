@@ -52,6 +52,7 @@ pub mod identity;
 pub mod issuer_rotation;
 pub mod location_index;
 pub mod location_policy;
+pub mod login_authorizer;
 pub mod login_binding;
 pub mod media;
 pub mod name_candidates;
