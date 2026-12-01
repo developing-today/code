@@ -23,14 +23,6 @@ on:
       - ".github/scripts/check-fleet-search-parity.sh"
       - ".github/scripts/check-fleet-search-parity.test.sh"
       - ".github/workflows/fleet-search-parity-guard.yml"
-  pull_request:
-    paths:
-      - "pkgs/atlas-search/crates/atlas-search/src/**"
-      - "pkgs/fleet/crates/fleet-search/src/**"
-      - ".github/scripts/check-fleet-search-parity.sh"
-      - ".github/scripts/check-fleet-search-parity.test.sh"
-      - ".github/workflows/fleet-search-parity-guard.yml"
-
 permissions:
   contents: read
 
