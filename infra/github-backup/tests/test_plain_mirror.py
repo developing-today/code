@@ -201,7 +201,7 @@ class PlainMirrorTests(unittest.TestCase):
             mock.patch.object(
                 plain_mirror,
                 "_gh",
-                side_effect=["old", "", "false"],
+                side_effect=["false", "old", ""],
             ) as gh,
             mock.patch.object(
                 plain_mirror,
@@ -221,6 +221,13 @@ class PlainMirrorTests(unittest.TestCase):
             calls.mock_calls,
             [
                 mock.call.refs("/source.git"),
+                mock.call.gh(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
                 mock.call.gh(
                     ["repos/developing-today/code-mirror", "--jq", ".default_branch"]
                 ),
@@ -258,7 +265,50 @@ class PlainMirrorTests(unittest.TestCase):
                 mock.call.refs(
                     "https://github.com/developing-today/code-mirror.git", remote=True
                 ),
-                mock.call.gh(
+            ],
+        )
+
+    def test_ensure_actions_disabled_noops_when_already_disabled(self):
+        # #18167 oracle: enabled=false reads back once, no PUT is sent.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["false"]
+        ) as gh:
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        gh.assert_called_once_with(
+            ["repos/developing-today/code-mirror/actions/permissions", "--jq", ".enabled"]
+        )
+
+    def test_ensure_actions_disabled_redisable_and_readback(self):
+        # #18167 oracle: enabled=true triggers one PUT enabled=false
+        # and a read-back that must report false.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["true", "", "false"]
+        ) as gh:
+            self.assertTrue(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        self.assertEqual(
+            gh.call_args_list,
+            [
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--method",
+                        "PUT",
+                        "-F",
+                        "enabled=false",
+                    ]
+                ),
+                mock.call(
                     [
                         "repos/developing-today/code-mirror/actions/permissions",
                         "--jq",
@@ -268,66 +318,19 @@ class PlainMirrorTests(unittest.TestCase):
             ],
         )
 
-    def test_sync_mirror_redisables_actions_when_found_enabled(self):
-        # #18167: a mirror with Actions enabled re-diverges itself with
-        # bot commits (#17325); the sync must re-disable and read back.
-        with (
-            mock.patch.object(plain_mirror, "valid_mirror", return_value=True),
-            mock.patch.object(
-                plain_mirror,
-                "_refs",
-                side_effect=[
-                    {"refs/heads/main": "oid"},
-                    {"refs/heads/main": "oid"},
-                ],
-            ),
-            mock.patch.object(
-                plain_mirror,
-                "_gh",
-                side_effect=["main", "true", "", "false"],
-            ) as gh,
-            mock.patch.object(plain_mirror, "_git", side_effect=[""]),
+    def test_ensure_actions_disabled_fails_when_still_enabled(self):
+        # #18167 oracle: a mirror that still reads enabled after the
+        # re-disable attempt fails loudly instead of publishing.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["true", "", "true"]
         ):
-            result = plain_mirror.sync_mirror(
-                "/source.git", "https://github.com/developing-today/code-mirror.git"
-            )
-        self.assertEqual(result, {"status": "verified", "refs": 1})
-        self.assertIn(
-            mock.call(
-                [
-                    "repos/developing-today/code-mirror/actions/permissions",
-                    "--method",
-                    "PUT",
-                    "-F",
-                    "enabled=false",
-                ]
-            ),
-            gh.mock_calls,
-        )
+            with self.assertRaisesRegex(RuntimeError, "still has GitHub Actions enabled"):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
 
-    def test_sync_mirror_fails_when_actions_stay_enabled(self):
-        with (
-            mock.patch.object(plain_mirror, "valid_mirror", return_value=True),
-            mock.patch.object(
-                plain_mirror,
-                "_refs",
-                side_effect=[
-                    {"refs/heads/main": "oid"},
-                    {"refs/heads/main": "oid"},
-                ],
-            ),
-            mock.patch.object(
-                plain_mirror,
-                "_gh",
-                side_effect=["main", "true", "", "true"],
-            ),
-            mock.patch.object(plain_mirror, "_git", side_effect=[""]),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "Actions still enabled"):
-                plain_mirror.sync_mirror(
-                    "/source.git",
-                    "https://github.com/developing-today/code-mirror.git",
-                )
+    def test_ensure_actions_disabled_rejects_unexpected_answer(self):
+        with mock.patch.object(plain_mirror, "_gh", side_effect=["maybe"]):
+            with self.assertRaisesRegex(RuntimeError, "unexpected Actions permissions"):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
 
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:

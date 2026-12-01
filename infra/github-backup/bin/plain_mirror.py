@@ -5,10 +5,6 @@ Command line: --repo OWNER/REPO [--root PATH]. The destination is the
 pre-created `developing-today/<repo>-mirror` repository; this command never
 creates or deletes a remote repository. The destination's refs are made an
 exact mirror of the planned local source and are checked after the push.
-For a GitHub destination the sync also asserts GitHub Actions are disabled
-on the mirror repository and re-disables them when found enabled (#18167):
-the mirrored codebase's scheduled workflows running inside a mirror were
-the #17325 divergence root cause.
 """
 
 import argparse
@@ -94,25 +90,30 @@ def _gh(args):
     return result.stdout.strip()
 
 
-def actions_enabled(repository):
-    return (
-        _gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
-        == "true"
+def _actions_enabled(repository):
+    raw = _gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    raise RuntimeError(
+        f"unexpected Actions permissions answer for {repository}: {raw[:120]!r}"
     )
 
 
 def ensure_actions_disabled(repository):
-    """Assert GitHub Actions are disabled on a mirror repository (#18167).
+    """Assert a plain mirror never runs GitHub Actions (#18167).
 
-    The #17325 divergence root cause: the mirrored codebase's own
-    scheduled workflows ran inside the mirror repos and committed bot
-    commits back to the mirror's main, so the mirror head was never in
-    the source. A mirror must never run Actions. When a sync finds
-    them enabled it re-disables them and reads the setting back; a
-    mirror that stays enabled fails the sync loudly instead of
-    silently diverging again. Returns True when a re-disable was
-    needed, False when Actions were already disabled."""
-    if not actions_enabled(repository):
+    A mirror with Actions enabled runs the mirrored codebase's own
+    scheduled workflows inside the mirror repo; their bot commits land
+    on the mirror's main and the copy diverges from its source — the
+    #17325 root cause, which stayed silent until a freshness alert
+    noticed. So the publish step defends the invariant itself: read
+    the Actions permissions, re-disable when they are found enabled,
+    read back, and fail the sync loudly when the mirror does not read
+    disabled afterwards. Returns True when a re-disable was needed.
+    """
+    if not _actions_enabled(repository):
         return False
     _gh(
         [
@@ -123,10 +124,11 @@ def ensure_actions_disabled(repository):
             "enabled=false",
         ]
     )
-    if actions_enabled(repository):
+    if _actions_enabled(repository):
         raise RuntimeError(
-            f"Actions still enabled on {repository} after re-disable attempt; "
-            "mirror workflows can commit bot commits into the mirror (see #17325)"
+            f"plain mirror {repository} still has GitHub Actions enabled "
+            "after a re-disable attempt; refusing to publish a mirror "
+            "that can commit back to itself"
         )
     return True
 
@@ -143,6 +145,11 @@ def sync_mirror(source, destination):
     # Push replacement refs before changing GitHub metadata or pruning: GitHub
     # refuses deletion of a repository's current default branch.
     repository = _github_repository(destination)
+    if repository:
+        # Before any ref is pushed: a push into an Actions-enabled
+        # mirror can trigger the mirrored workflows immediately
+        # (#18167, follow-on of #17325).
+        ensure_actions_disabled(repository)
     default_branch = None
     if repository:
         default_branch = _gh([f"repos/{repository}", "--jq", ".default_branch"])
@@ -200,11 +207,6 @@ def sync_mirror(source, destination):
             "destination refs differ after mirror push "
             f"(missing={missing[:5]}, extra={extra[:5]}, changed={changed[:5]})"
         )
-    if repository:
-        # The refs now match, but the mirror is only safe while its own
-        # Actions stay disabled (#18167): an enabled mirror re-diverges
-        # itself with bot commits between syncs (#17325).
-        ensure_actions_disabled(repository)
     return {"status": "verified", "refs": len(expected)}
 
 
