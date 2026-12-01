@@ -325,7 +325,13 @@ pub fn init_service_config(
             path.display()
         ));
     }
-    let rows: [(&str, ProtoSensitivity); 4] = [
+    // #13507 A8: the laptop CLI identity is renamed `drew-cli`
+    // -> `owner-cli` at the same secret-bearing ceiling. Both
+    // names are seeded so existing client.json configs (which
+    // present the name the service config knows) keep working
+    // until they are moved; `drew-cli` is the legacy alias.
+    let rows: [(&str, ProtoSensitivity); 5] = [
+        ("owner-cli", ProtoSensitivity::SecretBearing),
         ("drew-cli", ProtoSensitivity::SecretBearing),
         ("openchamber", ProtoSensitivity::Personal),
         ("fork-server", ProtoSensitivity::Personal),

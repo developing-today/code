@@ -672,13 +672,13 @@ export function buildNotificationCandidates(snapshot: NotificationSnapshot, now 
     candidates.push(
       candidate({
         class: "needs-user",
-        objectRef: `needs-drew:${item.ledgerId}`,
+        objectRef: `needs-user:${item.ledgerId}`,
         title: item.question,
         body: item.context ?? "A fleet worker is blocked on your answer.",
         url: `/answer/${encodeURIComponent(item.ledgerId)}`,
         observedAt: item.raisedAt,
         breakthrough: true,
-        actedRefs: [`needs-drew:${item.ledgerId}`],
+        actedRefs: [`needs-user:${item.ledgerId}`],
         state: { raisedAt: item.raisedAt },
         needsDrew: {
           ledgerId: item.ledgerId,

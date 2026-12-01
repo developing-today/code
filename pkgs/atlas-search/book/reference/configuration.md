@@ -168,6 +168,8 @@ One file is the single source for every search-parameter default shared by the C
   "global_top_k": 100,
   "fts_weight": 1.0,
   "vector_weight": 1.0,
+  "fts_multiplier": 1.0,
+  "vector_multiplier": 1.0,
   "jaccard_depth": 0,
   "jaccard_threshold": 0.0,
   "rrf_k": 10,
@@ -183,7 +185,7 @@ One file is the single source for every search-parameter default shared by the C
 }
 ```
 
-Read it as the contract, not as a sample: `k` 10 and `pool` 100 are the depths every surface starts from; `rrf_k` 10 is the shipped reciprocal-rank-fusion constant (the Python eval harness lineage uses 60 — a different system, not this contract); `jaccard_depth` 0 keeps Jaccard rescoring off; `planner_enabled` and `spell_enabled` false are not merely defaults but the only legal state — setting either is a validation error, as is a non-null `query_class_hint` or a `variant` other than `raw`. `wait` false is the protocol default — the one-shot CLI sets it unless `--no-wait` is given. Validation bounds that travel with these defaults: `parameters_version` must be 1, `shard_top_k` and `global_top_k` in 1–400, `rrf_k` in 1–10000, weights finite and non-negative with at least one positive, `jaccard_threshold` in [0, 1], `hydrate` at most 1000.
+Read it as the contract, not as a sample: `k` 10 and `pool` 100 are the depths every surface starts from; `rrf_k` 10 is the shipped reciprocal-rank-fusion constant (the Python eval harness lineage uses 60 — a different system, not this contract); `jaccard_depth` 0 keeps Jaccard rescoring off; `planner_enabled` and `spell_enabled` false are not merely defaults but the only legal state — setting either is a validation error, as is a non-null `query_class_hint` or a `variant` other than `raw`. `wait` false is the protocol default — the one-shot CLI sets it unless `--no-wait` is given. Validation bounds that travel with these defaults: `parameters_version` must be 1, `shard_top_k` and `global_top_k` in 1–400, `rrf_k` in 1–10000, weights finite and non-negative with at least one positive, the per-signal multipliers (`fts_multiplier`, `vector_multiplier`) likewise finite and non-negative and not both zero, `jaccard_threshold` in [0, 1], `hydrate` at most 1000.
 
 ## Default directories (env-independent, HOME-rooted)
 

@@ -7,6 +7,7 @@ import {
   getNeedsDrew,
   listOpenNeedsDrew,
   needsDrewIncidentKey,
+  needsUserIncidentKey,
   recordAnswer,
   type NeedsDrewQuestion,
 } from "./needs-drew.ts";
@@ -77,7 +78,7 @@ import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
  *
  * #8605: the answer resolves the question, so close its alert
  * incident — the raiser posted it under this question's source with
- * key needs-drew:<ledgerId>. #14084 S1: "Send back" returns the item
+ * key needs-user:<ledgerId> (needs-drew: before #13507 A3). #14084 S1: "Send back" returns the item
  * to review; any other answer resolves it, keyed on the recorded
  * (first) answer. */
 export async function afterNeedsDrewAnswered(item: NeedsDrewQuestion, answered: NeedsDrewQuestion): Promise<void> {
@@ -92,6 +93,9 @@ export async function afterNeedsDrewAnswered(item: NeedsDrewQuestion, answered: 
   try {
     const store = await getAlertsStore();
     if (store) {
+      // #13507 A3: incidents posted since the prefix move carry the
+      // needs-user: key; older ones carry needs-drew:. Close both.
+      await store.closeOpenIncidentByKey(item.source, needsUserIncidentKey(item.ledgerId));
       await store.closeOpenIncidentByKey(item.source, needsDrewIncidentKey(item.ledgerId));
       requestAlertTick();
     }

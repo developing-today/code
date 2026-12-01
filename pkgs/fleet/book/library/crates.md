@@ -172,12 +172,12 @@ half (`serve`) is feature-gated. It also carries two extra binaries
 
 ### `fleet-proxy-proto`
 
-> "The fleet proxy wire contract: length-prefixed JSON framing plus the hello/capability frame types. The contract lives here and nowhere else."
+> "The fleet proxy wire contract: length-prefixed JSON framing, the hello/capability frame types, and the proxy-mux stream frame family. The contract lives here and nowhere else."
 
 A platform crate: the session-broker wire protocol and nothing else —
 8-byte big-endian length-prefixed JSON frames, the hello/capability
-handshake, and the major-version window (N / N−1, plus the legacy proto
-0 dialect). (The design note's "4-byte" framing was a census error; the
+handshake, the proxy-mux stream frame family (`src/mux.rs`), and the
+major-version window (N / N−1, plus the legacy proto 0 dialect). (The design note's "4-byte" framing was a census error; the
 live wire is 8-byte, and the crate README records the erratum.)
 
 ### `fleet-queue`

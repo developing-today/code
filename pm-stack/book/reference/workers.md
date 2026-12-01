@@ -16,7 +16,7 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 
 ## `decision-events`
 
-- **What it is:** The PM stack decision-events Worker (`pm-stack/decision-events-worker/wrangler.toml`). `platform/workers.json` records its state as "in service", deployed by hand.
+- **What it is:** The PM stack decision-events Worker (`pm-stack/decision-events-worker/wrangler.toml`). `platform/workers.json` records its state as "in service", deployed from GitHub Actions (`decision-events-worker-deploy.yml`).
 - **Inputs and shape:** Routes are `POST /events` (alias `/webhook`), `GET /sets/&lt;setId&gt;/events`, `GET /sets/&lt;setId&gt;/state`, `GET /sets/&lt;setId&gt;/stream`, and `GET /health`. Authentication is a shared secret.
 - **Behaviour:** Decision-set activity events land in three places: Turso (`fleet-platform`, table `decision_set_events`), the Worker's own D1 database (`schema.sql`), and a per-set Durable Object (`DecisionSetEvents`) that fans out live to WebSocket subscribers. The producer is the aggregator's `scripts/sync-decision-events.ts`, which drains the decision-event outbox to Turso and to this Worker.
 - **Failure shapes:** Fail-closed with no secret configured.
@@ -33,7 +33,7 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 - **What it is:** The notify relay Worker (`pm-stack/notify-relay/wrangler.toml`, worker name `pm-notify`): the dead-man's switch for the push system.
 - **Inputs and shape:** The aggregator posts a heartbeat of about 60 seconds (`NOTIFY_RELAY_HEARTBEAT_MS`) and mirrors push subscriptions to the relay. A singleton Durable Object re-arms an alarm at last-beat + 150 seconds.
 - **Behaviour:** On silence the relay sends exactly one `stack.silent` Web Push; on recovery, exactly one recovered push. The `stack.silent` pushes ride the `incident` preference class.
-- **Deployment state (D5):** Step 1 only. The event-mirror route and the edge answer-intake routes are not routed yet (`notify-relay/src/index.ts` header), and `platform/workers.json` records `pm-notify` as "not deployed" with a null address. With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert; with no heartbeats, the relay side is inert. Phone answers go to the laptop aggregator today.
+- **Deployment state (D5, resolved):** Deployed 2026-11-26 (CF-10, #14950). `platform/workers.json` records `pm-notify` as "in service", deployed by hand, at `https://pm-notify.developing-today.workers.dev`, with `GET /status` live. The event-mirror route (`POST /mirror/subscriptions`) and the edge answer-intake routes (`GET /answer/<ledgerId>`, `POST /api/needs-drew|needs-user/<ledgerId>/answer`, `GET /answers`, `POST /answers/ack`) are routed — the `notify-relay/src/index.ts` header lists them in the closed route list. What remains is the laptop side: `PM_AGG_NOTIFY_RELAY_URL` wiring and the real-device dead-man's-switch drill (#14950). Until the laptop wiring lands, the aggregator side sends no heartbeats and phone answers still go to the laptop aggregator.
 
 ## `pm-console-edge`
 

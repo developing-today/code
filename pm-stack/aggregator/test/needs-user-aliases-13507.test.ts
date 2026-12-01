@@ -52,8 +52,12 @@ describe("needsUser aliases are the needsDrew originals", () => {
     expect(raiseNeedsUser).toBe(drew.raiseNeedsDrew);
     expect(needsUserAnswerHandle).toBe(drew.needsDrewAnswerHandle);
     expect(getNeedsUser).toBe(drew.getNeedsDrew);
-    expect(needsUserIncidentKey).toBe(drew.needsDrewIncidentKey);
     expect(listOpenNeedsUser).toBe(drew.listOpenNeedsDrew);
+  });
+
+  test("incident key: needsUser is the A3 spelling, needsDrew the legacy one", () => {
+    expect(needsUserIncidentKey("ledger-42")).toBe("needs-user:ledger-42");
+    expect(drew.needsDrewIncidentKey("ledger-42")).toBe("needs-drew:ledger-42");
   });
 
   test("an alias computes the same result as the original", () => {
