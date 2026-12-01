@@ -572,9 +572,15 @@ mod tests {
             // is answered; the serve loop dies on the cut link.
             let mut peer = NativeHandoffPeer::new("native-1");
             let _ = serve_native_peer(&mut link, &mut peer, 2);
-            // Healed link: a fresh listener on the same path serves
-            // the retried handoff to completion.
-            let listener2 = NativeListener::bind(&native_socket_path("partition")).unwrap();
+            // Healed link: a fresh listener serves the retried
+            // handoff to completion. It binds a NEW socket path:
+            // reconnecting to the old path can land in the stale
+            // listener's backlog (the kernel completes the connect
+            // even though nobody will ever accept it), leaving the
+            // healed handoff talking to nobody until its read
+            // timeout — the race that made this test fail with
+            // EAGAIN under load (shepherd fix, #17519).
+            let listener2 = NativeListener::bind(&native_socket_path("partition-healed")).unwrap();
             let mut link2 = listener2.accept().unwrap();
             let mut peer2 = NativeHandoffPeer::new("native-1");
             serve_native_peer(&mut link2, &mut peer2, 2)
@@ -592,12 +598,13 @@ mod tests {
         assert_eq!(refused.unwrap_err(), NativeTransportError::Partitioned);
         drop(link);
 
-        // Heal: reconnect (retrying while the peer rebinds) and the
-        // identical handoff completes over the new link, with the
-        // peer restored from the prefix.
+        // Heal: reconnect to the healed endpoint (retrying while
+        // the peer rebinds) and the identical handoff completes
+        // over the new link, with the peer restored from the prefix.
+        let healed_path = native_socket_path("partition-healed");
         let mut healed = None;
         for _ in 0..100 {
-            if let Ok(connected) = NativeLink::connect(&path) {
+            if let Ok(connected) = NativeLink::connect(&healed_path) {
                 healed = Some(connected);
                 break;
             }
