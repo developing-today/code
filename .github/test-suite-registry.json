@@ -2897,6 +2897,104 @@
       "notes": "Registered by #17922 (boundary-external orphan census, lane 0900-IC): the suite was already wired in its dedicated workflow (active; latest main runs 46523437097 and 46315930222 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.classify-failure",
+      "paths": ["scripts/tests/test_classify_failure.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_classify_failure.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run failure classifier contract tests (#2176)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [2176, 17963],
+      "notes": "Registered by #17963: the failure-classifier contract suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step running unittest discover over scripts/tests) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.turso-mesh-snapshots",
+      "paths": ["nixos/home/turso_mesh_verify_snapshots_test.py"],
+      "invocation": "python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run turso mesh snapshot verification tests (#17760)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17760, 17963],
+      "notes": "Registered by #17963: the turso mesh snapshot verification suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.lab-tunnel.watchdog",
+      "paths": ["nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh"],
+      "invocation": "bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run lab-tunnel watchdog regression tests (#17747)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17747, 17963],
+      "notes": "Registered by #17963: the lab-tunnel watchdog regression suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.lab-tunnel.units",
+      "paths": ["nixos/services/lab-tunnel/tunnel-units.test.sh"],
+      "invocation": "bash nixos/services/lab-tunnel/tunnel-units.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run lab-tunnel units regression tests (#17747)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17747, 17963],
+      "notes": "Registered by #17963: the lab-tunnel units regression suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.pm-apps.health",
+      "paths": ["nixos/services/pm-apps/pm-apps-health.test.sh"],
+      "invocation": "bash nixos/services/pm-apps/pm-apps-health.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run pm-apps health regression tests (#17747)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17747, 17963],
+      "notes": "Registered by #17963: the pm-apps health regression suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.pm-apps.units",
+      "paths": ["nixos/services/pm-apps/pm-apps-units.test.sh"],
+      "invocation": "bash nixos/services/pm-apps/pm-apps-units.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run pm-apps units regression tests (#17747)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17747, 17963],
+      "notes": "Registered by #17963: the pm-apps units regression suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.power-guard",
+      "paths": ["nixos/services/power-guard/test_power_guard.py"],
+      "invocation": "python3 -m unittest discover -s nixos/services/power-guard -p 'test_*.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run power-guard timing validation tests (#6477)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6477, 17963],
+      "notes": "Registered by #17963: the power-guard timing validation suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step running unittest discover over nixos/services/power-guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.laptop-db-backup.import",
       "paths": [
         "infra/laptop-db-backup/tests/test_import_to_turso.py"
