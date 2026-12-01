@@ -27,6 +27,12 @@
  * C routes answer a structured 503 — the production token signer
  * is the #9077 long pole, and an unconfigured surface is an honest
  * state, never a stub that pretends to mint.
+ *
+ * The browser issuance UI (agent-credentials-ui.ts, #18169) is
+ * mounted after the browser-session gate and before the tenant
+ * store check: it is a session page, not a tenant-DB surface, so
+ * it renders while the tenant store is unconfigured and its
+ * surface C calls fail honestly until SURFACE_C is supplied.
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
@@ -36,6 +42,7 @@ import { BoardDO } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
 import { authenticateBrowserSession, logoutBrowserSession } from "./session.ts";
 import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
+import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
@@ -150,6 +157,8 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
     // by wrapping the final response at the end of this function.
     req = new Request(req, { headers: new Headers(req.headers) });
   }
+  const uiPage = createAgentCredentialsUiHandler()(req);
+  if (uiPage) return uiPage;
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
     if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);
