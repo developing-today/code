@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 38] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 40] = [
     "validate",
     "enqueue",
     "claim",
@@ -440,6 +440,11 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 38] = [
     // #18245: the broker path for the events read; the door serves
     // it as an alias of its "timeline" verb.
     "events-list",
+    // #18257: the outbox read-only pair; the door serves both over
+    // the creation_outbox rows its store models. The outbox write
+    // verbs stay native-only.
+    "outbox-list",
+    "outbox-metrics",
     // #18255: the read-only query bundle. The door's meta serves
     // only its read ops (get, keys) and refuses set/unset by name,
     // so a meta write routed door-first fails cleanly instead of

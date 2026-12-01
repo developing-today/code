@@ -85,6 +85,8 @@ export const HOSTED_DOORS: HostedDoor[] = [
       "POST /v1/queue/events-count",
       "POST /v1/queue/events-prune",
       "POST /v1/queue/events-list",
+      "POST /v1/queue/outbox-list",
+      "POST /v1/queue/outbox-metrics",
       "POST /v1/queue/meta",
       "POST /v1/queue/staleness",
       "POST /v1/queue/needs-user",
