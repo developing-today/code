@@ -4664,14 +4664,20 @@
         "scripts/just-recipes-root-check.sh"
       ],
       "invocation": "just-recipes-root-drift root flake check (lib/default.nix): the runCommand copies justfile, root.just, just-recipes.json, pkgs/id/justfile and both scripts into a tree, then runs bash scripts/just-recipes-root-check.sh and bash scripts/just-recipes-root-check-test.sh",
-      "venue": null,
-      "status": "uncovered",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run just-recipes root drift-guard tests (#18080)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [
         8029,
         10948,
-        18064
+        18064,
+        18080
       ],
-      "reason": "Registered by #18064 (boundary-external census, lane 0900-JN): the suite executes only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow names that check or the suite (nix-ci.yml runs the full flake check nightly without naming it), so there is no registry-mappable venue today. The pkgs/id counterpart is registered separately as id.just-recipes.drift-guard. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
+      "notes": "Wired by #18080 (lane 0900-JZ): registered uncovered by #18064 (boundary-external census, lane 0900-JN) — the suite executed only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow named that check or the suite (nix-ci.yml runs the full flake check nightly without naming it). The suite's own test invocation (bash scripts/just-recipes-root-check-test.sh, hermetic bash+jq against a stub just binary) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "dot-bridge.python",
