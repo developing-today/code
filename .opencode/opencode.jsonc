@@ -3263,6 +3263,17 @@
         "selection": "weighted",
         "weights": { "opencode.drewrypope": 1, "opencode.popesdrew": 1, "opencode.developing-today-0": 1, "opencode.0x111dev": 1 }
       },
+      // serves (code#17199 step 5, 2026-12-01): both google routes
+      // declare the purposes they serve -- chat, decision, embed --
+      // mirroring the google.* aliases' endpoint descriptors
+      // (google-decisions + google-embed beside the default chat
+      // endpoint) and the designations of the models google-free
+      // actually carries (chat flash/hydrogen models,
+      // gemini-decision-1, the gemini-embedding pair). The checker
+      // validates the vocabulary; the carried-model cross-check
+      // cannot engage from the tracked config because the aliases
+      // resolve to the built-in google catalog (no tracked models
+      // block), so the derivation is recorded on code#17199.
       // google-free (2026-11-16, Drew): the four AI Studio free
       // projects as ONE virtual provider (provider route).
       // Consumers name google-free/<model> in lieu of the
@@ -3273,7 +3284,8 @@
       // inside the group.
       "google-free": {
         "providers": ["google.muse", "google.gen-lang", "google.personal", "google.drew"],
-        "selection": "round-robin"
+        "selection": "round-robin",
+        "serves": ["chat", "decision", "embed"]
       },
       // google-payg (2026-11-16, Drew): the paid developing-today
       // AI Studio project as a provider route of one. READY BUT
@@ -3284,7 +3296,8 @@
       // (402), so it also needs funding before it can serve.
       "google-payg": {
         "providers": ["google.developing-today"],
-        "selection": "round-robin"
+        "selection": "round-robin",
+        "serves": ["chat", "decision", "embed"]
       }
     },
     "model_routes": {
