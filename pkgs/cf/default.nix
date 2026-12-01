@@ -41,7 +41,7 @@
 # is fixed, so a lockfile-only bump cannot build -- update manually.
 
 let
-  version = "1.0.0-beta.20";
+  version = "1.0.0-rc.6";
 in
 buildNpmPackage {
   pname = "cf";
@@ -49,7 +49,7 @@ buildNpmPackage {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/cf/-/cf-${version}.tgz";
-    hash = "sha256-ITv9lUJXSut0qeOU2cfXkxq1dFxJQorMj18bqLUlMzE=";
+    hash = "sha256-IHdDn1toqes0iRHCaO7GzkmuUp0RTJjj+r8caEtLTlA=";
   };
 
   postPatch = ''
@@ -70,7 +70,7 @@ buildNpmPackage {
   # npmDepsFetcherVersion 2 caches packuments: required because the
   # undici override below forces `npm ci` to re-resolve metadata offline.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-a4CfteF6NCsFBTXZ3js66de0wYLi4kWh5WXNlpe2UAc=";
+  npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
   npmFlags = [
     "--ignore-scripts"
