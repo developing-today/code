@@ -398,7 +398,7 @@ type supervisor struct {
 	stdin   *os.File
 	stdoutR *os.File
 	stderr  *ringBuffer
-	ln      net.Listener
+	closeLn func()
 
 	mu           sync.Mutex
 	attached     *connWriter
@@ -423,6 +423,14 @@ type supervisor struct {
 	done         chan struct{}
 	reportGrace  time.Duration
 	onGraceStart func(gen int)
+}
+
+// closeListener closes the supervisor's unix listener at most once,
+// unlinking opts.SocketPath synchronously before returning.
+func (s *supervisor) closeListener() {
+	if s.closeLn != nil {
+		s.closeLn()
+	}
 }
 
 // exitReportGrace is how long a supervisor keeps serving an exited child's
@@ -463,8 +471,21 @@ func RunSupervisor(opts SupervisorOptions) error {
 	if err != nil {
 		return fmt.Errorf("supervise: listen %s: %w", opts.SocketPath, err)
 	}
-	defer func() { _ = ln.Close() }()
-	defer func() { _ = os.Remove(opts.SocketPath) }()
+	var closeLnOnce sync.Once
+	closeLn := func() {
+		closeLnOnce.Do(func() {
+			_ = ln.Close()
+		})
+	}
+	// net.UnixListener.Close unlinks opts.SocketPath synchronously once
+	// (via unlinkOnce; unlink=true by default). Guarding Close with a
+	// single sync.Once guarantees the socket is unlinked at most once
+	// across early errors, handleTerminate, finishWhenDone, watchOwner,
+	// and RunSupervisor's return — so once handleTerminate unlinks our
+	// socket before replying, a later RunSupervisor return after
+	// <-s.waitDone cannot delete a replacement socket bound at the same
+	// path.
+	defer closeLn()
 	if err := os.Chmod(opts.SocketPath, os.FileMode(defaults.PrivateMode)); err != nil {
 		return fmt.Errorf("supervise: chmod socket: %w", err)
 	}
@@ -475,6 +496,7 @@ func RunSupervisor(opts SupervisorOptions) error {
 	}
 	s := &supervisor{
 		opts:         opts,
+		closeLn:      closeLn,
 		stderr:       newRingBuffer(64 << 10),
 		buf:          newTailBuffer(opts.BufferSize),
 		pumpDone:     make(chan struct{}),
@@ -488,7 +510,6 @@ func RunSupervisor(opts SupervisorOptions) error {
 	if err := s.spawnChild(); err != nil {
 		return err
 	}
-	s.ln = ln
 	s.launchWatchers(0, s.pumpDone, s.waitDone)
 	if owner := supervisorOwnerPID(); owner > 0 && owner != os.Getpid() {
 		go s.watchOwner(owner)
@@ -497,8 +518,8 @@ func RunSupervisor(opts SupervisorOptions) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			// The listener is closed by finishWhenDone once the child
-			// is gone and drained; that is the normal way out.
+			// The listener is closed by finishWhenDone, watchOwner, or
+			// handleTerminate; wait for the child to be reaped before returning.
 			<-s.waitDone
 			return nil
 		}
@@ -798,8 +819,9 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
-// orphan), otherwise it replies, then kills the child and closes the
-// listener so RunSupervisor returns and removes the socket. It is
+// orphan), otherwise it closes the listener (unlinking the socket)
+// synchronously before replying, then kills the child so RunSupervisor
+// waits for the child to be reaped and returns. It is
 // the reap mechanism of the adopt-or-reap scan: the scan only sends
 // it to supervisors no configured server maps to.
 func (s *supervisor) handleTerminate(conn net.Conn) {
@@ -818,6 +840,14 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	// Close the listener (unlinking the socket) synchronously BEFORE
+	// replying so callers observing a nil return from
+	// TerminateSupervisorSocket immediately see the socket gone and can
+	// safely spawn a replacement without racing RunSupervisor's return.
+	// Closing a UnixListener does not close already-accepted conn, and
+	// RunSupervisor still blocks on <-s.waitDone until killChild reaps
+	// the child.
+	s.closeListener()
 	_ = writeReply(conn, supervisorReply{Version: SupervisorProtocolVersion, PID: pid})
 	_ = conn.Close()
 	go func() {
@@ -825,9 +855,6 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 		waitDone := s.waitDone
 		s.mu.Unlock()
 		s.killChild(syscall.SIGTERM, 2*time.Second, waitDone)
-		if s.ln != nil {
-			_ = s.ln.Close()
-		}
 	}()
 }
 
@@ -957,9 +984,7 @@ func (s *supervisor) watchOwner(pid int) {
 		waitDone := s.waitDone
 		s.mu.Unlock()
 		s.killChild(syscall.SIGTERM, 2*time.Second, waitDone)
-		if s.ln != nil {
-			_ = s.ln.Close()
-		}
+		s.closeListener()
 		return
 	}
 }
@@ -1075,14 +1100,11 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			}
 			attached := s.attached
 			s.closing = true
-			ln := s.ln
 			s.mu.Unlock()
 			if attached != nil {
 				attached.closeAfterFlush()
 			}
-			if ln != nil {
-				_ = ln.Close()
-			}
+			s.closeListener()
 			return
 		}
 	}
@@ -1096,11 +1118,8 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		return
 	}
 	s.closing = true
-	ln := s.ln
 	s.mu.Unlock()
-	if ln != nil {
-		_ = ln.Close()
-	}
+	s.closeListener()
 }
 
 // supervisorRefusal is a live supervisor's explicit no: the socket is
