@@ -126,17 +126,6 @@ func (m model) View() tea.View {
 	return tea.NewView(str)
 }
 
-	}
-	var cmd tea.Cmd
-	m.spinner, cmd = m.spinner.Update(msg)
-	return m, cmd
-}
-
-func (m model) View() string {
-	str := fmt.Sprintf("\n\n   %s Loading forever...press q to quit\n\n", m.spinner.View())
-	return str
-}
-
 // package main
 
 // import (
