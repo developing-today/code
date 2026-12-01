@@ -31,7 +31,7 @@ import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
-import { httpDecisionEventsPublisher } from "./decision-events-publish.ts";
+import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 
@@ -215,6 +215,10 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     ...(env.DECISION_EVENTS_WEBHOOK_URL && env.DECISION_EVENTS_WEBHOOK_SECRET
       ? {
           decisionEvents: httpDecisionEventsPublisher({
+            webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
+            webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+          }),
+          decisionEventsPush: httpDecisionEventsPushNotifier({
             webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
             webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
           }),

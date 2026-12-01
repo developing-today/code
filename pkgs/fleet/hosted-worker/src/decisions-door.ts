@@ -49,7 +49,7 @@
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
-import type { DecisionEventsPublisher } from "./decision-events-publish.ts";
+import type { DecisionEventsPublisher, DecisionEventsPushNotifier } from "./decision-events-publish.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const DECISIONS_DOOR_ID = "decisions";
@@ -755,7 +755,9 @@ export interface DecisionsDoorEvent {
     | "set.retired"
     | "resolutions.recorded"
     | "definitions.published"
-    | "definitions.publish_failed";
+    | "definitions.publish_failed"
+    | "push.published"
+    | "push.publish_failed";
   at: string;
   record: Record<string, unknown>;
 }
@@ -888,6 +890,45 @@ async function publishDefinitions(
   }
 }
 
+/** Publish a fresh door set's set.created event to the
+ * decision-events pipeline (#18231 item 3), the push leg: the
+ * aggregator's alert tick candidates a phone push from a set's
+ * raise, but a door-raised set's set.created lived only in this
+ * door's own store, where no push path could see it. Shipping the
+ * event onto the shared pipeline is what makes a door-raised batch
+ * notify like an aggregator-raised one. Called ONLY on the fresh
+ * create path — the one place set.created is recorded — so the
+ * push fires exactly once per fresh set; an idempotent re-submit
+ * and a refresh record no set.created and ship no push. Fail-soft
+ * by design, like definitions publishing: the outcome is recorded
+ * as a door event (push.published with the Worker's inserted
+ * count, or push.publish_failed). Unconfigured (no notifier
+ * wired) is the local/dev posture: no event, no call. */
+async function publishSetCreated(
+  notifier: DecisionEventsPushNotifier | undefined,
+  store: DecisionsStore,
+  set: StoredDecisionSet,
+  at: string,
+): Promise<void> {
+  if (!notifier) return;
+  try {
+    const r = await notifier.notifySetCreated(set);
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "push.published",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME, inserted: r.inserted },
+    });
+  } catch {
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "push.publish_failed",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME },
+    });
+  }
+}
+
 /** POST /v1/decisions/sets — the submit. Accepts the aggregator's
  * envelope ({decisionSet, source?, refresh?}) or the bare set
  * shape. Create is idempotent: an existing setId returns its set
@@ -931,6 +972,7 @@ export async function handleDecisionsSubmit(req: Request, _ctx: CallerContext, d
     record: { route: DECISIONS_ROUTE_NAME, source: created.source, title: created.title },
   });
   await publishDefinitions(deps.decisionEvents, store, created, now);
+  await publishSetCreated(deps.decisionEventsPush, store, created, now);
   const pageUrl = decisionsPageUrl(req, created);
   return json({ setId: created.setId, pageUrl, url: pageUrl, created: true, route: DECISIONS_ROUTE_NAME }, 201);
 }
