@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 15,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -2731,10 +2731,15 @@
         "pkgs/bedside-and-away/external/test.mjs"
       ],
       "invocation": "npm test (node scripts/test.mjs) in pkgs/bedside-and-away — runs scripts/check.mjs, external/test.mjs, then every tests/*.mjs in its own process except tests/local-server.mjs (a manual dev server, not a test)",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [18004],
-      "reason": "Registered by #18004 (boundary-external census remainder, lane 0900-IU): the runner is confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs), but no CI venue executes it — the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test, and no other workflow mentions the package. The suite runs only when a human runs npm test locally. Boundary-external: the checker's on-disk discovery scans only pkgs/id + pkgs/mcpx, so the omission was invisible to it."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run bedside-and-away package tests (#18070)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18004, 18070],
+      "notes": "Wired by #18070 (lane 0900-JO): registered uncovered by #18004 (boundary-external census remainder, lane 0900-IU) — the runner was confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs) but no CI venue executed it; the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test. The suite now runs as an explicit scripts-test step on the runner's preinstalled Node/npm, in the sibling explicit-suite style. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pkgs.idp-provider.rust",
