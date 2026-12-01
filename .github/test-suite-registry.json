@@ -843,6 +843,186 @@
       "notes": "Truthed by #17860: the tailnet-bindings suite was already wired in pm-stack-tests.yml (step asserts the file exists, runs it, and fails the job on a non-zero exit or a SKIP line — the self-skip the old reason worried about cannot count as green there) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.tier-drill-probe",
+      "paths": [
+        "pm-stack/scripts/tier-drill-probe.test.py"
+      ],
+      "invocation": "python3 -I pm-stack/scripts/tier-drill-probe.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test CF-12 read-only tier probe observations",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the tier-drill read-only probe observations suite was already wired in pm-stack-tests.yml (job test, step 'Test CF-12 read-only tier probe observations') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.tier-drill-evaluate",
+      "paths": [
+        "pm-stack/scripts/tier-drill-evaluate.test.py"
+      ],
+      "invocation": "python3 -I pm-stack/scripts/tier-drill-evaluate.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test CF-12 tier drill evidence evaluator",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the tier-drill evidence evaluator suite was already wired in pm-stack-tests.yml (job test, step 'Test CF-12 tier drill evidence evaluator') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.restore-rehearsal",
+      "paths": [
+        "pm-stack/scripts/restore-rehearsal.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/restore-rehearsal.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test the restore rehearsal driver",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the restore rehearsal driver suite was already wired in pm-stack-tests.yml (job test, step 'Test the restore rehearsal driver') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.pm-git-sync-quarantine",
+      "paths": [
+        "pm-stack/scripts/pm-git-sync-quarantine.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/pm-git-sync-quarantine.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test pm-git-sync quarantine",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the pm-git-sync quarantine suite was already wired in pm-stack-tests.yml (job test, step 'Test pm-git-sync quarantine') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.pm-git-sync-markers",
+      "paths": [
+        "pm-stack/scripts/pm-git-sync-markers.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/pm-git-sync-markers.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test pm-git-sync rebuild markers",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the pm-git-sync rebuild markers suite was already wired in pm-stack-tests.yml (job test, step 'Test pm-git-sync rebuild markers') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.fence-check",
+      "paths": [
+        "pm-stack/scripts/fence-check.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/fence-check.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fence-check, kaneo-cutover and grist-pad-sync script suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the fence-check script suite was already wired in pm-stack-tests.yml (job test, step 'Test fence-check, kaneo-cutover and grist-pad-sync script suites') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.kaneo-cutover",
+      "paths": [
+        "pm-stack/scripts/kaneo-cutover.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/kaneo-cutover.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fence-check, kaneo-cutover and grist-pad-sync script suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the kaneo-cutover script suite was already wired in pm-stack-tests.yml (job test, step 'Test fence-check, kaneo-cutover and grist-pad-sync script suites') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.grist-pad-sync",
+      "paths": [
+        "pm-stack/scripts/grist-pad-sync.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/grist-pad-sync.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fence-check, kaneo-cutover and grist-pad-sync script suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the grist-pad-sync script suite was already wired in pm-stack-tests.yml (job test, step 'Test fence-check, kaneo-cutover and grist-pad-sync script suites') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.kaneo-recovery-point-check",
+      "paths": [
+        "pm-stack/scripts/kaneo-recovery-point-check.test.py"
+      ],
+      "invocation": "python3 -I pm-stack/scripts/kaneo-recovery-point-check.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test fence-check, kaneo-cutover and grist-pad-sync script suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the kaneo recovery-point-check suite (run inside the fence-check step) was already wired in pm-stack-tests.yml (job test, step 'Test fence-check, kaneo-cutover and grist-pad-sync script suites') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.ownership-map",
+      "paths": [
+        "pm-stack/scripts/ownership-map.test.sh"
+      ],
+      "invocation": "bash pm-stack/scripts/ownership-map.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test ownership-map doc-rot guard suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17989
+      ],
+      "notes": "Registered by #17989: the ownership-map doc-rot guard suite was already wired in pm-stack-tests.yml (job test, step 'Test ownership-map doc-rot guard suite') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "opencode-config-normalize",
       "paths": ["pkgs/opencode-config-normalize/normalize_test.sh"],
       "invocation": "bash pkgs/opencode-config-normalize/normalize_test.sh",
