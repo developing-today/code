@@ -50,6 +50,13 @@ fn parse_meta_pairs(values: &[String]) -> Result<Value, String> {
 }
 
 pub(super) fn cmd_meta(rest: &[String]) -> i32 {
+    // #18250: no subcommand (or an explicit help flag) prints usage
+    // instead of panicking on the &rest[1..] slice below — the same
+    // guard cmd_note and cmd_link already carry in this file.
+    if rest.is_empty() || is_help_arg(&rest[0]) {
+        println!("{}", usage("meta"));
+        return if rest.is_empty() { 2 } else { 0 };
+    }
     let verb = rest.first().map(String::as_str).unwrap_or("");
     let rest = &rest[1..];
     let args = parse_verb_args("meta", rest, &["json"], &[]);
