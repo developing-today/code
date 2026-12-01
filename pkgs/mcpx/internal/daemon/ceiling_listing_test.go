@@ -36,7 +36,11 @@ func TestCeilingFilteredListings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Warm both pools' schema caches the way a first call would.
+	// Warm both pools' schema caches so ToolsFor/NamespacesFor see the full
+	// upstream catalogue (Call only runs initialize + tools/call, not tools/list).
+	if errs := r.Warm(context.Background(), true); len(errs) != 0 {
+		t.Fatalf("warm schemas: %v", errs)
+	}
 	for _, server := range []string{"docs", "other"} {
 		if _, err := r.Call(context.Background(), server, "allowed", config.CallContext{}, map[string]any{}); err != nil {
 			t.Fatalf("warm %s: %v", server, err)
