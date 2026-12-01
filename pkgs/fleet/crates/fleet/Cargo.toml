@@ -34,7 +34,7 @@ fleet-search = { workspace = true, optional = true }
 # connect capability ships in all three builds); only the broker
 # half (fleet-proxy's `serve` feature) is variant-gated, through
 # the proxy-serve feature below.
-fleet-proxy = { workspace = true, default-features = false }
+fleet-proxy = { workspace = true }
 # The pooling primitive (design #13752, crate #14721): the laptop
 # route-form walker (#14722) selects through it. Linked only by the
 # laptop feature, so the connect variant does not carry it.
