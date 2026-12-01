@@ -4651,6 +4651,141 @@ async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<R
 }
 
 // ---------------------------------------------------------------------------
+// Manual-only update (#18282, slice of #18230): the door port of
+// the native manual_only_update verb (turso_queue/lifecycle.rs,
+// #9178 §4 criterion 1 update half, #16666) — set or clear a live
+// task's manual_only flag after enqueue. The update/recheck
+// family's second slice, after repair (#18272).
+//
+// Authorization mirrors the native §1 path, checked in the
+// native order so the audit record names the path that
+// authorized: the task creator (the actor recorded on the task's
+// `enqueued` event, when that actor is a real caller rather than
+// the broker's `enqueue_repo_task` system stamp), the currently
+// bound worker (the claim holder on the row), the live-bound
+// session (the lane ledger's session, presented as `session_id`
+// in the request), or an explicit operator action
+// (`operator: true`) carrying a reason. Every change is
+// audit-logged as a `manual_only_updated` event carrying actor,
+// prior value, new value, and reason; a refusal is logged as
+// `manual_only_update_refused`. Terminal tasks are refused (the
+// native status list is queued / claimed / parked / blocked —
+// anything else, handed_off included, is refused with the
+// native "terminal" wording). The requested value:
+// `manual_only` must be a JSON boolean; `clear: true` is sugar
+// for `manual_only: false`. Oracle: the task row's manual_only
+// plus the `manual_only_updated` event detail.
+//
+// The write is the door's seam equivalent of the native
+// updated_at + prior-value guarded UPDATE: one
+// conditionalUpdateTask guarded on both, the event emitted only
+// when the update landed.
+// ---------------------------------------------------------------------------
+
+/** The §1 authorization shared by the native update verbs
+ * (resume_update, manual_only_update), checked in the native
+ * order. Returns the authorizing path's name, or null. */
+async function updateAuthorizedVia(
+  store: QueueStore,
+  row: TaskRow,
+  actor: string,
+  req: Req,
+  operator: boolean,
+  hasReason: boolean,
+): Promise<string | null> {
+  const events = await store.eventsForTask(row.id);
+  const enqueued = events.find((e) => e.kind === "enqueued");
+  const creator =
+    enqueued !== undefined &&
+    typeof enqueued.worker_id === "string" &&
+    enqueued.worker_id !== "" &&
+    enqueued.worker_id !== "enqueue_repo_task"
+      ? enqueued.worker_id
+      : null;
+  if (creator !== null && creator === actor) return "creator";
+  if (row.status === "claimed" && row.worker_id === actor) return "bound_worker";
+  const ledger = await store.getLedger(row.id);
+  if (ledger !== null) {
+    const bound = boundSession(ledger.session_id, clearedSessionId(row));
+    const presented = str(req["session_id"]);
+    if (bound !== null && presented !== undefined && presented === bound) return "bound_session";
+  }
+  if (operator && hasReason) return "operator";
+  return null;
+}
+
+async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs: the worker id presented over the
+  // authenticated channel; a legacy `actor` string is honored
+  // only when no worker is present.
+  const workerRaw = str(req["worker"]);
+  const actor = (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const operator = req["operator"] === true;
+  // The requested value: a present `manual_only` key must be a
+  // boolean; `clear: true` clears; neither is a usage error —
+  // there is nothing to update.
+  let requested: boolean;
+  if (req["manual_only"] !== undefined) {
+    if (typeof req["manual_only"] !== "boolean") {
+      fail(2, "manual_only_update: manual_only must be a boolean");
+    }
+    requested = req["manual_only"] as boolean;
+  } else if (req["clear"] === true) {
+    requested = false;
+  } else {
+    fail(2, "manual_only_update: nothing to do — pass manual_only (true to set, false to clear) or clear");
+  }
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `manual_only_update: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `manual_only_update: task ${taskId} is terminal (${status})`);
+  }
+  const prior = row.manual_only === true;
+  const authorizedVia = await updateAuthorizedVia(store, row, actor, req, operator, reason !== null);
+  if (authorizedVia === null) {
+    await emitMarked(store, env, actor, row, "manual_only_update_refused", {
+      actor,
+      prior,
+      requested,
+      reason,
+      operator,
+      via: "manual_only_update",
+    });
+    fail(
+      2,
+      `manual_only_update: task ${taskId} manual_only may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor ${actor})`,
+    );
+  }
+  if (prior === requested) {
+    return ok({ row, changed: false });
+  }
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { updated_at: row.updated_at, manual_only: prior },
+    { manual_only: requested, updated_at: nowIso(env) },
+  );
+  if (!updated) {
+    fail(2, `manual_only_update: task ${taskId} changed concurrently; retry the update`);
+  }
+  await emitMarked(store, env, actor, row, "manual_only_updated", {
+    actor,
+    prior,
+    new: requested,
+    reason,
+    operator,
+    authorized_via: authorizedVia,
+    via: "manual_only_update",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh, changed: true });
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
 
@@ -4735,6 +4870,9 @@ export const QUEUE_VERBS = [
   // #18272: repair — the update/recheck family's first slice
   // (slice of #18230); the rest of the family stays native-only.
   "repair",
+  // #18282: manual-only-update — the update/recheck family's
+  // second slice (slice of #18230).
+  "manual-only-update",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4832,6 +4970,8 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbLinkList(store, env, req);
       case "repair":
         return await verbRepair(store, env, req);
+      case "manual-only-update":
+        return await verbManualOnlyUpdate(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
