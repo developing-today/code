@@ -127,6 +127,25 @@ export interface LinkRow {
   removed_by: string | null;
 }
 
+/** One reprioritize_sync_outbox row (#18274): the native
+ *  reprioritize_sync_outbox shape (core.rs SCHEMA) — the GitHub
+ *  label-sync intent a reprioritize records for the broker's sync
+ *  worker to fulfill. */
+export interface ReprioritizeSyncRow {
+  id: number;
+  task_id: number;
+  repo: string;
+  issue: number;
+  category: string;
+  label: string;
+  state: string;
+  attempts: number;
+  available_at: string;
+  last_error_class: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LaneRow {
   lane_id: string;
   worker_id: string | null;
@@ -506,6 +525,10 @@ export interface QueueStore {
   /** Conditional soft remove by row id; false when already removed. */
   removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean>;
 
+  /** Record one reprioritize label-sync intent (#18274); the
+   *  broker's sync worker fulfills it, the door never writes GitHub. */
+  insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -528,6 +551,8 @@ export class FixtureQueueStore implements QueueStore {
   private links = new Map<number, LinkRow>();
   private nextNoteId = 1;
   private nextLinkId = 1;
+  private reprioritizeSync: ReprioritizeSyncRow[] = [];
+  private nextReprioritizeSyncId = 1;
   private mirror = new Map<string, string[]>();
   private nextTaskId = 1;
   private nextLedgerId = 1;
@@ -556,6 +581,10 @@ export class FixtureQueueStore implements QueueStore {
   leaseRow(taskId: number): LeaseRow | null {
     const l = this.leases.get(taskId);
     return l ? clone(l) : null;
+  }
+
+  reprioritizeSyncRows(): ReprioritizeSyncRow[] {
+    return this.reprioritizeSync.map((r) => clone(r));
   }
 
   // --- QueueStore ---
@@ -1070,6 +1099,12 @@ export class FixtureQueueStore implements QueueStore {
     l.removed_at = removedAt;
     l.removed_by = removedBy;
     return true;
+  }
+
+  async insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow> {
+    const stored: ReprioritizeSyncRow = { ...clone(row), id: this.nextReprioritizeSyncId++ };
+    this.reprioritizeSync.push(stored);
+    return clone(stored);
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {
