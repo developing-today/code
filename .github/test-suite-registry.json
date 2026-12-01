@@ -2333,7 +2333,7 @@
     },
     {
       "id": "scripts.nix-dep-gate",
-      "paths": ["scripts/tests/test_check_nix_dep_gate.py"],
+      "paths": ["scripts/check-nix-dep-gate.sh", "scripts/tests/test_check_nix_dep_gate.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_check_nix_dep_gate.py' -v",
       "venue": {
         "workflow": ".github/workflows/nix-dep-gate.yml",
@@ -2347,7 +2347,7 @@
     },
     {
       "id": "scripts.nix-dep-refresh",
-      "paths": ["scripts/tests/test_refresh_nix_dep_pins.py"],
+      "paths": ["scripts/refresh-nix-dep-pins.sh", "scripts/tests/test_refresh_nix_dep_pins.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_refresh_nix_dep_pins.py' -v",
       "venue": {
         "workflow": ".github/workflows/nix-dep-gate.yml",
