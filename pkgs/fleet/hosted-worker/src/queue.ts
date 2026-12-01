@@ -48,6 +48,8 @@ import {
   type DepObs,
   type EventRow,
   type LedgerRow,
+  type LinkRow,
+  type NoteRow,
   type QueueDepProbe,
   type QueueStore,
   type TaskRow,
@@ -3994,6 +3996,348 @@ async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Prom
   return ok({ row: { deleted, cutoff } });
 }
 
+
+// ---------------------------------------------------------------------------
+// Notes + links (#18256): the native turso_queue::notes / ::links
+// verbs ported to the door over the store's task_notes / queue_links
+// tables. Same request fields, same envelopes, same refusal texts as
+// the native broker; the door's events carry binding_id provenance
+// via emit/emitMarked like every other door verb. task_history has
+// no door counterpart (the door's audit stream is events), so the
+// note/link events are the history here, exactly as the timeline
+// verb already reads them.
+// ---------------------------------------------------------------------------
+
+const NOTE_BODY_MAX_CHARS = 4096;
+const NOTE_AUTHOR_KINDS = ["agent", "human", "system"];
+const LINK_KINDS = [
+  "implements",
+  "pr_for",
+  "parent",
+  "child",
+  "split_from",
+  "supersedes",
+  "duplicate_of",
+  "related",
+];
+
+function noteAuthor(req: Req): string {
+  const w = str(req["worker"]);
+  if (w === undefined || w.trim() === "") fail(2, "note: worker is required (the note's author)");
+  return (w as string).trim();
+}
+
+function validateNoteBody(req: Req): string {
+  const body = str(req["body"]) ?? "";
+  if (body.trim() === "") fail(2, "note: body is required and must not be empty");
+  const n = [...body].length;
+  if (n > NOTE_BODY_MAX_CHARS) {
+    fail(2, `note: body is ${n} characters, over the ${NOTE_BODY_MAX_CHARS}-character limit`);
+  }
+  return body;
+}
+
+function optText(req: Req, key: string): string | null {
+  const v = str(req[key]);
+  if (v === undefined || v.trim() === "") return null;
+  return v.trim();
+}
+
+function noteRowJson(n: NoteRow): JsonObject {
+  return {
+    id: n.id,
+    task_id: n.task_id,
+    author: n.author,
+    author_kind: n.author_kind,
+    session_id: n.session_id,
+    model_provider: n.model_provider,
+    model_id: n.model_id,
+    model_variant: n.model_variant,
+    body: n.body,
+    created_at: n.created_at,
+    edited_at: n.edited_at,
+    deleted_at: n.deleted_at,
+  };
+}
+
+function linkRowJson(l: LinkRow): JsonObject {
+  return {
+    id: l.id,
+    task_id: l.task_id,
+    other_kind: l.other_kind,
+    other_repo: l.other_repo,
+    other_number: l.other_number,
+    other_task_id: l.other_task_id,
+    link_kind: l.link_kind,
+    link_key: l.link_key,
+    created_by: l.created_by,
+    created_at: l.created_at,
+    removed_at: l.removed_at,
+    removed_by: l.removed_by,
+  };
+}
+
+async function verbNoteAdd(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "note-add: task_id is required");
+  const author = noteAuthor(req);
+  const body = validateNoteBody(req);
+  const authorKind = optText(req, "author_kind") ?? "agent";
+  if (!NOTE_AUTHOR_KINDS.includes(authorKind)) {
+    fail(2, `note-add: author_kind ${JSON.stringify(authorKind)} is not one of ${NOTE_AUTHOR_KINDS.join(", ")}`);
+  }
+  const task = await store.getTask(taskId as number);
+  if (!task) fail(1, `note-add: task ${taskId} does not exist`);
+  // Marks: the request's own, else the claim's when the author is
+  // the claim holder, copied now (never re-read later).
+  const holdsClaim = task.worker_id === author;
+  const progress = isObj(task.progress) ? task.progress : {};
+  const claimMark = (key: string): string | null => {
+    if (!holdsClaim) return null;
+    const v =
+      key === "session_id"
+        ? (task.claim_session_id ?? (typeof progress["session_id"] === "string" ? progress["session_id"] : null))
+        : key === "model_provider"
+          ? task.claim_provider
+          : key === "model_id"
+            ? task.claim_model
+            : task.claim_variant;
+    return v !== null && v !== undefined && v !== "" ? (v as string) : null;
+  };
+  const sessionId = optText(req, "session_id") ?? claimMark("session_id");
+  const provider = optText(req, "model_provider") ?? claimMark("model_provider");
+  const model = optText(req, "model_id") ?? claimMark("model_id");
+  const variant = optText(req, "model_variant") ?? claimMark("model_variant");
+  const note = await store.insertNote({
+    task_id: taskId as number,
+    author,
+    author_kind: authorKind,
+    session_id: sessionId,
+    model_provider: provider,
+    model_id: model,
+    model_variant: variant,
+    body,
+    created_at: nowIso(env),
+    edited_at: null,
+    deleted_at: null,
+  });
+  await emit(store, env, author, taskId as number, "note_added", {
+    actor: author,
+    author_kind: authorKind,
+    session_id: sessionId,
+    model_provider: provider,
+    model_id: model,
+    model_variant: variant,
+    chars: [...body].length,
+    note_id: note.id,
+  });
+  return ok({ row: noteRowJson(note) });
+}
+
+async function verbNoteList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "note-list: task_id is required");
+  const includeRemoved = req["include_removed"] === true;
+  const latest = intOrNull(req["latest"]) ?? intOrNull(req["limit"]) ?? 1000;
+  const limit = Math.min(1000, Math.max(1, latest));
+  const all = await store.listNotes(taskId as number, includeRemoved);
+  const rows = all.slice(-limit).map(noteRowJson);
+  const live = includeRemoved ? await store.listNotes(taskId as number, false) : all;
+  return ok({ row: { task_id: taskId, rows, count: live.length } });
+}
+
+async function verbNoteEdit(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const noteId = intOrNull(req["note_id"]);
+  if (noteId === null) fail(2, "note-edit: note_id is required");
+  const author = noteAuthor(req);
+  const body = validateNoteBody(req);
+  return noteWrite(store, env, "note-edit", noteId as number, author, body);
+}
+
+async function verbNoteRemove(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const noteId = intOrNull(req["note_id"]);
+  if (noteId === null) fail(2, "note-remove: note_id is required");
+  const author = noteAuthor(req);
+  return noteWrite(store, env, "note-remove", noteId as number, author, null);
+}
+
+async function noteWrite(
+  store: QueueStore,
+  env: QueueEnv,
+  verb: string,
+  noteId: number,
+  author: string,
+  newBody: string | null,
+): Promise<Resp> {
+  const before = await store.getNote(noteId);
+  const changed =
+    newBody !== null
+      ? await store.editNote(noteId, author, newBody, nowIso(env))
+      : await store.removeNote(noteId, author, nowIso(env));
+  if (!changed) {
+    if (!before) fail(1, `${verb}: note ${noteId} does not exist`);
+    if (before.deleted_at !== null) fail(1, `${verb}: note ${noteId} was removed`);
+    if (before.author !== author) {
+      fail(1, `${verb}: note ${noteId} belongs to ${before.author}; only its author may change it`);
+    }
+    fail(1, `${verb}: note ${noteId} changed concurrently; retry`);
+  }
+  const note = await store.getNote(noteId);
+  if (!note) fail(1, `${verb}: note ${noteId} is not readable after its write`);
+  await emit(store, env, author, note.task_id, newBody !== null ? "note_edited" : "note_removed", {
+    actor: author,
+    note_id: noteId,
+    previous_body: before?.body ?? null,
+    session_id: note.session_id,
+    model_provider: note.model_provider,
+    model_id: note.model_id,
+    model_variant: note.model_variant,
+  });
+  return ok({ row: noteRowJson(note) });
+}
+
+interface LinkRefParsed {
+  other_kind: string;
+  repo: string | null;
+  number: number | null;
+  other_task_id: number | null;
+  link_kind: string;
+  link_key: string;
+}
+
+function validRepo(repo: string): boolean {
+  const parts = repo.split("/");
+  return parts.length === 2 && parts[0] !== "" && parts[1] !== "";
+}
+
+function requestLink(req: Req): LinkRefParsed {
+  const kind = str(req["link_kind"]) ?? "";
+  if (!LINK_KINDS.includes(kind)) {
+    fail(2, `link: kind ${JSON.stringify(kind)} is not one of ${LINK_KINDS.join(", ")}`);
+  }
+  const targets = ["other_issue", "other_pr", "other_task_id"].filter(
+    (k) => req[k] !== undefined && req[k] !== null,
+  );
+  if (targets.length !== 1) {
+    fail(2, "link: exactly one of other_issue, other_pr, or other_task_id is required");
+  }
+  if (req["other_issue"] !== undefined && req["other_issue"] !== null) {
+    const t = isObj(req["other_issue"]) ? (req["other_issue"] as JsonObject) : {};
+    const repo = (str(t["repo"]) ?? "").trim();
+    const number = intOrNull(t["number"]) ?? 0;
+    if (!validRepo(repo) || number <= 0) fail(2, "link: issue target requires owner/repo and a positive number");
+    if (kind === "pr_for") fail(2, "link: pr_for requires a pull-request target");
+    return {
+      other_kind: "issue",
+      repo,
+      number,
+      other_task_id: null,
+      link_kind: kind,
+      link_key: `issue:${repo}#${number}`,
+    };
+  }
+  if (req["other_pr"] !== undefined && req["other_pr"] !== null) {
+    const t = isObj(req["other_pr"]) ? (req["other_pr"] as JsonObject) : {};
+    const repo = (str(t["repo"]) ?? "").trim();
+    const number = intOrNull(t["number"]) ?? 0;
+    if (!validRepo(repo) || number <= 0) {
+      fail(2, "link: pull-request target requires owner/repo and a positive number");
+    }
+    if (kind === "implements") fail(2, "link: implements requires an issue target");
+    return {
+      other_kind: "pr",
+      repo,
+      number,
+      other_task_id: null,
+      link_kind: kind,
+      link_key: `pr:${repo}#${number}`,
+    };
+  }
+  const taskId = intOrNull(req["other_task_id"]) ?? 0;
+  if (taskId <= 0) fail(2, "link: task target requires a positive task id");
+  return {
+    other_kind: "task",
+    repo: null,
+    number: null,
+    other_task_id: taskId,
+    link_kind: kind,
+    link_key: `task:${taskId}`,
+  };
+}
+
+async function verbLinkAdd(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  return verbLinkChange(store, env, req, true);
+}
+
+async function verbLinkRemove(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  return verbLinkChange(store, env, req, false);
+}
+
+async function verbLinkChange(store: QueueStore, env: QueueEnv, req: Req, add: boolean): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? 0;
+  if (taskId <= 0) fail(2, "link: task_id must be positive");
+  const link = requestLink(req);
+  const worker = optText(req, "worker") ?? "fleet queue link";
+  const task = await store.getTask(taskId);
+  if (!task) fail(5, `link: task ${taskId} does not exist`);
+  const existing = await store.getLink(taskId, link.link_kind, link.link_key, false);
+  if (add && existing) {
+    return ok({ row: linkRowJson(existing), changed: false });
+  }
+  if (!add && !existing) {
+    fail(5, `link: task ${taskId} has no active ${link.link_kind} link ${link.link_key}`);
+  }
+  let row: LinkRow;
+  let changed: boolean;
+  if (add) {
+    row = await store.insertLink({
+      task_id: taskId,
+      other_kind: link.other_kind,
+      other_repo: link.repo,
+      other_number: link.number,
+      other_task_id: link.other_task_id,
+      link_kind: link.link_kind,
+      link_key: link.link_key,
+      created_by: worker,
+      created_at: nowIso(env),
+      removed_at: null,
+      removed_by: null,
+    });
+    changed = row.removed_at === null && row.created_by === worker;
+    // A re-add after a remove inserts a fresh row; an idempotent
+    // duplicate was already returned above, so a stored row here is
+    // the write this call made unless it is the removed predecessor.
+    if (row.removed_at !== null) fail(5, "link: linked was not recorded");
+  } else {
+    changed = await store.removeLink((existing as LinkRow).id, nowIso(env), worker);
+    const after = await store.getLink(taskId, link.link_kind, link.link_key, true);
+    if (!after) fail(5, "link: unlinked was not recorded");
+    row = after;
+  }
+  await emitMarked(store, env, worker, task, add ? "linked" : "unlinked", {
+    link_kind: link.link_kind,
+    other_kind: link.other_kind,
+    other_repo: link.repo,
+    other_number: link.number,
+    other_task_id: link.other_task_id,
+    link_key: link.link_key,
+    actor: worker,
+  });
+  return ok({ row: linkRowJson(row), changed });
+}
+
+async function verbLinkList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null || taskId <= 0) fail(2, "link list: task_id must be positive");
+  const task = await store.getTask(taskId as number);
+  if (!task) fail(5, `link list: task ${taskId} does not exist`);
+  const includeRemoved = req["include_removed"] === true;
+  const rows = (await store.listLinks(taskId as number, includeRemoved)).map(linkRowJson);
+  return ok({ task_id: taskId, links: rows });
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
@@ -4061,6 +4405,15 @@ export const QUEUE_VERBS = [
   "needs-user",
   "signal-count",
   "lane-share-rows",
+  // #18256: the annotation family — notes + links over the door's
+  // task_notes / queue_links store extension.
+  "note-add",
+  "note-edit",
+  "note-remove",
+  "note-list",
+  "link-add",
+  "link-remove",
+  "link-list",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4138,6 +4491,20 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbSignalCount(store, env, req);
       case "lane-share-rows":
         return await verbLaneShareRows(store, env, req);
+      case "note-add":
+        return await verbNoteAdd(store, env, req);
+      case "note-edit":
+        return await verbNoteEdit(store, env, req);
+      case "note-remove":
+        return await verbNoteRemove(store, env, req);
+      case "note-list":
+        return await verbNoteList(store, env, req);
+      case "link-add":
+        return await verbLinkAdd(store, env, req);
+      case "link-remove":
+        return await verbLinkRemove(store, env, req);
+      case "link-list":
+        return await verbLinkList(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

@@ -95,6 +95,38 @@ export interface EventRow {
   created_at: string;
 }
 
+/** One task_notes row (#18256): the native NOTE_COLS shape. */
+export interface NoteRow {
+  id: number;
+  task_id: number;
+  author: string;
+  author_kind: string;
+  session_id: string | null;
+  model_provider: string | null;
+  model_id: string | null;
+  model_variant: string | null;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+  deleted_at: string | null;
+}
+
+/** One queue_links row (#18256): the native queue_links shape. */
+export interface LinkRow {
+  id: number;
+  task_id: number;
+  other_kind: string;
+  other_repo: string | null;
+  other_number: number | null;
+  other_task_id: number | null;
+  link_kind: string;
+  link_key: string;
+  created_by: string;
+  created_at: string;
+  removed_at: string | null;
+  removed_by: string | null;
+}
+
 export interface LaneRow {
   lane_id: string;
   worker_id: string | null;
@@ -376,6 +408,27 @@ export interface QueueStore {
    */
   mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null>;
 
+  // --- notes + links (#18256, the native task_notes / queue_links
+  // tables ported to the door; same rows, same shapes) ---
+
+  insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow>;
+  getNote(id: number): Promise<NoteRow | null>;
+  /** A task's notes, id ASC; removed rows only when asked. */
+  listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]>;
+  /** Author-only conditional body replace; false when the row is
+   *  missing, removed, or another author's. */
+  editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean>;
+  /** Author-only conditional soft delete; same false contract. */
+  removeNote(id: number, author: string, deletedAt: string): Promise<boolean>;
+
+  insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow>;
+  /** The newest row for (task, kind, key); removed rows only when asked. */
+  getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null>;
+  /** A task's links, id ASC; removed rows only when asked. */
+  listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]>;
+  /** Conditional soft remove by row id; false when already removed. */
+  removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -392,6 +445,10 @@ export class FixtureQueueStore implements QueueStore {
   private workers = new Map<string, JsonObject>();
   private checkpoints = new Map<string, Json>();
   private events: EventRow[] = [];
+  private notes = new Map<number, NoteRow>();
+  private links = new Map<number, LinkRow>();
+  private nextNoteId = 1;
+  private nextLinkId = 1;
   private mirror = new Map<string, string[]>();
   private nextTaskId = 1;
   private nextLedgerId = 1;
@@ -822,6 +879,71 @@ export class FixtureQueueStore implements QueueStore {
   async mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null> {
     const labels = this.mirror.get(`${repo}#${issueNumber}`);
     return labels ? [...labels] : null;
+  }
+
+  async insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow> {
+    const stored: NoteRow = { ...clone(row), id: this.nextNoteId++ };
+    this.notes.set(stored.id, stored);
+    return clone(stored);
+  }
+
+  async getNote(id: number): Promise<NoteRow | null> {
+    const n = this.notes.get(id);
+    return n ? clone(n) : null;
+  }
+
+  async listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]> {
+    return [...this.notes.values()]
+      .filter((n) => n.task_id === taskId && (includeRemoved || n.deleted_at === null))
+      .sort((a, b) => a.id - b.id)
+      .map((n) => clone(n));
+  }
+
+  async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
+    const n = this.notes.get(id);
+    if (!n || n.author !== author || n.deleted_at !== null) return false;
+    n.body = body;
+    n.edited_at = editedAt;
+    return true;
+  }
+
+  async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
+    const n = this.notes.get(id);
+    if (!n || n.author !== author || n.deleted_at !== null) return false;
+    n.deleted_at = deletedAt;
+    return true;
+  }
+
+  async insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow> {
+    const stored: LinkRow = { ...clone(row), id: this.nextLinkId++ };
+    this.links.set(stored.id, stored);
+    return clone(stored);
+  }
+
+  async getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null> {
+    const rows = [...this.links.values()]
+      .filter(
+        (l) =>
+          l.task_id === taskId && l.link_kind === linkKind && l.link_key === linkKey &&
+          (includeRemoved || l.removed_at === null),
+      )
+      .sort((a, b) => b.id - a.id);
+    return rows.length > 0 ? clone(rows[0] as LinkRow) : null;
+  }
+
+  async listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]> {
+    return [...this.links.values()]
+      .filter((l) => l.task_id === taskId && (includeRemoved || l.removed_at === null))
+      .sort((a, b) => a.id - b.id)
+      .map((l) => clone(l));
+  }
+
+  async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
+    const l = this.links.get(id);
+    if (!l || l.removed_at !== null) return false;
+    l.removed_at = removedAt;
+    l.removed_by = removedBy;
+    return true;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {
