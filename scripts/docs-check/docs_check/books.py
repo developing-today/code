@@ -207,7 +207,10 @@ def parse_summary(
     summary_path: Path, src_dir: Path
 ) -> tuple[list[SummaryEntry], list[tuple[int, str]]]:
     """Parse an mdBook SUMMARY.md file into structured entries and syntax/target errors."""
-    text = summary_path.read_text(encoding="utf-8")
+    try:
+        text = summary_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [(1, f"Unable to read SUMMARY.md: {exc}")]
     # Preserve line numbers when removing multiline HTML comments.
     cleaned = _HTML_COMMENT_RE.sub(
         lambda match: "\n" * match.group(0).count("\n"), text
@@ -215,7 +218,10 @@ def parse_summary(
 
     entries: list[SummaryEntry] = []
     errors: list[tuple[int, str]] = []
-    src_resolved = src_dir.resolve()
+    try:
+        src_resolved = src_dir.resolve()
+    except (OSError, RuntimeError) as exc:
+        return [], [(1, f"Unable to resolve book src directory: {exc}")]
 
     in_fence_char = ""
     in_fence_len = 0
@@ -292,7 +298,16 @@ def parse_summary(
         if target_part.startswith("./"):
             target_part = target_part[2:]
 
-        candidate = (src_dir / target_part).resolve()
+        try:
+            candidate = (src_dir / target_part).resolve()
+        except (OSError, RuntimeError) as exc:
+            errors.append(
+                (
+                    lineno,
+                    f"SUMMARY.md chapter target {dest!r} could not be resolved: {exc}",
+                )
+            )
+            continue
         try:
             rel_posix = candidate.relative_to(src_resolved).as_posix()
         except ValueError:
@@ -352,9 +367,9 @@ def load_book(repo_root: Path, spec: BookSpec) -> LoadedBook:
 
     try:
         parsed_toml = tomllib.loads(book_toml_path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         loaded.errors.append(
-            ("book-toml", toml_rel, None, f"Invalid TOML in {toml_rel}: {exc}")
+            ("book-toml", toml_rel, None, f"Invalid or unreadable TOML in {toml_rel}: {exc}")
         )
         return loaded
 
