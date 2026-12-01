@@ -947,8 +947,13 @@
     {
       "id": "decision-events-worker",
       "paths": [
+        "pm-stack/decision-events-worker/test/answers.test.ts",
+        "pm-stack/decision-events-worker/test/definitions.test.ts",
+        "pm-stack/decision-events-worker/test/deploy-health.test.ts",
         "pm-stack/decision-events-worker/test/events.test.ts",
-        "pm-stack/decision-events-worker/test/pagination.test.ts"
+        "pm-stack/decision-events-worker/test/list-sets.test.ts",
+        "pm-stack/decision-events-worker/test/pagination.test.ts",
+        "pm-stack/decision-events-worker/test/seen-store.test.ts"
       ],
       "invocation": "cd pm-stack/decision-events-worker && bun test",
       "venue": {
@@ -958,7 +963,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [9860]
+      "related_issues": [9860, 17929],
+      "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-service.tenant-store",
