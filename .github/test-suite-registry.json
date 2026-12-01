@@ -1842,7 +1842,7 @@
     },
     {
       "id": "repo-universe.python",
-      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py"],
+      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py", "scripts/fleet/repo-universe/test_pull_in.py"],
       "invocation": "python3 -m unittest discover -s scripts/fleet/repo-universe -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/repo-universe-tests.yml",
@@ -1851,7 +1851,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5945]
+      "related_issues": [5945, 18075],
+      "notes": "Truthed by #18075: the entry's own discover invocation runs every test_*.py in scripts/fleet/repo-universe, including test_pull_in.py, but the entry named only test_generate.py and test_check_issues.py — test_pull_in.py was executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "agent-backup.shell",
