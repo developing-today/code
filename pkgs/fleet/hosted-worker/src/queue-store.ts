@@ -153,6 +153,87 @@ export interface HealthSnapshot {
   terminal24: Array<{ queue: string; count: number }>;
 }
 
+/** One staleness row (#18255): the native /staleness row shape.
+ *  The native broker reads task_history; the door has no history
+ *  table — its transition log is the events table, so the last
+ *  event for the task stands in for the last history row
+ *  (last_history_id = last event id, last_actor = its worker_id)
+ *  and last_to_status, which only history records, is null. */
+export interface StalenessRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  last_history_id: number | null;
+  last_kind: string | null;
+  last_to_status: string | null;
+  last_actor: string | null;
+  last_transition_at: string;
+}
+
+/** One lease-pressure row (#18255): the native /staleness
+ *  claims_near_lease_cap row shape — plain task fields. */
+export interface LeasePressureRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  claimed_at: string | null;
+  lease_until: string | null;
+}
+
+/** One needs-user row (#18255): the native /needs-user row shape,
+ *  with the question object lifted out of the task metadata and
+ *  last_transition_at from the task's latest event (the door's
+ *  transition log; null when the task has no events). */
+export interface NeedsUserRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  question: Json;
+  last_transition_at: string | null;
+  blocked_by_count_cache: number;
+}
+
+/** One lane-share row (#18255): the native /lane-share-rows row
+ *  shape. The door's tasks table carries no resolved_at, so
+ *  completed_on falls back completed_at -> updated_at (the native
+ *  chain is completed_at -> resolved_at -> updated_at). */
+export interface LaneShareRow {
+  task_id: number;
+  queue: string;
+  status: string;
+  completed_on: string;
+  executed_lane: string | null;
+  exclusion_reason: string | null;
+  fallback_reason: string | null;
+}
+
+/** Filters for the bounded staleness page (#18255): the stale set
+ *  (last transition strictly before staleCutoffIso) and the lease
+ *  set (claimed, lease_until at or before leaseCutoffIso) computed
+ *  in the store, never an allTasks() load. */
+export interface StalenessFilter {
+  queue: string | null;
+  staleCutoffIso: string;
+  leaseCutoffIso: string;
+  limit: number;
+}
+
+/** Filters for the bounded needs-user page (#18255). */
+export interface NeedsUserFilter {
+  queue: string | null;
+  state: string | null;
+  limit: number;
+}
+
 /** Filters for the bounded task page (#17168). Every present field
  *  is an exact-match predicate ANDed with the rest, except
  *  notBeforeLte (the list verb's due predicate: not_before IS NULL
@@ -236,6 +317,21 @@ export interface QueueStore {
    *  since) with id ASC order and the verb's limit applied in the
    *  store, never an allEvents() load. */
   listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]>;
+  /** Bounded signal count (#18255): queued rows in one queue plus
+   *  the oldest queued created_at — the native /signal-count read,
+   *  computed in the store. */
+  signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }>;
+  /** Bounded staleness read (#18255): the native /staleness pair
+   *  (stale actionable rows + claims near their lease cap). */
+  stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }>;
+  /** Bounded needs-user read (#18255): blocked/parked rows whose
+   *  metadata carries a question entry, oldest transition first. */
+  needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]>;
+  /** Bounded lane-share read (#18255): terminal rows in the
+   *  inclusive YYYY-MM-DD range with their lane-ledger join,
+   *  ordered completed_on, queue, id — the native
+   *  /lane-share-rows read. */
+  laneShareRows(from: string, through: string): Promise<LaneShareRow[]>;
   /**
    * THE conditional update: apply `set` to task `id` only if every
    * `guard` field still equals its expected value; returns whether
@@ -487,6 +583,129 @@ export class FixtureQueueStore implements QueueStore {
       )
       .slice(0, limit)
       .map((e) => clone(e));
+  }
+
+  async signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }> {
+    const queued = [...this.tasks.values()].filter((t) => t.queue === queue && t.status === "queued");
+    let oldest: string | null = null;
+    for (const t of queued) if (oldest === null || t.created_at < oldest) oldest = t.created_at;
+    return { queued_count: queued.length, oldest_queued_at: oldest };
+  }
+
+  async stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }> {
+    const lastEvent = new Map<number, EventRow>();
+    for (const e of this.events) {
+      if (e.task_id === null) continue;
+      const prev = lastEvent.get(e.task_id);
+      if (!prev || e.id > prev.id) lastEvent.set(e.task_id, e);
+    }
+    const actionable = new Set(["queued", "claimed", "parked", "blocked", "handed_off"]);
+    const rows: StalenessRow[] = [];
+    const claims: LeasePressureRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (filter.queue !== null && t.queue !== filter.queue) continue;
+      const last = lastEvent.get(t.id);
+      const lastTransitionAt = last?.created_at ?? t.updated_at;
+      if (actionable.has(t.status) && lastTransitionAt < filter.staleCutoffIso) {
+        rows.push({
+          id: t.id,
+          queue: t.queue,
+          status: t.status,
+          title: t.title,
+          worker_id: t.worker_id,
+          priority: t.priority,
+          last_history_id: last?.id ?? null,
+          last_kind: last?.kind ?? null,
+          last_to_status: null,
+          last_actor: last?.worker_id ?? null,
+          last_transition_at: lastTransitionAt,
+        });
+      }
+      if (t.status === "claimed" && t.lease_until !== null && t.lease_until <= filter.leaseCutoffIso) {
+        claims.push({
+          id: t.id,
+          queue: t.queue,
+          status: t.status,
+          title: t.title,
+          worker_id: t.worker_id,
+          priority: t.priority,
+          claimed_at: t.claimed_at,
+          lease_until: t.lease_until,
+        });
+      }
+    }
+    rows.sort((a, b) => (a.last_transition_at < b.last_transition_at ? -1 : a.last_transition_at > b.last_transition_at ? 1 : 0));
+    claims.sort((a, b) => ((a.lease_until ?? "") < (b.lease_until ?? "") ? -1 : (a.lease_until ?? "") > (b.lease_until ?? "") ? 1 : 0));
+    return { rows: rows.slice(0, filter.limit), claims: claims.slice(0, filter.limit) };
+  }
+
+  async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
+    const lastEventAt = new Map<number, string>();
+    for (const e of this.events) {
+      if (e.task_id === null) continue;
+      const prev = lastEventAt.get(e.task_id);
+      if (prev === undefined || e.created_at > prev) lastEventAt.set(e.task_id, e.created_at);
+    }
+    const rows: NeedsUserRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (filter.queue !== null && t.queue !== filter.queue) continue;
+      if (t.status !== "blocked" && t.status !== "parked") continue;
+      if (!isObj(t.metadata)) continue;
+      const question = (t.metadata as JsonObject)["question"];
+      if (question === undefined || question === null) continue;
+      if (filter.state !== null && (!isObj(question) || (question as JsonObject)["state"] !== filter.state)) continue;
+      rows.push({
+        id: t.id,
+        queue: t.queue,
+        status: t.status,
+        title: t.title,
+        worker_id: t.worker_id,
+        priority: t.priority,
+        question: clone(question) as Json,
+        last_transition_at: lastEventAt.get(t.id) ?? null,
+        blocked_by_count_cache: Array.isArray(t.blocked_deps) ? t.blocked_deps.length : 0,
+      });
+    }
+    const sortKey = new Map(rows.map((r) => [r.id, r.last_transition_at ?? (this.tasks.get(r.id)?.updated_at ?? "")]));
+    rows.sort((a, b) => {
+      const ka = sortKey.get(a.id) ?? "";
+      const kb = sortKey.get(b.id) ?? "";
+      return (ka < kb ? -1 : ka > kb ? 1 : 0) || a.id - b.id;
+    });
+    return rows.slice(0, filter.limit);
+  }
+
+  async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
+    const rows: LaneShareRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (t.status !== "done" && t.status !== "cancelled" && t.status !== "failed") continue;
+      const completedOn = (t.completed_at !== null && t.completed_at !== "" ? t.completed_at : t.updated_at).slice(0, 10);
+      if (completedOn < from || completedOn > through) continue;
+      const l = this.ledgers.get(t.id) ?? null;
+      let exclusion: string | null;
+      if (t.status === "cancelled" || t.status === "failed") exclusion = `terminal-${t.status}`;
+      else if (l === null) exclusion = "unrecorded";
+      else if (l.exclusion_reason !== null) exclusion = l.exclusion_reason;
+      else if (l.executed_lane === null) exclusion = "unrecorded";
+      else if (l.executed_lane !== "opencode" && l.executed_lane !== "direct") exclusion = `unknown-lane:${l.executed_lane}`;
+      else exclusion = null;
+      rows.push({
+        task_id: t.id,
+        queue: t.queue,
+        status: t.status,
+        completed_on: completedOn,
+        executed_lane: t.status === "done" ? (l?.executed_lane ?? null) : null,
+        exclusion_reason: exclusion,
+        fallback_reason: l?.fallback_reason ?? null,
+      });
+    }
+    rows.sort(
+      (a, b) =>
+        (a.completed_on < b.completed_on ? -1 : a.completed_on > b.completed_on ? 1 : 0) ||
+        (a.queue < b.queue ? -1 : a.queue > b.queue ? 1 : 0) ||
+        a.task_id - b.task_id,
+    );
+    return rows;
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {

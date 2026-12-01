@@ -41,6 +41,12 @@ import type {
   EventRow,
   HealthSnapshot,
   LaneRow,
+  LaneShareRow,
+  LeasePressureRow,
+  NeedsUserFilter,
+  NeedsUserRow,
+  StalenessFilter,
+  StalenessRow,
   LedgerRow,
   LeaseRow,
   QueueStore,
@@ -361,6 +367,152 @@ export function eventListSql(filter: EventListFilter): { where: string; args: Sq
   return { where: conds.length > 0 ? ` WHERE ${conds.join(" AND ")}` : "", args };
 }
 
+/** SQL + args for the bounded query-bundle reads (#18255), shared
+ *  by every SQL store so the three implementations cannot drift.
+ *  The predicates are the native turso_queue verbs' own, ported
+ *  verbatim except where the door's schema differs (events stand
+ *  in for task_history; no resolved_at column). */
+export function stalenessRowsSql(filter: StalenessFilter): { sql: string; args: SqlParam[] } {
+  const args: SqlParam[] = [filter.staleCutoffIso];
+  let sql =
+    "SELECT t.id, t.queue, t.status, t.title, t.worker_id, t.priority, " +
+    "e.id AS last_history_id, e.kind AS last_kind, NULL AS last_to_status, e.worker_id AS last_actor, " +
+    "COALESCE(e.created_at, t.updated_at) AS last_transition_at " +
+    "FROM tasks t " +
+    "LEFT JOIN events e ON e.id = (SELECT MAX(e2.id) FROM events e2 WHERE e2.task_id = t.id) " +
+    "WHERE t.status IN ('queued', 'claimed', 'parked', 'blocked', 'handed_off') " +
+    "AND COALESCE(e.created_at, t.updated_at) < ?";
+  if (filter.queue !== null) {
+    sql += " AND t.queue = ?";
+    args.push(filter.queue);
+  }
+  sql += " ORDER BY last_transition_at ASC LIMIT ?";
+  args.push(filter.limit);
+  return { sql, args };
+}
+
+export function leaseRowsSql(filter: StalenessFilter): { sql: string; args: SqlParam[] } {
+  const args: SqlParam[] = [filter.leaseCutoffIso];
+  let sql =
+    "SELECT id, queue, status, title, worker_id, priority, claimed_at, lease_until " +
+    "FROM tasks WHERE status = 'claimed' AND lease_until IS NOT NULL AND lease_until <= ?";
+  if (filter.queue !== null) {
+    sql += " AND queue = ?";
+    args.push(filter.queue);
+  }
+  sql += " ORDER BY lease_until ASC LIMIT ?";
+  args.push(filter.limit);
+  return { sql, args };
+}
+
+export function needsUserRowsSql(filter: NeedsUserFilter): { sql: string; args: SqlParam[] } {
+  const args: SqlParam[] = [];
+  let sql =
+    "SELECT t.id, t.queue, t.status, t.title, t.worker_id, t.priority, " +
+    "json_extract(t.metadata, '$.question') AS question, " +
+    "(SELECT MAX(e.created_at) FROM events e WHERE e.task_id = t.id) AS last_transition_at, " +
+    "CASE WHEN t.blocked_deps LIKE '[%' THEN json_array_length(t.blocked_deps) ELSE 0 END AS blocked_by_count_cache " +
+    "FROM tasks t " +
+    "WHERE t.status IN ('blocked', 'parked') " +
+    "AND json_extract(t.metadata, '$.question') IS NOT NULL";
+  if (filter.queue !== null) {
+    sql += " AND t.queue = ?";
+    args.push(filter.queue);
+  }
+  if (filter.state !== null) {
+    sql += " AND json_extract(t.metadata, '$.question.state') = ?";
+    args.push(filter.state);
+  }
+  sql += " ORDER BY COALESCE(last_transition_at, t.updated_at) ASC LIMIT ?";
+  args.push(filter.limit);
+  return { sql, args };
+}
+
+export const LANE_SHARE_ROWS_SQL =
+  "SELECT t.id AS task_id, t.queue, t.status, " +
+  "substr(COALESCE(NULLIF(t.completed_at, ''), t.updated_at), 1, 10) AS completed_on, " +
+  "CASE WHEN t.status = 'done' THEN l.executed_lane ELSE NULL END AS executed_lane, " +
+  "CASE WHEN t.status IN ('cancelled', 'failed') THEN 'terminal-' || t.status " +
+  "WHEN l.task_id IS NULL THEN 'unrecorded' " +
+  "WHEN l.exclusion_reason IS NOT NULL THEN l.exclusion_reason " +
+  "WHEN l.executed_lane IS NULL THEN 'unrecorded' " +
+  "WHEN l.executed_lane NOT IN ('opencode', 'direct') THEN 'unknown-lane:' || l.executed_lane " +
+  "ELSE NULL END AS exclusion_reason, " +
+  "l.fallback_reason " +
+  "FROM tasks t LEFT JOIN repo_task_lane_ledger l ON l.task_id = t.id " +
+  "WHERE t.status IN ('done', 'cancelled', 'failed') " +
+  "AND substr(COALESCE(NULLIF(t.completed_at, ''), t.updated_at), 1, 10) >= ? " +
+  "AND substr(COALESCE(NULLIF(t.completed_at, ''), t.updated_at), 1, 10) <= ? " +
+  "ORDER BY completed_on, t.queue, t.id";
+
+const numOrNull = (v: unknown): number | null => (typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : null);
+const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+export function readStalenessRow(r: Record<string, unknown>): StalenessRow {
+  return {
+    id: Number(r.id),
+    queue: String(r.queue),
+    status: String(r.status),
+    title: strOrNull(r.title),
+    worker_id: strOrNull(r.worker_id),
+    priority: numOrNull(r.priority),
+    last_history_id: numOrNull(r.last_history_id),
+    last_kind: strOrNull(r.last_kind),
+    last_to_status: strOrNull(r.last_to_status),
+    last_actor: strOrNull(r.last_actor),
+    last_transition_at: String(r.last_transition_at),
+  };
+}
+
+export function readLeasePressureRow(r: Record<string, unknown>): LeasePressureRow {
+  return {
+    id: Number(r.id),
+    queue: String(r.queue),
+    status: String(r.status),
+    title: strOrNull(r.title),
+    worker_id: strOrNull(r.worker_id),
+    priority: numOrNull(r.priority),
+    claimed_at: strOrNull(r.claimed_at),
+    lease_until: strOrNull(r.lease_until),
+  };
+}
+
+export function readNeedsUserRow(r: Record<string, unknown>): NeedsUserRow {
+  let question: Json = null;
+  if (typeof r.question === "string") {
+    try {
+      question = JSON.parse(r.question) as Json;
+    } catch {
+      question = r.question;
+    }
+  } else if (r.question !== undefined && r.question !== null) {
+    question = r.question as Json;
+  }
+  return {
+    id: Number(r.id),
+    queue: String(r.queue),
+    status: String(r.status),
+    title: strOrNull(r.title),
+    worker_id: strOrNull(r.worker_id),
+    priority: numOrNull(r.priority),
+    question,
+    last_transition_at: strOrNull(r.last_transition_at),
+    blocked_by_count_cache: Number(r.blocked_by_count_cache ?? 0),
+  };
+}
+
+export function readLaneShareRow(r: Record<string, unknown>): LaneShareRow {
+  return {
+    task_id: Number(r.task_id),
+    queue: String(r.queue),
+    status: String(r.status),
+    completed_on: String(r.completed_on),
+    executed_lane: strOrNull(r.executed_lane),
+    exclusion_reason: strOrNull(r.exclusion_reason),
+    fallback_reason: strOrNull(r.fallback_reason),
+  };
+}
+
 /** The production QueueStore over an open embedded libSQL/SQLite
  *  connection holding the fleet-queue schema (file-backed local
  *  libSQL for tests/local dev; the same tables as the fleet-queue
@@ -589,6 +741,31 @@ export class LibSQLQueueStore implements QueueStore {
       )
       .toArray()
       .map((r) => readEvent(r as Record<string, unknown>));
+  }
+
+  async signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }> {
+    const row = this.db
+      .exec("SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM tasks WHERE queue = ? AND status = 'queued'", queue)
+      .toArray()[0] as Record<string, unknown>;
+    return { queued_count: Number(row.n ?? 0), oldest_queued_at: typeof row.oldest === "string" ? row.oldest : null };
+  }
+
+  async stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }> {
+    const stale = stalenessRowsSql(filter);
+    const lease = leaseRowsSql(filter);
+    return {
+      rows: this.db.exec(stale.sql, ...stale.args).toArray().map(readStalenessRow),
+      claims: this.db.exec(lease.sql, ...lease.args).toArray().map(readLeasePressureRow),
+    };
+  }
+
+  async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
+    const q = needsUserRowsSql(filter);
+    return this.db.exec(q.sql, ...q.args).toArray().map(readNeedsUserRow);
+  }
+
+  async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
+    return this.db.exec(LANE_SHARE_ROWS_SQL, from, through).toArray().map(readLaneShareRow);
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
