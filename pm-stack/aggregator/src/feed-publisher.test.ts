@@ -42,9 +42,7 @@ describe("buildFeedPublishPayload", () => {
   });
 
   test("refuses a feed without a parseable generatedAt", () => {
-    expect(() => buildFeedPublishPayload({ generatedAt: "not-a-timestamp" })).toThrow(
-      "without a valid generatedAt",
-    );
+    expect(() => buildFeedPublishPayload({ generatedAt: "not-a-timestamp" })).toThrow("without a valid generatedAt");
   });
 });
 

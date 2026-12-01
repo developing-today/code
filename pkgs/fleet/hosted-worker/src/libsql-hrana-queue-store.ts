@@ -452,9 +452,7 @@ export class HranaQueueStore implements QueueStore {
     const lastErr = await this.exec(
       "SELECT last_error_class FROM creation_outbox WHERE last_error_class IS NOT NULL ORDER BY created_at DESC LIMIT 1",
     );
-    const circuit = await this.exec(
-      "SELECT open_until, last_error_class FROM creation_outbox_circuit WHERE id = 1",
-    );
+    const circuit = await this.exec("SELECT open_until, last_error_class FROM creation_outbox_circuit WHERE id = 1");
     return {
       stateCounts: counts.rows.map((r) => ({
         state: textOrNull(r["state"], "state") ?? "",
@@ -464,8 +462,7 @@ export class HranaQueueStore implements QueueStore {
       totalAttempts: total.rows.length > 0 ? Number(total.rows[0]["attempts"]) : 0,
       lastErrorClass:
         lastErr.rows.length > 0 ? textOrNull(lastErr.rows[0]["last_error_class"], "last_error_class") : null,
-      circuitOpenUntil:
-        circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["open_until"], "open_until") : null,
+      circuitOpenUntil: circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["open_until"], "open_until") : null,
       circuitLastErrorClass:
         circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["last_error_class"], "last_error_class") : null,
     };
@@ -767,7 +764,10 @@ export class HranaQueueStore implements QueueStore {
   async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
     const res = await this.exec(
       "UPDATE task_notes SET body = ?, edited_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
-      body, editedAt, id, author,
+      body,
+      editedAt,
+      id,
+      author,
     );
     return res.affectedRowCount === 1;
   }
@@ -775,7 +775,9 @@ export class HranaQueueStore implements QueueStore {
   async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
     const res = await this.exec(
       "UPDATE task_notes SET deleted_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
-      deletedAt, id, author,
+      deletedAt,
+      id,
+      author,
     );
     return res.affectedRowCount === 1;
   }
@@ -796,7 +798,9 @@ export class HranaQueueStore implements QueueStore {
     const removed = includeRemoved ? "" : " AND removed_at IS NULL";
     const { rows } = await this.exec(
       `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ? AND link_kind = ? AND link_key = ?${removed} ORDER BY id DESC LIMIT 1`,
-      taskId, linkKind, linkKey,
+      taskId,
+      linkKind,
+      linkKey,
     );
     return rows.length === 0 ? null : readLink(rows[0] as Record<string, unknown>);
   }
@@ -813,7 +817,9 @@ export class HranaQueueStore implements QueueStore {
   async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
     const res = await this.exec(
       "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
-      removedAt, removedBy, id,
+      removedAt,
+      removedBy,
+      id,
     );
     return res.affectedRowCount === 1;
   }

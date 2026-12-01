@@ -265,9 +265,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   the pusher authenticates with an RP/agent JWT or a service token
   scoped to the `kv-upload` door. `POST /v1/kv/blobs/capability`
   mints a five-minute, one-object read capability; `GET
-  /v1/kv/blobs/read` is authorized by that capability alone (public
+/v1/kv/blobs/read` is authorized by that capability alone (public
   route, 401 on an unverified or expired capability); `POST
-  /v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
+/v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
   kv-admin only. No KV_BLOBS bucket or no kv primary → 503.
 - **Secrets door** (#17180, `src/secrets-door.ts`,
   `src/routes/secrets.ts`): the `secrets` domain's hosted front
@@ -287,16 +287,16 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
 - **Decisions door** (#18224, `src/decisions-door.ts`,
   `src/d1-decisions-store.ts`, `src/routes/decisions.ts`): the
   hosted producer path for Decision Sets v2 (#9335) — `POST
-  /v1/decisions/sets` takes the PM aggregator's submit envelope
+/v1/decisions/sets` takes the PM aggregator's submit envelope
   (create idempotent on setId, one `set.created` event per fresh
   set; `--refresh` replaces contents, preserves token/pageUrl,
   carries resolutions by qid), `GET /v1/decisions/sets/<setId>`
   reads a set back, `GET /v1/decisions/feed` answers resolutions
   in the fleet feed's `decisionResolutions[]` shape, and `POST
-  /v1/decisions/sets/<setId>/retire` closes a set without deleting
+/v1/decisions/sets/<setId>/retire` closes a set without deleting
   it. The set page is served by the door itself: `GET
-  /decisions/<setId>?t=<token>` and `POST
-  /decisions/<setId>/answers` are public routes whose authority is
+/decisions/<setId>?t=<token>` and `POST
+/decisions/<setId>/answers` are public routes whose authority is
   the set's per-set token; answers land as resolutions, first
   resolution wins. Its own door id: a service token scoped to
   `decisions` only, recorded in the third additive tenancy source

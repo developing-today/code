@@ -31,9 +31,19 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from graph_hygiene.executor import run_plan
-from graph_hygiene.graphql_client import GitHubGraphQLClient, GraphQLError, PermissionBlockedError
+from graph_hygiene.graphql_client import (
+    GitHubGraphQLClient,
+    GraphQLError,
+    PermissionBlockedError,
+)
 from graph_hygiene.manifests import load_class_c_ledger, load_p0_p3_manifests
-from graph_hygiene.models import AuditRecord, GraphSnapshot, PlannedAction, parse_iso_utc, utc_now_iso
+from graph_hygiene.models import (
+    AuditRecord,
+    GraphSnapshot,
+    PlannedAction,
+    parse_iso_utc,
+    utc_now_iso,
+)
 from graph_hygiene.p0_audit import plan_p0_audit
 from graph_hygiene.p0_blockers import plan_p0_blockers
 from graph_hygiene.p1_edges import plan_p1_edges
@@ -71,7 +81,9 @@ def _parse_only_issues(raw_values: list[str] | None) -> set[int] | None:
                 )
             result.add(num)
     if not result:
-        raise argparse.ArgumentTypeError("--only-issue requires at least one positive issue number")
+        raise argparse.ArgumentTypeError(
+            "--only-issue requires at least one positive issue number"
+        )
     return result
 
 
@@ -79,7 +91,9 @@ def _batch_size_type(raw: str) -> int:
     try:
         val = int(raw)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"--batch-size must be an integer, got {raw!r}") from exc
+        raise argparse.ArgumentTypeError(
+            f"--batch-size must be an integer, got {raw!r}"
+        ) from exc
     try:
         return validate_batch_size(val)
     except ValueError as exc:
@@ -100,7 +114,11 @@ def _cooldown_type(raw: str) -> int:
 
 
 def _repo_type(raw: str) -> str:
-    if "/" not in raw or raw.count("/") != 1 or any(not p.strip() for p in raw.split("/")):
+    if (
+        "/" not in raw
+        or raw.count("/") != 1
+        or any(not p.strip() for p in raw.split("/"))
+    ):
         raise argparse.ArgumentTypeError(
             f"--repo must be in 'owner/name' format, got {raw!r}"
         )
@@ -264,20 +282,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remediate P1.1 (#6073 inversion), P1.2 (closed blockers), P1.3 (prose edges), P1.4 (status/blocked).",
     )
     _add_common_options(p_p1, is_subparser=True)
-    p_p1.add_argument("--flip-inversion", action="store_true", help="Include P1.1 Lab switch inversion.")
+    p_p1.add_argument(
+        "--flip-inversion",
+        action="store_true",
+        help="Include P1.1 Lab switch inversion.",
+    )
     p_p1.add_argument(
         "--confirm-inversion-flip",
         action="store_true",
         help="Explicitly confirm owner-approved P1.1 inversion flip on user/escalated #6073-#6075.",
     )
-    p_p1.add_argument("--prune-closed", action="store_true", help="Include P1.2 stale closed blocker pruning.")
-    p_p1.add_argument("--wire-prose", action="store_true", help="Include P1.3 Appendix E.1 + book gates.")
+    p_p1.add_argument(
+        "--prune-closed",
+        action="store_true",
+        help="Include P1.2 stale closed blocker pruning.",
+    )
+    p_p1.add_argument(
+        "--wire-prose",
+        action="store_true",
+        help="Include P1.3 Appendix E.1 + book gates.",
+    )
     p_p1.add_argument(
         "--include-inversions",
         action="store_true",
         help="Force P1.3 to attempt wiring #6073 inversion edges (triggers abort guard if inverted edges live).",
     )
-    p_p1.add_argument("--label-blocked", action="store_true", help="Include P1.4 missing status/blocked labels.")
+    p_p1.add_argument(
+        "--label-blocked",
+        action="store_true",
+        help="Include P1.4 missing status/blocked labels.",
+    )
 
     # p3-hierarchy
     p_p3 = subparsers.add_parser(
@@ -285,13 +319,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remediate P3.1 (#1184 cap, closed parents, Design Mill) and P3.2 (legacy labels, collisions, queue audit).",
     )
     _add_common_options(p_p3, is_subparser=True)
-    p_p3.add_argument("--clean-1184", action="store_true", help="Include P3.1 #1184 closed sub-issue detachment.")
-    p_p3.add_argument("--audit-closed-parents", action="store_true", help="Include P3.1 Appendix F closed-parent audit.")
-    p_p3.add_argument("--unify-design-mill", action="store_true", help="Include P3.1 Design Mill #10389 unification.")
-    p_p3.add_argument("--normalize-labels", action="store_true", help="Include P3.2 legacy colon label normalization.")
-    p_p3.add_argument("--reconcile-collisions", action="store_true", help="Include P3.2 multi-status reconciliation.")
-    p_p3.add_argument("--audit-queue-contradictions", action="store_true", help="Include P3.2 queue/* vs status/* audit.")
-    p_p3.add_argument("--audit-draft-prs", action="store_true", help="Include P3.2 stale draft PR triage audit.")
+    p_p3.add_argument(
+        "--clean-1184",
+        action="store_true",
+        help="Include P3.1 #1184 closed sub-issue detachment.",
+    )
+    p_p3.add_argument(
+        "--audit-closed-parents",
+        action="store_true",
+        help="Include P3.1 Appendix F closed-parent audit.",
+    )
+    p_p3.add_argument(
+        "--unify-design-mill",
+        action="store_true",
+        help="Include P3.1 Design Mill #10389 unification.",
+    )
+    p_p3.add_argument(
+        "--normalize-labels",
+        action="store_true",
+        help="Include P3.2 legacy colon label normalization.",
+    )
+    p_p3.add_argument(
+        "--reconcile-collisions",
+        action="store_true",
+        help="Include P3.2 multi-status reconciliation.",
+    )
+    p_p3.add_argument(
+        "--audit-queue-contradictions",
+        action="store_true",
+        help="Include P3.2 queue/* vs status/* audit.",
+    )
+    p_p3.add_argument(
+        "--audit-draft-prs",
+        action="store_true",
+        help="Include P3.2 stale draft PR triage audit.",
+    )
 
     # class-c
     p_cc = subparsers.add_parser(
@@ -303,7 +365,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _build_class_c_actions(snapshot: GraphSnapshot, ledger: dict[str, Any]) -> tuple[list[PlannedAction], dict[str, Any]]:
+def _build_class_c_actions(
+    snapshot: GraphSnapshot, ledger: dict[str, Any]
+) -> tuple[list[PlannedAction], dict[str, Any]]:
     actions: list[PlannedAction] = []
     open_d5_a = 0
     for entry in ledger.get("d5_a_gates") or []:
@@ -411,14 +475,19 @@ def _compute_graph_metrics(snapshot: GraphSnapshot) -> dict[str, Any]:
     stale_closed_edges = sum(len(i.closed_blockers) for i in open_issues)
     stale_closed_issues = sum(1 for i in open_issues if i.closed_blockers)
     in_progress_blocked = sum(
-        1 for i in open_issues if "status/in-progress" in i.label_set and i.open_blockers
+        1
+        for i in open_issues
+        if "status/in-progress" in i.label_set and i.open_blockers
     )
     open_blocked_missing_label = sum(
         1
         for i in open_issues
-        if i.open_blockers and not (i.label_set & {"status/blocked", "status/waiting-dependency"})
+        if i.open_blockers
+        and not (i.label_set & {"status/blocked", "status/waiting-dependency"})
     )
-    closed_parents = sum(1 for i in open_issues if i.parent is not None and i.parent.is_closed)
+    closed_parents = sum(
+        1 for i in open_issues if i.parent is not None and i.parent.is_closed
+    )
     legacy_colon = sum(len(i.legacy_colon_status_labels) for i in open_issues)
     multi_status = sum(
         1
@@ -459,10 +528,16 @@ def _format_human_summary(record: AuditRecord) -> str:
         lines.append(
             f"  [{outcome.status}] ({act.playbook_id}/{act.action_type}) #{act.issue_number}: "
             f"{act.summary}"
-            + (f" — {outcome.detail}" if outcome.status in {"skipped_safety", "permission_blocked", "failed"} else "")
+            + (
+                f" — {outcome.detail}"
+                if outcome.status in {"skipped_safety", "permission_blocked", "failed"}
+                else ""
+            )
         )
     if len(record.outcomes) > 40:
-        lines.append(f"  ... ({len(record.outcomes) - 40} more outcome(s); see --audit-log or --json)")
+        lines.append(
+            f"  ... ({len(record.outcomes) - 40} more outcome(s); see --audit-log or --json)"
+        )
     return "\n".join(lines)
 
 
@@ -487,11 +562,15 @@ def main(
 
     # Reject `--apply` paired with `--fixture` unless an injected client was supplied (tests)
     if args.apply and args.fixture and client is None:
-        parser.error("--apply cannot be used with offline --fixture mode (use --dry-run).")
+        parser.error(
+            "--apply cannot be used with offline --fixture mode (use --dry-run)."
+        )
 
     # Reject `--apply` on strictly read-only commands (`verify-dag`, `class-c`)
     if args.apply and args.command in {"verify-dag", "class-c"}:
-        parser.error(f"subcommand {args.command!r} is strictly read-only and does not accept --apply.")
+        parser.error(
+            f"subcommand {args.command!r} is strictly read-only and does not accept --apply."
+        )
 
     now_utc = args.now_utc or datetime.now(timezone.utc)
     manifests = load_p0_p3_manifests()
@@ -533,7 +612,10 @@ def main(
                 cooldown_minutes=args.cooldown_minutes,
                 pre_tarjan_cycles=cycles,
                 post_tarjan_cycles=cycles,
-                counts={"cycles_detected": len(cycles), "open_issues": len(snapshot.open_issues())},
+                counts={
+                    "cycles_detected": len(cycles),
+                    "open_issues": len(snapshot.open_issues()),
+                },
                 permission_blocked=False,
                 permission_error=None,
                 outcomes=[],
@@ -542,8 +624,14 @@ def main(
             if args.audit_log:
                 out_path = Path(args.audit_log)
                 out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
-            print(json.dumps(record.to_dict(), indent=2) if args.json else _format_human_summary(record))
+                out_path.write_text(
+                    json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8"
+                )
+            print(
+                json.dumps(record.to_dict(), indent=2)
+                if args.json
+                else _format_human_summary(record)
+            )
             return 3 if cycles else 0
 
         if args.command == "p0-blockers":
@@ -559,11 +647,17 @@ def main(
                 class_c_ledger=load_class_c_ledger(),
             )
         elif args.command == "p0-audit":
-            if args.post_decision_comment and not args.fixture and active_client is not None:
+            if (
+                args.post_decision_comment
+                and not args.fixture
+                and active_client is not None
+            ):
                 parked_num = int((manifests.get("p0_4") or {}).get("parked_root", 8581))
                 parked_issue = snapshot.get_issue(parked_num)
                 if parked_issue is not None and parked_issue.is_open:
-                    fetched_comments = active_client.fetch_comments_for_issues([parked_num], last=20)
+                    fetched_comments = active_client.fetch_comments_for_issues(
+                        [parked_num], last=20
+                    )
                     parked_issue.comments = fetched_comments.get(parked_num, [])
             actions = plan_p0_audit(
                 snapshot,
@@ -575,7 +669,12 @@ def main(
                 post_decision_comment=args.post_decision_comment,
             )
         elif args.command == "p1-edges":
-            any_sel = args.flip_inversion or args.prune_closed or args.wire_prose or args.label_blocked
+            any_sel = (
+                args.flip_inversion
+                or args.prune_closed
+                or args.wire_prose
+                or args.label_blocked
+            )
             actions = plan_p1_edges(
                 snapshot,
                 manifests,
@@ -610,7 +709,9 @@ def main(
                 include_design_mill=args.unify_design_mill if any_sel else True,
                 include_legacy_labels=args.normalize_labels if any_sel else True,
                 include_multi_status=args.reconcile_collisions if any_sel else True,
-                include_queue_contradictions=args.audit_queue_contradictions if any_sel else True,
+                include_queue_contradictions=args.audit_queue_contradictions
+                if any_sel
+                else True,
                 include_draft_prs=args.audit_draft_prs if any_sel else True,
             )
         elif args.command == "class-c":
@@ -650,7 +751,11 @@ def main(
         print(f"error: {exc}", file=sys.stderr)
         return 5
 
-    print(json.dumps(record.to_dict(), indent=2) if args.json else _format_human_summary(record))
+    print(
+        json.dumps(record.to_dict(), indent=2)
+        if args.json
+        else _format_human_summary(record)
+    )
     if record.permission_blocked:
         return 4
     if record.counts.get("failed", 0) > 0:

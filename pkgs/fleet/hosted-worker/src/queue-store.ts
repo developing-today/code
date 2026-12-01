@@ -799,8 +799,12 @@ export class FixtureQueueStore implements QueueStore {
         });
       }
     }
-    rows.sort((a, b) => (a.last_transition_at < b.last_transition_at ? -1 : a.last_transition_at > b.last_transition_at ? 1 : 0));
-    claims.sort((a, b) => ((a.lease_until ?? "") < (b.lease_until ?? "") ? -1 : (a.lease_until ?? "") > (b.lease_until ?? "") ? 1 : 0));
+    rows.sort((a, b) =>
+      a.last_transition_at < b.last_transition_at ? -1 : a.last_transition_at > b.last_transition_at ? 1 : 0,
+    );
+    claims.sort((a, b) =>
+      (a.lease_until ?? "") < (b.lease_until ?? "") ? -1 : (a.lease_until ?? "") > (b.lease_until ?? "") ? 1 : 0,
+    );
     return { rows: rows.slice(0, filter.limit), claims: claims.slice(0, filter.limit) };
   }
 
@@ -831,7 +835,7 @@ export class FixtureQueueStore implements QueueStore {
         blocked_by_count_cache: Array.isArray(t.blocked_deps) ? t.blocked_deps.length : 0,
       });
     }
-    const sortKey = new Map(rows.map((r) => [r.id, r.last_transition_at ?? (this.tasks.get(r.id)?.updated_at ?? "")]));
+    const sortKey = new Map(rows.map((r) => [r.id, r.last_transition_at ?? this.tasks.get(r.id)?.updated_at ?? ""]));
     rows.sort((a, b) => {
       const ka = sortKey.get(a.id) ?? "";
       const kb = sortKey.get(b.id) ?? "";
@@ -844,7 +848,10 @@ export class FixtureQueueStore implements QueueStore {
     const rows: LaneShareRow[] = [];
     for (const t of this.tasks.values()) {
       if (t.status !== "done" && t.status !== "cancelled" && t.status !== "failed") continue;
-      const completedOn = (t.completed_at !== null && t.completed_at !== "" ? t.completed_at : t.updated_at).slice(0, 10);
+      const completedOn = (t.completed_at !== null && t.completed_at !== "" ? t.completed_at : t.updated_at).slice(
+        0,
+        10,
+      );
       if (completedOn < from || completedOn > through) continue;
       const l = this.ledgers.get(t.id) ?? null;
       let exclusion: string | null;
@@ -852,7 +859,8 @@ export class FixtureQueueStore implements QueueStore {
       else if (l === null) exclusion = "unrecorded";
       else if (l.exclusion_reason !== null) exclusion = l.exclusion_reason;
       else if (l.executed_lane === null) exclusion = "unrecorded";
-      else if (l.executed_lane !== "opencode" && l.executed_lane !== "direct") exclusion = `unknown-lane:${l.executed_lane}`;
+      else if (l.executed_lane !== "opencode" && l.executed_lane !== "direct")
+        exclusion = `unknown-lane:${l.executed_lane}`;
       else exclusion = null;
       rows.push({
         task_id: t.id,
@@ -1079,7 +1087,9 @@ export class FixtureQueueStore implements QueueStore {
     const rows = [...this.links.values()]
       .filter(
         (l) =>
-          l.task_id === taskId && l.link_kind === linkKind && l.link_key === linkKey &&
+          l.task_id === taskId &&
+          l.link_kind === linkKind &&
+          l.link_key === linkKey &&
           (includeRemoved || l.removed_at === null),
       )
       .sort((a, b) => b.id - a.id);

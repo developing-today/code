@@ -189,7 +189,9 @@ def plan_p0_4(
             f"2. **Decouple** downstream issues that do not strictly require `#{parked_num}`.\n"
             f"3. **Close / Supersede** `#{parked_num}` if already replaced by a newer tracker.\n"
         )
-        already_posted = any(P0_4_DECISION_MARKER in c.body for c in parked_issue.comments)
+        already_posted = any(
+            P0_4_DECISION_MARKER in c.body for c in parked_issue.comments
+        )
         if post_decision_comment and already_posted:
             actions.append(
                 PlannedAction(
@@ -333,7 +335,11 @@ def plan_p0_7(
                     issue_id=issue.id,
                     summary=(
                         f"P0.7: Xaltha close-ready #{num} still OPEN"
-                        + (" [user/review — DO NOT auto-close]" if has_review else " [audit-only]")
+                        + (
+                            " [user/review — DO NOT auto-close]"
+                            if has_review
+                            else " [audit-only]"
+                        )
                     ),
                     params={
                         "category": "xaltha_close_ready",
@@ -392,7 +398,9 @@ def plan_p0_7(
 
     secret_num = int(p0_7.get("external_secret_sync_issue", 16050))
     secret_issue = snapshot.get_issue(secret_num)
-    secret_state = "OPEN" if (secret_issue is not None and secret_issue.is_open) else "CLOSED"
+    secret_state = (
+        "OPEN" if (secret_issue is not None and secret_issue.is_open) else "CLOSED"
+    )
     actions.append(
         PlannedAction(
             playbook_id="P0.7",

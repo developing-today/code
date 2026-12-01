@@ -2104,9 +2104,7 @@ export function liveSource(
               let anyActionMissing = false;
               for (const action of section.actions) {
                 const ref = orchestrationActionRef(action.target);
-                const recorded = opts.hasEvent
-                  ? await opts.hasEvent(action.kind, ref).catch(() => false)
-                  : false;
+                const recorded = opts.hasEvent ? await opts.hasEvent(action.kind, ref).catch(() => false) : false;
                 if (!recorded) {
                   anyActionMissing = true;
                   opts.onEvent({

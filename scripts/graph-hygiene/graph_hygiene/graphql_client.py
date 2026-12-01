@@ -20,7 +20,14 @@ import re
 import subprocess
 from typing import Any
 
-from .models import CommentRef, GraphSnapshot, IssueNode, IssueRef, LabelRef, utc_now_iso
+from .models import (
+    CommentRef,
+    GraphSnapshot,
+    IssueNode,
+    IssueRef,
+    LabelRef,
+    utc_now_iso,
+)
 
 _AUTH_RE = re.compile(
     r"(HTTP 401|Bad credentials|not logged into any GitHub hosts|authentication required)",
@@ -40,7 +47,9 @@ _NOT_FOUND_RE = re.compile(
     re.IGNORECASE,
 )
 
-VALID_CLOSE_REASONS: frozenset[str] = frozenset({"COMPLETED", "NOT_PLANNED", "DUPLICATE"})
+VALID_CLOSE_REASONS: frozenset[str] = frozenset(
+    {"COMPLETED", "NOT_PLANNED", "DUPLICATE"}
+)
 
 
 class GraphQLError(RuntimeError):
@@ -108,7 +117,9 @@ def classify_gh_error(
             if isinstance(parsed, dict):
                 payload = parsed
             else:
-                parse_error = f"Expected JSON object from gh api, got {type(parsed).__name__}"
+                parse_error = (
+                    f"Expected JSON object from gh api, got {type(parsed).__name__}"
+                )
         except json.JSONDecodeError as exc:
             parse_error = f"Invalid JSON from gh api: {exc}"
 
@@ -131,7 +142,12 @@ def classify_gh_error(
     rest_status = str(payload.get("status") or "")
     combined = " | ".join(
         part
-        for part in [rest_message, *error_messages, (stderr or "").strip(), parse_error or ""]
+        for part in [
+            rest_message,
+            *error_messages,
+            (stderr or "").strip(),
+            parse_error or "",
+        ]
         if part
     )
     summary = combined or f"gh api graphql failed with exit code {returncode}"
@@ -147,7 +163,11 @@ def classify_gh_error(
     if _AUTH_RE.search(combined) or rest_status == "401":
         return payload, AuthError(summary, **common_kwargs)
 
-    if "RATE_LIMITED" in error_types or _RATE_LIMIT_RE.search(combined) or rest_status == "429":
+    if (
+        "RATE_LIMITED" in error_types
+        or _RATE_LIMIT_RE.search(combined)
+        or rest_status == "429"
+    ):
         return payload, RateLimitError(summary, **common_kwargs)
 
     if (
@@ -158,7 +178,11 @@ def classify_gh_error(
     ):
         return payload, PermissionBlockedError(summary, **common_kwargs)
 
-    if "NOT_FOUND" in error_types or rest_status == "404" or _NOT_FOUND_RE.search(combined):
+    if (
+        "NOT_FOUND" in error_types
+        or rest_status == "404"
+        or _NOT_FOUND_RE.search(combined)
+    ):
         return payload, NotFoundError(summary, **common_kwargs)
 
     return payload, GraphQLError(summary, **common_kwargs)
@@ -522,7 +546,9 @@ class GitHubGraphQLClient:
         self._runner = runner
         self.timeout_seconds = float(timeout_seconds)
 
-    def execute(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+    def execute(
+        self, query: str, variables: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Execute a GraphQL query or mutation via `gh api graphql --input -`."""
         cmd = [self.gh_bin, "api", "graphql", "--input", "-"]
         body = json.dumps({"query": query, "variables": variables or {}})
@@ -597,7 +623,9 @@ class GitHubGraphQLClient:
             if page_info.get("hasNextPage") and page_info.get("endCursor"):
                 next_cursor = str(page_info["endCursor"])
                 if next_cursor in seen_cursors:
-                    raise GraphQLError(f"Pagination cursor cycle detected: {next_cursor!r}")
+                    raise GraphQLError(
+                        f"Pagination cursor cycle detected: {next_cursor!r}"
+                    )
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
             else:
@@ -609,10 +637,14 @@ class GitHubGraphQLClient:
 
         labels_conn = raw.get("labels") or {}
         label_nodes = _safe_nodes(labels_conn)
-        labels_pi = labels_conn.get("pageInfo") or {} if isinstance(labels_conn, dict) else {}
+        labels_pi = (
+            labels_conn.get("pageInfo") or {} if isinstance(labels_conn, dict) else {}
+        )
         if labels_pi.get("hasNextPage") and labels_pi.get("endCursor"):
             label_nodes.extend(
-                self._paginate_inner_connection(number, "labels", str(labels_pi["endCursor"]))
+                self._paginate_inner_connection(
+                    number, "labels", str(labels_pi["endCursor"])
+                )
             )
         labels = [str(n["name"]) for n in label_nodes if n.get("name")]
 
@@ -621,7 +653,9 @@ class GitHubGraphQLClient:
         bb_pi = bb_conn.get("pageInfo") or {} if isinstance(bb_conn, dict) else {}
         if bb_pi.get("hasNextPage") and bb_pi.get("endCursor"):
             bb_nodes.extend(
-                self._paginate_inner_connection(number, "blockedBy", str(bb_pi["endCursor"]))
+                self._paginate_inner_connection(
+                    number, "blockedBy", str(bb_pi["endCursor"])
+                )
             )
         blocked_by = [_parse_issue_ref(n) for n in bb_nodes if _has_valid_number(n)]
 
@@ -630,7 +664,9 @@ class GitHubGraphQLClient:
         bk_pi = bk_conn.get("pageInfo") or {} if isinstance(bk_conn, dict) else {}
         if bk_pi.get("hasNextPage") and bk_pi.get("endCursor"):
             bk_nodes.extend(
-                self._paginate_inner_connection(number, "blocking", str(bk_pi["endCursor"]))
+                self._paginate_inner_connection(
+                    number, "blocking", str(bk_pi["endCursor"])
+                )
             )
         blocking = [_parse_issue_ref(n) for n in bk_nodes if _has_valid_number(n)]
 
@@ -639,7 +675,9 @@ class GitHubGraphQLClient:
         sub_pi = sub_conn.get("pageInfo") or {} if isinstance(sub_conn, dict) else {}
         if sub_pi.get("hasNextPage") and sub_pi.get("endCursor"):
             sub_nodes.extend(
-                self._paginate_inner_connection(number, "subIssues", str(sub_pi["endCursor"]))
+                self._paginate_inner_connection(
+                    number, "subIssues", str(sub_pi["endCursor"])
+                )
             )
         sub_issues = [_parse_issue_ref(n) for n in sub_nodes if _has_valid_number(n)]
 
@@ -681,8 +719,12 @@ class GitHubGraphQLClient:
             deps_open_blocking=_safe_int(
                 dep_summary.get("blocking"), sum(1 for b in blocking if b.is_open)
             ),
-            deps_total_blocked_by=_safe_int(dep_summary.get("totalBlockedBy"), len(blocked_by)),
-            deps_total_blocking=_safe_int(dep_summary.get("totalBlocking"), len(blocking)),
+            deps_total_blocked_by=_safe_int(
+                dep_summary.get("totalBlockedBy"), len(blocked_by)
+            ),
+            deps_total_blocking=_safe_int(
+                dep_summary.get("totalBlocking"), len(blocking)
+            ),
             comments=comments,
         )
 
@@ -711,7 +753,9 @@ class GitHubGraphQLClient:
             if page_info.get("hasNextPage") and page_info.get("endCursor"):
                 next_cursor = str(page_info["endCursor"])
                 if next_cursor in seen_cursors:
-                    raise GraphQLError(f"Pagination cursor cycle detected: {next_cursor!r}")
+                    raise GraphQLError(
+                        f"Pagination cursor cycle detected: {next_cursor!r}"
+                    )
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
             else:
@@ -743,14 +787,18 @@ class GitHubGraphQLClient:
                     "updated_at": str(node.get("updatedAt") or ""),
                     "url": str(node.get("url") or ""),
                     "labels": [
-                        str(l["name"]) for l in _safe_nodes(node.get("labels")) if l.get("name")
+                        str(l["name"])
+                        for l in _safe_nodes(node.get("labels"))
+                        if l.get("name")
                     ],
                 }
             page_info = conn.get("pageInfo") or {}
             if page_info.get("hasNextPage") and page_info.get("endCursor"):
                 next_cursor = str(page_info["endCursor"])
                 if next_cursor in seen_cursors:
-                    raise GraphQLError(f"Pagination cursor cycle detected: {next_cursor!r}")
+                    raise GraphQLError(
+                        f"Pagination cursor cycle detected: {next_cursor!r}"
+                    )
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
             else:
@@ -778,7 +826,9 @@ class GitHubGraphQLClient:
             if page_info.get("hasNextPage") and page_info.get("endCursor"):
                 next_cursor = str(page_info["endCursor"])
                 if next_cursor in seen_cursors:
-                    raise GraphQLError(f"Pagination cursor cycle detected: {next_cursor!r}")
+                    raise GraphQLError(
+                        f"Pagination cursor cycle detected: {next_cursor!r}"
+                    )
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
             else:
@@ -877,13 +927,17 @@ class GitHubGraphQLClient:
 
     # ---- Verified GA Mutations ----
 
-    def add_blocked_by(self, blocked_issue_id: str, blocking_issue_id: str) -> dict[str, Any]:
+    def add_blocked_by(
+        self, blocked_issue_id: str, blocking_issue_id: str
+    ) -> dict[str, Any]:
         return self.execute(
             ADD_BLOCKED_BY_MUTATION,
             {"issueId": blocked_issue_id, "blockingIssueId": blocking_issue_id},
         )
 
-    def remove_blocked_by(self, blocked_issue_id: str, blocking_issue_id: str) -> dict[str, Any]:
+    def remove_blocked_by(
+        self, blocked_issue_id: str, blocking_issue_id: str
+    ) -> dict[str, Any]:
         return self.execute(
             REMOVE_BLOCKED_BY_MUTATION,
             {"issueId": blocked_issue_id, "blockingIssueId": blocking_issue_id},
@@ -904,7 +958,9 @@ class GitHubGraphQLClient:
             },
         )
 
-    def remove_sub_issue(self, parent_issue_id: str, sub_issue_id: str) -> dict[str, Any]:
+    def remove_sub_issue(
+        self, parent_issue_id: str, sub_issue_id: str
+    ) -> dict[str, Any]:
         return self.execute(
             REMOVE_SUB_ISSUE_MUTATION,
             {"issueId": parent_issue_id, "subIssueId": sub_issue_id},
@@ -936,7 +992,9 @@ class GitHubGraphQLClient:
             {"subjectId": subject_id, "body": body},
         )
 
-    def close_issue(self, issue_id: str, state_reason: str = "COMPLETED") -> dict[str, Any]:
+    def close_issue(
+        self, issue_id: str, state_reason: str = "COMPLETED"
+    ) -> dict[str, Any]:
         reason = state_reason.upper()
         if reason not in VALID_CLOSE_REASONS:
             raise ValueError(

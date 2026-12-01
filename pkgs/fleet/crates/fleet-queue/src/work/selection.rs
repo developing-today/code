@@ -1289,8 +1289,7 @@ pub fn run_shadow(
                 .clone()
                 .unwrap_or_else(|| caller.lane_id.clone()),
             effective_urgency: c.key.urgency.as_ref().map(|v| v.value).unwrap_or(0),
-            urgent: is_urgent(c, &request.profile, &DEFAULT_URGENT_CLASS_NAMES)
-                .unwrap_or(false),
+            urgent: is_urgent(c, &request.profile, &DEFAULT_URGENT_CLASS_NAMES).unwrap_or(false),
         })
         .collect();
     let service_indices = policy.service_order(&fair_candidates, fairness_state);
@@ -1445,10 +1444,7 @@ pub fn run_shadow(
         .iter()
         .filter(|d| d.primary_class != DivergenceClass::Exploration)
         .count();
-    let first_divergence = differences
-        .iter()
-        .filter_map(|d| d.live_position)
-        .min();
+    let first_divergence = differences.iter().filter_map(|d| d.live_position).min();
     Ok(Some(SelectionShadowReport {
         schema: SELECTION_SHADOW_REPORT_SCHEMA,
         snapshot_id: request.snapshot_id.clone(),
@@ -1976,9 +1972,9 @@ mod sel07_tests {
     #[test]
     fn pmo_selection_shadow_live_side_from_production_sql() {
         let lifecycle = include_str!("../turso_queue/lifecycle.rs");
-        assert!(lifecycle.contains(
-            "ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1"
-        ));
+        assert!(
+            lifecycle.contains("ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1")
+        );
         assert!(lifecycle.contains("{pick_predicate}"));
         assert!(lifecycle.contains("PLATFORM_LIMIT_PICK_CLAUSE"));
         assert!(lifecycle.contains("payload IS NOT NULL"));
@@ -2139,16 +2135,14 @@ mod sel07_tests {
                 .iter()
                 .all(|w| matches!(w, ControlWarning::EmptyValue { .. }))
         );
-        let (controls, warnings) =
-            parse_selection_controls(Some("activate"), Some("enable"));
+        let (controls, warnings) = parse_selection_controls(Some("activate"), Some("enable"));
         assert_eq!(controls, SelectionControls::killed());
         assert!(
             warnings
                 .iter()
                 .all(|w| matches!(w, ControlWarning::UnknownValue { .. }))
         );
-        let (controls, warnings) =
-            parse_selection_controls(Some("shadow"), Some("shadow_draw"));
+        let (controls, warnings) = parse_selection_controls(Some("shadow"), Some("shadow_draw"));
         assert_eq!(controls.selection, SelectionMode::Shadow);
         assert_eq!(controls.exploration, ExplorationMode::ShadowDraw);
         assert!(warnings.is_empty());
@@ -2165,17 +2159,11 @@ mod sel07_tests {
             resolve_selection_controls(&[shadow, shadow]),
             shadow.effective()
         );
-        assert_eq!(
-            resolve_selection_controls(&[]),
-            SelectionControls::killed()
-        );
+        assert_eq!(resolve_selection_controls(&[]), SelectionControls::killed());
         // shadow_draw under live_only is treated as disabled.
         let mut draw_only = SelectionControls::killed();
         draw_only.exploration = ExplorationMode::ShadowDraw;
-        assert_eq!(
-            draw_only.effective().exploration,
-            ExplorationMode::Disabled
-        );
+        assert_eq!(draw_only.effective().exploration, ExplorationMode::Disabled);
     }
 
     struct CountingProgram {
@@ -2199,7 +2187,9 @@ mod sel07_tests {
     /// changes.
     #[test]
     fn pmo_selection_kill_takes_effect_next_pick() {
-        let program = CountingProgram { calls: Cell::new(0) };
+        let program = CountingProgram {
+            calls: Cell::new(0),
+        };
         let rows = vec![row("50", None)];
         let cands = vec![cand("50", Some("normal"), 100)];
         let first = run_shadow(

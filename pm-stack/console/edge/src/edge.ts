@@ -643,9 +643,11 @@ export class Edge {
       const mv = Array.isArray(said.moving) ? said.moving : [];
       const wt = Array.isArray(said.waiting) ? said.waiting : [];
       for (const entry of mv)
-        if (entry && typeof entry === "object") moving.push({ ...(entry as Record<string, unknown>), machine: part.name });
+        if (entry && typeof entry === "object")
+          moving.push({ ...(entry as Record<string, unknown>), machine: part.name });
       for (const entry of wt)
-        if (entry && typeof entry === "object") waiting.push({ ...(entry as Record<string, unknown>), machine: part.name });
+        if (entry && typeof entry === "object")
+          waiting.push({ ...(entry as Record<string, unknown>), machine: part.name });
       machines.push({ name: part.name, moving: mv.length, waiting: wt.length });
     }
     moving.sort((a, b) => String(b.last ?? "").localeCompare(String(a.last ?? "")));

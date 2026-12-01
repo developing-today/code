@@ -87,7 +87,13 @@ export class FakeD1 implements D1Binding {
         if (query.includes("UPDATE conductor_driver") && query.includes("driver = NULL")) {
           const [driver, now] = params as [string, string];
           if (self.driverRow && self.driverRow.driver === driver) {
-            self.driverRow = { ...self.driverRow, driver: null, lease_until: null, claimed_at: null, heartbeat_at: now };
+            self.driverRow = {
+              ...self.driverRow,
+              driver: null,
+              lease_until: null,
+              claimed_at: null,
+              heartbeat_at: now,
+            };
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 0 } };

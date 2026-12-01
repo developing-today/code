@@ -25,11 +25,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      [
-        infra/queue-backup/**,
-        .github/workflows/queue-backup-tests.yml,
-      ]
+    paths: [infra/queue-backup/**, .github/workflows/queue-backup-tests.yml]
 permissions:
   contents: read
 

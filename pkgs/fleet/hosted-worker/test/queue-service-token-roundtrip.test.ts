@@ -169,7 +169,6 @@ test("the queue-scoped service token runs the full lifecycle through the HTTP do
     kinds,
   );
 
-
   // #18256: notes + links through the door — add/list/edit/remove a
   // note (author-only) and add/list/remove a link, read back
   // identically via the door, entirely off the native broker.

@@ -519,8 +519,7 @@ impl SearchParametersV1 {
         }
         if self.fts_multiplier == 0.0 && self.vector_multiplier == 0.0 {
             return Err(
-                "at least one of fts_multiplier or vector_multiplier must be positive"
-                    .to_string(),
+                "at least one of fts_multiplier or vector_multiplier must be positive".to_string(),
             );
         }
         if !self.jaccard_threshold.is_finite()
@@ -1111,10 +1110,11 @@ mod tests {
         let mut p = defaults.clone();
         p.fts_multiplier = 0.0;
         p.vector_multiplier = 0.0;
-        assert!(p
-            .validate(0)
-            .unwrap_err()
-            .contains("fts_multiplier or vector_multiplier"));
+        assert!(
+            p.validate(0)
+                .unwrap_err()
+                .contains("fts_multiplier or vector_multiplier")
+        );
         let mut p = defaults;
         p.raw = true;
         assert!(p.validate(1).unwrap_err().contains("raw mode"));

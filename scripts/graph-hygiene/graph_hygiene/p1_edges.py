@@ -15,7 +15,11 @@ from datetime import datetime
 from typing import Any
 
 from .models import GraphSnapshot, PlannedAction
-from .safety import BLOCKED_EQUIVALENT_LABELS, combine_safety_decisions, evaluate_issue_safety
+from .safety import (
+    BLOCKED_EQUIVALENT_LABELS,
+    combine_safety_decisions,
+    evaluate_issue_safety,
+)
 from .tarjan import InversionGuardError, check_lab_inversion_guard, simulate_edge_batch
 
 
@@ -51,7 +55,12 @@ def plan_p1_1(
     for blocked_n, blocker_n in target_adds:
         b_issue = snapshot.get_issue(blocked_n)
         r_issue = snapshot.get_issue(blocker_n)
-        if b_issue is None or r_issue is None or not b_issue.is_open or not r_issue.is_open:
+        if (
+            b_issue is None
+            or r_issue is None
+            or not b_issue.is_open
+            or not r_issue.is_open
+        ):
             continue
         if (blocked_n, blocker_n) not in live_edges:
             needed_adds.append((blocked_n, blocker_n))
@@ -63,7 +72,9 @@ def plan_p1_1(
                     playbook_id="P1.1",
                     action_type="audit_only",
                     issue_number=6073,
-                    issue_id=snapshot.get_issue(6073).id if snapshot.get_issue(6073) else "",
+                    issue_id=snapshot.get_issue(6073).id
+                    if snapshot.get_issue(6073)
+                    else "",
                     summary="P1.1: Lab switch DAG already aligned (0 inverted edges, all forward edges present)",
                     params={"already_aligned": True},
                     mutates=False,
@@ -81,7 +92,9 @@ def plan_p1_1(
                     playbook_id="P1.1",
                     action_type="audit_only",
                     issue_number=6073,
-                    issue_id=snapshot.get_issue(6073).id if snapshot.get_issue(6073) else "",
+                    issue_id=snapshot.get_issue(6073).id
+                    if snapshot.get_issue(6073)
+                    else "",
                     summary=(
                         "P1.1: Lab switch inversion flip requires explicit --confirm-inversion-flip "
                         f"(#6073/#6074/#6075 carry user/escalated); STEP 1 remove={needed_removes}, "
@@ -282,7 +295,12 @@ def plan_p1_3(
         b_issue = snapshot.get_issue(blocked_n)
         r_issue = snapshot.get_issue(blocker_n)
 
-        if b_issue is None or r_issue is None or not b_issue.is_open or not r_issue.is_open:
+        if (
+            b_issue is None
+            or r_issue is None
+            or not b_issue.is_open
+            or not r_issue.is_open
+        ):
             actions.append(
                 PlannedAction(
                     playbook_id="P1.3",
@@ -304,7 +322,10 @@ def plan_p1_3(
             )
             continue
 
-        if (blocked_n, blocker_n) in live_edges or (blocked_n, blocker_n) in already_planned:
+        if (blocked_n, blocker_n) in live_edges or (
+            blocked_n,
+            blocker_n,
+        ) in already_planned:
             continue
 
         # Handle inversion-flagged edges (#6073 <- #6067/#6068):
@@ -513,7 +534,9 @@ def plan_p1_edges(
         actions.extend(p1_1_acts)
 
     if include_p1_2:
-        actions.extend(plan_p1_2(snapshot, now_utc=now_utc, cooldown_minutes=cooldown_minutes))
+        actions.extend(
+            plan_p1_2(snapshot, now_utc=now_utc, cooldown_minutes=cooldown_minutes)
+        )
 
     if include_p1_3:
         actions.extend(
@@ -530,7 +553,9 @@ def plan_p1_edges(
 
     if include_p1_4:
         actions.extend(
-            plan_p1_4(snapshot, manifest, now_utc=now_utc, cooldown_minutes=cooldown_minutes)
+            plan_p1_4(
+                snapshot, manifest, now_utc=now_utc, cooldown_minutes=cooldown_minutes
+            )
         )
 
     return actions

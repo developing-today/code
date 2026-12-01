@@ -32,7 +32,7 @@ When falling back to direct GitHub searches, run searches across **all five cate
 2. **Real, self-contained, gotcha-free features.** Concrete, end-to-end implementable features with crisp acceptance bars and no hidden external blockers (for example, playable apps/games on `id-world` / CLI / WASM platforms, or self-contained simulations and tools).
 3. **Narrow, composable Fleet subcommands.** Tasks that add a focused `fleet` subcommand by invoking existing capabilities in a specific order from specific call sites and documenting it cleanly.
 4. **Issue-graph & blocker hygiene audits.** Audit open issues for missing or incomplete blockers, children, siblings, labels, or vague `"blocked"` notes that never state why. For each issue found:
-   - state *why* it is blocked and verify whether it is genuinely blocked;
+   - state _why_ it is blocked and verify whether it is genuinely blocked;
    - unblock it directly if the blocker is resolved or false;
    - sharpen underspecified scope and acceptance criteria;
    - split partially blocked issues into an unblocked ticket covering everything doable now plus a narrow blocked ticket linking the original as parent;
@@ -41,7 +41,7 @@ When falling back to direct GitHub searches, run searches across **all five cate
 
 ### Parallel DAGs & multi-blocker support
 
-When authoring designs, plans, or issue graphs, do **not** chain independent steps into a straight line. Add a hard blocker edge only when step B genuinely requires step A's output, interface, or file; keep everything else parallelizable across workers. Ensure every plan, issue body, and queue/tooling surface supports **multiple issues blocking a single issue** (fan-in DAG edges) and records *why* each blocker blocks the target.
+When authoring designs, plans, or issue graphs, do **not** chain independent steps into a straight line. Add a hard blocker edge only when step B genuinely requires step A's output, interface, or file; keep everything else parallelizable across workers. Ensure every plan, issue body, and queue/tooling surface supports **multiple issues blocking a single issue** (fan-in DAG edges) and records _why_ each blocker blocks the target.
 
 ## Before you post, file or park
 

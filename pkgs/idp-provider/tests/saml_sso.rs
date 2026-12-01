@@ -568,7 +568,11 @@ async fn complete_login(fx: &Fixture, query_or_form: (bool, String)) -> String {
         .unwrap();
         (status, body)
     };
-    assert_eq!(status, axum::http::StatusCode::OK, "challenge: {challenge_html}");
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "challenge: {challenge_html}"
+    );
     let handle = hidden_value(&challenge_html, "handle");
     let login_body = form(&[
         ("handle", &handle),

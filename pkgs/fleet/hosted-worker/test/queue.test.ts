@@ -1484,7 +1484,11 @@ test("manual-only-update: creator sets the flag, audit event carries the path (#
   const enq = await enqueue(store, nativeEnv(), fixPacket(7720));
   const seeded = (enq["row"] as JsonObject)["id"] as number;
   const seededRow = await store.getTask(seeded);
-  const created = await store.insertTask({ ...seededRow!, id: undefined as unknown as number, dedupe_key: "repo-health:v1:fix:developing-today/code:issue:7720-b" });
+  const created = await store.insertTask({
+    ...seededRow!,
+    id: undefined as unknown as number,
+    dedupe_key: "repo-health:v1:fix:developing-today/code:issue:7720-b",
+  });
   const id = created.id;
   await store.appendEvent("alice", id, "enqueued", {}, iso(clock));
   const res = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "alice", manual_only: true });
@@ -1504,7 +1508,11 @@ test("manual-only-update: refusal is logged and changes nothing; operator withou
   const { store } = setup();
   const enq = await enqueue(store, nativeEnv(), fixPacket(7721));
   const id = (enq["row"] as JsonObject)["id"] as number;
-  const refused = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "mallory", manual_only: true });
+  const refused = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "mallory",
+    manual_only: true,
+  });
   assert.equal(refused["ok"], false, JSON.stringify(refused));
   assert.equal(refused["exit"], 2);
   assert.ok(String(refused["error"]).includes("may only be changed by its creator"), String(refused["error"]));
@@ -1564,7 +1572,11 @@ test("manual-only-update: bound worker path, terminal refusal, usage errors (#18
   const enq = await enqueue(store, nativeEnv(), fixPacket(7723));
   const id = (enq["row"] as JsonObject)["id"] as number;
   await store.updateTask(id, { status: "claimed", worker_id: "holder" });
-  const bound = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "holder", manual_only: true });
+  const bound = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "holder",
+    manual_only: true,
+  });
   assert.equal(bound["ok"], true, JSON.stringify(bound));
   assert.equal(bound["changed"], true);
   const updated = (await store.eventsForTask(id)).filter((e) => e.kind === "manual_only_updated");
@@ -1586,10 +1598,18 @@ test("manual-only-update: bound worker path, terminal refusal, usage errors (#18
   const nothing = await verb(store, hostedEnv(), "manual-only-update", { task_id: id2, worker: "op" });
   assert.equal(nothing["ok"], false);
   assert.ok(String(nothing["error"]).includes("nothing to do"), String(nothing["error"]));
-  const badType = await verb(store, hostedEnv(), "manual-only-update", { task_id: id2, worker: "op", manual_only: "yes" });
+  const badType = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id2,
+    worker: "op",
+    manual_only: "yes",
+  });
   assert.equal(badType["ok"], false);
   assert.ok(String(badType["error"]).includes("must be a boolean"), String(badType["error"]));
-  const missing = await verb(store, hostedEnv(), "manual-only-update", { task_id: 99999, worker: "op", manual_only: true });
+  const missing = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: 99999,
+    worker: "op",
+    manual_only: true,
+  });
   assert.equal(missing["ok"], false);
   assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
 });
@@ -1610,11 +1630,16 @@ test("reprioritize: change lands with marks, sync intent and pending flag (#1827
   const enq = await enqueue(store, nativeEnv(), fixPacket(7801));
   const id = (enq["row"] as JsonObject)["id"] as number;
   assert.equal((enq["row"] as JsonObject)["priority"], 30);
-  const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, worker: "alice", priority: 15, reason: "expedite it" });
+  const res = await verb(store, hostedEnv(), "reprioritize", {
+    task_id: id,
+    worker: "alice",
+    priority: 15,
+    reason: "expedite it",
+  });
   assert.equal(res["ok"], true, JSON.stringify(res));
   const row = res["row"] as JsonObject;
   assert.equal(row["priority"], 15);
-  assert.equal(((row["progress"] as JsonObject)["reprioritize_sync_pending"]), true);
+  assert.equal((row["progress"] as JsonObject)["reprioritize_sync_pending"], true);
   const sync = store.reprioritizeSyncRows();
   assert.equal(sync.length, 1);
   assert.equal(sync[0]!["repo"], "developing-today/code");
@@ -1644,10 +1669,16 @@ test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (
 
   const offProfile = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 42 });
   assert.equal(offProfile["ok"], false);
-  assert.ok(String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"), String(offProfile["error"]));
+  assert.ok(
+    String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"),
+    String(offProfile["error"]),
+  );
   const notNumeric = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "high" });
   assert.equal(notNumeric["ok"], false);
-  assert.ok(String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"), String(notNumeric["error"]));
+  assert.ok(
+    String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"),
+    String(notNumeric["error"]),
+  );
   const asString = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "20" });
   assert.equal(asString["ok"], true, JSON.stringify(asString));
   assert.equal((asString["row"] as JsonObject)["priority"], 20);
@@ -1689,12 +1720,18 @@ test("quarantine-recheck: a quarantine that no longer reproduces releases the ro
     status: "blocked",
     last_error: "quarantined by claim path: payload missing/empty (#5444)",
   });
-  await store.appendEvent(null, id, "blocked", { reason: "quarantined by claim path: payload missing/empty (#5444)", via: "claim_payload_quarantine" }, iso(clock));
+  await store.appendEvent(
+    null,
+    id,
+    "blocked",
+    { reason: "quarantined by claim path: payload missing/empty (#5444)", via: "claim_payload_quarantine" },
+    iso(clock),
+  );
   const res = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
   assert.equal(res["ok"], true, JSON.stringify(res));
   const row = res["row"] as JsonObject;
   assert.equal(row["outcome"], "released");
-  const after = (row["row"] as JsonObject);
+  const after = row["row"] as JsonObject;
   assert.equal(after["status"], "queued");
   assert.equal(after["last_error"], null);
   const events = await store.eventsForTask(id);
@@ -1702,10 +1739,7 @@ test("quarantine-recheck: a quarantine that no longer reproduces releases the ro
   assert.equal(unblocked.length, 1);
   assert.equal(unblocked[0]!.worker_id, "quarantine-rechecker");
   assert.equal(unblocked[0]!.detail["via"], "quarantine_recheck");
-  assert.equal(
-    unblocked[0]!.detail["discarded_error"],
-    "quarantined by claim path: payload missing/empty (#5444)",
-  );
+  assert.equal(unblocked[0]!.detail["discarded_error"], "quarantined by claim path: payload missing/empty (#5444)");
 });
 
 test("quarantine-recheck: a reproducing quarantine refreshes the recorded error; the pass counts outcomes (#18274)", async () => {
@@ -1719,15 +1753,18 @@ test("quarantine-recheck: a reproducing quarantine refreshes the recorded error;
     payload: {},
     last_error: "quarantined by claim path: an older wording",
   });
-  await store.appendEvent(null, id, "blocked", { reason: "quarantined by claim path: an older wording", via: "claim_payload_quarantine" }, iso(clock));
+  await store.appendEvent(
+    null,
+    id,
+    "blocked",
+    { reason: "quarantined by claim path: an older wording", via: "claim_payload_quarantine" },
+    iso(clock),
+  );
   const one = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
   assert.equal(one["ok"], true, JSON.stringify(one));
   const oneRow = one["row"] as JsonObject;
   assert.equal(oneRow["outcome"], "still_quarantined");
-  assert.equal(
-    (oneRow["row"] as JsonObject)["last_error"],
-    "quarantined by claim path: payload missing/empty (#5444)",
-  );
+  assert.equal((oneRow["row"] as JsonObject)["last_error"], "quarantined by claim path: payload missing/empty (#5444)");
   const blockedEvents = (await store.eventsForTask(id)).filter((e) => e.kind === "blocked");
   assert.equal(blockedEvents[blockedEvents.length - 1]!.detail["via"], "quarantine_recheck");
 

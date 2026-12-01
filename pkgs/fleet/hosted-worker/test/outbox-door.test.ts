@@ -48,9 +48,21 @@ function row(partial: Partial<OutboxRow> & { id: string }): OutboxRow {
 }
 
 async function seed(store: QueueStore): Promise<void> {
-  await store.insertOutbox(row({ id: "a", created_at: iso(T0 - 600), attempt_count: 2, last_error_class: "rate_limit" }));
+  await store.insertOutbox(
+    row({ id: "a", created_at: iso(T0 - 600), attempt_count: 2, last_error_class: "rate_limit" }),
+  );
   await store.insertOutbox(row({ id: "b", created_at: iso(T0 - 300), state: "uncertain", attempt_count: 1 }));
-  await store.insertOutbox(row({ id: "c", created_at: iso(T0 - 100), state: "done", attempt_count: 3, github_number: 42, github_url: "https://example.invalid/42", completed_at: iso(T0 - 50) }));
+  await store.insertOutbox(
+    row({
+      id: "c",
+      created_at: iso(T0 - 100),
+      state: "done",
+      attempt_count: 3,
+      github_number: 42,
+      github_url: "https://example.invalid/42",
+      completed_at: iso(T0 - 50),
+    }),
+  );
   await store.insertOutbox(row({ id: "d", created_at: iso(T0 - 200), state: "pending", repo: "other/repo" }));
   await store.upsertOutboxCircuit({
     consecutive_rate_limits: 2,
@@ -67,14 +79,26 @@ async function checkPair(store: QueueStore, label: string): Promise<void> {
   const all = await executeQueueVerb(store, "outbox-list", {}, env);
   assert.equal(all["ok"], true, `${label}: list ok`);
   const rows = all["rows"] as JsonObject[];
-  assert.deepEqual(rows.map((r) => r["id"]), ["a", "b", "d", "c"], `${label}: created_at ASC, native order`);
+  assert.deepEqual(
+    rows.map((r) => r["id"]),
+    ["a", "b", "d", "c"],
+    `${label}: created_at ASC, native order`,
+  );
   assert.deepEqual(rows[0]["payload"], { title: "t" }, `${label}: payload travels parsed`);
 
   const byRepo = await executeQueueVerb(store, "outbox-list", { repo: "other/repo" }, env);
-  assert.deepEqual(((byRepo["rows"] as JsonObject[]) ?? []).map((r) => r["id"]), ["d"], `${label}: repo filter`);
+  assert.deepEqual(
+    ((byRepo["rows"] as JsonObject[]) ?? []).map((r) => r["id"]),
+    ["d"],
+    `${label}: repo filter`,
+  );
 
   const byState = await executeQueueVerb(store, "outbox-list", { state: "pending" }, env);
-  assert.deepEqual(((byState["rows"] as JsonObject[]) ?? []).map((r) => r["id"]), ["a", "d"], `${label}: state filter`);
+  assert.deepEqual(
+    ((byState["rows"] as JsonObject[]) ?? []).map((r) => r["id"]),
+    ["a", "d"],
+    `${label}: state filter`,
+  );
 
   const metrics = await executeQueueVerb(store, "outbox-metrics", {}, env);
   assert.equal(metrics["ok"], true, `${label}: metrics ok`);

@@ -193,7 +193,9 @@ def run_plan(
         if "project_v2" in atype_low or "projectsv2" in atype_low:
             reject_projects_v2_operation(act.action_type)
         if act.mutates and act.action_type not in SUPPORTED_MUTATING_ACTION_TYPES:
-            raise SafetyStopError(f"Unsupported mutating action_type: {act.action_type!r}")
+            raise SafetyStopError(
+                f"Unsupported mutating action_type: {act.action_type!r}"
+            )
         if act.action_type in {"add_labels", "remove_labels", "replace_labels"}:
             validate_label_mutation(
                 add_labels=act.params.get("add_labels") or (),
@@ -287,7 +289,9 @@ def run_plan(
         post_cycles = list(pre_cycles)
 
     if apply and client is None and eligible_batch:
-        raise RuntimeError("--apply requires a live GitHubGraphQLClient (cannot apply in fixture-only mode)")
+        raise RuntimeError(
+            "--apply requires a live GitHubGraphQLClient (cannot apply in fixture-only mode)"
+        )
 
     permission_blocked = False
     permission_error: dict[str, Any] | None = None
@@ -310,7 +314,9 @@ def run_plan(
                 ExecutionOutcome(
                     action=act,
                     status="skipped_safety",
-                    detail=act.safety.reason if act.safety is not None else "missing safety decision",
+                    detail=act.safety.reason
+                    if act.safety is not None
+                    else "missing safety decision",
                 )
             )
             continue
@@ -350,7 +356,11 @@ def run_plan(
         if act.action_type == "add_blocked_by":
             b_num = int(act.params["blocked_issue"])
             r_num = int(act.params["blocking_issue"])
-            if act.playbook_id == "P1.1" and act.params.get("step") == 2 and p1_1_step1_failed:
+            if (
+                act.playbook_id == "P1.1"
+                and act.params.get("step") == 2
+                and p1_1_step1_failed
+            ):
                 outcomes.append(
                     ExecutionOutcome(
                         action=act,
@@ -387,11 +397,17 @@ def run_plan(
             resp = _execute_single_action(client, snapshot, act)
             if act.action_type == "remove_blocked_by":
                 current_live_edges.discard(
-                    (int(act.params["blocked_issue"]), int(act.params["blocking_issue"]))
+                    (
+                        int(act.params["blocked_issue"]),
+                        int(act.params["blocking_issue"]),
+                    )
                 )
             elif act.action_type == "add_blocked_by":
                 current_live_edges.add(
-                    (int(act.params["blocked_issue"]), int(act.params["blocking_issue"]))
+                    (
+                        int(act.params["blocked_issue"]),
+                        int(act.params["blocking_issue"]),
+                    )
                 )
             outcomes.append(
                 ExecutionOutcome(
@@ -404,7 +420,11 @@ def run_plan(
         except PermissionBlockedError as exc:
             permission_blocked = True
             permission_error = exc.to_dict()
-            if act.playbook_id == "P1.1" and act.action_type == "remove_blocked_by" and act.params.get("step") == 1:
+            if (
+                act.playbook_id == "P1.1"
+                and act.action_type == "remove_blocked_by"
+                and act.params.get("step") == 1
+            ):
                 p1_1_step1_failed = True
             outcomes.append(
                 ExecutionOutcome(
@@ -415,7 +435,11 @@ def run_plan(
                 )
             )
         except GraphQLError as exc:
-            if act.playbook_id == "P1.1" and act.action_type == "remove_blocked_by" and act.params.get("step") == 1:
+            if (
+                act.playbook_id == "P1.1"
+                and act.action_type == "remove_blocked_by"
+                and act.params.get("step") == 1
+            ):
                 p1_1_step1_failed = True
             outcomes.append(
                 ExecutionOutcome(
@@ -427,7 +451,9 @@ def run_plan(
             )
 
     if apply:
-        post_cycles = find_cycles(build_adjacency_from_edges(open_nodes, current_live_edges))
+        post_cycles = find_cycles(
+            build_adjacency_from_edges(open_nodes, current_live_edges)
+        )
 
     counts = dict(Counter(o.status for o in outcomes))
     counts["total_records"] = len(outcomes)
@@ -453,6 +479,8 @@ def run_plan(
     if audit_log_path is not None:
         out_path = Path(audit_log_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
+        out_path.write_text(
+            json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8"
+        )
 
     return record

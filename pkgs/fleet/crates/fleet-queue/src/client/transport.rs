@@ -636,9 +636,7 @@ pub(super) fn route_order(
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
     let verb = path.trim_start_matches('/');
     let hosted = hosted_queue_url();
-    if route_order(hosted.is_some(), direct_route().is_some(), verb)
-        == RouteOrder::DoorFirst
-    {
+    if route_order(hosted.is_some(), direct_route().is_some(), verb) == RouteOrder::DoorFirst {
         let base = hosted.expect("door-first implies a configured door");
         // Door first; a door transport failure still falls back
         // to the native legs, so a door outage never strands a
@@ -1261,22 +1259,10 @@ mod bounded_tests {
         // door-served verb. A direct-route (laptop) seat stays
         // native-first; an unconfigured seat has no door to prefer;
         // a native-only verb never goes to the door first.
-        assert_eq!(
-            route_order(true, false, "health"),
-            RouteOrder::DoorFirst
-        );
-        assert_eq!(
-            route_order(true, false, "claim"),
-            RouteOrder::DoorFirst
-        );
-        assert_eq!(
-            route_order(true, true, "health"),
-            RouteOrder::NativeFirst
-        );
-        assert_eq!(
-            route_order(false, false, "health"),
-            RouteOrder::NativeFirst
-        );
+        assert_eq!(route_order(true, false, "health"), RouteOrder::DoorFirst);
+        assert_eq!(route_order(true, false, "claim"), RouteOrder::DoorFirst);
+        assert_eq!(route_order(true, true, "health"), RouteOrder::NativeFirst);
+        assert_eq!(route_order(false, false, "health"), RouteOrder::NativeFirst);
         assert_eq!(
             route_order(true, false, "claim-flow"),
             RouteOrder::NativeFirst

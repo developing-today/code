@@ -103,7 +103,9 @@ class TestTarjanAndInversionGuard(unittest.TestCase):
         self.assertEqual(pre, [])
         self.assertEqual(post, [])
 
-    def test_simulate_edge_batch_rejects_new_synthetic_cycle_and_self_loop(self) -> None:
+    def test_simulate_edge_batch_rejects_new_synthetic_cycle_and_self_loop(
+        self,
+    ) -> None:
         current = {(2, 1), (3, 2)}  # 1 -> 2 -> 3
         with self.assertRaises(CycleViolationError):
             simulate_edge_batch(current, nodes=[1, 2, 3], add_edges=[(1, 3)])
@@ -121,7 +123,9 @@ class TestSafetyGuards(unittest.TestCase):
     def setUp(self) -> None:
         self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
 
-    def _make_issue(self, labels: list[str], updated_at: str = "2026-11-29T12:00:00Z") -> IssueNode:
+    def _make_issue(
+        self, labels: list[str], updated_at: str = "2026-11-29T12:00:00Z"
+    ) -> IssueNode:
         return IssueNode(
             id="I_1",
             number=1,
@@ -134,11 +138,21 @@ class TestSafetyGuards(unittest.TestCase):
     def test_all_five_hard_safety_stops_block_mutation(self) -> None:
         self.assertEqual(
             HARD_SAFETY_STOPS,
-            frozenset({"held", "user/owned", "do-not-merge", "do-not-auto-edit", "user/escalated"}),
+            frozenset(
+                {
+                    "held",
+                    "user/owned",
+                    "do-not-merge",
+                    "do-not-auto-edit",
+                    "user/escalated",
+                }
+            ),
         )
         for stop_label in HARD_SAFETY_STOPS:
             issue = self._make_issue([stop_label])
-            dec = evaluate_issue_safety(issue, "add_labels", now_utc=self.now, add_labels=["status/blocked"])
+            dec = evaluate_issue_safety(
+                issue, "add_labels", now_utc=self.now, add_labels=["status/blocked"]
+            )
             self.assertFalse(dec.allowed, f"Expected {stop_label} to block mutation")
             self.assertIn("hard_safety_stop", dec.violated_rules)
             self.assertIn(stop_label, dec.stop_labels)
@@ -147,30 +161,47 @@ class TestSafetyGuards(unittest.TestCase):
         esc = self._make_issue(["user/escalated"])
         self.assertTrue(
             evaluate_issue_safety(
-                esc, "remove_blocked_by", now_utc=self.now, allow_user_escalated_override=True
+                esc,
+                "remove_blocked_by",
+                now_utc=self.now,
+                allow_user_escalated_override=True,
             ).allowed
         )
         for abs_stop in ("held", "user/owned", "do-not-merge", "do-not-auto-edit"):
             both = self._make_issue(["user/escalated", abs_stop])
             dec = evaluate_issue_safety(
-                both, "remove_blocked_by", now_utc=self.now, allow_user_escalated_override=True
+                both,
+                "remove_blocked_by",
+                now_utc=self.now,
+                allow_user_escalated_override=True,
             )
             self.assertFalse(dec.allowed)
 
     def test_user_review_blocks_mutations_and_never_allows_close(self) -> None:
         issue = self._make_issue(["user/review"])
-        dec_lbl = evaluate_issue_safety(issue, "add_labels", now_utc=self.now, add_labels=["status/blocked"])
+        dec_lbl = evaluate_issue_safety(
+            issue, "add_labels", now_utc=self.now, add_labels=["status/blocked"]
+        )
         self.assertFalse(dec_lbl.allowed)
         self.assertIn("user_review_guard", dec_lbl.violated_rules)
 
         dec_close = evaluate_issue_safety(
-            issue, "close_issue", now_utc=self.now, allow_user_review_non_destructive=True
+            issue,
+            "close_issue",
+            now_utc=self.now,
+            allow_user_review_non_destructive=True,
         )
         self.assertFalse(dec_close.allowed)
         self.assertIn("user_review_no_autoclose", dec_close.violated_rules)
 
     def test_queue_prefix_mutations_strictly_forbidden(self) -> None:
-        for lbl in ("queue/blocked", "queue/queued", "queue/claimed", "queue/parked", "queue/in-progress"):
+        for lbl in (
+            "queue/blocked",
+            "queue/queued",
+            "queue/claimed",
+            "queue/parked",
+            "queue/in-progress",
+        ):
             with self.assertRaises(SafetyStopError):
                 validate_label_mutation(add_labels=[lbl])
             with self.assertRaises(SafetyStopError):
@@ -187,11 +218,15 @@ class TestSafetyGuards(unittest.TestCase):
             "status/in_progress",
             "status:to-do",
         ):
-            with self.assertRaises(SafetyStopError, msg=f"Expected failure for adding {bad_add}"):
+            with self.assertRaises(
+                SafetyStopError, msg=f"Expected failure for adding {bad_add}"
+            ):
                 validate_label_mutation(add_labels=[bad_add])
 
         for bad_rem in ("priority/high", "priority/critical", "expedite"):
-            with self.assertRaises(SafetyStopError, msg=f"Expected failure for removing {bad_rem}"):
+            with self.assertRaises(
+                SafetyStopError, msg=f"Expected failure for removing {bad_rem}"
+            ):
                 validate_label_mutation(remove_labels=[bad_rem])
 
     def test_projects_v2_explicitly_rejected(self) -> None:
@@ -200,14 +235,22 @@ class TestSafetyGuards(unittest.TestCase):
 
     def test_cooldown_15m_boundary(self) -> None:
         # 14m 59s ago -> blocked
-        t_inside = (self.now - timedelta(minutes=14, seconds=59)).isoformat().replace("+00:00", "Z")
-        dec_inside = evaluate_issue_safety(self._make_issue([], t_inside), "remove_blocked_by", now_utc=self.now)
+        t_inside = (
+            (self.now - timedelta(minutes=14, seconds=59))
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        dec_inside = evaluate_issue_safety(
+            self._make_issue([], t_inside), "remove_blocked_by", now_utc=self.now
+        )
         self.assertFalse(dec_inside.allowed)
         self.assertTrue(any("cooldown_active" in r for r in dec_inside.violated_rules))
 
         # Exactly 15m 00s ago -> allowed
         t_exact = (self.now - timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
-        dec_exact = evaluate_issue_safety(self._make_issue([], t_exact), "remove_blocked_by", now_utc=self.now)
+        dec_exact = evaluate_issue_safety(
+            self._make_issue([], t_exact), "remove_blocked_by", now_utc=self.now
+        )
         self.assertTrue(dec_exact.allowed)
 
     def test_batch_size_and_cooldown_validation(self) -> None:
@@ -238,37 +281,61 @@ class TestSafetyGuards(unittest.TestCase):
             " status/blocked",
             "",
         ):
-            with self.assertRaises(SafetyStopError, msg=f"Expected rejection for adding {bad_lbl!r}"):
+            with self.assertRaises(
+                SafetyStopError, msg=f"Expected rejection for adding {bad_lbl!r}"
+            ):
                 validate_label_mutation(add_labels=[bad_lbl], known_repo_labels=None)
 
-        for bad_rem in ("QUEUE/blocked", " queue/queued", "Priority/high", "Expedite", ""):
-            with self.assertRaises(SafetyStopError, msg=f"Expected rejection for removing {bad_rem!r}"):
+        for bad_rem in (
+            "QUEUE/blocked",
+            " queue/queued",
+            "Priority/high",
+            "Expedite",
+            "",
+        ):
+            with self.assertRaises(
+                SafetyStopError, msg=f"Expected rejection for removing {bad_rem!r}"
+            ):
                 validate_label_mutation(remove_labels=[bad_rem], known_repo_labels=None)
 
     def test_malformed_or_empty_updated_at_fails_closed(self) -> None:
         for bad_ts in ("", "   ", "not-a-timestamp", "GARBAGE_DATE"):
             issue = self._make_issue([], updated_at=bad_ts)
             dec = evaluate_issue_safety(issue, "remove_blocked_by", now_utc=self.now)
-            self.assertFalse(dec.allowed, f"Expected fail-closed for updated_at={bad_ts!r}")
+            self.assertFalse(
+                dec.allowed, f"Expected fail-closed for updated_at={bad_ts!r}"
+            )
             self.assertIn("cooldown_invalid_updated_at", dec.violated_rules)
 
         # IssueNode.from_dict must NOT substitute a default old timestamp when updated_at is empty/missing
         node_empty = IssueNode.from_dict({"number": 10, "updated_at": ""})
         self.assertEqual(node_empty.updated_at, "")
-        dec_empty = evaluate_issue_safety(node_empty, "add_labels", now_utc=self.now, add_labels=["status/blocked"])
+        dec_empty = evaluate_issue_safety(
+            node_empty, "add_labels", now_utc=self.now, add_labels=["status/blocked"]
+        )
         self.assertFalse(dec_empty.allowed)
         self.assertIn("cooldown_invalid_updated_at", dec_empty.violated_rules)
 
         node_missing = IssueNode.from_dict({"number": 11})
         self.assertEqual(node_missing.updated_at, "")
-        dec_missing = evaluate_issue_safety(node_missing, "add_labels", now_utc=self.now, add_labels=["status/blocked"])
+        dec_missing = evaluate_issue_safety(
+            node_missing, "add_labels", now_utc=self.now, add_labels=["status/blocked"]
+        )
         self.assertFalse(dec_missing.allowed)
         self.assertIn("cooldown_invalid_updated_at", dec_missing.violated_rules)
 
-    def test_combine_safety_decisions_and_user_review_stop_label_precision(self) -> None:
-        ok = evaluate_issue_safety(self._make_issue([]), "add_blocked_by", now_utc=self.now)
-        held = evaluate_issue_safety(self._make_issue(["held"]), "add_blocked_by", now_utc=self.now)
-        owned = evaluate_issue_safety(self._make_issue(["user/owned"]), "add_blocked_by", now_utc=self.now)
+    def test_combine_safety_decisions_and_user_review_stop_label_precision(
+        self,
+    ) -> None:
+        ok = evaluate_issue_safety(
+            self._make_issue([]), "add_blocked_by", now_utc=self.now
+        )
+        held = evaluate_issue_safety(
+            self._make_issue(["held"]), "add_blocked_by", now_utc=self.now
+        )
+        owned = evaluate_issue_safety(
+            self._make_issue(["user/owned"]), "add_blocked_by", now_utc=self.now
+        )
 
         self.assertTrue(combine_safety_decisions(ok, ok).allowed)
         combined = combine_safety_decisions(ok, held, owned)

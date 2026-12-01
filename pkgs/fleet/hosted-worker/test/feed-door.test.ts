@@ -18,7 +18,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Hex, type AuthDeps } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
-import { FEED_KV_KEY, FEED_ROUTE_NAME, FixtureFeedStore, KvFeedStore, type FeedKvNamespaceLike } from "../src/feed-door.ts";
+import {
+  FEED_KV_KEY,
+  FEED_ROUTE_NAME,
+  FixtureFeedStore,
+  KvFeedStore,
+  type FeedKvNamespaceLike,
+} from "../src/feed-door.ts";
 import { dispatch } from "../src/router.ts";
 import { buildDeps } from "../src/worker.ts";
 import { bearerReq, BINDING_A } from "./helpers.ts";

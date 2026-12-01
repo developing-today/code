@@ -139,11 +139,17 @@ test("staleness returns old actionable rows and claims near their lease cap", as
   assert.equal(resp["older_than_seconds"], 86400);
   assert.equal(resp["lease_cap_seconds"], 900);
   const rows = resp["rows"] as Array<{ id: number; last_kind: string | null; last_actor: string | null }>;
-  assert.deepEqual(rows.map((r) => r.id), [stale.id]);
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    [stale.id],
+  );
   assert.equal(rows[0]?.last_kind, "parked");
   assert.equal(rows[0]?.last_actor, "w-old");
   const claims = resp["claims_near_lease_cap"] as Array<{ id: number }>;
-  assert.deepEqual(claims.map((r) => r.id), [claimed.id]);
+  assert.deepEqual(
+    claims.map((r) => r.id),
+    [claimed.id],
+  );
 });
 
 test("needs-user lifts the question out of blocked/parked metadata", async () => {
@@ -159,7 +165,10 @@ test("needs-user lifts the question out of blocked/parked metadata", async () =>
 
   const resp = await verb(store, "needs-user", {});
   const rows = resp["rows"] as Array<{ id: number; question: unknown; blocked_by_count_cache: number }>;
-  assert.deepEqual(rows.map((r) => r.id), [blocked.id]);
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    [blocked.id],
+  );
   assert.deepEqual(rows[0]?.question, { ledger_id: "l1", state: "open" });
   assert.equal(rows[0]?.blocked_by_count_cache, 2);
 
@@ -193,8 +202,15 @@ test("lane-share-rows joins the ledger and names exclusions like the native verb
 
   const resp = await verb(store, "lane-share-rows", { from: "2025-12-31", through: "2026-01-02" });
   assert.equal(resp["ok"], true);
-  const rows = resp["rows"] as Array<{ task_id: number; executed_lane: string | null; exclusion_reason: string | null }>;
-  assert.deepEqual(rows.map((r) => r.task_id), [done.id, unrecorded.id, cancelled.id]);
+  const rows = resp["rows"] as Array<{
+    task_id: number;
+    executed_lane: string | null;
+    exclusion_reason: string | null;
+  }>;
+  assert.deepEqual(
+    rows.map((r) => r.task_id),
+    [done.id, unrecorded.id, cancelled.id],
+  );
   assert.equal(rows[0]?.executed_lane, "opencode");
   assert.equal(rows[0]?.exclusion_reason, null);
   assert.equal(rows[1]?.exclusion_reason, "unrecorded");

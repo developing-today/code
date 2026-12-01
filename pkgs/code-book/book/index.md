@@ -78,15 +78,15 @@ One repository has one GitHub Pages site, and every book is staged into it
 under its own subpath by the combined deploy (see [Deploying this
 book](operations/deploying-this-book.md)).
 
-| Book                    | Published at                                                                                 | Sources in this repo                        | Programme tracker                                               |
-| ----------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
-| mcpx book               | [developing-today.github.io/code/](https://developing-today.github.io/code/) (the site root) | `pkgs/mcpx/docs/`                           | [#13264](https://github.com/developing-today/code/issues/13264) |
-| Fleet book              | [developing-today.github.io/code/fleet/](https://developing-today.github.io/code/fleet/)     | `pkgs/fleet/book/`                          | [#13272](https://github.com/developing-today/code/issues/13272) |
-| Atlas book              | [developing-today.github.io/code/atlas/](https://developing-today.github.io/code/atlas/)     | `pkgs/atlas-search/book/`                   | [#13241](https://github.com/developing-today/code/issues/13241) |
-| ID book                 | [developing-today.github.io/code/id/](https://developing-today.github.io/code/id/)           | `pkgs/id/book/`                             | [#13240](https://github.com/developing-today/code/issues/13240) |
-| This book (Code Book)   | [developing-today.github.io/code/code/](https://developing-today.github.io/code/code/)       | `pkgs/code-book/book/`                      | [#13905](https://github.com/developing-today/code/issues/13905) *(closed)* |
-| Lab Book                | [developing-today.github.io/code/lab/](https://developing-today.github.io/code/lab/)         | `pkgs/lab/book/`                            | [#13905](https://github.com/developing-today/code/issues/13905) *(closed)* |
-| Project Management book | [developing-today.github.io/code/pm/](https://developing-today.github.io/code/pm/)           | `pm-stack/book/`                            | [#13900](https://github.com/developing-today/code/issues/13900) *(closed)* |
+| Book                    | Published at                                                                                 | Sources in this repo      | Programme tracker                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------- |
+| mcpx book               | [developing-today.github.io/code/](https://developing-today.github.io/code/) (the site root) | `pkgs/mcpx/docs/`         | [#13264](https://github.com/developing-today/code/issues/13264)            |
+| Fleet book              | [developing-today.github.io/code/fleet/](https://developing-today.github.io/code/fleet/)     | `pkgs/fleet/book/`        | [#13272](https://github.com/developing-today/code/issues/13272)            |
+| Atlas book              | [developing-today.github.io/code/atlas/](https://developing-today.github.io/code/atlas/)     | `pkgs/atlas-search/book/` | [#13241](https://github.com/developing-today/code/issues/13241)            |
+| ID book                 | [developing-today.github.io/code/id/](https://developing-today.github.io/code/id/)           | `pkgs/id/book/`           | [#13240](https://github.com/developing-today/code/issues/13240)            |
+| This book (Code Book)   | [developing-today.github.io/code/code/](https://developing-today.github.io/code/code/)       | `pkgs/code-book/book/`    | [#13905](https://github.com/developing-today/code/issues/13905) _(closed)_ |
+| Lab Book                | [developing-today.github.io/code/lab/](https://developing-today.github.io/code/lab/)         | `pkgs/lab/book/`          | [#13905](https://github.com/developing-today/code/issues/13905) _(closed)_ |
+| Project Management book | [developing-today.github.io/code/pm/](https://developing-today.github.io/code/pm/)           | `pm-stack/book/`          | [#13900](https://github.com/developing-today/code/issues/13900) _(closed)_ |
 
 ## Conventions used in this book
 

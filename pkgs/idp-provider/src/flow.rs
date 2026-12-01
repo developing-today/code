@@ -129,7 +129,12 @@ fn build_passkey_service(issuer: &str, db_path: Option<&std::path::Path>) -> Pas
     ];
     let mut last_err = String::new();
     for (rp_id, rp_origin) in candidates {
-        match PasskeyService::new(&rp_id, &rp_origin, "Fleet IdP", PasskeyStore::open(None).expect("in-memory passkey store")) {
+        match PasskeyService::new(
+            &rp_id,
+            &rp_origin,
+            "Fleet IdP",
+            PasskeyStore::open(None).expect("in-memory passkey store"),
+        ) {
             Ok(_) => {
                 // Rebuild with the real store: the probe above
                 // only proved the RP parameters construct.

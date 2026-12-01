@@ -42,12 +42,7 @@ import { parseFeedPublish } from "./src/feed-door.ts";
 
 const execFileAsync = promisify(execFile);
 
-const USAGE = [
-  "usage:",
-  "  feed-cli.ts get",
-  "  feed-cli.ts health",
-  "  feed-cli.ts publish <path>",
-].join("\n");
+const USAGE = ["usage:", "  feed-cli.ts get", "  feed-cli.ts health", "  feed-cli.ts publish <path>"].join("\n");
 
 function usageError(message: string): never {
   console.error(`feed-cli: ${message}; ${USAGE}`);

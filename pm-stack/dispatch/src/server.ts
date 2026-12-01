@@ -401,9 +401,7 @@ async function launchSession(
         startedAt: new Date().toISOString(),
       });
     } catch (e) {
-      warnings.push(
-        `origination record failed (launch unaffected): ${e instanceof Error ? e.message : String(e)}`,
-      );
+      warnings.push(`origination record failed (launch unaffected): ${e instanceof Error ? e.message : String(e)}`);
     }
     log.leg("origination");
   }

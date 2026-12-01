@@ -39,10 +39,7 @@ on:
   push:
     branches: [main]
     paths:
-      [
-        pkgs/atlas-search/**,
-        .github/workflows/atlas-search-python-tests.yml,
-      ]
+      [pkgs/atlas-search/**, .github/workflows/atlas-search-python-tests.yml]
 permissions:
   contents: read
 

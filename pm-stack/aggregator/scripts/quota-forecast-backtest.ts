@@ -207,9 +207,7 @@ async function main(): Promise<void> {
   const resetDurationPredictions = args["--predictions"]
     ? await loadResetDurationPredictions(args["--predictions"])
     : undefined;
-  const downtimePredictions = args["--predictions"]
-    ? await loadDowntimePredictions(args["--predictions"])
-    : undefined;
+  const downtimePredictions = args["--predictions"] ? await loadDowntimePredictions(args["--predictions"]) : undefined;
   const { ledger, facts } = buildForecastAccuracyLedger(records, {
     asOfMs,
     resetDurationPredictions,

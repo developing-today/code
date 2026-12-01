@@ -256,11 +256,11 @@ Kills the named job and prints the daemon's reply.
 fleet laptop-agent fetch [--chunk BYTES] REMOTE_PATH LOCAL_PATH
 ```
 
-| Flag                       | Argument | Default  | Meaning                                                                                                              |
-| -------------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| Flag                       | Argument | Default           | Meaning                                                                                                                                                    |
+| -------------------------- | -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--chunk`                  | `BYTES`  | `1048576` (1 MiB) | Range size for the pull, `1..=1048576` (the daemon caps one request at 1 MiB). May appear anywhere among the words, as `--chunk BYTES` or `--chunk=BYTES`. |
-| `REMOTE_PATH` (positional) | path     | required | File path on the laptop.                                                                                             |
-| `LOCAL_PATH` (positional)  | path     | required | Destination path on this host.                                                                                       |
+| `REMOTE_PATH` (positional) | path     | required          | File path on the laptop.                                                                                                                                   |
+| `LOCAL_PATH` (positional)  | path     | required          | Destination path on this host.                                                                                                                             |
 
 ### Behaviour
 

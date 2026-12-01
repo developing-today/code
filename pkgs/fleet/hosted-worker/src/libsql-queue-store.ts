@@ -960,23 +960,17 @@ export class LibSQLQueueStore implements QueueStore {
   async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
     const { where, args } = outboxListSql(filter);
     return this.db
-      .exec(
-        `SELECT ${OUTBOX_COLS} FROM creation_outbox${where} ORDER BY created_at ASC LIMIT ?`,
-        ...args,
-        limit,
-      )
+      .exec(`SELECT ${OUTBOX_COLS} FROM creation_outbox${where} ORDER BY created_at ASC LIMIT ?`, ...args, limit)
       .toArray()
       .map((r) => readOutbox(r as Record<string, unknown>));
   }
 
   async outboxSnapshot(): Promise<OutboxSnapshot> {
-    const counts = this.db
-      .exec("SELECT state, COUNT(*) AS n FROM creation_outbox GROUP BY state")
-      .toArray() as Array<Record<string, unknown>>;
+    const counts = this.db.exec("SELECT state, COUNT(*) AS n FROM creation_outbox GROUP BY state").toArray() as Array<
+      Record<string, unknown>
+    >;
     const agg = this.db
-      .exec(
-        "SELECT MIN(created_at) AS oldest FROM creation_outbox WHERE state IN ('pending', 'uncertain')",
-      )
+      .exec("SELECT MIN(created_at) AS oldest FROM creation_outbox WHERE state IN ('pending', 'uncertain')")
       .toArray()[0] as Record<string, unknown>;
     const total = this.db
       .exec("SELECT COALESCE(SUM(attempt_count), 0) AS attempts FROM creation_outbox")
@@ -1034,14 +1028,23 @@ export class LibSQLQueueStore implements QueueStore {
     const stale = stalenessRowsSql(filter);
     const lease = leaseRowsSql(filter);
     return {
-      rows: this.db.exec(stale.sql, ...stale.args).toArray().map(readStalenessRow),
-      claims: this.db.exec(lease.sql, ...lease.args).toArray().map(readLeasePressureRow),
+      rows: this.db
+        .exec(stale.sql, ...stale.args)
+        .toArray()
+        .map(readStalenessRow),
+      claims: this.db
+        .exec(lease.sql, ...lease.args)
+        .toArray()
+        .map(readLeasePressureRow),
     };
   }
 
   async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
     const q = needsUserRowsSql(filter);
-    return this.db.exec(q.sql, ...q.args).toArray().map(readNeedsUserRow);
+    return this.db
+      .exec(q.sql, ...q.args)
+      .toArray()
+      .map(readNeedsUserRow);
   }
 
   async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
@@ -1292,7 +1295,10 @@ export class LibSQLQueueStore implements QueueStore {
   async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
     this.db.exec(
       "UPDATE task_notes SET body = ?, edited_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
-      body, editedAt, id, author,
+      body,
+      editedAt,
+      id,
+      author,
     );
     return this.changes() === 1;
   }
@@ -1300,7 +1306,9 @@ export class LibSQLQueueStore implements QueueStore {
   async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
     this.db.exec(
       "UPDATE task_notes SET deleted_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
-      deletedAt, id, author,
+      deletedAt,
+      id,
+      author,
     );
     return this.changes() === 1;
   }
@@ -1323,7 +1331,9 @@ export class LibSQLQueueStore implements QueueStore {
     const rows = this.db
       .exec(
         `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ? AND link_kind = ? AND link_key = ?${removed} ORDER BY id DESC LIMIT 1`,
-        taskId, linkKind, linkKey,
+        taskId,
+        linkKind,
+        linkKey,
       )
       .toArray();
     return rows.length === 0 ? null : readLink(rows[0] as Record<string, unknown>);
@@ -1340,7 +1350,9 @@ export class LibSQLQueueStore implements QueueStore {
   async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
     this.db.exec(
       "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
-      removedAt, removedBy, id,
+      removedAt,
+      removedBy,
+      id,
     );
     return this.changes() === 1;
   }
@@ -1353,7 +1365,9 @@ export class LibSQLQueueStore implements QueueStore {
       `INSERT INTO reprioritize_sync_outbox (${cols.join(", ")}) VALUES (${placeholders})`,
       ...cols.map((c) => encodeReprioritizeSyncValue(c, rec[c]) as string | number | bigint | boolean | null),
     );
-    const got = this.db.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = last_insert_rowid()`).toArray();
+    const got = this.db
+      .exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = last_insert_rowid()`)
+      .toArray();
     if (got.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
     return readReprioritizeSync(got[0] as Record<string, unknown>);
   }

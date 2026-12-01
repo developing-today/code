@@ -151,7 +151,10 @@ async fn register_via_surface(
     let mut form = vec![
         ("handle", handle),
         ("name", name.to_string()),
-        ("credential", serde_json::to_string(&response).expect("credential json")),
+        (
+            "credential",
+            serde_json::to_string(&response).expect("credential json"),
+        ),
     ];
     if standalone {
         form.push(("standalone", "true".to_string()));
@@ -168,12 +171,7 @@ async fn register_via_surface(
     finish.json().await.expect("finish json")
 }
 
-async fn act(
-    h: &Harness,
-    cookie: &str,
-    path: &str,
-    form: &[(&str, &str)],
-) -> reqwest::Response {
+async fn act(h: &Harness, cookie: &str, path: &str, form: &[(&str, &str)]) -> reqwest::Response {
     h.client
         .post(format!("{}{path}", h.base))
         .header(reqwest::header::COOKIE, cookie)

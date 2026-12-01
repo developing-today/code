@@ -1540,9 +1540,7 @@ export async function main(): Promise<void> {
         `collector: published feed projection to the feed door (generated ${feed.generatedAt}; ${answer.answers} answers, ${answer.decisionResolutions} resolutions)`,
       );
     } else {
-      console.log(
-        "collector: feed-door publication not configured; skipping (hosted feed keeps its last projection)",
-      );
+      console.log("collector: feed-door publication not configured; skipping (hosted feed keeps its last projection)");
     }
   } catch (err) {
     console.error(

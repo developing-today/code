@@ -68,12 +68,8 @@ fn key_descriptor_count(metadata_xml: &str) -> usize {
 fn overlap_metadata_publishes_both_certificates_and_signs_with_active() {
     let old = gen_key("old-idp");
     let new = gen_key("new-idp");
-    let signer = MetadataSigner::from_pairs(
-        ISSUER,
-        &[pair(&old), pair(&new)],
-        Some(&kid(&old)),
-    )
-    .unwrap();
+    let signer =
+        MetadataSigner::from_pairs(ISSUER, &[pair(&old), pair(&new)], Some(&kid(&old))).unwrap();
     assert_eq!(signer.kid(), kid(&old));
     assert_eq!(signer.kids(), vec![kid(&old), kid(&new)]);
 
@@ -96,12 +92,8 @@ fn flip_signs_metadata_and_responses_with_the_new_key() {
     let old = gen_key("old-idp");
     let new = gen_key("new-idp");
     // Same served set as the overlap; only the active kid changes.
-    let signer = MetadataSigner::from_pairs(
-        ISSUER,
-        &[pair(&old), pair(&new)],
-        Some(&kid(&new)),
-    )
-    .unwrap();
+    let signer =
+        MetadataSigner::from_pairs(ISSUER, &[pair(&old), pair(&new)], Some(&kid(&new))).unwrap();
     assert_eq!(signer.kid(), kid(&new));
 
     let metadata = signer.metadata_xml().unwrap();
@@ -146,7 +138,10 @@ fn retirement_removes_the_old_certificate_from_the_served_set() {
 fn from_pairs_rejects_bad_sets() {
     let old = gen_key("old-idp");
     let other = gen_key("other-idp");
-    assert!(MetadataSigner::from_pairs(ISSUER, &[], None).is_err(), "empty set");
+    assert!(
+        MetadataSigner::from_pairs(ISSUER, &[], None).is_err(),
+        "empty set"
+    );
     assert!(
         MetadataSigner::from_pairs(ISSUER, &[pair(&old), pair(&old)], None).is_err(),
         "duplicate certificate rejected"

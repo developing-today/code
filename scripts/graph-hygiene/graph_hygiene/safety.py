@@ -84,7 +84,9 @@ VERIFIED_STATUS_LABELS: frozenset[str] = frozenset(
 )
 
 # Canonical status/* targets allowed for assignment (excludes underscore drift status/in_progress).
-CANONICAL_STATUS_TARGETS: frozenset[str] = VERIFIED_STATUS_LABELS - {"status/in_progress"}
+CANONICAL_STATUS_TARGETS: frozenset[str] = VERIFIED_STATUS_LABELS - {
+    "status/in_progress"
+}
 
 # Legacy colon/underscore status labels and their canonical replacements.
 LEGACY_STATUS_NORMALIZATION_MAP: dict[str, str] = {
@@ -131,7 +133,9 @@ def validate_batch_size(batch_size: int) -> int:
 def validate_cooldown_minutes(cooldown_minutes: int) -> int:
     """Validate non-negative active-lane cooldown in minutes."""
     if not isinstance(cooldown_minutes, int) or isinstance(cooldown_minutes, bool):
-        raise ValueError(f"cooldown-minutes must be an integer, got {cooldown_minutes!r}")
+        raise ValueError(
+            f"cooldown-minutes must be an integer, got {cooldown_minutes!r}"
+        )
     if cooldown_minutes < 0:
         raise ValueError(f"cooldown-minutes must be >= 0, got {cooldown_minutes}")
     return cooldown_minutes
@@ -303,7 +307,10 @@ def evaluate_issue_safety(
 
     if violated_rules:
         stop_labels = list(active_stops)
-        if any(r.startswith("user_review_") for r in violated_rules) and "user/review" not in stop_labels:
+        if (
+            any(r.startswith("user_review_") for r in violated_rules)
+            and "user/review" not in stop_labels
+        ):
             stop_labels.append("user/review")
         reason = "; ".join(violated_rules)
         return SafetyDecision(

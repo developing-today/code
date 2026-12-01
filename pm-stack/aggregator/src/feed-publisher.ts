@@ -84,11 +84,7 @@ type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
 
 /** A publisher bound to one door base URL + token. The token
  * crosses the wire only as the Authorization header. */
-export function createFeedPublisher(deps: {
-  baseUrl: string;
-  token: string;
-  fetchImpl?: FetchImpl;
-}): FeedPublisher {
+export function createFeedPublisher(deps: { baseUrl: string; token: string; fetchImpl?: FetchImpl }): FeedPublisher {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const baseUrl = deps.baseUrl.replace(/\/+$/, "");
   return {

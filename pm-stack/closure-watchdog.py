@@ -334,8 +334,7 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
             # Progress as each close is examined (#18151): if the run is
             # killed later, the output shows exactly where it stalled.
             print(
-                f"closure-watchdog: {repo}#{number} closed by {actor} "
-                f"at {closed_at}",
+                f"closure-watchdog: {repo}#{number} closed by {actor} at {closed_at}",
                 flush=True,
             )
             closing_pr = find_closing_pr(events, parse_iso(closed_at))
@@ -345,9 +344,7 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
             # every other close is left untouched regardless of its open
             # sub-issues, so only fetch the count when it can matter.
             if actor in AUTOMATION_ACTORS and not human_before:
-                open_subs = _read_with_retry(
-                    client.open_sub_issue_count, repo, number
-                )
+                open_subs = _read_with_retry(client.open_sub_issue_count, repo, number)
             else:
                 open_subs = 0
         except RuntimeError as exc:

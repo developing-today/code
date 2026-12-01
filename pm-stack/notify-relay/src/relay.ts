@@ -626,8 +626,7 @@ export function notifyTargets(state: RelayState, event: NotifyEvent, now: number
   return { deliverable, quietHeld: enabledSubs.length - deliverable.length, enabled: enabledSubs.length };
 }
 
-const holdReasonFor = (targets: NotifyTargets): NotifyHoldReason =>
-  targets.enabled === 0 ? "no-targets" : "quiet";
+const holdReasonFor = (targets: NotifyTargets): NotifyHoldReason => (targets.enabled === 0 ? "no-targets" : "quiet");
 
 /** Drop pending events older than the retention window (by the
  * DO's receipt time, so retries cannot extend an event's life). */
@@ -653,7 +652,13 @@ export function applyNotifyEvent(
     return { state: pruned, outcome: "duplicate" };
   }
   if (pending.length >= NOTIFY_PENDING_MAX) return { state: pruned, outcome: "full" };
-  const queued: PendingNotify = { ...event, receivedAt: now, attempts: 0, lastAttemptAt: null, holdReason: "no-targets" };
+  const queued: PendingNotify = {
+    ...event,
+    receivedAt: now,
+    attempts: 0,
+    lastAttemptAt: null,
+    holdReason: "no-targets",
+  };
   return {
     state: {
       ...pruned,
@@ -697,11 +702,18 @@ export function settleNotifyDelivery(
  * record: opportunistic flush attempts that found no deliverable
  * target stay out of the read-back ring, so the ring only carries
  * outcomes a producer would act on. */
-export function touchPendingNotify(state: RelayState, eventId: string, targets: NotifyTargets, now: number): RelayState {
+export function touchPendingNotify(
+  state: RelayState,
+  eventId: string,
+  targets: NotifyTargets,
+  now: number,
+): RelayState {
   return {
     ...state,
     pendingNotify: state.pendingNotify.map((p) =>
-      p.eventId === eventId ? { ...p, attempts: p.attempts + 1, lastAttemptAt: now, holdReason: holdReasonFor(targets) } : p,
+      p.eventId === eventId
+        ? { ...p, attempts: p.attempts + 1, lastAttemptAt: now, holdReason: holdReasonFor(targets) }
+        : p,
     ),
   };
 }

@@ -271,10 +271,7 @@ def _escape_mermaid_label(text: str, max_len: int = 56) -> str:
     """Sanitize and truncate text for a quoted Mermaid flowchart node label."""
     cleaned = re.sub(r"\s+", " ", text.strip())
     cleaned = (
-        cleaned.replace("\\", "/")
-        .replace('"', "'")
-        .replace("`", "'")
-        .replace("|", "/")
+        cleaned.replace("\\", "/").replace('"', "'").replace("`", "'").replace("|", "/")
     )
     cleaned = cleaned.replace("[", "(").replace("]", ")")
     if len(cleaned) > max_len:
@@ -320,9 +317,7 @@ def render_issue_map_markdown(
                 blockers = ", ".join(f"#{b}" for b in issue.blocked_by)
             else:
                 blockers = "—"
-            lines.append(
-                f"| {issue_ref} | {safe_title} | {status_prio} | {blockers} |"
-            )
+            lines.append(f"| {issue_ref} | {safe_title} | {status_prio} | {blockers} |")
 
     lines.extend(
         [

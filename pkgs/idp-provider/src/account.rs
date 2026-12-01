@@ -330,7 +330,13 @@ fn passkey_json(row: &PasskeyRow) -> serde_json::Value {
 
 fn audit_passkey(flow: &FlowState, session: &Session, event: &str) -> Result<(), Response> {
     flow.audit
-        .record("account/passkeys", "allowed", event, "", &session.identity_key)
+        .record(
+            "account/passkeys",
+            "allowed",
+            event,
+            "",
+            &session.identity_key,
+        )
         .map_err(|_| {
             err_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -773,10 +779,7 @@ pub async fn passkeys_login_finish(
                 );
             }
         };
-    let provider = p
-        .provider
-        .clone()
-        .filter(|v| !v.trim().is_empty());
+    let provider = p.provider.clone().filter(|v| !v.trim().is_empty());
     let (row, identity_key) = match flow.passkeys.finish_authentication_for_session(
         &state,
         &response,

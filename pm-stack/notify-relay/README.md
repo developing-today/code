@@ -78,8 +78,8 @@ needed Drew to hear.
   delivery.
 - The response and `GET /status` (`lastNotifyDelivery`,
   `pendingNotify`) are the read-back: `{outcome: "sent" |
-  "held" | "duplicate", delivery: {sent, gone, failed, targets,
-  holdReason?}}` with `holdReason` one of `no-targets`, `quiet`,
+"held" | "duplicate", delivery: {sent, gone, failed, targets,
+holdReason?}}` with `holdReason` one of `no-targets`, `quiet`,
   `send-failed`.
 - Producer CLI: `scripts/send-notify.ts` (strict arguments;
   resolves the shared secret by name, never prints it).
@@ -87,7 +87,7 @@ needed Drew to hear.
 Oracles: `test/notify.test.ts`.
 
 One honest limit, verified 2026-12-01: delivery needs a
-subscription to deliver *to*. Both registry stores
+subscription to deliver _to_. Both registry stores
 (`push_endpoints` in Turso and D1 fleet-platform) read 0 rows —
 no device has a live push subscription registered, so until a
 subscription is created from a real browser (the console's

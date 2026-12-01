@@ -71,13 +71,13 @@ python3 -B scripts/graph-hygiene/hygiene.py class-c
 
 ### Exit Codes
 
-| Code | Meaning |
-|---:|---|
-| `0` | Success (read-only check, dry-run, or live apply with 0 cycles) |
-| `2` | CLI argument or validation error (`#3352`) |
-| `3` | Tarjan SCC cycle detected or P1.1 `#6073` inversion abort guard triggered |
-| `4` | `PermissionBlockedError` (`HTTP 403` / `FORBIDDEN` / integration proxy block) |
-| `5` | Hard `SafetyStopError` or unexpected GraphQL/runtime error |
+| Code | Meaning                                                                       |
+| ---: | ----------------------------------------------------------------------------- |
+|  `0` | Success (read-only check, dry-run, or live apply with 0 cycles)               |
+|  `2` | CLI argument or validation error (`#3352`)                                    |
+|  `3` | Tarjan SCC cycle detected or P1.1 `#6073` inversion abort guard triggered     |
+|  `4` | `PermissionBlockedError` (`HTTP 403` / `FORBIDDEN` / integration proxy block) |
+|  `5` | Hard `SafetyStopError` or unexpected GraphQL/runtime error                    |
 
 ## Running the Offline Test Suite
 

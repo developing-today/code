@@ -46,7 +46,12 @@ import {
   type SpendSession,
   type SpendTokens,
 } from "./spend-attribution.ts";
-import { buildSpendRollups, type SourceCoverageSpan, type SpendRollup, type SpendRollupEvent } from "./spend-rollups.ts";
+import {
+  buildSpendRollups,
+  type SourceCoverageSpan,
+  type SpendRollup,
+  type SpendRollupEvent,
+} from "./spend-rollups.ts";
 
 export const SPEND_INGESTION_ENABLED_ENV = "PM_SPEND_INGESTION_ENABLED";
 export const SPEND_USAGE_EXPORT_PATH_ENV = "PM_SPEND_USAGE_EXPORT_PATH";
@@ -82,15 +87,18 @@ export function spendIngestionEnabled(env: NodeJS.ProcessEnv = process.env): boo
   return value === "1" || value === "true";
 }
 
-export function spendIngestionConfig(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): SpendIngestionConfig {
+export function spendIngestionConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): SpendIngestionConfig {
   const parsedAge = Number(env[SPEND_EXPORT_MAX_AGE_MS_ENV]);
   return {
     enabled: spendIngestionEnabled(env),
     usageExportPath: env[SPEND_USAGE_EXPORT_PATH_ENV] ?? join(home, "atlas", "opencode-usage-export", "latest.json"),
-    bindingsExportPath: env[SPEND_BINDINGS_EXPORT_PATH_ENV] ?? join(home, "atlas", "queue-bindings-export", "latest.json"),
+    bindingsExportPath:
+      env[SPEND_BINDINGS_EXPORT_PATH_ENV] ?? join(home, "atlas", "queue-bindings-export", "latest.json"),
     poolExportPath: env[SPEND_POOL_EXPORT_PATH_ENV] ?? join(home, "atlas", "queue-bindings-export", "pool-latest.json"),
-    maxExportAgeMs:
-      Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : DEFAULT_SPEND_EXPORT_MAX_AGE_MS,
+    maxExportAgeMs: Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : DEFAULT_SPEND_EXPORT_MAX_AGE_MS,
   };
 }
 
@@ -142,7 +150,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 function requireString(v: unknown, field: string): string {
-  if (typeof v !== "string" || v.length === 0) throw new ExportProblem("error", `${field}: expected a non-empty string`);
+  if (typeof v !== "string" || v.length === 0)
+    throw new ExportProblem("error", `${field}: expected a non-empty string`);
   return v;
 }
 
@@ -158,8 +167,12 @@ async function readExportJson(read: (path: string) => Promise<string>, path: str
   try {
     text = await read(path);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new ExportProblem("missing", `${label}: export file missing at ${path}`);
-    throw new ExportProblem("error", `${label}: export unreadable at ${path}: ${e instanceof Error ? e.message : String(e)}`);
+    if ((e as NodeJS.ErrnoException).code === "ENOENT")
+      throw new ExportProblem("missing", `${label}: export file missing at ${path}`);
+    throw new ExportProblem(
+      "error",
+      `${label}: export unreadable at ${path}: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
   try {
     return JSON.parse(text);
@@ -170,7 +183,10 @@ async function readExportJson(read: (path: string) => Promise<string>, path: str
 
 function assertFresh(measuredAtMs: number, nowMs: number, maxAgeMs: number, label: string): void {
   if (nowMs - measuredAtMs > maxAgeMs)
-    throw new ExportProblem("error", `${label}: export is stale (measuredAt ${new Date(measuredAtMs).toISOString()}, age bound ${maxAgeMs}ms)`);
+    throw new ExportProblem(
+      "error",
+      `${label}: export is stale (measuredAt ${new Date(measuredAtMs).toISOString()}, age bound ${maxAgeMs}ms)`,
+    );
 }
 
 interface ParsedUsage {
@@ -188,7 +204,8 @@ function parseTokens(v: unknown, field: string): SpendTokens {
   const out = {} as SpendTokens;
   for (const key of TOKEN_FIELDS) {
     const n = v[key];
-    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) throw new ExportProblem("error", `${field}.${key}: expected a finite non-negative number`);
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0)
+      throw new ExportProblem("error", `${field}.${key}: expected a finite non-negative number`);
     out[key] = n;
   }
   return out;
@@ -229,7 +246,11 @@ function parseUsageExport(doc: unknown, cfg: SpendIngestionConfig, nowMs: number
   return {
     sessions,
     sessionTimes,
-    coverage: { windowStart: new Date(windowStartMs).toISOString(), windowEnd: new Date(measuredAtMs).toISOString(), ok: true },
+    coverage: {
+      windowStart: new Date(windowStartMs).toISOString(),
+      windowEnd: new Date(measuredAtMs).toISOString(),
+      ok: true,
+    },
     coverageStartMs: windowStartMs,
   };
 }
@@ -256,8 +277,12 @@ function parseBindingsExport(doc: unknown, cfg: SpendIngestionConfig, nowMs: num
   const label = "bindings export";
   if (!isRecord(doc)) throw new ExportProblem("error", `${label}: not an object`);
   if (doc.kind !== BINDINGS_EXPORT_KIND)
-    throw new ExportProblem("error", `${label}: kind is ${JSON.stringify(doc.kind ?? null)}, not ${BINDINGS_EXPORT_KIND}`);
-  if (doc.status !== "ok") throw new ExportProblem("error", `${label}: status is ${JSON.stringify(doc.status ?? null)}, not "ok"`);
+    throw new ExportProblem(
+      "error",
+      `${label}: kind is ${JSON.stringify(doc.kind ?? null)}, not ${BINDINGS_EXPORT_KIND}`,
+    );
+  if (doc.status !== "ok")
+    throw new ExportProblem("error", `${label}: status is ${JSON.stringify(doc.status ?? null)}, not "ok"`);
   assertFresh(parseInstant(doc.measuredAt, `${label}.measuredAt`), nowMs, cfg.maxExportAgeMs, label);
   const parsedCoverage = parseCoverage(doc.coverage, label);
   if (!Array.isArray(doc.bindings)) throw new ExportProblem("error", `${label}.bindings: expected an array`);
@@ -283,7 +308,8 @@ function parsePoolExport(doc: unknown, cfg: SpendIngestionConfig, nowMs: number)
   if (!isRecord(doc)) throw new ExportProblem("error", `${label}: not an object`);
   if (doc.kind !== POOL_EXPORT_KIND)
     throw new ExportProblem("error", `${label}: kind is ${JSON.stringify(doc.kind ?? null)}, not ${POOL_EXPORT_KIND}`);
-  if (doc.status !== "ok") throw new ExportProblem("error", `${label}: status is ${JSON.stringify(doc.status ?? null)}, not "ok"`);
+  if (doc.status !== "ok")
+    throw new ExportProblem("error", `${label}: status is ${JSON.stringify(doc.status ?? null)}, not "ok"`);
   assertFresh(parseInstant(doc.measuredAt, `${label}.measuredAt`), nowMs, cfg.maxExportAgeMs, label);
   const parsedCoverage = parseCoverage(doc.coverage, label);
   if (!Array.isArray(doc.items)) throw new ExportProblem("error", `${label}.items: expected an array`);
@@ -310,22 +336,44 @@ function totalTokens(t: SpendTokens): number {
  * rules make a re-tick over the same exports a skipped-identical
  * no-op rather than a duplicate.
  */
-export async function ingestSpendRollupsOnce(cfg: SpendIngestionConfig, deps: SpendIngestionDeps): Promise<SpendIngestionResult> {
+export async function ingestSpendRollupsOnce(
+  cfg: SpendIngestionConfig,
+  deps: SpendIngestionDeps,
+): Promise<SpendIngestionResult> {
   if (!cfg.enabled) return { ...EMPTY, status: "disabled" };
   const read = deps.readTextFile ?? ((path: string) => readFile(path, "utf8"));
   const nowMs = (deps.now ?? Date.now)();
   try {
     const usage = parseUsageExport(await readExportJson(read, cfg.usageExportPath, "usage export"), cfg, nowMs);
-    const bindingsDoc = parseBindingsExport(await readExportJson(read, cfg.bindingsExportPath, "bindings export"), cfg, nowMs);
+    const bindingsDoc = parseBindingsExport(
+      await readExportJson(read, cfg.bindingsExportPath, "bindings export"),
+      cfg,
+      nowMs,
+    );
     const poolDoc = parsePoolExport(await readExportJson(read, cfg.poolExportPath, "pool export"), cfg, nowMs);
 
     // The intersection rule: a window is certified only by the span
     // every producer covers ok. Any producer not asserting ok over
     // its window suppresses the whole tick — never a partial feed.
     const parts = [
-      { label: "usage export", ok: usage.coverage.ok, startMs: Date.parse(usage.coverage.windowStart), endMs: Date.parse(usage.coverage.windowEnd) },
-      { label: "bindings export", ok: bindingsDoc.parsedCoverage.coverage.ok, startMs: bindingsDoc.parsedCoverage.startMs, endMs: bindingsDoc.parsedCoverage.endMs },
-      { label: "pool export", ok: poolDoc.parsedCoverage.coverage.ok, startMs: poolDoc.parsedCoverage.startMs, endMs: poolDoc.parsedCoverage.endMs },
+      {
+        label: "usage export",
+        ok: usage.coverage.ok,
+        startMs: Date.parse(usage.coverage.windowStart),
+        endMs: Date.parse(usage.coverage.windowEnd),
+      },
+      {
+        label: "bindings export",
+        ok: bindingsDoc.parsedCoverage.coverage.ok,
+        startMs: bindingsDoc.parsedCoverage.startMs,
+        endMs: bindingsDoc.parsedCoverage.endMs,
+      },
+      {
+        label: "pool export",
+        ok: poolDoc.parsedCoverage.coverage.ok,
+        startMs: poolDoc.parsedCoverage.startMs,
+        endMs: poolDoc.parsedCoverage.endMs,
+      },
     ];
     for (const part of parts) {
       if (!part.ok) throw new ExportProblem("error", `${part.label}: coverage block does not assert whole-window ok`);
@@ -345,7 +393,10 @@ export async function ingestSpendRollupsOnce(cfg: SpendIngestionConfig, deps: Sp
       pool: poolDoc.pool,
     });
     if (projection.reconciled !== true)
-      throw new ExportProblem("error", "attribution did not reconcile against the source totals; refusing to build rollups");
+      throw new ExportProblem(
+        "error",
+        "attribution did not reconcile against the source totals; refusing to build rollups",
+      );
 
     const events: SpendRollupEvent[] = [];
     for (const fact of projection.facts) {
@@ -355,7 +406,11 @@ export async function ingestSpendRollupsOnce(cfg: SpendIngestionConfig, deps: Sp
         const t = usage.sessionTimes.get(id);
         if (t && (ts === null || t > ts)) ts = t;
       }
-      if (ts === null) throw new ExportProblem("error", `attribution fact for root ${fact.rootSessionId ?? "?"} has no source event time`);
+      if (ts === null)
+        throw new ExportProblem(
+          "error",
+          `attribution fact for root ${fact.rootSessionId ?? "?"} has no source event time`,
+        );
       events.push({
         ts,
         projectId: fact.projectId,
@@ -410,7 +465,8 @@ export function startSpendRollupIngestion(
   const run = async () => {
     try {
       const result = await tick();
-      if (result.status !== "ok") console.error(`[spend-ingestion] tick suppressed: ${result.status} — ${result.detail ?? ""}`);
+      if (result.status !== "ok")
+        console.error(`[spend-ingestion] tick suppressed: ${result.status} — ${result.detail ?? ""}`);
     } catch (e) {
       console.error(`[spend-ingestion] tick failed: ${e instanceof Error ? e.message : String(e)}`);
     }

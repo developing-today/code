@@ -297,4 +297,3 @@ jobs:
           name: roc-web-wasm-${{ github.sha }}
           path: pkgs/id/examples/roc-web-wasm/web
           if-no-files-found: error
-

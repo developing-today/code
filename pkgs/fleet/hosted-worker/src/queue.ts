@@ -3923,8 +3923,7 @@ async function verbOutboxList(store: QueueStore, env: QueueEnv, req: Req): Promi
 async function verbOutboxMetrics(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
   void req;
   const snap = await store.outboxSnapshot();
-  const count = (state: string): number =>
-    snap.stateCounts.find((c) => c.state === state)?.count ?? 0;
+  const count = (state: string): number => snap.stateCounts.find((c) => c.state === state)?.count ?? 0;
   const now = env.nowEpoch();
   const oldestEpoch = snap.oldestPendingAt !== null ? parseRfc3339Epoch(snap.oldestPendingAt) : null;
   const oldestAge = oldestEpoch !== null ? Math.max(0, now - oldestEpoch) : null;
@@ -4060,7 +4059,6 @@ async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Prom
   return ok({ row: { deleted, cutoff } });
 }
 
-
 // ---------------------------------------------------------------------------
 // Notes + links (#18256): the native turso_queue::notes / ::links
 // verbs ported to the door over the store's task_notes / queue_links
@@ -4074,16 +4072,7 @@ async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Prom
 
 const NOTE_BODY_MAX_CHARS = 4096;
 const NOTE_AUTHOR_KINDS = ["agent", "human", "system"];
-const LINK_KINDS = [
-  "implements",
-  "pr_for",
-  "parent",
-  "child",
-  "split_from",
-  "supersedes",
-  "duplicate_of",
-  "related",
-];
+const LINK_KINDS = ["implements", "pr_for", "parent", "child", "split_from", "supersedes", "duplicate_of", "related"];
 
 function noteAuthor(req: Req): string {
   const w = str(req["worker"]);
@@ -4280,9 +4269,7 @@ function requestLink(req: Req): LinkRefParsed {
   if (!LINK_KINDS.includes(kind)) {
     fail(2, `link: kind ${JSON.stringify(kind)} is not one of ${LINK_KINDS.join(", ")}`);
   }
-  const targets = ["other_issue", "other_pr", "other_task_id"].filter(
-    (k) => req[k] !== undefined && req[k] !== null,
-  );
+  const targets = ["other_issue", "other_pr", "other_task_id"].filter((k) => req[k] !== undefined && req[k] !== null);
   if (targets.length !== 1) {
     fail(2, "link: exactly one of other_issue, other_pr, or other_task_id is required");
   }
@@ -4571,7 +4558,10 @@ async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<R
   const repairedRow: TaskRow = { ...row, payload: repairedPayload };
   const [errors] = validatePacket(repairedRow as unknown as Json, env.nowEpoch());
   if (errors.length > 0) {
-    fail(5, `repair_task: task ${taskId}: repaired packet still fails validation: ${errors.join("; ")}; nothing was changed`);
+    fail(
+      5,
+      `repair_task: task ${taskId}: repaired packet still fails validation: ${errors.join("; ")}; nothing was changed`,
+    );
   }
   const guard = claimGuardReason(env, repairedRow);
   if (guard !== null) {
@@ -4600,7 +4590,13 @@ async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<R
   const quarantined = recordedError.startsWith(QUARANTINE_PREFIX);
   const restoreStatus = status === "blocked" ? (quarantined && !repairHoldActive(row) ? "queued" : "blocked") : status;
   const newError: string | null =
-    restoreStatus === "blocked" ? (recordedError !== "" ? recordedError : null) : quarantined || recordedError === "" ? null : recordedError;
+    restoreStatus === "blocked"
+      ? recordedError !== ""
+        ? recordedError
+        : null
+      : quarantined || recordedError === ""
+        ? null
+        : recordedError;
   if (dryRun) {
     return ok({
       row: {
@@ -4615,12 +4611,16 @@ async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<R
       },
     });
   }
-  const updated = await store.conditionalUpdateTask(taskId, { status }, {
-    payload: repairedPayload,
-    status: restoreStatus,
-    last_error: newError,
-    updated_at: nowIso(env),
-  });
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { status },
+    {
+      payload: repairedPayload,
+      status: restoreStatus,
+      last_error: newError,
+      updated_at: nowIso(env),
+    },
+  );
   if (!updated) {
     fail(5, `repair_task: task ${taskId} changed state while repair ran; nothing was changed`);
   }
@@ -4721,7 +4721,8 @@ async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req):
   // authenticated channel; a legacy `actor` string is honored
   // only when no worker is present.
   const workerRaw = str(req["worker"]);
-  const actor = (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
   const reasonRaw = str(req["reason"]);
   const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
   const operator = req["operator"] === true;
@@ -5006,7 +5007,13 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
       provenance &&
       (await store.conditionalUpdateTask(
         row.id,
-        { status: "blocked", last_error: row.last_error, updated_at: row.updated_at, worker_id: null, lease_until: null },
+        {
+          status: "blocked",
+          last_error: row.last_error,
+          updated_at: row.updated_at,
+          worker_id: null,
+          lease_until: null,
+        },
         { status: "queued", last_error: null, updated_at: nowIso(env) },
       ));
     if (!updated) {
@@ -5026,7 +5033,13 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
       provenance &&
       (await store.conditionalUpdateTask(
         row.id,
-        { status: "blocked", last_error: row.last_error, updated_at: row.updated_at, worker_id: null, lease_until: null },
+        {
+          status: "blocked",
+          last_error: row.last_error,
+          updated_at: row.updated_at,
+          worker_id: null,
+          lease_until: null,
+        },
         { last_error: verdict.reason, updated_at: nowIso(env) },
       ));
     if (!updated) {
@@ -5045,11 +5058,7 @@ async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskR
 
 /** Mirror of admin.rs run_quarantine_rechecks: the blocked,
  *  claim-path-quarantined rows, oldest-updated first. */
-async function runQuarantineRechecks(
-  store: QueueStore,
-  env: QueueEnv,
-  limit: number,
-): Promise<JsonObject> {
+async function runQuarantineRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
   const all = await store.allTasks();
   const rows = all
     .filter((r) => r.status === "blocked" && (r.last_error ?? "").startsWith("quarantined by claim path"))
@@ -5156,7 +5165,14 @@ async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): P
   const updated = await store.conditionalUpdateTask(
     row.id,
     { status: "blocked" },
-    { status: "queued", not_before: null, park_kind: null, wait_kind: null, ready_condition: null, updated_at: nowIso(env) },
+    {
+      status: "queued",
+      not_before: null,
+      park_kind: null,
+      wait_kind: null,
+      ready_condition: null,
+      updated_at: nowIso(env),
+    },
   );
   if (!updated) return "release_raced";
   await emit(store, env, "time-rechecker", row.id, "unblocked", {
@@ -5173,10 +5189,7 @@ async function runTimeRechecks(store: QueueStore, env: QueueEnv, limit: number):
   const all = await store.allTasks();
   const rows = all
     .filter(
-      (r) =>
-        r.status === "blocked" &&
-        isObj(r.ready_condition) &&
-        (r.ready_condition as JsonObject)["kind"] === "time",
+      (r) => r.status === "blocked" && isObj(r.ready_condition) && (r.ready_condition as JsonObject)["kind"] === "time",
     )
     .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
     .slice(0, Math.max(0, limit));

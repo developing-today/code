@@ -61,10 +61,11 @@ if (!body || body.length > 2000) usageError();
 if (args["object-ref"] !== undefined && args["object-ref"].length > 512) usageError();
 if (args["url"] !== undefined && args["url"].length > 1024) usageError();
 
-const relayUrl = (args["relay-url"] ?? process.env.PM_NOTIFY_URL ?? "https://pm-notify.developing-today.workers.dev").replace(
-  /\/+$/,
-  "",
-);
+const relayUrl = (
+  args["relay-url"] ??
+  process.env.PM_NOTIFY_URL ??
+  "https://pm-notify.developing-today.workers.dev"
+).replace(/\/+$/, "");
 if (!/^https:\/\/[^/@\s]+$/.test(relayUrl)) usageError();
 
 const resolveSecret = async (): Promise<string | null> => {
