@@ -73,13 +73,13 @@
       "title": "pm-notify relay",
       "group": "fleet",
       "path": "pm-stack/notify-relay",
-      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers.",
+      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers. Since 2026-12-01 also the hosted producer door (POST /notify, #14950): any fleet producer raises a needs-user event and the Durable Object delivers it to the mirrored subscription set with no laptop in the path; undeliverable events wait in a bounded pending buffer and flush on later contacts.",
       "state": "in service",
       "deploy": "by hand",
       "workflow": null,
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Deployed 2026-11-26 (CF-10, #14950) by hand; Worker version 45db0876-46f9-4a80-85ef-9bf3836a6ca5; RELAY_SHARED_SECRET and VAPID_PRIVATE_KEY came from Bitwarden by name. GET /status is live. Remaining: laptop PM_AGG_NOTIFY_RELAY_URL wiring and real-device dead-man's-switch drill (#14950). Adopts CF-1 versions pipeline when it lands.",
-      "lastDeployedCommit": "59a48f5e17718904f72b3ceabd0231e904bf31e0"
+      "next": "Redeployed 2026-12-01 (CF-10, #14950) by hand with the POST /notify producer door (PR #18234); Worker version 7b0f3c26-e5cc-43cc-990d-79dc9dea309e; RELAY_SHARED_SECRET and VAPID_PRIVATE_KEY came from Bitwarden by name. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered in both registry stores at 2026-12-01 — a device-side act) and the real-device dead-man's-switch drill once one exists (#14950). Adopts CF-1 versions pipeline when it lands.",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "mcpx",
