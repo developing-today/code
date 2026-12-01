@@ -201,7 +201,7 @@ class PlainMirrorTests(unittest.TestCase):
             mock.patch.object(
                 plain_mirror,
                 "_gh",
-                side_effect=["old", ""],
+                side_effect=["false", "old", ""],
             ) as gh,
             mock.patch.object(
                 plain_mirror,
@@ -221,6 +221,13 @@ class PlainMirrorTests(unittest.TestCase):
             calls.mock_calls,
             [
                 mock.call.refs("/source.git"),
+                mock.call.gh(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
                 mock.call.gh(
                     ["repos/developing-today/code-mirror", "--jq", ".default_branch"]
                 ),
@@ -260,6 +267,70 @@ class PlainMirrorTests(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_ensure_actions_disabled_noops_when_already_disabled(self):
+        # #18167 oracle: enabled=false reads back once, no PUT is sent.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["false"]
+        ) as gh:
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        gh.assert_called_once_with(
+            ["repos/developing-today/code-mirror/actions/permissions", "--jq", ".enabled"]
+        )
+
+    def test_ensure_actions_disabled_redisable_and_readback(self):
+        # #18167 oracle: enabled=true triggers one PUT enabled=false
+        # and a read-back that must report false.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["true", "", "false"]
+        ) as gh:
+            self.assertTrue(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        self.assertEqual(
+            gh.call_args_list,
+            [
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--method",
+                        "PUT",
+                        "-F",
+                        "enabled=false",
+                    ]
+                ),
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
+            ],
+        )
+
+    def test_ensure_actions_disabled_fails_when_still_enabled(self):
+        # #18167 oracle: a mirror that still reads enabled after the
+        # re-disable attempt fails loudly instead of publishing.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["true", "", "true"]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "still has GitHub Actions enabled"):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+
+    def test_ensure_actions_disabled_rejects_unexpected_answer(self):
+        with mock.patch.object(plain_mirror, "_gh", side_effect=["maybe"]):
+            with self.assertRaisesRegex(RuntimeError, "unexpected Actions permissions"):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
 
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:
