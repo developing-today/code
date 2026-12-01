@@ -52,6 +52,8 @@ import type {
   OutboxListFilter,
   OutboxRow,
   OutboxSnapshot,
+  LinkRow,
+  NoteRow,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -148,6 +150,28 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     consecutive_rate_limits INTEGER NOT NULL DEFAULT 0,
     open_until TEXT, last_error_class TEXT, updated_at TEXT NOT NULL)`,
+  // #18256: the native notes + links tables (core.rs SCHEMA,
+  // turso_queue::notes / ::links), verbatim names and shapes — the
+  // door's store extension for the annotation verbs. IF NOT EXISTS:
+  // on the live fleet-queue DB these already exist.
+  `CREATE TABLE IF NOT EXISTS task_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+    author TEXT NOT NULL, author_kind TEXT NOT NULL DEFAULT 'agent',
+    session_id TEXT, model_provider TEXT, model_id TEXT, model_variant TEXT,
+    body TEXT NOT NULL, created_at TEXT NOT NULL,
+    edited_at TEXT, deleted_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS task_notes_task ON task_notes(task_id, id)`,
+  `CREATE TABLE IF NOT EXISTS queue_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+    other_kind TEXT NOT NULL, other_repo TEXT, other_number INTEGER,
+    other_task_id INTEGER, link_kind TEXT NOT NULL, link_key TEXT NOT NULL,
+    created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+    removed_at TEXT, removed_by TEXT)`,
+  `CREATE INDEX IF NOT EXISTS queue_links_task ON queue_links(task_id, id)`,
+  `CREATE INDEX IF NOT EXISTS queue_links_target
+    ON queue_links(other_kind, other_repo, other_number, other_task_id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS queue_links_active_key
+    ON queue_links(task_id, link_kind, link_key) WHERE removed_at IS NULL`,
 ];
 
 // core.rs TASK_COLS / LEDGER_COLS order: the SELECT column order the
@@ -294,6 +318,67 @@ export function readEvent(r: Record<string, unknown>): EventRow {
     detail: jsonValue(r["detail"], "detail"),
     created_at: textOrNull(r["created_at"], "created_at") ?? "",
   };
+}
+
+export const NOTE_COLS =
+  "id, task_id, author, author_kind, session_id, model_provider, model_id, model_variant, " +
+  "body, created_at, edited_at, deleted_at";
+export const NOTE_INSERT_COLS = NOTE_COLS.split(", ").filter((c) => c !== "id");
+
+export const LINK_COLS =
+  "id, task_id, other_kind, other_repo, other_number, other_task_id, link_kind, link_key, " +
+  "created_by, created_at, removed_at, removed_by";
+export const LINK_INSERT_COLS = LINK_COLS.split(", ").filter((c) => c !== "id");
+
+export function readNote(r: Record<string, unknown>): NoteRow {
+  const need = (col: string): unknown => {
+    if (!(col in r)) failWhere(`note row lacks column ${col}`);
+    return r[col];
+  };
+  return {
+    id: intOrNull(need("id"), "id") ?? failWhere("note row has null id"),
+    task_id: intOrNull(need("task_id"), "task_id") ?? failWhere("note row has null task_id"),
+    author: textOrNull(need("author"), "author") ?? "",
+    author_kind: textOrNull(need("author_kind"), "author_kind") ?? "agent",
+    session_id: textOrNull(need("session_id"), "session_id"),
+    model_provider: textOrNull(need("model_provider"), "model_provider"),
+    model_id: textOrNull(need("model_id"), "model_id"),
+    model_variant: textOrNull(need("model_variant"), "model_variant"),
+    body: textOrNull(need("body"), "body") ?? "",
+    created_at: textOrNull(need("created_at"), "created_at") ?? "",
+    edited_at: textOrNull(need("edited_at"), "edited_at"),
+    deleted_at: textOrNull(need("deleted_at"), "deleted_at"),
+  };
+}
+
+export function readLink(r: Record<string, unknown>): LinkRow {
+  const need = (col: string): unknown => {
+    if (!(col in r)) failWhere(`link row lacks column ${col}`);
+    return r[col];
+  };
+  return {
+    id: intOrNull(need("id"), "id") ?? failWhere("link row has null id"),
+    task_id: intOrNull(need("task_id"), "task_id") ?? failWhere("link row has null task_id"),
+    other_kind: textOrNull(need("other_kind"), "other_kind") ?? "",
+    other_repo: textOrNull(need("other_repo"), "other_repo"),
+    other_number: intOrNull(need("other_number"), "other_number"),
+    other_task_id: intOrNull(need("other_task_id"), "other_task_id"),
+    link_kind: textOrNull(need("link_kind"), "link_kind") ?? "",
+    link_key: textOrNull(need("link_key"), "link_key") ?? "",
+    created_by: textOrNull(need("created_by"), "created_by") ?? "",
+    created_at: textOrNull(need("created_at"), "created_at") ?? "",
+    removed_at: textOrNull(need("removed_at"), "removed_at"),
+    removed_by: textOrNull(need("removed_by"), "removed_by"),
+  };
+}
+
+/** Encode one note/link column value for storage: ids/counts as
+ *  integers, everything else as text-or-null (the native shapes). */
+export function encodeNoteLinkValue(col: string, v: unknown): SqlParam {
+  if (col === "id" || col === "task_id" || col === "other_number" || col === "other_task_id") {
+    return intOrNull(v, col);
+  }
+  return textOrNull(v, col);
 }
 
 export interface LibSQLQueueStoreOpts {
@@ -1128,6 +1213,88 @@ export class LibSQLQueueStore implements QueueStore {
     if (rows.length === 0) return null;
     const parsed = jsonValue(rows[0]["labels"], "labels");
     return Array.isArray(parsed) ? parsed.filter((l): l is string => typeof l === "string") : [];
+  }
+
+  async insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = NOTE_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT INTO task_notes (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c]) as string | number | bigint | boolean | null),
+    );
+    const got = this.db.exec(`SELECT ${NOTE_COLS} FROM task_notes WHERE id = last_insert_rowid()`).toArray();
+    if (got.length === 0) failWhere("insertNote lost the inserted row");
+    return readNote(got[0] as Record<string, unknown>);
+  }
+
+  async getNote(id: number): Promise<NoteRow | null> {
+    const rows = this.db.exec(`SELECT ${NOTE_COLS} FROM task_notes WHERE id = ?`, id).toArray();
+    return rows.length === 0 ? null : readNote(rows[0] as Record<string, unknown>);
+  }
+
+  async listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]> {
+    const removed = includeRemoved ? "" : " AND deleted_at IS NULL";
+    return this.db
+      .exec(`SELECT ${NOTE_COLS} FROM task_notes WHERE task_id = ?${removed} ORDER BY id ASC`, taskId)
+      .toArray()
+      .map((r) => readNote(r as Record<string, unknown>));
+  }
+
+  async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
+    this.db.exec(
+      "UPDATE task_notes SET body = ?, edited_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      body, editedAt, id, author,
+    );
+    return this.changes() === 1;
+  }
+
+  async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
+    this.db.exec(
+      "UPDATE task_notes SET deleted_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      deletedAt, id, author,
+    );
+    return this.changes() === 1;
+  }
+
+  async insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = LINK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT OR IGNORE INTO queue_links (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c]) as string | number | bigint | boolean | null),
+    );
+    const got = await this.getLink(row.task_id, row.link_kind, row.link_key, true);
+    if (!got) failWhere("insertLink lost the inserted row");
+    return got;
+  }
+
+  async getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    const rows = this.db
+      .exec(
+        `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ? AND link_kind = ? AND link_key = ?${removed} ORDER BY id DESC LIMIT 1`,
+        taskId, linkKind, linkKey,
+      )
+      .toArray();
+    return rows.length === 0 ? null : readLink(rows[0] as Record<string, unknown>);
+  }
+
+  async listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    return this.db
+      .exec(`SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ?${removed} ORDER BY id ASC`, taskId)
+      .toArray()
+      .map((r) => readLink(r as Record<string, unknown>));
+  }
+
+  async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
+    this.db.exec(
+      "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
+      removedAt, removedBy, id,
+    );
+    return this.changes() === 1;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

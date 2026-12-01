@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 33] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 40] = [
     "validate",
     "enqueue",
     "claim",
@@ -454,6 +454,15 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 33] = [
     "needs-user",
     "signal-count",
     "lane-share-rows",
+    // #18256: the annotation family; the door serves notes + links
+    // over its task_notes / queue_links store extension.
+    "note-add",
+    "note-edit",
+    "note-remove",
+    "note-list",
+    "link-add",
+    "link-remove",
+    "link-list",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
