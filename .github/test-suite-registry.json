@@ -3796,6 +3796,32 @@
         18011
       ],
       "notes": "Boundary-external suite: wired in placement-build.yml (job 'basic: go build + test (placement)') — the Test step asserts all 11 suite files exist before running go test ./..., after the build and vet steps — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Distinct from scripts.fleet-machine-placement (a Python suite). Registered by #18011 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "scripts.recovery",
+      "paths": [
+        "scripts/recovery/test_import_aa_missing.py",
+        "scripts/recovery/test_import_config_sources.py",
+        "scripts/recovery/test_import_mirror_history.py",
+        "scripts/recovery/test_import_platform_missing.py",
+        "scripts/recovery/test_import_runtime.py",
+        "scripts/recovery/test_pg_copy_archive.py",
+        "scripts/recovery/test_prepare_runtime.py",
+        "scripts/recovery/test_read_pipeline.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/recovery -p 'test_<suite>.py' -v (one run per suite file)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run recovery import pipeline tests (#17718)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17718,
+        18012
+      ],
+      "notes": "Boundary-external suites: wired by #17718 in scripts-test.yml (each file asserted to exist, then run individually) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18012 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
