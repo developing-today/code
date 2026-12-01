@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -265,6 +265,15 @@
       "status": "mapped",
       "related_issues": [13605],
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
+    },
+    {
+      "id": "id.examples.zig-sdk",
+      "paths": ["pkgs/id/examples/zig-sdk/zig-sdk-test.sh"],
+      "invocation": "bash pkgs/id/examples/zig-sdk/zig-sdk-test.sh (requires Zig 0.16.0 on PATH or ZIG= set)",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18102],
+      "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.web.playwright",
