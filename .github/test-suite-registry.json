@@ -1877,9 +1877,7 @@
     {
       "id": "cold-store-reaper.python",
       "paths": [
-        "pkgs/cold-store-reaper/tests/test_cold_store.py",
-        "pkgs/cold-store-reaper/tests/test_nightly_backup.py",
-        "pkgs/cold-store-reaper/tests/test_export_turso.py"
+        "pkgs/cold-store-reaper/tests/test_*.py"
       ],
       "invocation": "python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v",
       "venue": {
@@ -1890,7 +1888,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18003],
+      "notes": "Paths truthed up by #18003: the entry previously named only 3 files (test_cold_store.py, test_nightly_backup.py, test_export_turso.py), but the venue's unittest discover step runs every test_*.py in pkgs/cold-store-reaper/tests — 12 files at truth-up (adding test_dedupe_dump.py, test_dump_line_report.py, test_embedding_store_inventory.py, test_repair_dump_property.py, test_turso_mesh_class_a.py, test_turso_mesh_cohort.py, test_turso_mesh_export_pass.py, test_turso_mesh_restic_runner.py, test_vector_index_dump.py). The glob mirrors the discover semantics so future files in the directory are covered as the venue runs them."
     },
     {
       "id": "cold-store-reaper.worker",
