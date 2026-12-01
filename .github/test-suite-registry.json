@@ -838,6 +838,34 @@
       "notes": "Truthed by #17852: the runtime-contract suite (5 tests) was already wired in id-mail-worker-tests.yml (job id-mail-worker-tests asserts runtime.test.mjs exists before running npm test, whose script runs runtime.test.mjs with the sibling worker suites) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "id-mail.upload-version",
+      "paths": ["nixos/services/id-mail/worker/upload-version.test.mjs"],
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6351, 17914],
+      "notes": "Registered by #17914: the upload-version suite (11 tests probing upload-version.mjs argument handling and upload-only behaviour with a stubbed cf binary) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id-mail.promote",
+      "paths": ["nixos/services/id-mail/worker/promote.test.mjs"],
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6351, 17914],
+      "notes": "Registered by #17914: the promote suite (4 tests pinning promotion provenance and manifest validation in promote.mjs / verify-upload-run.mjs) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "quota-exporters",
       "paths": [
         "pm-stack/opencode-usage-export/opencode-usage-export.test.mjs",
