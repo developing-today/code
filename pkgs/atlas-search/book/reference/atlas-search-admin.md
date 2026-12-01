@@ -48,6 +48,7 @@ atlas-search init [OPTIONS]
 
 | Client            | Ceiling cap      |
 | ----------------- | ---------------- |
+| `owner-cli`       | `secret-bearing` |
 | `drew-cli`        | `secret-bearing` |
 | `openchamber`     | `personal`       |
 | `fork-server`     | `personal`       |
@@ -129,7 +130,7 @@ atlas-search feedback [OPTIONS] --query <QUERY>
 | `--down`           | switch   | off                                                                     | Thumbs down. Conflicts with `--up`.                                                                                |
 | `--comment`        | string   | — (none)                                                                | Optional comment, verbatim; `@file` reads the comment from a file. Comment size cap 256 KiB (`MAX_COMMENT_BYTES`). |
 | `--opened`         | switch   | off                                                                     | The result was opened/expanded before this vote.                                                                   |
-| `--requester-kind` | string   | `user`                                                                  | Requester kind: `drew`, `agent`, `user` or `anonymous` (the `REQUESTER_KINDS` constant).                           |
+| `--requester-kind` | string   | `user`                                                                  | Requester kind: `owner`, `agent`, `user` or `anonymous` (the `REQUESTER_KINDS` constant); the legacy kind `drew` is accepted and normalised to `owner` (#13507 A7).                           |
 | `--requester-id`   | string   | `cli`                                                                   | Stable requester id.                                                                                               |
 | `--get`            | switch   | off                                                                     | Retrieve the feedback for `--query` (and `--chunk`, when given) instead of casting a vote.                         |
 | `--dir`            | path     | the feedback sink's default dir, `~/.local/state/atlas-search/feedback` | Feedback store directory.                                                                                          |

@@ -43,7 +43,7 @@ The clamp is the security property: the server computes `effective = min(request
 
 | Client                                                             | Ceiling cap      |
 | ------------------------------------------------------------------ | ---------------- |
-| The user's CLI on the laptop (`drew-cli`)                          | `secret-bearing` |
+| The user's CLI on the laptop (`owner-cli`; legacy alias `drew-cli`) | `secret-bearing` |
 | OpenChamber sessions                                               | `personal`       |
 | Fork / OpenCode agents                                             | `personal`       |
 | Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`) | `personal`       |

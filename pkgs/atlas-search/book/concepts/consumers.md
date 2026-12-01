@@ -46,7 +46,7 @@ The final consumer is Atlas's own quality loop. Evaluation consumes the same cor
 
 | Consumer                                           | Surface                                                    | Ceiling cap                                                                          |
 | -------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| The user's own CLI (`drew-cli`)                    | `fleet search` / `atlas-search`, standalone or via-service | `secret-bearing`                                                                     |
+| The user's own CLI (`owner-cli`; legacy alias `drew-cli`) | `fleet search` / `atlas-search`, standalone or via-service | `secret-bearing`                                                                     |
 | OpenChamber sessions                               | via-service                                                | `personal`                                                                           |
 | Fork / OpenCode agents                             | via-service                                                | `personal`                                                                           |
 | Sandbox scripts and Muse lanes (`sandbox-scripts`) | via-service                                                | `personal`                                                                           |

@@ -85,6 +85,7 @@ Path: `~/.local/state/atlas-search/service.json` (flag `--config`, env `ATLAS_SE
   "listen": "127.0.0.1:18760",
   "vec_table": "vec_snowflake_m_v2_768_f32",
   "clients": [
+    { "name": "owner-cli", "token": "<generated>", "ceiling_cap": "secret-bearing" },
     { "name": "drew-cli", "token": "<generated>", "ceiling_cap": "secret-bearing" },
     { "name": "openchamber", "token": "<generated>", "ceiling_cap": "personal" },
     { "name": "fork-server", "token": "<generated>", "ceiling_cap": "personal" },
