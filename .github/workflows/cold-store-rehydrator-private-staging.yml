@@ -1,0 +1,189 @@
+name: cold-store-rehydrator private staging
+
+# Isolated private staging for the cold-store-rehydrator (issue #14565).
+# Deploys the exact uploaded bundle to a SEPARATE staging Worker
+# (cold-store-rehydrator-staging) with its own D1 and Durable Object
+# namespace and a per-run staging-only API key — no public Version URL
+# on the production Worker, no production secrets, no production
+# resources touched — smoke-tests it, and emits the evidence artifact
+# the promote workflow (PR #12569) binds before promotion.
+# Design record: pkgs/cold-store-reaper/worker/STAGING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      upload_run_id:
+        description: "Successful cold-store-rehydrator-upload run ID"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cold-store-rehydrator-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: cold-store-rehydrator-staging
+    steps:
+      - name: Require staging configuration (fail closed)
+        env:
+          STAGING_D1_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_D1_ID }}
+          STAGING_ACCOUNT_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_CF_ACCOUNT_ID }}
+          STAGING_TOKEN: ${{ secrets.COLD_STORE_REHYDRATOR_STAGING_CF_API_TOKEN }}
+        run: |
+          [[ "$STAGING_D1_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || {
+            echo "COLD_STORE_REHYDRATOR_STAGING_D1_ID is unset or malformed; provision the staging D1 first (see STAGING.md)." >&2
+            exit 1
+          }
+          [[ -n "$STAGING_ACCOUNT_ID" && -n "$STAGING_TOKEN" ]] || {
+            echo "The cold-store-rehydrator-staging environment is missing its account variable or Worker-scoped token." >&2
+            exit 1
+          }
+
+      - name: Validate the trusted upload run
+        id: upload-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_RUN_ID: ${{ inputs.upload_run_id }}
+        run: |
+          [[ "$UPLOAD_RUN_ID" =~ ^[0-9]+$ ]]
+          curl --fail --silent --show-error \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$UPLOAD_RUN_ID" \
+            > "$RUNNER_TEMP/upload-run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .status == "completed" and .conclusion == "success" and
+            .event == "workflow_dispatch" and .head_branch == "main" and
+            .head_repository.full_name == $repo and
+            (.path | endswith(".github/workflows/cold-store-rehydrator-upload.yml"))
+          ' "$RUNNER_TEMP/upload-run.json" > /dev/null
+          echo "head_sha=$(jq -r .head_sha "$RUNNER_TEMP/upload-run.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Download the exact uploaded version record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cold-store-rehydrator-version
+          run-id: ${{ inputs.upload_run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/cold-store-rehydrator-version
+
+      - name: Validate version identity
+        id: version
+        env:
+          UPLOAD_RUN_ID: ${{ inputs.upload_run_id }}
+          UPLOAD_SHA: ${{ steps.upload-run.outputs.head_sha }}
+        run: |
+          reference="$RUNNER_TEMP/cold-store-rehydrator-version/cold-store-rehydrator-version.json"
+          jq -e --arg sha "$UPLOAD_SHA" --arg run_id "$UPLOAD_RUN_ID" '
+            .worker_sha == $sha and .upload_run_id == $run_id and
+            (.version_id | test("^[0-9a-fA-F-]{36}$")) and
+            (.baseline_sha256 | test("^[0-9a-f]{64}$"))
+          ' "$reference" > /dev/null
+          echo "version_id=$(jq -r .version_id "$reference")" >> "$GITHUB_OUTPUT"
+          echo "worker_sha=$UPLOAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the exact uploaded commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.version.outputs.worker_sha }}
+
+      - name: Assert checkout is the uploaded commit
+        env:
+          WORKER_SHA: ${{ steps.version.outputs.worker_sha }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$WORKER_SHA" ]]
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.22.0"
+
+      - name: Run the staging evidence contract test
+        working-directory: pkgs/cold-store-reaper/worker
+        run: node test/staging-evidence.test.mjs
+
+      - name: Build the Worker bundle
+        working-directory: pkgs/cold-store-reaper/worker
+        run: |
+          npm ci
+          npm run build
+
+      - name: Generate the staging Wrangler config
+        id: staging-config
+        env:
+          STAGING_D1_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_D1_ID }}
+          WORKER_SHA: ${{ steps.version.outputs.worker_sha }}
+        run: |
+          config="$RUNNER_TEMP/wrangler-staging.toml"
+          sed \
+            -e 's/^name = "cold-store-rehydrator"$/name = "cold-store-rehydrator-staging"/' \
+            -e "s/^database_id = .*/database_id = \"$STAGING_D1_ID\"/" \
+            -e 's/^database_name = "cold-store-manifest"$/database_name = "cold-store-manifest-staging"/' \
+            pkgs/cold-store-reaper/worker/wrangler.toml > "$config"
+          printf '\nworkers_dev = true\n\n[vars]\nVERSION = "%s"\n' "$WORKER_SHA" >> "$config"
+          grep -q '^name = "cold-store-rehydrator-staging"$' "$config"
+          grep -q "^database_id = \"$STAGING_D1_ID\"$" "$config"
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
+      - name: Apply the manifest schema to the staging D1
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COLD_STORE_REHYDRATOR_STAGING_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_CF_ACCOUNT_ID }}
+        run: |
+          npm exec --yes --package=wrangler@4 -- wrangler d1 execute cold-store-manifest-staging \
+            --remote --config "${{ steps.staging-config.outputs.config }}" \
+            --file pkgs/cold-store-reaper/schema.sql
+
+      - name: Deploy the staging Worker with a per-run staging key
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COLD_STORE_REHYDRATOR_STAGING_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_CF_ACCOUNT_ID }}
+        run: |
+          staging_key="$(openssl rand -hex 32)"
+          echo "::add-mask::$staging_key"
+          echo "staging_key=$staging_key" >> "$GITHUB_OUTPUT"
+          printf '%s' "$staging_key" | npm exec --yes --package=wrangler@4 -- wrangler secret put REHYDRATOR_API_KEY \
+            --config "${{ steps.staging-config.outputs.config }}"
+          deploy_log="$RUNNER_TEMP/wrangler-deploy.log"
+          npm exec --yes --package=wrangler@4 -- wrangler deploy \
+            --config "${{ steps.staging-config.outputs.config }}" | tee "$deploy_log"
+          base_url="$(grep -oE 'https://cold-store-rehydrator-staging\.[A-Za-z0-9.-]+\.workers\.dev' "$deploy_log" | head -1)"
+          [[ -n "$base_url" ]] || { echo "wrangler deploy did not report a staging workers.dev URL" >&2; exit 1; }
+          echo "base_url=$base_url" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke the staging Worker and write evidence
+        env:
+          STAGING_BASE_URL: ${{ steps.deploy.outputs.base_url }}
+          STAGING_API_KEY: ${{ steps.deploy.outputs.staging_key }}
+          WORKER_SHA: ${{ steps.version.outputs.worker_sha }}
+          UPLOAD_RUN_ID: ${{ inputs.upload_run_id }}
+          VERSION_ID: ${{ steps.version.outputs.version_id }}
+          EVIDENCE_PATH: ${{ runner.temp }}/evidence.json
+        run: node pkgs/cold-store-reaper/worker/staging-smoke.mjs
+
+      - name: Upload the private-staging evidence artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cold-store-rehydrator-private-staging-evidence
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Delete the staging Worker
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COLD_STORE_REHYDRATOR_STAGING_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.COLD_STORE_REHYDRATOR_STAGING_CF_ACCOUNT_ID }}
+        run: |
+          npm exec --yes --package=wrangler@4 -- wrangler delete \
+            --config "${{ steps.staging-config.outputs.config }}" --force || true
