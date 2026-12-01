@@ -55,6 +55,20 @@ database_id = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
 binding = "SECRETS_KV"
 id = "0f35f9bbfb6c4dd1b9416ee7b03cbe27"
 
+# The feed door's Cloudflare-side store (#18229): the KV
+# namespace holding the one published fleet-feed projection the
+# collector keeps current. Declared by the deployment slice
+# (#18229, 2026-12-01) with the assigned namespace id — the
+# namespace `fleet-hosted-feed` in the fleet-hosted account,
+# created for this door. With the binding present, buildDeps
+# runs the door on KvFeedStore (src/worker.ts); undeclared, it
+# falls back to the fixture store (local/dev semantics) — the
+# door's routes and token scope are live either way; only the
+# store's durability waits on this binding.
+[[kv_namespaces]]
+binding = "FEED_KV"
+id = "88d6c91485c9492bb51b04ba914fc76b"
+
 # The ingestion sweeper's standing scope (#12590): the in-scope
 # repos a sweep run re-scans (#9060 §16) when the sweep door is
 # called without an explicit scope. Set per environment at

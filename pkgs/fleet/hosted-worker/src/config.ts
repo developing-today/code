@@ -21,6 +21,7 @@ import type { RpValidationConfig } from "./jwt.ts";
 import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
 import { CompositeTenancyDirectory, parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { FeedKvNamespaceLike } from "./feed-door.ts";
 import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
@@ -66,6 +67,16 @@ export interface HostedEnv {
    * revoking one touches only this source. A secret, set per
    * issuance; never logged; health reports booleans. */
   TENANCY_EXTRA_3_JSON?: string;
+  /** Fourth additive tenancy source (#18229): the same fixture
+   * shape, consulted after TENANCY_EXTRA_3_JSON (earlier sources
+   * win on a key collision). It exists for the same reason as
+   * the second and third: the earlier extra sources' full
+   * contents are not recoverable, so a new issuance must never
+   * rewrite them blind. Records issued from #18229 on are
+   * recorded here instead, and revoking one touches only this
+   * source. A secret, set per issuance; never logged; health
+   * reports booleans. */
+  TENANCY_EXTRA_4_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -180,6 +191,15 @@ export interface HostedEnv {
    * stands in (local/dev semantics). Entry values are never
    * logged or reported; health and capabilities name no entry. */
   SECRETS_KV?: KvNamespaceLike;
+  /** The feed door's Cloudflare-side store (#18229): a KV
+   * namespace binding holding the one published fleet-feed
+   * projection the collector keeps current. A binding, not a
+   * value: present when the deployed shape carries it
+   * (wrangler.toml declares it in the deployment slice); its
+   * presence selects KvFeedStore in buildDeps, absent it the
+   * fixture store stands in (local/dev semantics). Health and
+   * capabilities name no stored content. */
+  FEED_KV?: FeedKvNamespaceLike;
   /** The PM stack's bridge credential (#14373): minted on the bridge
    * for service:pm-stack, held as a Worker secret. A secret,
    * referenced by name only; never logged. Absent or short → the
@@ -297,6 +317,12 @@ export interface HostedConfig {
    * door reports it so the live readback gate can check one
    * public flag instead of reading code. */
   d1Bound: boolean;
+  /** True when the FEED_KV binding is present (#18229):
+   * buildDeps then resolves KvFeedStore over the fixture. A
+   * boolean, never the binding itself — the health door
+   * reports it so the live readback gate can check one public
+   * flag instead of reading code. */
+  feedKvBound: boolean;
 }
 
 /** Stamp key ids name a key inside the stamp_sig value, so they may
@@ -390,7 +416,13 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
   // contributes no records; if no source parses, tenancy stays null
   // so auth fails closed and health shows tenancy unconfigured.
   const tenancyDirs: TenancyDirectory[] = [];
-  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON, env.TENANCY_EXTRA_2_JSON, env.TENANCY_EXTRA_3_JSON]) {
+  for (const raw of [
+    env.TENANCY_FIXTURE_JSON,
+    env.TENANCY_EXTRA_JSON,
+    env.TENANCY_EXTRA_2_JSON,
+    env.TENANCY_EXTRA_3_JSON,
+    env.TENANCY_EXTRA_4_JSON,
+  ]) {
     if (!raw) continue;
     try {
       tenancyDirs.push(parseTenancyFixture(raw));
@@ -425,6 +457,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     kvGroupLibsql: parseKvGroupLibsql(env.KV_GROUP_LIBSQL_URLS, env.KV_GROUP_LIBSQL_AUTH_TOKENS),
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
+    feedKvBound: env.FEED_KV != null,
   };
 }
 
