@@ -1776,6 +1776,22 @@
       "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh — the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh — which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.console.android-offline",
+      "paths": [
+        "pm-stack/console/android/offline-check.sh"
+      ],
+      "invocation": "bash pm-stack/console/android/offline-check.sh --apk pm-stack/console/android/app/build/outputs/apk/release/app-release.apk --edge-url http://127.0.0.1:4897 --act-log pm-console-acts.jsonl --site-url http://10.0.2.2:4897",
+      "venue": {
+        "workflow": ".github/workflows/pm-console-android-offline.yml",
+        "job_step": "offline-check / Check the app with no connection",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18116],
+      "notes": "Registered by #18116: the pm-stack console Android offline device check (offline-check.sh, the #13500 suite: builds the app against the demo edge, drives it on an emulator with the network off and on again, and checks the edge saw the offline answer exactly once) was already wired in pm-console-android-offline.yml (nightly schedule plus workflow_dispatch, job offline-check, one emulator step bash-ing the file) but had no registry row at all and no registry entry named its venue workflow (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.platform",
       "paths": ["pm-stack/platform/*.test.ts"],
       "invocation": "cd pm-stack/platform && bun test",
