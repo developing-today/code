@@ -1045,6 +1045,78 @@
       "reason": "Wired suite registered by #17908: github-ci-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest, lockfile and suite files exist, then runs npm ci and npm test (vitest) in pkgs/github-ci/worker; latest scheduled main run completed/success 2026-11-30T20:12:27Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
     },
     {
+      "id": "fleet.hosted-worker",
+      "paths": [
+        "pkgs/fleet/hosted-worker/test/auth.test.ts",
+        "pkgs/fleet/hosted-worker/test/tenancy.test.ts",
+        "pkgs/fleet/hosted-worker/test/capabilities.test.ts",
+        "pkgs/fleet/hosted-worker/test/doors.test.ts",
+        "pkgs/fleet/hosted-worker/test/door-hotpath-bound.test.ts",
+        "pkgs/fleet/hosted-worker/test/body.test.ts",
+        "pkgs/fleet/hosted-worker/test/sessions.test.ts",
+        "pkgs/fleet/hosted-worker/test/session-parity.test.ts",
+        "pkgs/fleet/hosted-worker/test/stamp-sig.test.ts",
+        "pkgs/fleet/hosted-worker/test/stamping.test.ts",
+        "pkgs/fleet/hosted-worker/test/metadata.test.ts",
+        "pkgs/fleet/hosted-worker/test/github.test.ts",
+        "pkgs/fleet/hosted-worker/test/query.test.ts",
+        "pkgs/fleet/hosted-worker/test/query-cli.test.ts",
+        "pkgs/fleet/hosted-worker/test/queue.test.ts",
+        "pkgs/fleet/hosted-worker/test/libsql-queue-parity.test.ts",
+        "pkgs/fleet/hosted-worker/test/ingestion.test.ts",
+        "pkgs/fleet/hosted-worker/test/backfill.test.ts",
+        "pkgs/fleet/hosted-worker/test/backfill-cli.test.ts",
+        "pkgs/fleet/hosted-worker/test/sync.test.ts",
+        "pkgs/fleet/hosted-worker/test/sync-cli.test.ts",
+        "pkgs/fleet/hosted-worker/test/direct-read.test.ts",
+        "pkgs/fleet/hosted-worker/test/direct-read-live.test.ts",
+        "pkgs/fleet/hosted-worker/test/direct-read-consumer.test.ts",
+        "pkgs/fleet/hosted-worker/test/direct-read-consumer-live.test.ts",
+        "pkgs/fleet/hosted-worker/test/cli.test.ts",
+        "pkgs/fleet/hosted-worker/test/bridge.test.ts",
+        "pkgs/fleet/hosted-worker/test/libsql-hrana-parity.test.ts",
+        "pkgs/fleet/hosted-worker/test/home.test.ts",
+        "pkgs/fleet/hosted-worker/test/version.test.ts",
+        "pkgs/fleet/hosted-worker/test/d1-queue-parity.test.ts",
+        "pkgs/fleet/hosted-worker/test/d1-session-registry.test.ts",
+        "pkgs/fleet/hosted-worker/test/d1-metadata-stores.test.ts",
+        "pkgs/fleet/hosted-worker/test/live-generation-queue-parity.test.ts",
+        "pkgs/fleet/hosted-worker/test/kv.test.ts",
+        "pkgs/fleet/hosted-worker/test/kv-blobs.test.ts",
+        "pkgs/fleet/hosted-worker/test/secrets-door.test.ts",
+        "pkgs/fleet/hosted-worker/test/live-identity.test.mjs",
+        "pkgs/fleet/hosted-worker/test/queue-service-token-roundtrip.test.ts",
+        "pkgs/fleet/hosted-worker/test/bridge-service-token-roundtrip.test.ts"
+      ],
+      "invocation": "npm test (node --experimental-transform-types --test over the package test list), in pkgs/fleet/hosted-worker",
+      "venue": {
+        "workflow": ".github/workflows/fleet-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the fleet hosted-worker suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17910, 17839],
+      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs npm test in pkgs/fleet/hosted-worker. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
+      "id": "fleet.conductor-hosted",
+      "paths": [
+        "pkgs/fleet/conductor-hosted/test/auth.test.ts",
+        "pkgs/fleet/conductor-hosted/test/worker.test.ts"
+      ],
+      "invocation": "bun install && bun test, in pkgs/fleet/conductor-hosted",
+      "venue": {
+        "workflow": ".github/workflows/fleet-hosted-worker-tests.yml",
+        "job_step": "conductor-hosted-tests / Run the fleet conductor-hosted suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17910, 17839],
+      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs bun install and bun test in pkgs/fleet/conductor-hosted. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
       "id": "pm-service.tenant-store",
       "paths": ["pm-stack/pm-service/test/tenant-store.test.ts"],
       "invocation": "cd pm-stack/pm-service && bun test",
