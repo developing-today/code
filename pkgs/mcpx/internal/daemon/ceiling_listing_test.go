@@ -43,6 +43,20 @@ func TestCeilingFilteredListings(t *testing.T) {
 		}
 	}
 
+	for _, name := range []string{"docs", "other"} {
+		p, ok := r.Pool(name)
+		if !ok {
+			t.Logf("DEBUG pool %s missing", name)
+			continue
+		}
+		ctools, _, at := p.CachedSchemas()
+		t.Logf("DEBUG pool %s cached=%d at=%v status=%+v", name, len(ctools), at, p.Status())
+	}
+	t.Logf("DEBUG anon Tools = %+v", r.Tools(nil))
+	if kt, kerr := r.ToolsFor(WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-1", Ceiling: "restricted"}), nil); true {
+		t.Logf("DEBUG keyed ToolsFor immediate = %+v err=%v", kt, kerr)
+	}
+
 	keyed := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-1", Ceiling: "restricted"})
 
 	// A pool's schema cache can be mid-refresh when a listing reads
