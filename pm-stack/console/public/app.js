@@ -709,21 +709,32 @@ function viewNow() {
     ...(b.now.length ? b.now.map((t) => taskCard(t, steer(t), sharedNow)) : [empty("No task is claimed right now.")]),
   ];
   if (s.moving.length) {
-    out.push(
-      h("h2", {}, "Agent sessions moving"),
-      ...s.moving.map((m) =>
-        card(
-          h("h3", {}, m.title || "(untitled session)"),
-          h(
-            "p",
-            { class: "meta" },
-            [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
-              .filter(Boolean)
-              .join(" · "),
-          ),
+    const sessionCard = (m) =>
+      card(
+        h("h3", {}, m.title || "(untitled session)"),
+        h(
+          "p",
+          { class: "meta" },
+          [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
+            .filter(Boolean)
+            .join(" · "),
         ),
-      ),
-    );
+      );
+    out.push(h("h2", {}, "Agent sessions moving"));
+    // Sessions from more than one machine (#13491): the section says
+    // which machine each runs on, so they are shown by machine. One
+    // machine reporting carries no by-machine shape and shows as before.
+    if (Array.isArray(s.machines) && s.machines.length > 1) {
+      const named = new Set(s.machines.map((x) => x.name));
+      for (const machine of s.machines) {
+        const own = s.moving.filter((m) => m.machine === machine.name);
+        if (own.length) out.push(h("h3", {}, `On ${machine.name}`), ...own.map(sessionCard));
+      }
+      const rest = s.moving.filter((m) => !named.has(m.machine));
+      if (rest.length) out.push(...rest.map(sessionCard));
+    } else {
+      out.push(...s.moving.map(sessionCard));
+    }
   }
   const blocked = blockedSaid(b.blockedKinds ?? b.blockedWhy);
   if ((b.counts.blocked ?? 0) > 0 && blocked.length) {
