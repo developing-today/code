@@ -1484,7 +1484,7 @@
     },
     {
       "id": "chat.go",
-      "paths": ["pkgs/chat/main_test.go"],
+      "paths": ["pkgs/chat/main_test.go", "pkgs/chat/session_cleanup_test.go"],
       "invocation": "cd pkgs/chat && go test ./...",
       "venue": {
         "workflow": ".github/workflows/go-modules-build.yml",
@@ -1493,8 +1493,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [6099, 17859],
-      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim."
+      "related_issues": [6099, 17859, 18047],
+      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim. Path list completed by #18047: session_cleanup_test.go (package main, same directory) runs under the same go test ./... invocation but was named by no registry path."
     },
     {
       "id": "ready-for-agent.shell",
@@ -1841,7 +1841,7 @@
     },
     {
       "id": "repo-universe.python",
-      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py"],
+      "paths": ["scripts/fleet/repo-universe/test_generate.py", "scripts/fleet/repo-universe/test_check_issues.py", "scripts/fleet/repo-universe/test_pull_in.py"],
       "invocation": "python3 -m unittest discover -s scripts/fleet/repo-universe -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/repo-universe-tests.yml",
@@ -1850,7 +1850,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5945]
+      "related_issues": [5945, 18048],
+      "notes": "Path list completed by #18048: test_pull_in.py runs under this entry's unittest discover invocation (it discovers every test_*.py in scripts/fleet/repo-universe) but was named by no registry path. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "agent-backup.shell",
@@ -1898,7 +1899,8 @@
       "id": "cf-container-hello.python",
       "paths": [
         "pkgs/cf-container-hello/test/test_probe_hardening.py",
-        "pkgs/cf-container-hello/test/test_name_decode.py"
+        "pkgs/cf-container-hello/test/test_name_decode.py",
+        "pkgs/cf-container-hello/test/test_version_route.py"
       ],
       "invocation": "cd pkgs/cf-container-hello && npm test (python3 -m unittest discover -s test -p 'test_*.py')",
       "venue": {
@@ -1909,7 +1911,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17870]
+      "related_issues": [17870, 18041],
+      "notes": "Path list completed by #18041: test_version_route.py runs under this entry's unittest discover invocation (npm test discovers every test_*.py in pkgs/cf-container-hello/test) but was named by no registry path. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "cold-store-reaper.python",
@@ -1952,7 +1955,8 @@
         "pkgs/lab-ops-hub/test/*.test.ts",
         "pkgs/lab-ops-hub/test/test_container_validate.py",
         "pkgs/lab-ops-hub/test/test_html5_entity_corpus.py",
-        "pkgs/lab-ops-hub/test/test_extractor_parity.py"
+        "pkgs/lab-ops-hub/test/test_extractor_parity.py",
+        "pkgs/lab-ops-hub/test/test_version_route.py"
       ],
       "invocation": "npm test (TypeScript and Python suites)",
       "venue": {
@@ -1963,8 +1967,8 @@
       },
       "status": "mapped",
       "phase3_issue": 6187,
-      "related_issues": [17876],
-      "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+      "related_issues": [17876, 18041],
+      "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim. Path list completed by #18041: test_version_route.py runs under the entry's test:py unittest discover (every test_*.py in pkgs/lab-ops-hub/test) but was named by no registry path."
     },
     {
       "id": "github.board-games-artifact-reuse",
@@ -4103,6 +4107,63 @@
         18030
       ],
       "notes": "Boundary-external suites: wired by #17727 in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "dot-bridge.python",
+      "paths": [
+        "pkgs/dot-bridge/chatgpt/test_server.py",
+        "pkgs/dot-bridge/slack/test_bridge.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v; python3 -I -m unittest discover -s pkgs/dot-bridge/slack -p 'test_bridge.py' -v (each step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dot-bridge chatgpt server regression tests (#17745) + Run dot-bridge slack bridge regression tests (#17745)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17745,
+        18044
+      ],
+      "notes": "Boundary-external suites: wired by #17745 in scripts-test.yml but never entered in the registry (the only dot-bridge entry was dot-bridge.site.test-helpers); check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18044 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.fleet-monitor.content-creation-gap",
+      "paths": [
+        "pm-stack/fleet-monitor/test_content_creation_gap.py"
+      ],
+      "invocation": "python3 -m unittest test_content_creation_gap.py (working-directory pm-stack/fleet-monitor; the step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test content-creation gap monitor adapter",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        16510,
+        18045
+      ],
+      "notes": "Boundary-external suite: wired in pm-stack-tests.yml as its own step but never entered in the registry (the fleet-monitor entries covered only its epic-close and review-loop siblings); check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18045 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pkarr-worker.gha-publish",
+      "paths": [
+        "pkgs/pkarr-worker/gha-publish.test.mjs"
+      ],
+      "invocation": "node --test gha-publish.test.mjs (working-directory pkgs/pkarr-worker)",
+      "venue": {
+        "workflow": ".github/workflows/pkarr-worker-deploy.yml",
+        "job_step": "deploy / Validate requested operation and offline release contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18050
+      ],
+      "notes": "Boundary-external suite: wired in pkarr-worker-deploy.yml but never entered in the registry; it is not part of the pkarr-worker vitest suite (vitest.config.ts includes only test/worker.test.ts, test/deploy-*.test.ts and test/worker.retention.test.ts). check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18050 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
