@@ -166,10 +166,11 @@
       "path": "pkgs/fleet/conductor-hosted",
       "does": "The fleet conductor's hosted control plane (#16851, programme #14866) \u2014 scaffold slice: health and version endpoints, an authenticated /driver read of the conductor_driver lease row in the fleet-conductor D1 store, and a 15-minute heartbeat cron recording the observed lease holder in its own conductor_hosted_meta table. No cycle decisions: the laptop conductor remains the only conductor.",
       "state": "not deployed",
-      "deploy": "none",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "cf-worker-versions-release.yml",
       "address": null,
-      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664."
+      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664.",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "atlas-search",
