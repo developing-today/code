@@ -3433,6 +3433,34 @@
       "status": "mapped",
       "related_issues": [17975, 5920, 5433],
       "notes": "Registered by #17975: the byte-parity drift guard contract suite was already wired in its own fleet-search-parity-guard.yml workflow (push to main + PR on the paired copies or the guard, and dispatch; latest main run green 2026-11-30T19:29:08Z, run 46495712568, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this .github/scripts family. It is not one of the eleven workflow-lint.yml contract suites filed as #17912. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.private-laptop-bridge.bootstrap-smoke",
+      "paths": ["pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs"],
+      "invocation": "node --test --test-reporter=spec pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/private-laptop-bridge-smoke-init.yml",
+        "job_step": "initialize / Run offline bootstrap contract tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17980],
+      "notes": "Registered by #17980: the offline bootstrap contract suite was already wired in the dispatch-only private-laptop-bridge-smoke-init.yml workflow (main-only, environment-gated) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this pm-stack family. The same suite also runs in the upload venue (private-laptop-bridge-smoke-upload.yml, step 'Run offline smoke and provenance contracts'). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.private-laptop-bridge.smoke-upload",
+      "paths": ["pm-stack/private-laptop-bridge/smoke-upload.test.mjs"],
+      "invocation": "node --test --test-reporter=spec bootstrap-smoke.test.mjs smoke-upload.test.mjs (working-directory pm-stack/private-laptop-bridge)",
+      "venue": {
+        "workflow": ".github/workflows/private-laptop-bridge-smoke-upload.yml",
+        "job_step": "upload / Run offline smoke and provenance contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17980],
+      "notes": "Registered by #17980: the smoke upload / provenance contract suite was already wired in the dispatch-only private-laptop-bridge-smoke-upload.yml workflow (requires a successful smoke-init run on the same main commit) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this pm-stack family. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
