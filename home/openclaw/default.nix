@@ -132,21 +132,46 @@ in
   # proxy-supervisor era). The commandcode-proxy and agy-proxy units
   # themselves are gone — commandcode in the 2026-11-06 proxy-infra
   # decommission, agy on 2026-10-30 — so their After entries below
-  # are gone too. Only mcpx and the embedding server are Wanted.
+  # are gone too. Only mcpx is Wanted; the embedding server is
+  # Required (see its block below, #18289).
   # Stable local embedding endpoint for memory-lancedb (#1300 phase 1):
   # a dedicated llama-server on a FIXED loopback port, reusing the
   # llama.cpp build and the Qwen3-Embedding-0.6B GGUF that OpenCode's
   # messaging embeddings already keep in ~/.cache/opencode (OpenCode's
   # own per-process embedding servers use dynamic ports, which a static
-  # gateway config cannot point at). If that cache is ever cleared, the
-  # ConditionPathExists below fails this unit loudly instead of the
-  # gateway silently losing vector recall.
+  # gateway config cannot point at). If that cache is ever cleared,
+  # the embedding server must fail LOUDLY, not vanish: a systemd
+  # Condition* never fails a unit — an unmet condition SKIPS it
+  # (inactive, no failure state), and until #18289 this unit carried
+  # a ConditionPathExists on the model file under a comment claiming
+  # the opposite, so a cleared cache silently killed vector recall
+  # while the gateway (which only Wanted this unit) started healthy
+  # against a dead endpoint. So: NO Condition* here. The
+  # ExecStartPre below exits non-zero when the model file or the
+  # llama-server binary is missing, which puts this unit in a real
+  # failed state, and the gateway Requires this unit (with After),
+  # so a failed embedding start fails the gateway's start too
+  # instead of letting it run against 127.0.0.1:${toString embeddingPort}
+  # with nothing behind it. Guarded by
+  # .github/scripts/check-openclaw-unit-wants.sh (#18289): putting a
+  # Condition* back on this unit, dropping the ExecStartPre check,
+  # or dropping the gateway's Requires fails CI.
   systemd.user.services.openclaw-embedding = {
     Unit = {
       Description = "Local embedding server for OpenClaw memory (llama.cpp)";
-      ConditionPathExists = "${homeDir}/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf";
     };
     Service = {
+      ExecStartPre = toString (
+        pkgs.writeShellScript "openclaw-embedding-model-check" ''
+          set -eu
+          model="${homeDir}/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+          server="${homeDir}/.cache/opencode/bin/llama.cpp/b11669/llama-b11669/llama-server"
+          missing=0
+          [ -f "$model" ] || { echo "openclaw-embedding-model-check: embedding model missing: $model (opencode cache cleared? restore the cache; this failure is deliberate, #18289)" >&2; missing=1; }
+          [ -x "$server" ] || { echo "openclaw-embedding-model-check: llama-server binary missing: $server (opencode cache cleared? restore the cache; this failure is deliberate, #18289)" >&2; missing=1; }
+          [ "$missing" -eq 0 ] || exit 1
+        ''
+      );
       ExecStart = "${homeDir}/.cache/opencode/bin/llama.cpp/b11669/llama-b11669/llama-server --embedding --model ${homeDir}/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf --host 127.0.0.1 --port ${toString embeddingPort}";
       Restart = "on-failure";
       RestartSec = 5;
@@ -164,8 +189,16 @@ in
         "opencode.service"
       ];
       Wants = [
-        "openclaw-embedding.service"
         "mcpx.service"
+      ];
+      # #18289: the embedding server is a hard dependency, not a
+      # Want — memory-lancedb points at its fixed loopback port, so
+      # a gateway that starts while it is down loses vector recall
+      # silently. Requires + the After above means a failed
+      # embedding start (e.g. the ExecStartPre model check) fails
+      # this unit's start too, loudly, instead.
+      Requires = [
+        "openclaw-embedding.service"
       ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
