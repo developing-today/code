@@ -64,6 +64,13 @@ buildNpmPackage {
   };
 
   postPatch = ''
+    # The vendored manifest carries the jimp ^2.2.2 bump (#18237, slice of
+    # #17344): upstream 1.74.1 pins jimp ^1.6.1, whose @jimp/* plugins held
+    # Dependabot alert #584 open via nested zod ^3.23.8 copies; jimp v2's
+    # plugins require zod ^4.6.7, so the vendored lock now resolves a single
+    # zod 4.6.7 and no nested v3 copies. The prebuilt dist's jimp usage
+    # (dynamic import, Jimp.fromBuffer, .bitmap, resize({w,h}),
+    # getBuffer(JimpMime.png/.jpeg, {quality})) is unchanged in the v2 API.
     # The vendored manifest carries the glob ^14 bump (Dependabot #735):
     # npm ci --offline must see it, otherwise it re-resolves glob against
     # the registry and fails with ENOTCACHED (same class as
@@ -82,7 +89,7 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-s4RvI7SALeUNrUFdn8hYnZ35Zwf0jL/7emzu3TDT75g=";
+  npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
   npmFlags = [
     "--ignore-scripts"
