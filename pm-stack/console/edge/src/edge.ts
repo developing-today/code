@@ -52,9 +52,6 @@ import {
   TREE_DIVERGED_MS,
   ACT_LIMIT,
   HELD_MAX,
-  RESTARTED,
-  ACTS_KEPT,
-  AUDIT_KEPT,
   WATCHING_MS,
   SILENT_MS,
   OWN_CLOCK_MS,
@@ -68,19 +65,16 @@ import {
   SELF_CHECK_AGAIN_MS,
   KEY_FETCH_EVERY_MS,
   ACT_ID,
-  ACTED_KEPT,
-  ACTED_FOR_MS,
-  ACTED_BODY_CHARS,
   ICONS,
   next,
   kvStore,
   HandOver,
   type Mirror,
   Mirrors,
-  StoredRecords,
   withMachine,
 } from "./edge-shared.ts";
 import { ConfigStore, ownerChanged, settingsRevSaid } from "./config-store.ts";
+import { ActsLog } from "./acts-log.ts";
 import { HeldStore } from "./held.ts";
 import { MachineStore } from "./machines.ts";
 import { Builds } from "./release.ts";
@@ -191,8 +185,6 @@ export class Edge {
    * they are a machine's to read, as they were before this side read
    * anything. */
   private unread = new Map<string, number>();
-  /** Names of actions this object is doing right now. */
-  private doing = new Set<string>();
   /** For each thing a taken action is about, the doing of it: a newer
    * action about the same thing waits for it to end. */
   private busy = new Map<string, Promise<void>>();
@@ -219,14 +211,7 @@ export class Edge {
   private heldStore: HeldStore;
   private relays: Relays;
   private wake: Wake;
-  private ownActs: Act[] | null = null;
-  /** The next audit entry's number, once read: the log is kept one
-   * entry per key under it, so an event writes one entry, never the
-   * whole log (#14960). */
-  private auditNext: number | null = null;
-  /** Its own acts, kept one record per key with a small index (#14960). */
-  private actRecords: StoredRecords<Act>;
-  private hostActs: Act[] = [];
+  private acts: ActsLog;
   /** When a document was last read. The app reads while it is open
    * (every 20 s), far more often than an object lasts once idle, so a
    * new object would always say nobody is looking unless this is kept
@@ -305,7 +290,7 @@ export class Edge {
       () => this.ready(),
       () => this.confirmed,
     );
-    this.actRecords = new StoredRecords(this.kv, "acts", (id) => `act:${id}`);
+    this.acts = new ActsLog(this.kv, this.now, () => this.docs);
     this.direct = options.direct;
     this.transport = options.transport;
     this.ledgerPages = options.ledgerPages;
@@ -465,8 +450,8 @@ export class Edge {
             status: 410,
             body: { error: "This was taken back before a machine took it." },
           } satisfies Acted);
-          await this.actedIndex(gone.id);
-          await this.logAct({
+          await this.acts.actedIndex(gone.id);
+          await this.acts.log({
             id: gone.id,
             kind: gone.kind,
             at: gone.at,
@@ -486,13 +471,13 @@ export class Edge {
       kv: this.kv,
       now: () => this.now(),
       busy: this.busy,
-      logAct: (act) => this.logAct(act),
+      logAct: (act) => this.acts.log(act),
       keep: (mark, went, at) => this.heldStore.keep(mark, went, at),
     });
     this.configStore = new ConfigStore({
       kv: this.kv,
       now: () => this.now(),
-      audit: (entry) => this.audit(entry),
+      audit: (entry) => this.acts.audit(entry),
       onSettingsKept: () => this.showEdge(),
     });
     this.machines = new MachineStore({
@@ -501,7 +486,7 @@ export class Edge {
       direct: this.direct,
       transport: this.transport,
       fetchImpl: this.fetchImpl,
-      audit: (entry) => this.audit(entry),
+      audit: (entry) => this.acts.audit(entry),
       config: () => this.config(),
       mine: (cfg) => this.mine(cfg),
       ready: () => this.ready(),
@@ -529,26 +514,26 @@ export class Edge {
         now: () => this.now(),
         busy: this.busy,
         busyIds: this.busyIds,
-        doing: this.doing,
+        doing: this.acts.doing,
         ready: () => this.ready(),
         config: () => this.config(),
         primary: (cfg) => this.primary(cfg),
         mine: (cfg) => this.mine(cfg),
         does: (kind) => this.does(kind),
         readyAt: (kind) => this.heldReadyAt(kind),
-        logAct: (act) => this.logAct(act),
-        audit: (entry) => this.audit(entry),
-        actedIndex: (id) => this.actedIndex(id),
+        logAct: (act) => this.acts.log(act),
+        audit: (entry) => this.acts.audit(entry),
+        actedIndex: (id) => this.acts.actedIndex(id),
         onHeldSaved: () => this.showEdge(),
-        once: (id, kind, work) => this.once(id, kind, work),
+        once: (id, kind, work) => this.acts.once(id, kind, work),
         directAct: (kind, args, by, via, id) => this.directAct(kind, args, by, via, id),
         knownMachines: () => this.knownMachines(),
         schedule: (cfg) => this.wake.schedule(cfg),
         reread: (names, cfg) => this.reread(names, cfg),
         take: (sections) => this.take(sections),
         acceptHostActs: async (acts) => {
-          this.hostActs = acts.slice(0, ACTS_KEPT);
-          await this.showActs();
+          this.acts.noteHostActs(acts);
+          await this.acts.show();
         },
       },
       this.relays,
@@ -831,62 +816,6 @@ export class Edge {
     this.docs.extra("edge", { held: this.heldStore.heldCount(), primary: this.primary(await this.config()) });
   }
 
-  /** What the owner did lately: this side's own record (what it ran or
-   * is holding) together with the host's, newest first. */
-  private async showActs(): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    const merged = [...this.ownActs, ...this.hostActs.filter((h) => !this.ownActs?.some((o) => o.id === h.id))];
-    merged.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    this.docs.restoreActs(merged);
-  }
-
-  private async logAct(act: Act): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    this.ownActs = [act, ...this.ownActs.filter((a) => a.id !== act.id)].slice(0, ACTS_KEPT);
-    await this.actRecords.save(this.ownActs);
-    await this.showActs();
-  }
-
-  private async dropAct(id: string): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    this.ownActs = this.ownActs.filter((a) => a.id !== id);
-    await this.actRecords.save(this.ownActs);
-    await this.showActs();
-  }
-
-  /** One entry in the audit log. The log is kept one entry per key
-   * under its number (`audit:<n>`), with the next number kept beside
-   * it: an event writes its entry and the number, and forgets the
-   * entry that fell out of the kept window — never the whole log
-   * (#14960). What an older copy kept as one array under "audit" is
-   * taken in on first use and kept the new way from then on. */
-  private async audit(entry: Record<string, unknown>): Promise<void> {
-    if (this.auditNext === null) this.auditNext = await this.auditStart();
-    const at = this.auditNext;
-    await this.kv.put(`audit:${at}`, entry);
-    await this.kv.put("audit:next", at + 1);
-    this.auditNext = at + 1;
-    const out = at - AUDIT_KEPT;
-    if (out >= 0) await this.kv.delete(`audit:${out}`);
-  }
-
-  /** The number the next audit entry takes: the one kept beside the
-   * entries, or, for a log an older copy kept as one array, the
-   * count of its kept entries once they are kept the new way. */
-  private async auditStart(): Promise<number> {
-    const next = await this.kv.get("audit:next");
-    if (typeof next === "number") return next;
-    const legacy = await this.kv.get("audit");
-    if (Array.isArray(legacy)) {
-      const kept = legacy.slice(-AUDIT_KEPT) as Record<string, unknown>[];
-      for (let i = 0; i < kept.length; i++) await this.kv.put(`audit:${i}`, kept[i]);
-      await this.kv.put("audit:next", kept.length);
-      await this.kv.delete("audit");
-      return kept.length;
-    }
-    return 0;
-  }
-
   private async ready(): Promise<void> {
     // After a restart: the held count and the record of what was done
     // are read back before the first document is built.
@@ -895,7 +824,7 @@ export class Edge {
       await this.showEdge();
     }
     if (!this.heldStore.takenLoaded()) await this.heldStore.recoverTaken();
-    if (this.ownActs === null) await this.showActs();
+    await this.acts.ensureShown();
     if (this.hostSeen === null) {
       const host = (await this.kv.get("host")) as
         | {
@@ -1357,7 +1286,7 @@ export class Edge {
     if (!direct) throw new Error("this cannot be done from here right now");
     const action = direct.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     // On the record under the name it was sent with, so the device that
     // sent it can find how it came out.
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
@@ -1396,8 +1325,8 @@ export class Edge {
       else if (kind === "intake.send")
         result = await direct.plan.intake(args, (_packet, later) => this.holdLater(later, by));
       else result = await action.run(args);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       await this.reread(action.touch, cfg);
       if (action.touch.some((n) => WATCHED.includes(n))) await this.tell(cfg).catch(() => {});
       return json({ ok: true, result });
@@ -1409,11 +1338,11 @@ export class Edge {
         // minutes, if it was only calling too often).
         this.refused.set(kind, this.now() + away);
         await this.saveAway().catch((failed) => console.error(`pm-edge: keeping what was refused: ${failed.message}`));
-        await this.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
+        await this.acts.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
         throw new HandOver((error as Error).message);
       }
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
   }
@@ -1544,8 +1473,8 @@ export class Edge {
     }
     if (fresher.length > 0) await this.docs.reread(fresher);
     if (Array.isArray((msg as { acts?: unknown }).acts)) {
-      this.hostActs = ((msg as { acts?: Act[] }).acts ?? []).slice(0, ACTS_KEPT);
-      await this.showActs();
+      this.acts.noteHostActs((msg as { acts?: Act[] }).acts ?? []);
+      await this.acts.show();
     }
 
     // What became of the held actions the host was given.
@@ -1570,13 +1499,13 @@ export class Edge {
         forKid: kid,
         for: done.for,
       } satisfies Acted);
-      await this.actedIndex(done.id);
+      await this.acts.actedIndex(done.id);
       settled = true;
       if (ack.ok) {
-        await this.dropAct(done.id); // the host's own record shows it done
+        await this.acts.drop(done.id); // the host's own record shows it done
         did.push(done.kind);
       } else {
-        await this.logAct({
+        await this.acts.log({
           id: done.id,
           kind: done.kind,
           at: done.at,
@@ -1751,7 +1680,7 @@ export class Edge {
         forKid: kid,
         for: command.for,
       } satisfies Acted);
-      await this.actedIndex(command.id);
+      await this.acts.actedIndex(command.id);
     }
     if (bound) await this.heldStore.saveHeld();
     if (marked) await this.heldStore.saveHanded();
@@ -1927,7 +1856,7 @@ export class Edge {
     if (path === "/.well-known/assetlinks.json" && method === "GET") return json(assetLinks(cfg));
     // Not behind the sign-in, and checked here instead: a linked phone.
     if (path === `${BASE}/device/link` && method === "POST") {
-      return deviceLink(req, this.phones, (entry) => this.audit(entry));
+      return deviceLink(req, this.phones, (entry) => this.acts.audit(entry));
     }
     if (path === `${BASE}/device/summary` && method === "GET") return deviceSummary(req, this.docs, this.phones);
 
@@ -2287,7 +2216,7 @@ export class Edge {
             }
             if (!clear) return this.heldStore.keep(newer);
             try {
-              return await this.once(id, kind, () =>
+              return await this.acts.once(id, kind, () =>
                 this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
               );
             } catch (error) {
@@ -2298,7 +2227,7 @@ export class Edge {
             }
           } else {
             try {
-              return await this.once(id, kind, () =>
+              return await this.acts.once(id, kind, () =>
                 this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
               );
             } catch (error) {
@@ -2382,7 +2311,7 @@ export class Edge {
             relays: 0,
             ...relayFor,
           } satisfies Acted);
-          await this.actedIndex(id);
+          await this.acts.actedIndex(id);
         }
         // What may be done late goes behind anything already waiting
         // for a machine that is about the same thing. Sent straight to
@@ -2433,7 +2362,7 @@ export class Edge {
           // taken to have set off once already).
           const relays = (record?.state === "given" ? (record.relays ?? 1) : 0) + 1;
           await this.kv.put(`a:${id}`, { at: this.now(), kind, state: "given", relays, ...relayFor } satisfies Acted);
-          await this.actedIndex(id);
+          await this.acts.actedIndex(id);
         }
         const relayId = id ?? crypto.randomUUID();
         const relayToken = crypto.randomUUID();
@@ -2474,89 +2403,10 @@ export class Edge {
           holdable: HOLDABLE.has(kind),
         });
       }
-      return await this.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
+      return await this.acts.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
     } catch (error) {
-      return this.failed(error, `${method} ${path}`);
+      return this.acts.failed(error, `${method} ${path}`);
     }
-  }
-
-  /** What a thrown error is answered with. */
-  private failed(error: unknown, what: string): Response {
-    if (error instanceof OpError) return json({ ...error.said, error: error.message }, error.status);
-    console.error(`pm-edge: ${what}: ${(error as Error).message}`);
-    return json({ error: "the edge could not do that" }, 500);
-  }
-
-  /** Do something once under the name the device sent it with. A device
-   * that is offline keeps what the owner did and sends it when it is
-   * connected again, and sends it again if it never heard back: the
-   * second arrival is answered from what was written down, not done
-   * again. With no name it is simply done. `work` may hand the action
-   * over to a machine (HandOver): then nothing was done here, nothing
-   * is written down, and the machine keeps its own record under the
-   * same name. */
-  private async once(id: string | null, kind: string, work: () => Promise<Response>): Promise<Response> {
-    if (id === null) return work();
-    // Taken for doing here and now, before anything is waited for: of
-    // two arrivals under one name, only one can take it.
-    if (this.doing.has(id)) return json({ error: "This is still being done.", running: true }, 409);
-    this.doing.add(id);
-    const key = `a:${id}`;
-    try {
-      const before = ((await this.kv.get(key)) as Acted | undefined) ?? null;
-      if (before?.state === "done") return json({ ...before.body, again: true }, before.status ?? 200);
-      if (before?.state === "running") {
-        // Started, and not by this object (it would hold the name):
-        // one that was put away before it ended. Whether it happened
-        // is not known, and doing it again could do it twice.
-        const body = { error: RESTARTED };
-        await this.kv.put(key, { at: this.now(), kind, state: "done", status: 502, body } satisfies Acted);
-        return json({ ...body, again: true }, 502);
-      }
-      await this.kv.put(key, { at: this.now(), kind, state: "running" } satisfies Acted);
-      await this.actedIndex(id);
-      let res: Response;
-      try {
-        res = await work();
-      } catch (error) {
-        if (error instanceof HandOver) {
-          await this.kv.delete(key);
-          throw error;
-        }
-        res = this.failed(error, `${kind} (${id})`);
-      }
-      const body = (await res
-        .clone()
-        .json()
-        .catch(() => null)) as Record<string, unknown> | null;
-      const small = body !== null && JSON.stringify(body).length <= ACTED_BODY_CHARS;
-      await this.kv.put(key, {
-        at: this.now(),
-        kind,
-        state: "done",
-        status: res.status,
-        // An answer too long to keep is kept as how it went, without what it said.
-        body: small ? body : res.ok ? { ok: true, result: null } : { error: "it could not be done" },
-      } satisfies Acted);
-      return res;
-    } finally {
-      this.doing.delete(id);
-    }
-  }
-
-  /** Note a name as used, and forget the ones that are too old or too many. */
-  private async actedIndex(id: string): Promise<void> {
-    const now = this.now();
-    // Once in the list, however often it is noted (a name given to a
-    // machine after this side was turned away is noted twice).
-    const index = (((await this.kv.get("acted")) as { id: string; at: number }[] | undefined) ?? []).filter(
-      (entry) => entry.id !== id,
-    );
-    index.push({ id, at: now });
-    const keep = index.filter((entry) => now - entry.at < ACTED_FOR_MS).slice(-ACTED_KEPT);
-    const kept = new Set(keep.map((entry) => entry.id));
-    for (const entry of index) if (!kept.has(entry.id)) await this.kv.delete(`a:${entry.id}`);
-    await this.kv.put("acted", keep);
   }
 
   /** An action this side runs itself, recorded before and after. */
@@ -2569,12 +2419,12 @@ export class Edge {
   ): Promise<Response> {
     const action = this.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
     try {
       const result = await action.run(args, by);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       const cfg = await this.config();
       // A device has just subscribed: take stock now, so that it is told
       // of what changes from here on and not of what was already there.
@@ -2584,8 +2434,8 @@ export class Edge {
       await this.wake.schedule(cfg).catch(() => {});
       return json({ ok: true, result });
     } catch (error) {
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
   }
