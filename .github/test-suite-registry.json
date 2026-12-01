@@ -3639,6 +3639,27 @@
       "notes": "Registered by #17972: the drift-issue finder suite (stubbed gh, no credentials) was already wired in the bws-freshness.yml fixture-tests job (nightly schedule + dispatch; scheduled main run green 2026-11-30T19:29:37Z, run 46495796990, Actions API read by lane 0900-IJ) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this lib/ family. The workflow's live-check job stays deliberately disabled pending a BWS-holding runner (#5451) and is not part of this entry. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "ci.nix-ci-shell-checks",
+      "paths": [
+        ".github/scripts/check-openclaw-unit-wants.test.sh",
+        "home/common/opencode-deploy.test.sh",
+        "home/openclaw/comment-loop/pilot-loop-prefilter.test.sh"
+      ],
+      "invocation": ".github/scripts/check-openclaw-unit-wants.test.sh && bash home/common/opencode-deploy.test.sh && home/openclaw/comment-loop/pilot-loop-prefilter.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "basic: proxy port fallbacks / Self-test the openclaw unit Wants guard + Test OpenCode unchanged-build deployment + Test the OpenClaw comment-loop pre-filter",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17973,
+        2581
+      ],
+      "notes": "Added by #17973: the three shell suites run as steps of the nix-ci.yml proxy-port-fallbacks job (the job's nixos/home steps are registered as nixos.home.shell-checks; these three were never entered in any status) — the openclaw unit-Wants guard self-test (#2581), the OpenCode unchanged-build deployment test, and the OpenClaw comment-loop pre-filter test; the same steps also run in the PR-event copy proxy-port-fallbacks.yml. Workflow state active and latest main run 46516317889 (2026-11-30T21:23:59Z) concluded success, read firsthand from the Actions API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.private-laptop-bridge.bootstrap-smoke",
       "paths": ["pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs"],
       "invocation": "node --test --test-reporter=spec pm-stack/private-laptop-bridge/bootstrap-smoke.test.mjs",
