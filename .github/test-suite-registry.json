@@ -1933,7 +1933,11 @@
       "paths": [
         "pkgs/cold-store-reaper/worker/test/run-local-proof.mjs",
         "pkgs/cold-store-reaper/worker/test/range-ignored.test.mjs",
-        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs"
+        "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/job-body.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/token-response-properties.test.mjs",
+        "pkgs/cold-store-reaper/worker/test/version-route.test.mjs"
       ],
       "invocation": "cd pkgs/cold-store-reaper/worker && npm ci && npm test",
       "venue": {
