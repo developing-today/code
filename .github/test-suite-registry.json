@@ -2937,6 +2937,26 @@
         17915
       ],
       "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all — the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.archer-slack",
+      "paths": [
+        "pkgs/fleet/archer-slack/collector/test_collector.py",
+        "pkgs/fleet/archer-slack/puller/test_puller.py"
+      ],
+      "invocation": "python3 -I pkgs/fleet/archer-slack/collector/test_collector.py && python3 -I pkgs/fleet/archer-slack/puller/test_puller.py (per-file runs inside the fleet-python-tests step)",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "test / pkgs/fleet Python suites (#17753)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17753,
+        17921
+      ],
+      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
