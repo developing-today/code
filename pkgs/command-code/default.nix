@@ -89,7 +89,7 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  npmDepsHash = "sha256-O26s3wacBsiSoC6FhjrHj+fkDacKkIjGJi2XZ9LjDCc=";
 
   npmFlags = [
     "--ignore-scripts"
