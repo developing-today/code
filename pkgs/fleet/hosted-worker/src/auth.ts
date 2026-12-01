@@ -35,6 +35,7 @@
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
+import type { DecisionsStore } from "./decisions-door.ts";
 import { FailClosed } from "./errors.ts";
 import type {
   GitHubBodyEditor,
@@ -148,6 +149,10 @@ export interface AuthDeps {
    * current from the vaults. Absent → the secrets door fails
    * closed with 503, like unconfigured auth. */
   secretsStore?: SecretsStore;
+  /** The decisions door's store (#18224, src/decisions-door.ts):
+   * the hosted decision-set records. Absent → the decisions door
+   * fails closed with 503, like unconfigured auth. */
+  decisionsStore?: DecisionsStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

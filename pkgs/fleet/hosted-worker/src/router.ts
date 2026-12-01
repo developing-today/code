@@ -12,7 +12,10 @@
 // (#12590): GitHub deliveries hold no fleet credential, so that
 // route is reachable without one and its handler authenticates
 // each delivery by its HMAC signature instead (failing closed:
-// 503 unconfigured, 401 unverified). Every other route requires
+// 503 unconfigured, 401 unverified) — plus the decisions door's
+// set pages (#18224): a page's authority is its per-set token,
+// which its handlers check themselves (403, showing nothing,
+// without it). Every other route requires
 // auth, including unknown paths' absence: an unmatched path is a
 // plain 404 and advertises nothing about the doors.
 
@@ -21,6 +24,7 @@ import { buildCapabilitiesDocument } from "./capabilities.ts";
 import { FailClosed } from "./errors.ts";
 import { buildHealthDocument, versionAnswer } from "./health.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
+import { DECISIONS_ROUTES as decisionsRoutes } from "./routes/decisions.ts";
 import { routes as ingestionRoutes } from "./routes/ingestion.ts";
 import { routes as kvRoutes } from "./routes/kv.ts";
 import { routes as queryRoutes } from "./routes/query.ts";
@@ -86,6 +90,7 @@ export const ROUTES: RouteDef[] = [
   ...bridgeRoutes,
   ...kvRoutes,
   ...secretsRoutes,
+  ...decisionsRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {
