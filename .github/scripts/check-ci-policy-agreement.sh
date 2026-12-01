@@ -35,6 +35,18 @@ REGISTRY=(
   "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
 )
 
+# Sanctioned push exceptions: workflows whose non-main push trigger is
+# sanctioned by name in ci-policy.md. Exactly one entry:
+# rebuild-flake-lock.yml is not CI — it is the automation half of the
+# laptop repo-keeper handoff (#12520), and a push to rebuild/** is its
+# input mechanism (sanction recorded in ci-policy.md, 2026-12-01,
+# #17965). Its PR-trigger check below still applies; only the
+# push-target check is excepted. Any other workflow declaring a
+# non-main push still fails.
+SANCTIONED_PUSH_EXCEPTIONS=(
+  "rebuild-flake-lock.yml"
+)
+
 # Waivers: workflow-file|tier-leg|phase issue. Each waiver records a
 # Phase 2-3 disagreement of #7089 that awaits Drew's
 # re-arm-vs-dispatch-only ruling; it is not a disposition. When a
@@ -843,10 +855,18 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   if printf '%s\n' "$triggers" | grep -qx push; then
     # Deliberately accept only canonical branches: [main]. Reject broad branches,
     # ignored branches, tag pushes and unfiltered/inline push events.
-    block="$(awk '/^  push:/ {p=1;next} p && /^  [a-z_]+:/ {exit} p && /^[^ #]/ {exit} p {print}' "$wf")"
-    if ! printf '%s\n' "$block" | grep -Eq '^    branches: \[main\][[:space:]]*(#.*)?$' || printf '%s\n' "$block" | grep -Eq '^    (tags|tags-ignore|branches-ignore):'; then
-      echo "::error::push must target only branches: [main], without tag filters: $wf"
-      fail=1
+    sanctioned=0
+    for ex in "${SANCTIONED_PUSH_EXCEPTIONS[@]}"; do
+      if [ "$ex" = "$(basename "$wf")" ]; then
+        sanctioned=1
+      fi
+    done
+    if [ "$sanctioned" -eq 0 ]; then
+      block="$(awk '/^  push:/ {p=1;next} p && /^  [a-z_]+:/ {exit} p && /^[^ #]/ {exit} p {print}' "$wf")"
+      if ! printf '%s\n' "$block" | grep -Eq '^    branches: \[main\][[:space:]]*(#.*)?$' || printf '%s\n' "$block" | grep -Eq '^    (tags|tags-ignore|branches-ignore):'; then
+        echo "::error::push must target only branches: [main], without tag filters: $wf"
+        fail=1
+      fi
     fi
   fi
 done
