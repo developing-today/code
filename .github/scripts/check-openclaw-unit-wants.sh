@@ -62,6 +62,18 @@
 # imports the secrets, the condition may be retired (the module comment
 # says exactly that) and the check stands down on its own.
 #
+# The same script also guards the #18289 embedding dependency:
+# openclaw-embedding's ConditionPathExists does NOT fail the unit when
+# the GGUF model cache is cleared — systemd skips a condition-unmet
+# unit silently — and the gateway only Wanted the embedding unit, so
+# it started healthy with memory-lancedb pointing at a dead endpoint.
+# The fix makes the gateway Require openclaw-embedding.service and
+# adds an ExecStartPre embedding gate (marker: openclaw-embedding-gate)
+# that fails the gateway start loudly when the model file is missing
+# or the endpoint never becomes healthy. Dropping either half in a
+# clean merge would silently restore the false safeguard, so the
+# guard requires both in the gateway's block.
+#
 # Usage: check-openclaw-unit-wants.sh [repo-root]
 set -euo pipefail
 
@@ -344,9 +356,27 @@ else
   secrets_verdict="all ${total_hosts} host(s) provision the openclaw secrets; condition not required"
 fi
 
+# --- the #18289 embedding dependency ---------------------------------------
+# gateway_block was read for the secrets check above; reuse it.
+gateway_flat="$(printf '%s' "$gateway_block" | tr '\n' ' ')"
+embedding_verdict=""
+if grep -Eq 'Requires[[:space:]]*=[[:space:]]*\[[^]]*"openclaw-embedding\.service"' <<<"$gateway_flat"; then
+  embedding_verdict="gateway Requires openclaw-embedding.service"
+else
+  echo "::error::openclaw-gateway in home/openclaw/default.nix lost Requires on openclaw-embedding.service — the embedding server becomes a mere want again and the gateway can start healthy against its dead endpoint, silently losing vector recall (#18289). Restore the Requires, or deliberately change the design and this guard in the same change."
+  failed=1
+fi
+if grep -qF 'openclaw-embedding-gate' <<<"$gateway_block"; then
+  embedding_verdict="${embedding_verdict:+$embedding_verdict; }ExecStartPre embedding gate present"
+else
+  echo "::error::openclaw-gateway in home/openclaw/default.nix lost the ExecStartPre embedding gate (marker: openclaw-embedding-gate) — a condition-skipped embedding unit does not fail a requiring gateway by itself, so without the gate a cleared GGUF cache again degrades memory-lancedb silently (#18289). Restore the gate, or deliberately change the design and this guard in the same change."
+  failed=1
+fi
+
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
 
 echo "openclaw proxy Wants guard: ${#consumers[@]} consumers, ${checked} proxy dependencies, all sanctioned (${#proxy_units[@]} proxy units in the universe)."
 echo "openclaw secrets condition guard (#2875): ${secrets_verdict}."
+echo "openclaw embedding dependency guard (#18289): ${embedding_verdict}."
