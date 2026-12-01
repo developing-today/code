@@ -1149,9 +1149,10 @@
       "id": "github-backup.worker",
       "paths": [
         "infra/github-backup/worker/test/index.test.mjs",
-        "infra/github-backup/worker/test/release-version.test.mjs"
+        "infra/github-backup/worker/test/release-version.test.mjs",
+        "infra/github-backup/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs",
+      "invocation": "node --test infra/github-backup/worker/test/index.test.mjs infra/github-backup/worker/test/release-version.test.mjs infra/github-backup/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "Run the github-backup Worker tests (node --test)",
