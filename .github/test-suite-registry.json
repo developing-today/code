@@ -1810,6 +1810,29 @@
       "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot)."
     },
     {
+      "id": "atlas-search.python",
+      "paths": [
+        "pkgs/atlas-search/tests/test_branch_concurrency.py",
+        "pkgs/atlas-search/tests/test_eval3_log_hygiene.py",
+        "pkgs/atlas-search/tools/tests/test_atlas_census.py",
+        "pkgs/atlas-search/tools/tests/test_disclosure.py",
+        "pkgs/atlas-search/tools/tests/test_embed_storage_bench.py",
+        "pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py",
+        "pkgs/atlas-search/eval/test_session_cooccurrence.py",
+        "pkgs/atlas-search/docs/test_book_coverage.py"
+      ],
+      "invocation": "python3 -I pkgs/atlas-search/tests/test_branch_concurrency.py (per-file; eval/test_session_cooccurrence.py and docs/test_book_coverage.py run unisolated by path; numpy installed first)",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-python-tests.yml",
+        "job_step": "atlas-search-python-tests / unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17778, 17881, 17891],
+      "notes": "Registered by #17891: the atlas-search Python suites were wired in atlas-search-python-tests.yml (#17778; docs/test_book_coverage.py added by #17881) but had no registry entry in any status — only atlas-search.rust was registered — so the suites were invisible to the registry while check-suite-registry.sh read clean. The workflow asserts each suite file exists before running it. Named exclusion: tests/test_github_comments_checkpoint.py is an oracle script wired in atlas-search-pr.yml (#17794), not this venue, and is not in this entry's paths. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "fleet.rust",
       "paths": ["pkgs/fleet/crates/**/src/**", "pkgs/fleet/crates/*/tests/*.rs"],
       "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked",
