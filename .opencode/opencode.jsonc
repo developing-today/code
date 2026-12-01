@@ -368,6 +368,19 @@
   // credential-store row (integrationID commandcode) already exists.
   // The 2026-11-16 interim restore condition above is superseded by
   // this direct order.
+  // 2026-11-30 (Drew, direct order): the Meta pool is RETIRED —
+  // "_muse" (muse-direct, the plan door) joins the list below;
+  // "meta" (the PAYG key door) has sat in it since 2026-11-04.
+  // Disabled but KEPT: both definitions, every route seat, and
+  // the muse credential wiring stay in place exactly as they
+  // are, so re-enabling the pool is this one flip (delete
+  // "_muse" from the list) plus the provider's own sign-in.
+  // The plan had already lapsed (dev.meta.ai session expired
+  // 2026-11-25, code#15114); Drew ruled the re-login is not
+  // wanted. The Meta quota keeper is disabled the same
+  // keep-the-definition way in
+  // pm-stack/aggregator/systemd/quota-gatherer.service
+  // (META_RENEWAL_DISABLED=1).
   "disabled_providers": [
     "google",
     "google-vertex",
@@ -376,7 +389,8 @@
     "huggingface",
     "github-copilot",
     "cloudflare-workers-ai",
-    "meta"
+    "meta",
+    "_muse"
   ],
   // 2026-11-03 (Drew): muse, antigravity-ls, antigravity-agy, code-design,
   // design-code, cloudflare-gateway and chatgpt left this list together with
