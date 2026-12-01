@@ -338,3 +338,77 @@ func TestReplayTruncatedTraceFailsTheCall(t *testing.T) {
 	}
 	_ = c.Close()
 }
+
+func TestRecordReplayCausalOrderUnderConcurrentLoad(t *testing.T) {
+	// Oracle: across 25 back-to-back record+replay rounds (both full echo
+	// sessions via RecordTransport and immediate post-dial RedactedTrace()
+	// captures without Close()), frame 0 MUST ALWAYS be TraceSend
+	// (server/discover) strictly preceding frame 1 TraceRecv (server/discover),
+	// and every captured trace MUST replay deterministically with Finish()==nil.
+	const rounds = 25
+	for i := 0; i < rounds; i++ {
+		// 1. Full recorded echo session + replay + Finish()
+		trace, wantFirst, wantSecond := recordSession(t)
+		if len(trace.Frames) < 2 {
+			t.Fatalf("round %d: recorded only %d frames", i, len(trace.Frames))
+		}
+		if trace.Frames[0].Dir != mcpclient.TraceSend || !strings.Contains(string(trace.Frames[0].Msg), `"server/discover"`) {
+			t.Fatalf("round %d: frame[0] = %s %s, want TraceSend server/discover", i, trace.Frames[0].Dir, trace.Frames[0].Msg)
+		}
+		if trace.Frames[1].Dir != mcpclient.TraceRecv {
+			t.Fatalf("round %d: frame[1] = %s %s, want TraceRecv reply to server/discover", i, trace.Frames[1].Dir, trace.Frames[1].Msg)
+		}
+		rt := NewReplayTransport(trace)
+		c := dialReplayClient(t, rt)
+		gotFirst, gotSecond := runEchoSession(t, c)
+		if err := c.Close(); err != nil {
+			t.Fatalf("round %d replay Close: %v", i, err)
+		}
+		if string(gotFirst) != string(wantFirst) || string(gotSecond) != string(wantSecond) {
+			t.Fatalf("round %d replay mismatch: got %s/%s want %s/%s", i, gotFirst, gotSecond, wantFirst, wantSecond)
+		}
+		if err := rt.Finish(); err != nil {
+			t.Fatalf("round %d replay Finish: %v", i, err)
+		}
+
+		// 2. Immediate RedactedTrace() right after dial + single CallTool (no Close() first)
+		// exercises probe.go sendDone join + RecordTransport slot commit together.
+		capClient := dialReplayClientWithOptions(t, newReplayFakeServer(), true)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if _, err := capClient.CallTool(ctx, "echo", map[string]any{"message": "hello"}); err != nil {
+			cancel()
+			_ = capClient.Close()
+			t.Fatalf("round %d capture CallTool: %v", i, err)
+		}
+		redacted, err := capClient.RedactedTrace()
+		if err != nil {
+			cancel()
+			_ = capClient.Close()
+			t.Fatalf("round %d RedactedTrace: %v", i, err)
+		}
+		if len(redacted.Frames) < 2 || redacted.Frames[0].Dir != mcpclient.TraceSend ||
+			!strings.Contains(string(redacted.Frames[0].Msg), `"server/discover"`) ||
+			redacted.Frames[1].Dir != mcpclient.TraceRecv {
+			cancel()
+			_ = capClient.Close()
+			t.Fatalf("round %d immediate RedactedTrace causal order violated: frames=%+v", i, redacted.Frames)
+		}
+		rt2 := NewReplayTransport(redacted)
+		rep2 := dialReplayClient(t, rt2)
+		if _, err := rep2.CallTool(ctx, "echo", map[string]any{"message": "hello"}); err != nil {
+			cancel()
+			_ = rep2.Close()
+			_ = capClient.Close()
+			t.Fatalf("round %d immediate replay CallTool: %v", i, err)
+		}
+		if err := rt2.Finish(); err != nil {
+			cancel()
+			_ = rep2.Close()
+			_ = capClient.Close()
+			t.Fatalf("round %d immediate replay Finish: %v", i, err)
+		}
+		_ = rep2.Close()
+		_ = capClient.Close()
+		cancel()
+	}
+}
