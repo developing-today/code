@@ -146,6 +146,59 @@ test("config: TENANCY_EXTRA_JSON alone configures service auth (#17074)", async 
   assert.equal(hit?.bindingId, BINDING_B);
 });
 
+test("config: TENANCY_EXTRA_2_JSON alone configures service auth (#17141)", async () => {
+  // Oracle (#17141): the second extra source is a full tenancy
+  // source in its own right — with neither the primary fixture nor
+  // the first extra present, a token recorded only there resolves
+  // through the config-built directory.
+  const extra2 = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("door-token-17141"),
+        binding_id: BINDING_B,
+        routes: ["secrets"],
+        active: true,
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_2_JSON: extra2 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex("door-token-17141"));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["secrets"]);
+});
+
+test("config: the second extra source adds records without shadowing the first (#17141)", async () => {
+  // Oracle (#17141): sources compose in precedence order — a token
+  // recorded only in the first extra still resolves when the second
+  // extra is present, a token recorded only in the second resolves
+  // too, and on a shared digest the earlier source's record stands.
+  const BINDING_C = "cccccccccccccccccccccccccccccccc";
+  const shared = await sha256Hex("shared-token-17141");
+  const extra = JSON.stringify({
+    service_tokens: [
+      { sha256: await sha256Hex("queue-token-17141"), binding_id: BINDING_B, routes: ["queue"], active: true },
+      { sha256: shared, binding_id: BINDING_B, routes: ["queue"], active: true },
+    ],
+  });
+  const extra2 = JSON.stringify({
+    service_tokens: [
+      { sha256: await sha256Hex("secrets-token-17141"), binding_id: BINDING_C, routes: ["secrets"], active: true },
+      { sha256: shared, binding_id: BINDING_C, routes: ["secrets"], active: true },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_JSON: extra, TENANCY_EXTRA_2_JSON: extra2 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const queueHit = await config.tenancy?.findServiceToken(await sha256Hex("queue-token-17141"));
+  assert.equal(queueHit?.bindingId, BINDING_B);
+  const secretsHit = await config.tenancy?.findServiceToken(await sha256Hex("secrets-token-17141"));
+  assert.equal(secretsHit?.bindingId, BINDING_C);
+  assert.deepEqual(secretsHit?.routes, ["secrets"]);
+  const sharedHit = await config.tenancy?.findServiceToken(shared);
+  assert.equal(sharedHit?.bindingId, BINDING_B);
+  assert.deepEqual(sharedHit?.routes, ["queue"]);
+});
+
 test("config: a malformed extra source never unconfigures the primary (#17074)", async () => {
   // Oracle (#17074): each source fails on its own — a malformed
   // extra contributes nothing and the primary's records still

@@ -47,6 +47,16 @@ export interface HostedEnv {
    * rewriting the primary fixture, whose contents are not readable
    * back from the Worker. Never logged; health reports booleans. */
   TENANCY_EXTRA_JSON?: string;
+  /** Second additive tenancy source (#17141): the same fixture
+   * shape, consulted after TENANCY_EXTRA_JSON (earlier sources win
+   * on a key collision). It exists because the first extra source's
+   * full contents are not recoverable — it carries records issued
+   * by earlier slices, not all of whose hash records were preserved
+   * — so a later issuance must never rewrite it blind. Records
+   * issued from #17141 on are recorded here instead, and revoking
+   * one touches only this source. A secret, set per issuance;
+   * never logged; health reports booleans. */
+  TENANCY_EXTRA_2_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -366,12 +376,12 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     : null;
 
   // Tenancy sources in precedence order: the primary fixture, then
-  // the additive extra source (#17074). A malformed source is a
-  // configuration failure for that source only — it contributes no
-  // records; if no source parses, tenancy stays null so auth fails
-  // closed and health shows tenancy unconfigured.
+  // the additive extra sources (#17074, #17141). A malformed source
+  // is a configuration failure for that source only — it
+  // contributes no records; if no source parses, tenancy stays null
+  // so auth fails closed and health shows tenancy unconfigured.
   const tenancyDirs: TenancyDirectory[] = [];
-  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON]) {
+  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON, env.TENANCY_EXTRA_2_JSON]) {
     if (!raw) continue;
     try {
       tenancyDirs.push(parseTenancyFixture(raw));

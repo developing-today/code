@@ -76,6 +76,10 @@ Configuration is by name only. The environment names are verified in
 source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
 collision, so issuance and revocation never rewrite the primary),
+`TENANCY_EXTRA_2_JSON` (the second additive source, #17141: records
+issued from the secrets-door deployment on, consulted last — a new
+issuance generation opens a new source rather than rewriting an
+older one whose full contents cannot be read back),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
@@ -314,7 +318,7 @@ production has replaced so far:
 | `FixtureSessionRegistry`                                                                                                       | The session registry's production store                                                                                                                                    |
 | `FixtureMetadataStore`                                                                                                         | The #9074 metadata database                                                                                                                                                |
 | `FixtureQueueStore`                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` source for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` and `TENANCY_EXTRA_2_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
 `wrangler.toml` declares the `QUEUE_D1` binding and the bridge
 service binding; it declares no KV, R2, Durable Objects or queues,
