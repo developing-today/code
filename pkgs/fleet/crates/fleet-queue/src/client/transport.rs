@@ -1248,6 +1248,30 @@ mod bounded_tests {
     }
 
     #[test]
+    fn hosted_response_plumbing_refusals_are_errs() {
+        // Oracle (#18230, salvaged from superseded PR #18251):
+        // a 401 and a >= 400 plumbing refusal from the hosted door
+        // come back as Err carrying the same text the pre-#18230
+        // code died with, so the last-leg surface is unchanged
+        // while a door-first caller can fall back to the native
+        // legs instead of dying on a door-side refusal.
+        let out = finish_hosted_response(401, "{}", "https://door.example");
+        assert!(
+            matches!(&out, Err(e) if e.contains("rejected the service token")),
+            "{out:?}"
+        );
+        let out = finish_hosted_response(
+            503,
+            "{\"error\":\"queue_store_not_configured\"}",
+            "https://door.example",
+        );
+        assert!(
+            matches!(&out, Err(e) if e.contains("HTTP 503") && e.contains("queue_store_not_configured")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
     fn hosted_route_refuses_native_only_verbs_by_name() {
         // Oracle (#17074): /claim-flow is a native-broker
         // composite with no hosted counterpart; the hosted route
