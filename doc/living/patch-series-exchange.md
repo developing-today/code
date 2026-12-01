@@ -1,7 +1,7 @@
 ---
 created: 2026-12-01
 last-modified: 2026-12-01
-revision: 1
+revision: 2
 ---
 
 # Patch-series exchange
@@ -101,6 +101,60 @@ inside their commits.
   the body and the other side's unique sections are spliced in
   verbatim, disclosed in the PR body.
 
+## Review addendum (2026-12-01): the producer-side workflow writeup
+
+After the first run, the authoring side wrote up its own workflow
+design (a `gdrive-patch-pr-series` skill: producer sync script,
+stacked per-slice PRs, a Drive-side merge ledger). Reviewed against
+the two landings above, item by item. The reconciled workflow now
+also lives as the fleet pool skill `gdrive-patch-series`; this
+addendum is the decision record.
+
+**Adopted:**
+
+- **The manifest SELF trick.** The final commit touches only the
+  manifest files and records `"head_sha": "SELF"` — a file cannot
+  contain its own commit's SHA, so the literal SELF plus a
+  deterministic subject makes the last patch's filename predictable;
+  the real head SHA is read from the patch's `From` header.
+- **Verify-only replay.** Before any branch work, the landing side
+  downloads read-only and replays the whole series with
+  `git am --3way` in a throwaway worktree on the stated base.
+- **rerere + lockfile rule.** Producers enable `rerere`; lockfiles
+  are never hand-merged — take the rebasing side's version during a
+  rebase, then regenerate cleanly.
+
+**Rejected (with the evidence):**
+
+- **Stacked per-slice PRs with base retargeting.** Neither landing
+  used them; both series landed whole as one PR each by merge-up.
+  A series is one body of work by one author and is reviewed whole;
+  stacked PRs multiply review surface and retarget churn for no
+  landing benefit. Slice groupings in a manifest remain welcome as
+  documentation.
+- **Squash-merge recovery machinery** (`rebase --onto` transplants
+  keyed to squash landings). This repo lands with merge commits
+  only — both series did (`2e1979e60`, `c16f81ce`) — so the case
+  cannot arise; do not design around it, and never squash a series
+  PR to make it arise.
+- **In-place mutation of a published folder** (update files in
+  place preserving Drive IDs; trash stale higher-numbered patches
+  after rebases). Publication is an event: the published series is
+  immutable (the one hard rule, above). A re-publication is a new
+  version in a new folder; a superseded generation is retired whole
+  or marked `superseded` — never edited piecemeal under the landing
+  side.
+- **A merge ledger written back to Drive.** The landing side never
+  writes to the transport folder. GitHub is the record: the PR, its
+  body, and the merge commit carry the landing; a second ledger on
+  Drive can only drift from them.
+- **Manifest `Fixes`/`Closes` links.** Manifest issue references
+  are `Refs` only, converted to `Closes` by the landing side one by
+  one after verification. Series A's slice PR-13 carried
+  "Fixes #176" for an issue that is an unrelated Nix Playwright
+  tracker — mechanical conversion would have closed the wrong
+  issue.
+
 ## Evidence: the first run (2026-11-30 – 2026-12-01)
 
 - **Series A** (Drive folder `feat-id-multiplatform-suite`, 21 patches):
@@ -126,3 +180,4 @@ inside their commits.
 ## Change log
 
 - r1 (2026-12-01): Document created from the first patch-series exchange (Series A PR #18145; Series B PR #18154): the immutability rule, the authoring-side manifest and rebase duties, the landing-side merge-up procedure with the prefix + send-back fallback, and the rebase/merge-up sync split.
+- r2 (2026-12-01): Review addendum — the producer-side workflow writeup reconciled against the landings: SELF manifest trick, verify-only replay, and rerere/lockfile rule adopted; stacked per-slice PRs, squash-merge machinery, in-place folder mutation, Drive merge ledger, and manifest Fixes/Closes rejected with evidence.
