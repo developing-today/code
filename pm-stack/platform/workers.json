@@ -156,7 +156,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Deployed by #14870 (2026-11-25) via Cloudflare versions with the queue door on the fleet-queue D1 database. The other doors' production wiring (RP issuer, tenancy DB, GitHub App material) is still owned elsewhere; until it lands they fail closed. Its queue door is how the edge will file, cancel and unblock tasks with no machine.",
-      "lastDeployedCommit": "56bc5da9567012937d3ee2edee7c355e7370e232"
+      "lastDeployedCommit": "b0337f29570df633495c21e6c415afc49aff4416"
     },
     {
       "name": "fleet-conductor-hosted",
