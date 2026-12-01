@@ -84,6 +84,7 @@ pub mod talk_page;
 pub mod thread_resolution;
 pub mod thread_text;
 pub mod turso;
+pub mod vector_envelope;
 pub mod vector_job;
 
 pub use store::STORE_PATH;
