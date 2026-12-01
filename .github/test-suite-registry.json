@@ -3700,6 +3700,41 @@
       "status": "mapped",
       "related_issues": [17980],
       "notes": "Registered by #17980: the smoke upload / provenance contract suite was already wired in the dispatch-only private-laptop-bridge-smoke-upload.yml workflow (requires a successful smoke-init run on the same main commit) but had no registry entry in any status; checker discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this pm-stack family. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "message-bridge.worker",
+      "paths": [
+        "pkgs/message-bridge/worker/test/backup.test.mjs",
+        "pkgs/message-bridge/worker/test/bridge.test.mjs",
+        "pkgs/message-bridge/worker/test/chatgpt-site.test.mjs",
+        "pkgs/message-bridge/worker/test/console-views.test.mjs",
+        "pkgs/message-bridge/worker/test/credentials.test.mjs",
+        "pkgs/message-bridge/worker/test/do-store.test.mjs",
+        "pkgs/message-bridge/worker/test/events.test.mjs",
+        "pkgs/message-bridge/worker/test/fleet.test.mjs",
+        "pkgs/message-bridge/worker/test/notes.test.mjs",
+        "pkgs/message-bridge/worker/test/oauth.model.test.mjs",
+        "pkgs/message-bridge/worker/test/oauth.test.mjs",
+        "pkgs/message-bridge/worker/test/offers.test.mjs",
+        "pkgs/message-bridge/worker/test/pipeline.test.mjs",
+        "pkgs/message-bridge/worker/test/provisioning.test.mjs",
+        "pkgs/message-bridge/worker/test/relay.test.mjs",
+        "pkgs/message-bridge/worker/test/service-credential.test.mjs",
+        "pkgs/message-bridge/worker/test/version.test.mjs",
+        "pkgs/message-bridge/worker/test/work.test.mjs"
+      ],
+      "invocation": "node --test test/*.test.mjs (working-directory pkgs/message-bridge/worker; run as the package.nix checkPhase under nix build .#messageBridge)",
+      "venue": {
+        "workflow": ".github/workflows/message-bridge-deploy.yml",
+        "job_step": "deploy / Build and test the Worker package",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17959
+      ],
+      "notes": "Boundary-external suite: the 18-file node:test suite runs as the checkPhase of pkgs/message-bridge/worker/package.nix, exercised by message-bridge-deploy.yml's nix build step on every deploy, but it was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. The package's npm test script is the same invocation. Registered by #17959 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
