@@ -2227,8 +2227,10 @@
       "paths": [
         ".github/scripts/id-pr-checks-matrix.test.sh",
         ".github/scripts/check-id-source-snapshot.test.sh",
+        ".github/scripts/check-id-source-snapshot.sh",
         ".github/scripts/check-id-pr-checks.test.sh",
-        ".github/scripts/check-crash-gate-coverage.test.sh"
+        ".github/scripts/check-crash-gate-coverage.test.sh",
+        ".github/scripts/check-crash-gate-coverage.sh"
       ],
       "invocation": "bash .github/scripts/id-pr-checks-matrix.test.sh (per-file; check-crash-gate-coverage.test.sh is invoked directly, as id-check.yml runs them)",
       "venue": {
@@ -2276,7 +2278,9 @@
       "id": "ci.fleet-smoke-contracts",
       "paths": [
         ".github/scripts/check-fleet-smoke.test.sh",
-        ".github/scripts/check-fleet-lock.test.sh"
+        ".github/scripts/check-fleet-smoke.sh",
+        ".github/scripts/check-fleet-lock.test.sh",
+        ".github/scripts/check-fleet-lock.sh"
       ],
       "invocation": "bash .github/scripts/check-fleet-smoke.test.sh (per-file bash, as fleet-smoke.yml runs them)",
       "venue": {
@@ -2291,7 +2295,7 @@
     },
     {
       "id": "ci.fleet-rust-tests-contract",
-      "paths": [".github/scripts/check-fleet-rust-tests.test.sh"],
+      "paths": [".github/scripts/check-fleet-rust-tests.test.sh", ".github/scripts/check-fleet-rust-tests.sh"],
       "invocation": "bash .github/scripts/check-fleet-rust-tests.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-rust-tests.yml",
@@ -2305,7 +2309,7 @@
     },
     {
       "id": "ci.fleet-search-parity-contract",
-      "paths": [".github/scripts/check-fleet-search-parity.test.sh"],
+      "paths": [".github/scripts/check-fleet-search-parity.test.sh", ".github/scripts/check-fleet-search-parity.sh"],
       "invocation": "bash .github/scripts/check-fleet-search-parity.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-search-parity-guard.yml",
@@ -2333,7 +2337,7 @@
     },
     {
       "id": "ci.production-line-limit",
-      "paths": [".github/scripts/check-production-line-limit.test.sh"],
+      "paths": [".github/scripts/check-production-line-limit.test.sh", ".github/scripts/check-production-line-limit.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
       "venue": {
         "workflow": ".github/workflows/production-line-guard.yml",
@@ -2346,7 +2350,7 @@
     },
     {
       "id": "ci.root-status-files",
-      "paths": [".github/scripts/check-root-status-files.test.sh"],
+      "paths": [".github/scripts/check-root-status-files.test.sh", ".github/scripts/check-root-status-files.sh"],
       "invocation": "bash .github/scripts/check-root-status-files.test.sh",
       "venue": {
         "workflow": ".github/workflows/root-status-guard.yml",
@@ -3195,7 +3199,7 @@
     },
     {
       "id": "mcpx-fix-test-guard.shell",
-      "paths": [".github/scripts/check-mcpx-fix-test.test.sh"],
+      "paths": [".github/scripts/check-mcpx-fix-test.test.sh", ".github/scripts/check-mcpx-fix-test.sh"],
       "invocation": "bash .github/scripts/check-mcpx-fix-test.test.sh",
       "venue": {
         "workflow": ".github/workflows/mcpx-fix-test-guard.yml",
@@ -4446,6 +4450,7 @@
       "id": "ci.nix-ci-shell-checks",
       "paths": [
         ".github/scripts/check-openclaw-unit-wants.test.sh",
+        ".github/scripts/check-openclaw-unit-wants.sh",
         "home/common/opencode-deploy.test.sh",
         "home/openclaw/comment-loop/pilot-loop-prefilter.test.sh"
       ],
