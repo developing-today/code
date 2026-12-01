@@ -1288,11 +1288,16 @@
     {
       "id": "doc.15340-gap-evidence",
       "paths": ["doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps/test_gap_evidence.py"],
-      "invocation": "python3 -m unittest discover -s doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps -p 'test_*.py'",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 15340,
-      "reason": "Evidence-anchor checks for the #15340 criterion-1 verification record; no CI venue runs doc-folder suites yet, verified by remote dispatch on its PR."
+      "invocation": "python3 -m unittest discover -s doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps -p 'test_gap_evidence.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run 15340 gap-evidence anchor tests (#17905)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [15340, 17905],
+      "notes": "Wired by #17905: the evidence-anchor suite for the #15340 criterion-1 verification record was run by no venue while it still read uncovered / venue null. scripts-test.yml now asserts the file exists and runs it in the step named in the venue; the suite passed unmodified on main before wiring (remote dispatch run 46541102404: Ran 9 tests, OK). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.host-health-collector",
