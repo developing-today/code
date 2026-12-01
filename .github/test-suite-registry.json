@@ -1117,6 +1117,28 @@
       "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs bun install and bun test in pkgs/fleet/conductor-hosted. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
     },
     {
+      "id": "laptop-agent.python",
+      "paths": [
+        "pkgs/laptop-agent/tests/test_bind_guard.py",
+        "pkgs/laptop-agent/tests/test_ctx_14186.py",
+        "pkgs/laptop-agent/tests/test_ctx_14188.py",
+        "pkgs/laptop-agent/tests/test_endpoint_tls.py",
+        "pkgs/laptop-agent/tests/test_files_routes.py",
+        "pkgs/laptop-agent/tests/test_laptop_agent.py",
+        "pkgs/laptop-agent/tests/parity_roundtrip.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/laptop-agent/tests",
+      "venue": {
+        "workflow": ".github/workflows/laptop-agent-tests.yml",
+        "job_step": "laptop-agent-tests / Run the laptop-agent unittest suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17911, 17729],
+      "reason": "Wired suite registered by #17911: laptop-agent-tests.yml (active; workflow_dispatch + push to main + pull_request on pkgs/laptop-agent/**) asserts all 7 suite files exist, then runs python3 -m unittest discover with a non-vacuous guard; latest main run completed/success 2026-11-30T22:12:06Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
       "id": "pm-service.tenant-store",
       "paths": ["pm-stack/pm-service/test/tenant-store.test.ts"],
       "invocation": "cd pm-stack/pm-service && bun test",
