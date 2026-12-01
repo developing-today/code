@@ -511,6 +511,65 @@
       "notes": "Regression suite for the just-recipes drift guard: asserts failures for changed parameter flags, dependency arguments, alias targets, and malformed JSON. Registered per the Codex review finding on PR #6360 (2026-11-08); the other suites named in the earlier Codex round (mcpx gotest-report, mcpx affected-untracked, production-line-limit, id-bench compare) were already registered."
     },
     {
+      "id": "id.scripts.build-sh-test",
+      "paths": ["pkgs/id/scripts/build-sh-test.sh"],
+      "invocation": "bash scripts/build-sh-test.sh (build-sh-test flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / build-sh-test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the build.sh variant-handling fixture suite (#6869 regression pins; stubs cargo and exercises every variant) has its own pkgs/id flake check and a row in .github/scripts/id-pr-checks.txt, so id-check.yml runs it on PRs, but no registry entry named it in any status; checker discovery is pattern-based and did not surface it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.prod-lines-check-test",
+      "paths": ["pkgs/id/scripts/prod-lines-check-test.sh"],
+      "invocation": "prod-lines-check flake check: just prod-lines-check runs bash scripts/prod-lines-check.sh && bash scripts/prod-lines-check-test.sh (pkgs/id/justfile + pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / prod-lines-check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the test suite for the production module-size guard (#1411) runs inside the prod-lines-check flake check via the just recipe, but no registry entry named it in any status. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.test-shard-sandbox-test",
+      "paths": ["pkgs/id/scripts/test-shard-sandbox-test.sh"],
+      "invocation": "bash scripts/test-shard-sandbox-test.sh (test-shard-0 flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / test-shard-0",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the sandbox gate suite for the test-shard runner runs as the first step of the test-shard-0 flake check; the id.rust.integration entry names the runner invocation (bash scripts/test-shard-sandbox.sh <shard> 4) but not this suite's path. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.roc-parity",
+      "paths": [
+        "pkgs/id/scripts/key-parity-test.sh",
+        "pkgs/id/scripts/term-parity-test.sh"
+      ],
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check, via .github/scripts/id-pr-checks.txt) runs bash scripts/key-parity-test.sh and bash scripts/term-parity-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "check_each / roc-test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18073],
+      "notes": "Registered by #18073 (boundary-external census, lane 0900-JV): the key-parity suite (kitty-disambiguate-v1 corpus vs the actual Roc decoder, #787 Slice D) and the term-parity suite (paint-primary fixtures vs the Roc Term contract, #14861 slice 2) execute inside scripts/roc-test.sh, whose invocation the id.roc.library entry names, but neither suite's path was named by any registry entry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "mcpx.go.unit",
       "paths": ["pkgs/mcpx/**/*.go"],
       "path_excludes": ["pkgs/mcpx/internal/e2e/**"],
