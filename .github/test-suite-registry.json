@@ -947,8 +947,13 @@
     {
       "id": "decision-events-worker",
       "paths": [
+        "pm-stack/decision-events-worker/test/answers.test.ts",
+        "pm-stack/decision-events-worker/test/definitions.test.ts",
+        "pm-stack/decision-events-worker/test/deploy-health.test.ts",
         "pm-stack/decision-events-worker/test/events.test.ts",
-        "pm-stack/decision-events-worker/test/pagination.test.ts"
+        "pm-stack/decision-events-worker/test/list-sets.test.ts",
+        "pm-stack/decision-events-worker/test/pagination.test.ts",
+        "pm-stack/decision-events-worker/test/seen-store.test.ts"
       ],
       "invocation": "cd pm-stack/decision-events-worker && bun test",
       "venue": {
@@ -958,7 +963,27 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [9860]
+      "related_issues": [9860, 17929],
+      "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "desktop-commander.worker",
+      "paths": [
+        "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/promote.test.ts",
+        "pkgs/desktop-commander/worker/test/proxy.test.ts",
+        "pkgs/desktop-commander/worker/test/version.test.ts"
+      ],
+      "invocation": "npm ci && npm test (vitest run) && npm run typecheck, in pkgs/desktop-commander/worker",
+      "venue": {
+        "workflow": ".github/workflows/desktop-commander-worker-tests.yml",
+        "job_step": "test / Run Worker tests",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [17906],
+      "reason": "Wired suite registered by #17906: desktop-commander-worker-tests.yml (active; push to main + pull_request on pkgs/desktop-commander/worker/**) runs npm ci, npm test (vitest) and npm run typecheck in pkgs/desktop-commander/worker; latest main run completed/success 2026-11-30T06:08:10Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
     },
     {
       "id": "pm-service.tenant-store",
@@ -1024,6 +1049,34 @@
       },
       "status": "mapped",
       "related_issues": [14261]
+    },
+    {
+      "id": "pm-service.suites-remainder",
+      "paths": [
+        "pm-stack/pm-service/test/active-version.test.ts",
+        "pm-stack/pm-service/test/agent-credentials.test.ts",
+        "pm-stack/pm-service/test/board-do.test.ts",
+        "pm-stack/pm-service/test/check-health.test.mjs",
+        "pm-stack/pm-service/test/d1-store.test.ts",
+        "pm-stack/pm-service/test/dashboard.test.ts",
+        "pm-stack/pm-service/test/front-door.test.ts",
+        "pm-stack/pm-service/test/read-api-async.test.ts",
+        "pm-stack/pm-service/test/read-api-program.test.ts",
+        "pm-stack/pm-service/test/read-api-search.test.ts",
+        "pm-stack/pm-service/test/read-api-waves.test.ts",
+        "pm-stack/pm-service/test/session.test.ts",
+        "pm-stack/pm-service/test/worker-surface-c.test.ts"
+      ],
+      "invocation": "cd pm-stack/pm-service && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test pm-service suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17928],
+      "notes": "Registered by #17928: the pm-stack-tests step runs a bare bun test over the whole pm-stack/pm-service/test directory (18 files), but the registry's five pm-service entries named only tenant-store, collector, read-api, dual-edition-conformance, and worker-auth — these 13 files were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "opencode-claimant.install",
@@ -1384,6 +1437,26 @@
       "notes": "Wired by #17803: the three exporters watchdog suites beside watchdog-state (oneshot entry #6032, rung-4 escalation hand-off #6033, CDP wedge probe #10630; 42 tests) were run by no workflow and unregistered; pm-stack-tests.yml gains a guarded step running all three from pm-stack/aggregator per the exporters README invocation, each file asserted to exist first."
     },
     {
+      "id": "pm-stack.notify-relay",
+      "paths": [
+        "pm-stack/notify-relay/test/answers.test.ts",
+        "pm-stack/notify-relay/test/event.test.ts",
+        "pm-stack/notify-relay/test/push.test.ts",
+        "pm-stack/notify-relay/test/relay.test.ts",
+        "pm-stack/notify-relay/test/version.test.ts"
+      ],
+      "invocation": "cd pm-stack/notify-relay && bun test",
+      "venue": {
+        "workflow": ".github/workflows/pm-aggregator-tests.yml",
+        "job_step": "notify-relay / Run notify-relay tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17926],
+      "notes": "Registered by #17926: the pm-notify edge relay suite was already wired in pm-aggregator-tests.yml (job notify-relay runs bun test over the whole test directory, followed by a typecheck step) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "github-backup.python",
       "paths": ["infra/github-backup/tests/test_*.py"],
       "invocation": "Run each matched Python file; fail if the glob is empty",
@@ -1523,6 +1596,39 @@
       "phase3_issue": 6187,
       "related_issues": [17876],
       "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "github.board-games-artifact-reuse",
+      "paths": [".github/tests/test_board_games_artifact_reuse.py"],
+      "invocation": "python3 -I .github/tests/test_board_games_artifact_reuse.py",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "artifact-reuse-contract / Test source validation and compile-free consumer graph",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [14862, 17950],
+      "notes": "Registered by #17950 (boundary-external orphan census, lane 0900-IC): the board-games artifact-reuse contract suite was already wired in id-roc-game.yml (active; latest main runs 46492359694 and 46243588413 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "ci.id-check-guards",
+      "paths": [
+        ".github/scripts/id-pr-checks-matrix.test.sh",
+        ".github/scripts/check-id-source-snapshot.test.sh",
+        ".github/scripts/check-id-pr-checks.test.sh",
+        ".github/scripts/check-crash-gate-coverage.test.sh"
+      ],
+      "invocation": "bash .github/scripts/id-pr-checks-matrix.test.sh (per-file; check-crash-gate-coverage.test.sh is invoked directly, as id-check.yml runs them)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "basic: guard PR check list / Test matrix normalization, Test source-snapshot guard behavior, Contract tests for the PR check list guard, Test the crash-gate coverage guard enumeration",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17913],
+      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually — so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.production-line-limit",
@@ -2937,6 +3043,27 @@
         17915
       ],
       "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all — the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.muse-handoff-worker",
+      "paths": [
+        "scripts/muse/handoff/worker/release-contract.test.mjs",
+        "scripts/muse/handoff/worker/version.test.mjs",
+        "scripts/muse/handoff/worker/workflow-guards.test.mjs"
+      ],
+      "invocation": "node --test scripts/muse/handoff/worker/release-contract.test.mjs scripts/muse/handoff/worker/version.test.mjs scripts/muse/handoff/worker/workflow-guards.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/muse-handoff-worker-tests.yml",
+        "job_step": "muse-handoff-worker: test suites / Run the handoff Worker test suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17896,
+        17944
+      ],
+      "notes": "Added by #17944: the muse handoff Worker suites (12 node:test tests over release-contract.mjs — the module the production muse-handoff-upload/promote workflows execute live — the Worker version answer, and the release workflows' safety shape) were wired in muse-handoff-worker-tests.yml by #17896 (PR #17900; verification run 46543235518 at head 19b522dbf: tests 12 / pass 12 / fail 0, read firsthand) but had no registry entry at all, so the suite was invisible to the registry. The workflow asserts each suite file exists before running node --test. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "fleet.archer-slack",
