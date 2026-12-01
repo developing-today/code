@@ -278,6 +278,9 @@ jobs:
       - name: Drive all 4 built *-web.wasm modules through web/runtime.mjs
         run: node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
 
+      - name: Run roc-web-wasm renderer tests
+        run: node --test pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs
+
       - name: Record the standalone web modules in the job summary
         run: |
           {
