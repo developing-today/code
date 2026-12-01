@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 26,
+  "uncovered_count": 22,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1370,16 +1370,16 @@
         "pkgs/cf-container-hello/test/test_probe_hardening.py",
         "pkgs/cf-container-hello/test/test_name_decode.py"
       ],
-      "invocation": "npm test (Python unittest discovery)",
+      "invocation": "cd pkgs/cf-container-hello && npm test (python3 -m unittest discover -s test -p 'test_*.py')",
       "venue": {
         "workflow": ".github/workflows/cf-container-hello.yml",
-        "job_step": "test",
-        "state": "disabled_manually",
+        "job_step": "test / Run the #955 hardening suite",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "cold-store-reaper.python",
@@ -1388,16 +1388,16 @@
         "pkgs/cold-store-reaper/tests/test_nightly_backup.py",
         "pkgs/cold-store-reaper/tests/test_export_turso.py"
       ],
-      "invocation": "Python unittest discovery",
+      "invocation": "python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v",
       "venue": {
         "workflow": ".github/workflows/cold-store-reaper.yml",
-        "job_step": "python-tests",
-        "state": "disabled_manually",
+        "job_step": "python-tests / Run the Python suites",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "cold-store-reaper.worker",
@@ -1406,16 +1406,16 @@
         "pkgs/cold-store-reaper/worker/test/range-ignored.test.mjs",
         "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs"
       ],
-      "invocation": "cd pkgs/cold-store-reaper/worker && npm test",
+      "invocation": "cd pkgs/cold-store-reaper/worker && npm ci && npm test",
       "venue": {
         "workflow": ".github/workflows/cold-store-reaper.yml",
-        "job_step": "worker-proof",
-        "state": "disabled_manually",
+        "job_step": "worker-proof / Run the worker local proof",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "lab-ops-hub",
