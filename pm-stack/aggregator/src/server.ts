@@ -121,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
 import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
@@ -147,6 +148,7 @@ import {
   promptsStore,
   loadSpendCards,
   costAnomalyEvidence,
+  spendRollupIngestion,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -2404,6 +2406,13 @@ startAlertEngine(
   },
   { costAnomalyEvidence },
 );
+
+// Production rollup ingestion (#18127): on the same ~60s cadence as
+// the alert tick, when the operator has opted in via
+// PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
+// server-wiring.ts). Undefined while dormant — no timer, no export
+// reads, no store writes.
+startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

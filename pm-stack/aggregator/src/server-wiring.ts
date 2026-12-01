@@ -46,6 +46,7 @@ import { buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
 import { productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { productionSpendIngestion } from "./spend-ingestion.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -107,6 +108,15 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
 export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
   readRollups: () => spendRollupStore.readAll(),
 });
+
+/** #18127: the production rollup-ingestion tick for the same store —
+ * built only when the operator opts in via PM_SPEND_INGESTION_ENABLED
+ * (spend-ingestion.ts); undefined = no ingestion timer is started and
+ * the store stays whatever it was. When enabled it reads the usage +
+ * bindings + pool exports on the alert tick's cadence (server.ts) and
+ * appends the attribution → rollups pipeline's output; any missing,
+ * stale, or not-ok export suppresses the tick's append entirely. */
+export const spendRollupIngestion = productionSpendIngestion(process.env, spendRollupStore);
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(
