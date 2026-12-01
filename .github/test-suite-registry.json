@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -265,6 +265,15 @@
       "status": "mapped",
       "related_issues": [13605],
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
+    },
+    {
+      "id": "id.examples.zig-sdk",
+      "paths": ["pkgs/id/examples/zig-sdk/zig-sdk-test.sh"],
+      "invocation": "bash pkgs/id/examples/zig-sdk/zig-sdk-test.sh (requires Zig 0.16.0 on PATH or ZIG= set)",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18102],
+      "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.web.playwright",
@@ -1709,6 +1718,15 @@
       "status": "mapped"
     },
     {
+      "id": "pm-stack.aggregator.install-rehearsal",
+      "paths": ["pm-stack/aggregator/test/install-rehearsal.sh"],
+      "invocation": "bash pm-stack/aggregator/test/install-rehearsal.sh",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18101],
+      "reason": "Registered by #18101 (boundary-external census, lane 0900-JV): the aggregator's hermetic deployment-rehearsal suite (stubbed external commands, isolated HOME, layout assertions plus failing-sops negative controls) is executed by no venue — the package's test script is plain `bun test`, which does not run shell scripts, and repo-wide search finds the file referenced by no workflow, script, or doc outside historical census material. The suite runs only when a human runs it by hand. Boundary-external: the checker's on-disk discovery did not surface it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.aggregator.browser",
       "paths": ["pm-stack/aggregator/test/browser/mobile-work-view.spec.ts"],
       "invocation": "cd pm-stack/aggregator && bunx playwright test --config playwright.config.ts --grep pmo_mob_03/04",
@@ -1774,6 +1792,22 @@
       "status": "mapped",
       "related_issues": [18067],
       "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh — the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh — which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.console.android-offline",
+      "paths": [
+        "pm-stack/console/android/offline-check.sh"
+      ],
+      "invocation": "bash pm-stack/console/android/offline-check.sh --apk pm-stack/console/android/app/build/outputs/apk/release/app-release.apk --edge-url http://127.0.0.1:4897 --act-log pm-console-acts.jsonl --site-url http://10.0.2.2:4897",
+      "venue": {
+        "workflow": ".github/workflows/pm-console-android-offline.yml",
+        "job_step": "offline-check / Check the app with no connection",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18116],
+      "notes": "Registered by #18116: the pm-stack console Android offline device check (offline-check.sh, the #13500 suite: builds the app against the demo edge, drives it on an emulator with the network off and on again, and checks the edge saw the offline answer exactly once) was already wired in pm-console-android-offline.yml (nightly schedule plus workflow_dispatch, job offline-check, one emulator step bash-ing the file) but had no registry row at all and no registry entry named its venue workflow (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.platform",
@@ -2241,8 +2275,10 @@
       "paths": [
         ".github/scripts/id-pr-checks-matrix.test.sh",
         ".github/scripts/check-id-source-snapshot.test.sh",
+        ".github/scripts/check-id-source-snapshot.sh",
         ".github/scripts/check-id-pr-checks.test.sh",
-        ".github/scripts/check-crash-gate-coverage.test.sh"
+        ".github/scripts/check-crash-gate-coverage.test.sh",
+        ".github/scripts/check-crash-gate-coverage.sh"
       ],
       "invocation": "bash .github/scripts/id-pr-checks-matrix.test.sh (per-file; check-crash-gate-coverage.test.sh is invoked directly, as id-check.yml runs them)",
       "venue": {
@@ -2290,7 +2326,9 @@
       "id": "ci.fleet-smoke-contracts",
       "paths": [
         ".github/scripts/check-fleet-smoke.test.sh",
-        ".github/scripts/check-fleet-lock.test.sh"
+        ".github/scripts/check-fleet-smoke.sh",
+        ".github/scripts/check-fleet-lock.test.sh",
+        ".github/scripts/check-fleet-lock.sh"
       ],
       "invocation": "bash .github/scripts/check-fleet-smoke.test.sh (per-file bash, as fleet-smoke.yml runs them)",
       "venue": {
@@ -2305,7 +2343,7 @@
     },
     {
       "id": "ci.fleet-rust-tests-contract",
-      "paths": [".github/scripts/check-fleet-rust-tests.test.sh"],
+      "paths": [".github/scripts/check-fleet-rust-tests.test.sh", ".github/scripts/check-fleet-rust-tests.sh"],
       "invocation": "bash .github/scripts/check-fleet-rust-tests.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-rust-tests.yml",
@@ -2319,7 +2357,7 @@
     },
     {
       "id": "ci.fleet-search-parity-contract",
-      "paths": [".github/scripts/check-fleet-search-parity.test.sh"],
+      "paths": [".github/scripts/check-fleet-search-parity.test.sh", ".github/scripts/check-fleet-search-parity.sh"],
       "invocation": "bash .github/scripts/check-fleet-search-parity.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-search-parity-guard.yml",
@@ -2347,7 +2385,7 @@
     },
     {
       "id": "ci.production-line-limit",
-      "paths": [".github/scripts/check-production-line-limit.test.sh"],
+      "paths": [".github/scripts/check-production-line-limit.test.sh", ".github/scripts/check-production-line-limit.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
       "venue": {
         "workflow": ".github/workflows/production-line-guard.yml",
@@ -2360,7 +2398,7 @@
     },
     {
       "id": "ci.root-status-files",
-      "paths": [".github/scripts/check-root-status-files.test.sh"],
+      "paths": [".github/scripts/check-root-status-files.test.sh", ".github/scripts/check-root-status-files.sh"],
       "invocation": "bash .github/scripts/check-root-status-files.test.sh",
       "venue": {
         "workflow": ".github/workflows/root-status-guard.yml",
@@ -3175,6 +3213,20 @@
       "reason": "An end2end/package.json and tests/shell.nix exist, but runner and venue were not confirmed."
     },
     {
+      "id": "web-gen-api-axum.facade",
+      "paths": ["pkgs/web-gen-api-axum/tests/facade_paths.rs"],
+      "invocation": "cargo test --manifest-path pkgs/web-gen-api-axum/Cargo.toml --locked --features ssr --all-targets",
+      "venue": {
+        "workflow": ".github/workflows/web-gen-api-axum-pr.yml",
+        "job_step": "test / Test web-gen-api-axum",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #18110 (lane 0900-JO): the facade contract test from the crate split (#8969) — it references each pre-split public path through the start-axum facade, so a dropped or renamed re-export fails at compile time; gated on the ssr feature. The crate is standalone (own Cargo.lock, not in the root workspace), no workflow mentioned the package, and the only other registry row for it (web-gen-api-axum.e2e) covers the separate Playwright scaffold spec. Green on main before wiring, verified firsthand by fleet dispatch run 46559244375 (facade_paths_resolve ok, 1 passed). The new workflow mirrors the note-submission-pr.yml precedent. The registry records configuration, not an automatic coverage claim.",
+      "related_issues": [8969, 18110]
+    },
+    {
       "id": "roc.cli-template",
       "paths": ["pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh"],
       "invocation": "bash pkgs/roc/platforms/rust-basic-cli-template/ci/all_tests.sh",
@@ -3215,15 +3267,19 @@
       "paths": [
         "pkgs/idp-provider/tests/*.rs"
       ],
-      "invocation": "cargo test in pkgs/idp-provider (10 integration test files at registration: account, consumer, doors, endpoints, flow, passkey_surface, passkeys, rollover, saml_rollover, saml_sso); the default.nix buildRustPackage route would run them at build time but nothing consumes that derivation",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [18005],
-      "reason": "Registered by #18005 (boundary-external census remainder, lane 0900-IU): no venue executes this suite — no workflow file mentions idp-provider, the crate is not referenced by the root flake.nix so no flake check builds it, and nothing outside pkgs/idp-provider itself and docs references the crate. It runs only when a human runs cargo test in the package by hand (corroborated by #17728: the package once could not build and its test suite never ran). Boundary-external: the checker's on-disk discovery scans only pkgs/id + pkgs/mcpx, so the omission was invisible to it."
+      "invocation": "cargo +1.99.1 test --manifest-path pkgs/idp-provider/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/idp-provider-tests.yml",
+        "job_step": "idp-provider-tests / Test the idp-provider crate",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18005, 18082]
     },
     {
       "id": "mcpx-fix-test-guard.shell",
-      "paths": [".github/scripts/check-mcpx-fix-test.test.sh"],
+      "paths": [".github/scripts/check-mcpx-fix-test.test.sh", ".github/scripts/check-mcpx-fix-test.sh"],
       "invocation": "bash .github/scripts/check-mcpx-fix-test.test.sh",
       "venue": {
         "workflow": ".github/workflows/mcpx-fix-test-guard.yml",
@@ -4474,6 +4530,7 @@
       "id": "ci.nix-ci-shell-checks",
       "paths": [
         ".github/scripts/check-openclaw-unit-wants.test.sh",
+        ".github/scripts/check-openclaw-unit-wants.sh",
         "home/common/opencode-deploy.test.sh",
         "home/openclaw/comment-loop/pilot-loop-prefilter.test.sh"
       ],
