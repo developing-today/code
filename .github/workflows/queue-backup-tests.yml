@@ -16,7 +16,7 @@ name: queue-backup tests
 # could regress silently and be discovered only at restore time.
 #
 # This workflow follows that sibling's pattern (per-suite
-# `python3 -I` runs) on pushes to main and PRs that touch the
+# `python3 -I` runs) on pushes to main that touch the
 # queue-backup tree or this workflow. Main tier only: not a merge
 # gate. The run step checks each suite file exists first, so a
 # green run can never be a silently skipped suite.
@@ -30,13 +30,6 @@ on:
         infra/queue-backup/**,
         .github/workflows/queue-backup-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        infra/queue-backup/**,
-        .github/workflows/queue-backup-tests.yml,
-      ]
-
 permissions:
   contents: read
 
