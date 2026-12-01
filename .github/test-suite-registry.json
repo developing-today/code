@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 27,
+  "uncovered_count": 26,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -995,10 +995,15 @@
       "id": "chat.go",
       "paths": ["pkgs/chat/main_test.go"],
       "invocation": "cd pkgs/chat && go test ./...",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6099,
-      "reason": "go-modules-build.yml builds/vets but does not run tests, and is disabled_manually."
+      "venue": {
+        "workflow": ".github/workflows/go-modules-build.yml",
+        "job_step": "build / Test (chat only)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6099, 17859],
+      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ready-for-agent.shell",
