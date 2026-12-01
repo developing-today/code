@@ -13,6 +13,15 @@
 //   GET /answers, POST /answers/ack  (shared-secret auth, laptop ->
 //     edge) Step 3's drain: the answers taken at the edge, then an
 //     ack by answer id that drops them (src/answers.ts).
+//   POST /notify                (shared-secret auth, any fleet
+//     producer -> edge) The hosted notify door (#14950, Drew's
+//     2026-12-01 laptop-independence order): a producer raises a
+//     needs-user event and the DO delivers it to the mirrored
+//     subscription set at the point of detection — no laptop in
+//     the path. Deduped by eventId; an event with no deliverable
+//     target waits in a bounded pending buffer and flushes on
+//     later contacts instead of being lost. Delivery outcomes are
+//     read back on GET /status (lastNotifyDelivery).
 //   GET /answer/:ledgerId?t=<token>  (token auth)
 //   POST /api/needs-drew|needs-user/:ledgerId/answer  (token auth in the body)
 //     Step 3's answer intake: the answer page and its
@@ -57,16 +66,26 @@ import {
   applyAlarm,
   applyHeartbeat,
   applyMirrorEvent,
+  applyNotifyEvent,
   applySnapshot,
+  buildNotifyPayload,
   buildRecoveredPayload,
   buildSilentPayload,
   emptyRelayState,
   isAuthorized,
+  notifyFlushDue,
+  notifyTargets,
+  prunePendingNotify,
+  settleNotifyDelivery,
   takesSilentClass,
+  touchPendingNotify,
   validateHeartbeat,
   validateMirrorEvent,
+  validateNotifyEvent,
   validateSnapshot,
   type DeliveryRecord,
+  type NotifyDeliveryRecord,
+  type PendingNotify,
   type RelayState,
 } from "./relay.ts";
 
@@ -144,14 +163,19 @@ export default {
     // stub — it reads no state and no secret.
     if (req.method === "GET" && url.pathname === "/version") return json(versionAnswer(env));
     const stub = env.PM_NOTIFY.get(env.PM_NOTIFY.idFromName(SINGLETON));
-    const laptopRoute =
+    // Shared-secret routes: the laptop's mirror/heartbeat/drain
+    // routes, plus /notify — the producer door any fleet producer
+    // may use (#14950); the secret's trust direction is
+    // fleet-internal -> edge for all of them.
+    const authedRoute =
       (req.method === "POST" &&
         (url.pathname === "/mirror/subscriptions" ||
           url.pathname === "/mirror/event" ||
           url.pathname === "/heartbeat" ||
-          url.pathname === "/answers/ack")) ||
+          url.pathname === "/answers/ack" ||
+          url.pathname === "/notify")) ||
       (req.method === "GET" && url.pathname === "/answers");
-    if (laptopRoute) {
+    if (authedRoute) {
       if (!isAuthorized(req.headers, env.RELAY_SHARED_SECRET)) return json({ error: "unauthorized" }, 401);
       // The DO learns the Worker's public origin from the request
       // itself (for the /status deep link in push payloads) — no
@@ -176,7 +200,7 @@ export default {
     }
     const publicRoute = req.method === "GET" && (url.pathname === "/status" || ANSWER_PAGE.test(url.pathname));
     if (publicRoute) {
-      // Only the authed laptop routes may teach the DO its origin.
+      // Only the authed routes may teach the DO its origin.
       const forwarded = new Request(req);
       forwarded.headers.delete("X-Relay-Origin");
       return stub.fetch(forwarded);
@@ -202,6 +226,9 @@ export class PmNotify {
           mirrorEvents: stored.mirrorEvents ?? [],
           pendingAnswers: stored.pendingAnswers ?? [],
           answered: stored.answered ?? [],
+          pendingNotify: stored.pendingNotify ?? [],
+          notifyDeliveries: stored.notifyDeliveries ?? [],
+          notifySeen: stored.notifySeen ?? [],
         }
       : emptyRelayState();
   }
@@ -260,6 +287,84 @@ export class PmNotify {
     return { ...state, lastDelivery: record };
   }
 
+  /** One delivery attempt for a pending producer event (#14950):
+   * offer it to the currently-deliverable subscriptions and settle
+   * the outcome on the state. `recordHeld` is true for the event's
+   * own POST — its producer always gets a read-back record — and
+   * false for opportunistic flush attempts, which update the hold
+   * bookkeeping silently when nothing could be sent. A missing
+   * VAPID secret is recorded, never thrown. */
+  private async attemptNotify(state: RelayState, event: PendingNotify, recordHeld: boolean): Promise<RelayState> {
+    const now = Date.now();
+    const targets = notifyTargets(state, event, now);
+    const base = { eventId: event.eventId, class: event.class, at: new Date(now).toISOString(), targets: targets.enabled };
+    if (targets.deliverable.length === 0) {
+      if (!recordHeld) return touchPendingNotify(state, event.eventId, targets, now);
+      const record: NotifyDeliveryRecord = {
+        ...base,
+        outcome: "held",
+        sent: 0,
+        gone: 0,
+        failed: 0,
+        holdReason: targets.enabled === 0 ? "no-targets" : "quiet",
+      };
+      return settleNotifyDelivery(state, record, targets);
+    }
+    if (!this.env.VAPID_PRIVATE_KEY) {
+      const record: NotifyDeliveryRecord = {
+        ...base,
+        outcome: "held",
+        sent: 0,
+        gone: 0,
+        failed: 0,
+        holdReason: "send-failed",
+        error: "VAPID_PRIVATE_KEY not configured",
+      };
+      return settleNotifyDelivery(state, record, targets);
+    }
+    try {
+      const summary = await sendPush(targets.deliverable, buildNotifyPayload(state, event), {
+        vapidPrivateKey: this.env.VAPID_PRIVATE_KEY,
+      });
+      const record: NotifyDeliveryRecord =
+        summary.sent > 0
+          ? { ...base, outcome: "sent", sent: summary.sent, gone: summary.gone, failed: summary.failed }
+          : {
+              ...base,
+              outcome: "held",
+              sent: 0,
+              gone: summary.gone,
+              failed: summary.failed,
+              holdReason: "send-failed" as const,
+            };
+      return settleNotifyDelivery(state, record, targets);
+    } catch (err) {
+      const record: NotifyDeliveryRecord = {
+        ...base,
+        outcome: "held",
+        sent: 0,
+        gone: 0,
+        failed: 0,
+        holdReason: "send-failed",
+        error: err instanceof Error ? err.message : String(err),
+      };
+      return settleNotifyDelivery(state, record, targets);
+    }
+  }
+
+  /** Flush held producer events whose delivery situation may have
+   * changed (a subscription arrived, a quiet window ended, a send
+   * failure aged past the retry floor). Runs on the contacts the
+   * DO already has: snapshot, heartbeat, alarm, and each /notify. */
+  private async flushNotify(state: RelayState, freshSnapshot: boolean): Promise<RelayState> {
+    let current: RelayState = { ...state, pendingNotify: prunePendingNotify(state.pendingNotify, Date.now()) };
+    for (const event of [...current.pendingNotify]) {
+      if (!notifyFlushDue(event, Date.now(), freshSnapshot)) continue;
+      current = await this.attemptNotify(current, event, false);
+    }
+    return current;
+  }
+
   async fetch(req: Request): Promise<Response> {
     return this.serialize(() => this.handleFetch(req));
   }
@@ -283,7 +388,10 @@ export class PmNotify {
           409,
         );
       }
-      await this.save(applied.state);
+      // A stored snapshot is new send authority: held producer
+      // events flush against it immediately (#14950).
+      const next = applied.outcome === "stored" ? await this.flushNotify(applied.state, true) : applied.state;
+      await this.save(next);
       return json({
         ok: true,
         outcome: applied.outcome,
@@ -300,6 +408,29 @@ export class PmNotify {
       return json({ ok: true, outcome: applied.outcome, mirrorId: parsed.value.mirrorId });
     }
 
+    if (req.method === "POST" && url.pathname === "/notify") {
+      const parsed = validateNotifyEvent(await req.json().catch(() => null));
+      if (!parsed.ok) return json({ error: parsed.error }, 400);
+      const applied = applyNotifyEvent(state, parsed.value, Date.now());
+      if (applied.outcome === "duplicate") {
+        return json({ ok: true, outcome: "duplicate", eventId: parsed.value.eventId });
+      }
+      if (applied.outcome === "full") return json({ error: "notify mailbox full; try again later" }, 503);
+      state = applied.state;
+      const pending = state.pendingNotify.find((p) => p.eventId === parsed.value.eventId);
+      if (pending) state = await this.attemptNotify(state, pending, true);
+      state = await this.flushNotify(state, false);
+      await this.save(state);
+      const record = state.notifyDeliveries[state.notifyDeliveries.length - 1] ?? null;
+      return json({
+        ok: true,
+        outcome: record && record.eventId === parsed.value.eventId ? record.outcome : "held",
+        eventId: parsed.value.eventId,
+        delivery: record && record.eventId === parsed.value.eventId ? record : null,
+        pendingNotify: state.pendingNotify.length,
+      });
+    }
+
     if (req.method === "POST" && url.pathname === "/heartbeat") {
       const parsed = validateHeartbeat(await req.json().catch(() => null));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -308,6 +439,7 @@ export class PmNotify {
       if (outcome.recovered) {
         state = await this.deliver(state, "recovered", buildRecoveredPayload(state, outcome.recovered.downtimeMs));
       }
+      state = await this.flushNotify(state, false);
       await this.save(state);
       await this.state.storage.setAlarm(outcome.alarmAt);
       // pendingAnswers is the aggregator's cue to drain (step 3).
@@ -384,6 +516,8 @@ export class PmNotify {
         snapshotSeq: state.snapshot?.snapshotSeq ?? null,
         subscriptions: state.snapshot?.subscriptions.length ?? 0,
         lastDelivery: state.lastDelivery,
+        pendingNotify: state.pendingNotify.length,
+        lastNotifyDelivery: state.notifyDeliveries[state.notifyDeliveries.length - 1] ?? null,
       });
     }
 
@@ -417,6 +551,7 @@ export class PmNotify {
     const outcome = applyAlarm(loaded, Date.now());
     if (!outcome.opened) return;
     const delivered = await this.deliver(outcome.state, "silent", buildSilentPayload(outcome.state));
-    await this.save(delivered);
+    const flushed = await this.flushNotify(delivered, false);
+    await this.save(flushed);
   }
 }
