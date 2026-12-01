@@ -80,7 +80,8 @@ The v1 client table written by `atlas-search init` is:
 
 | Identity          | Ceiling cap      | Intended caller                                   |
 | ----------------- | ---------------- | ------------------------------------------------- |
-| `drew-cli`        | `secret-bearing` | The user's own CLI on the laptop.                 |
+| `owner-cli`       | `secret-bearing` | The user's own CLI on the laptop (renamed from `drew-cli` by #13507 A8). |
+| `drew-cli`        | `secret-bearing` | The legacy alias of `owner-cli`, still seeded so existing client configs keep working. |
 | `openchamber`     | `personal`       | OpenChamber sessions.                             |
 | `fork-server`     | `personal`       | Fork / OpenCode agents.                           |
 | `sandbox-scripts` | `personal`       | Sandbox scripts and Muse lanes, over the tailnet. |
@@ -134,7 +135,7 @@ Both search submissions — one-shot and job — take the same request body, the
 
 The `dimensions` map is carried by the wire type for manifest-defined filters. Nonempty maps currently receive HTTP 400 because the search query path does not apply them yet; an unsupported filter is never silently ignored.
 
-Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
+Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
 
 ## `POST /v1/search` — the one-shot
 
@@ -253,7 +254,7 @@ Submission (`POST`, returns 201 with the stored record):
 | `chunk_id`       | A chunk id, or null for a per-query vote.                             |
 | `vote`           | Exactly `up` or `down`.                                               |
 | `comment`        | Optional, stored verbatim, at most 256 KiB.                           |
-| `requester.kind` | One of `drew`, `agent`, `user`, `anonymous`; empty means `anonymous`. |
+| `requester.kind` | One of `owner`, `agent`, `user`, `anonymous`; empty means `anonymous`. The legacy kind `drew` is still accepted on submission and normalised to `owner` on read and write (#13507 A7). |
 | `requester.id`   | Stable requester id; may be empty for anonymous.                      |
 | `opened`         | Whether the result was opened or expanded before the vote.            |
 

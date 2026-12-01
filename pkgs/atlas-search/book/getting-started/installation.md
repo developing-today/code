@@ -168,8 +168,9 @@ This generates the service config at
 environment variable `ATLAS_SEARCH_SERVICE_CONFIG`), with file mode 0600.
 The document carries the listen address `127.0.0.1:18760`, the default
 vector table, and the version-1 client table — named clients, each with a
-freshly generated token and a ceiling cap: `drew-cli` (cap
-`secret-bearing`), `openchamber` (cap `personal`), `fork-server` (cap
+freshly generated token and a ceiling cap: `owner-cli` (cap
+`secret-bearing`; the renamed user CLI, #13507 A8 — `drew-cli`, its
+legacy alias, is seeded beside it at the same cap), `openchamber` (cap `personal`), `fork-server` (cap
 `personal`), `sandbox-scripts` (cap `personal`). The verb prints the config
 path and each client's cap; it never prints a token value. Running `init`
 when a config already exists is an error, exit 2; `--force` replaces the
