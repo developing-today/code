@@ -3904,6 +3904,205 @@
         18012
       ],
       "notes": "Boundary-external suites: wired by #17718 in scripts-test.yml (each file asserted to exist, then run individually) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18012 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "identity.go",
+      "paths": [
+        "pkgs/identity/auth/auth_logging_test.go",
+        "pkgs/identity/web/auth_logging_test.go",
+        "pkgs/identity/cmd/ssh/layout_test.go",
+        "pkgs/identity/cmd/ssh/metrics_test.go",
+        "pkgs/identity/cmd/ssh/ssh_logging_test.go"
+      ],
+      "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",
+      "venue": {
+        "workflow": ".github/workflows/identity-build.yml",
+        "job_step": "build / Test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17783,
+        18027
+      ],
+      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all five suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "note-submission.rust",
+      "paths": [
+        "pkgs/note-submission/tests/pipeline.rs",
+        "pkgs/note-submission/tests/routing.rs"
+      ],
+      "invocation": "cargo test --manifest-path pkgs/note-submission/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/note-submission-pr.yml",
+        "job_step": "test / Test note-submission",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18028
+      ],
+      "notes": "Boundary-external suite: wired in note-submission-pr.yml (push to main path-filtered to pkgs/note-submission/**, plus dispatch; job 'basic: note-submission package tests') but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18028 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.health-hooks",
+      "paths": [
+        "pm-stack/health-hooks/test_run.py"
+      ],
+      "invocation": "python3 -I pm-stack/health-hooks/test_run.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired by #17779 in pm-stack-tests.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.provider-usage",
+      "paths": [
+        "pm-stack/provider-usage/test_reconcile.py"
+      ],
+      "invocation": "python3 -I pm-stack/provider-usage/test_reconcile.py (step requires the 'all reconcile fixture tests pass' line in the output)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired by #17779 in pm-stack-tests.yml (the step asserts the file exists and requires its pass line, so a green run cannot be a silently skipped suite) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.shared-schema",
+      "paths": [
+        "pm-stack/shared-schema/test_ainventory_turso_guards.py",
+        "pm-stack/shared-schema/test_orchestration_writer_args.py",
+        "pm-stack/shared-schema/test_orchestration_writer_turso.py",
+        "pm-stack/shared-schema/test-migration.sh",
+        "pm-stack/shared-schema/test-orchestration-migration.sh"
+      ],
+      "invocation": "python3 -I per Python suite file; bash pm-stack/shared-schema/test-migration.sh and bash pm-stack/shared-schema/test-orchestration-migration.sh (all in the one #17779 step)",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17779,
+        18029
+      ],
+      "notes": "Boundary-external suites: wired by #17779 in pm-stack-tests.yml (the step asserts each file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.shared-schema.turso-migrations",
+      "paths": [
+        "pm-stack/shared-schema/test_turso_migrations.py"
+      ],
+      "invocation": "python3 pm-stack/shared-schema/test_turso_migrations.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-store-migrate.yml",
+        "job_step": "stand-in / Migration test suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14256,
+        18029
+      ],
+      "notes": "Boundary-external suite: wired in pm-store-migrate.yml (dispatch-only; the stand-in job runs the full migration test suite as its CI proof before any real-store apply) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18029 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.drift-census",
+      "paths": [
+        "scripts/test_drift_census.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_drift_census.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drift census core tests (#14134 U1)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14134,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.drift-census-report",
+      "paths": [
+        "scripts/fleet/test_drift_census_report.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run drift census report tests (#14134 U1 slice 2)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        14134,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml (the step asserts the file exists before running it) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "lib.sops-atomic-writers",
+      "paths": [
+        "lib/sops-atomic-writers.test.sh"
+      ],
+      "invocation": "bash lib/sops-atomic-writers.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run sops atomic writers regression tests (#6555)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6555,
+        18030
+      ],
+      "notes": "Boundary-external suite: wired in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "infra.dns",
+      "paths": [
+        "infra/dns/test_save_atomic.sh",
+        "infra/dns/test_compress_logs_failure.sh"
+      ],
+      "invocation": "bash infra/dns/test_save_atomic.sh; bash infra/dns/test_compress_logs_failure.sh (each step asserts the file exists first)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dns save atomic encryption tests (#17727) + Run dns compress-logs failure-path tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18030
+      ],
+      "notes": "Boundary-external suites: wired by #17727 in scripts-test.yml but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18030 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []
