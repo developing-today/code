@@ -3742,6 +3742,25 @@
       "notes": "Added by #17976: the claimant hermetic runner and its three standalone unittest suites run in the pm-stack-tests.yml step 'Test claimant hermetic runner and standalone suites' (the step asserts each file exists before running it, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch). Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) this step concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.claimant.migrations",
+      "paths": [
+        "pm-stack/opencode-claimant/test/test_migration_0026.sh",
+        "pm-stack/opencode-claimant/test/test_migration_0027.sh"
+      ],
+      "invocation": "bash pm-stack/opencode-claimant/test/test_migration_0026.sh && bash pm-stack/opencode-claimant/test/test_migration_0027.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test claimant migration 0026/0027 shell runners (#17787)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18051
+      ],
+      "notes": "Added by #18051: the claimant migration shell runners (hermetic throwaway-Postgres runners for migrations 0026 and 0027) run in the pm-stack-tests.yml step 'Test claimant migration 0026/0027 shell runners (#17787)' (the step asserts each file exists before running it and locates the Postgres binaries under /usr/lib/postgresql/*/bin, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch, pm-stack.claimant.hermetic). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.nix-ci-shell-checks",
       "paths": [
         ".github/scripts/check-openclaw-unit-wants.test.sh",
