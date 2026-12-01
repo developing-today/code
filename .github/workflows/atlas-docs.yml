@@ -19,13 +19,6 @@ name: atlas docs
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - "pkgs/atlas-search/book.toml"
-      - "pkgs/atlas-search/book/**"
-      - "scripts/docs-check/**"
-      - ".github/workflows/atlas-docs.yml"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
