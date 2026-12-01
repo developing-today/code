@@ -157,6 +157,18 @@ test("the queue-scoped service token runs the full lifecycle through the HTTP do
   const claimedEvent = rows.find((r) => r["kind"] === "claimed");
   assert.equal((claimedEvent?.["detail"] as JsonObject)?.["binding_id"], BINDING_A);
 
+  // #18245: the broker's own verb name for the same read —
+  // /v1/queue/events-list — serves the identical rows, so the native
+  // client's show/timeline/history path works at the door.
+  const eventsList = await call(deps, "/v1/queue/events-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(eventsList.status, 200);
+  assert.equal(eventsList.body["ok"], true);
+  const eventsRows = (eventsList.body["row"] as JsonObject)["rows"] as JsonObject[];
+  assert.deepEqual(
+    eventsRows.map((r) => r["kind"]),
+    kinds,
+  );
+
   const health = await call(deps, "/v1/queue/health", QUEUE_SERVICE_TOKEN, {});
   assert.equal(health.status, 200);
   assert.equal(health.body["ok"], true);

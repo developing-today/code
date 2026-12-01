@@ -3942,6 +3942,11 @@ export const QUEUE_VERBS = [
   "events-seen",
   "events-count",
   "events-prune",
+  // The broker's own name for the events read (#18245): the native
+  // client calls /events-list for show/timeline/history, while the
+  // door's original verb for the same handler is "timeline". Serving
+  // both names keeps the client's broker path working at the door.
+  "events-list",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4007,6 +4012,8 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbEventsCount(store, env, req);
       case "events-prune":
         return await verbEventsPrune(store, env, req);
+      case "events-list":
+        return await verbEventsList(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
