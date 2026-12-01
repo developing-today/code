@@ -792,6 +792,17 @@ impl AppState {
         identity_db_path: std::path::PathBuf,
         local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
     ) -> anyhow::Result<Self> {
+        let default_home_db_path =
+            identity_db_path.with_file_name(default_home::DEFAULT_HOME_STORE_FILE_NAME);
+        let identity = IdentityStore::new_with_max_identities(
+            secret_key,
+            identity_db_path,
+            identity::configured_max_identities(),
+        )
+        .await?;
+        let default_home = Arc::new(
+            default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone())).await?,
+        );
         Ok(Self {
             store,
             transfer_endpoint: None,
@@ -809,12 +820,7 @@ impl AppState {
                 DEFAULT_REGISTER_WINDOW,
             ),
             upload_name_lock: Arc::new(Mutex::new(())),
-            identity: IdentityStore::new_with_max_identities(
-                secret_key,
-                identity_db_path,
-                identity::configured_max_identities(),
-            )
-            .await?,
+            identity,
             local_events,
             world: None,
             web_route: "/world".to_owned(),
@@ -824,7 +830,7 @@ impl AppState {
             cookie_secure: false,
             groups_log: None,
             seitan: SeitanState::default(),
-            default_home: Arc::new(default_home::DefaultHomeState::new()),
+            default_home,
         })
     }
 
@@ -856,6 +862,12 @@ impl AppState {
     /// [`AppState::run_apps`].
     pub fn set_run_apps(&mut self, apps: runs::RunApps) {
         self.run_apps = apps;
+    }
+
+    /// Replace the shared Default `id` Layout View state; see
+    /// [`AppState::default_home`].
+    pub fn set_default_home(&mut self, default_home: Arc<default_home::DefaultHomeState>) {
+        self.default_home = default_home;
     }
 }
 

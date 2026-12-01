@@ -32,6 +32,7 @@ pub mod chain;
 pub mod chat;
 pub mod chat_anchor;
 pub mod content_store;
+pub mod default_home_store;
 pub mod documents;
 pub mod event_rows;
 pub mod event_types;
