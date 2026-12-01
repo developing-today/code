@@ -1465,3 +1465,131 @@ test("repair state rules: no-defects is a report, claimed and terminal rows refu
   assert.equal(missing["ok"], false);
   assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
 });
+
+// ---------------------------------------------------------------------------
+// Manual-only update (#18282, slice of #18230): the door port of
+// the native manual_only_update verb (#16666). Oracles mirror
+// lifecycle.rs: the §1 authorization paths (creator, bound
+// worker, operator-with-reason) in order, refusal logged as
+// manual_only_update_refused, change logged as
+// manual_only_updated, no-op reports changed:false, terminal
+// rows and usage errors refuse with the native strings.
+// ---------------------------------------------------------------------------
+
+test("manual-only-update: creator sets the flag, audit event carries the path (#18282)", async () => {
+  const { store } = setup();
+  // A caller-created task: its first (only) `enqueued` event
+  // carries the real caller, not the broker's enqueue_repo_task
+  // system stamp — the shape the triage follow-on path writes.
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7720));
+  const seeded = (enq["row"] as JsonObject)["id"] as number;
+  const seededRow = await store.getTask(seeded);
+  const created = await store.insertTask({ ...seededRow!, id: undefined as unknown as number, dedupe_key: "repo-health:v1:fix:developing-today/code:issue:7720-b" });
+  const id = created.id;
+  await store.appendEvent("alice", id, "enqueued", {}, iso(clock));
+  const res = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "alice", manual_only: true });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  assert.equal(res["changed"], true);
+  assert.equal((res["row"] as JsonObject)["manual_only"], true);
+  const events = await store.eventsForTask(id);
+  const updated = events.filter((e) => e.kind === "manual_only_updated");
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]!.detail["authorized_via"], "creator");
+  assert.equal(updated[0]!.detail["prior"], false);
+  assert.equal(updated[0]!.detail["new"], true);
+  assert.equal(updated[0]!.detail["via"], "manual_only_update");
+});
+
+test("manual-only-update: refusal is logged and changes nothing; operator without reason refuses (#18282)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7721));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const refused = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "mallory", manual_only: true });
+  assert.equal(refused["ok"], false, JSON.stringify(refused));
+  assert.equal(refused["exit"], 2);
+  assert.ok(String(refused["error"]).includes("may only be changed by its creator"), String(refused["error"]));
+  const noReason = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "op",
+    manual_only: true,
+    operator: true,
+  });
+  assert.equal(noReason["ok"], false);
+  const events = await store.eventsForTask(id);
+  assert.equal(events.filter((e) => e.kind === "manual_only_update_refused").length, 2);
+  assert.equal(events.filter((e) => e.kind === "manual_only_updated").length, 0);
+  assert.equal((await store.getTask(id))?.manual_only, false);
+});
+
+test("manual-only-update: operator with reason, clear sugar, and the no-op report (#18282)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7722));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const set = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "op",
+    manual_only: true,
+    operator: true,
+    reason: "§4 migration conversion",
+  });
+  assert.equal(set["ok"], true, JSON.stringify(set));
+  assert.equal(set["changed"], true);
+  const again = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "op",
+    manual_only: true,
+    operator: true,
+    reason: "§4 migration conversion",
+  });
+  assert.equal(again["ok"], true);
+  assert.equal(again["changed"], false);
+  const cleared = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "op",
+    clear: true,
+    operator: true,
+    reason: "conversion done",
+  });
+  assert.equal(cleared["ok"], true, JSON.stringify(cleared));
+  assert.equal(cleared["changed"], true);
+  assert.equal((cleared["row"] as JsonObject)["manual_only"], false);
+  const events = await store.eventsForTask(id);
+  const updated = events.filter((e) => e.kind === "manual_only_updated");
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0]!.detail["authorized_via"], "operator");
+});
+
+test("manual-only-update: bound worker path, terminal refusal, usage errors (#18282)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7723));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  await store.updateTask(id, { status: "claimed", worker_id: "holder" });
+  const bound = await verb(store, hostedEnv(), "manual-only-update", { task_id: id, worker: "holder", manual_only: true });
+  assert.equal(bound["ok"], true, JSON.stringify(bound));
+  assert.equal(bound["changed"], true);
+  const updated = (await store.eventsForTask(id)).filter((e) => e.kind === "manual_only_updated");
+  assert.equal(updated[0]!.detail["authorized_via"], "bound_worker");
+
+  await store.updateTask(id, { status: "done", worker_id: null });
+  const terminal = await verb(store, hostedEnv(), "manual-only-update", {
+    task_id: id,
+    worker: "op",
+    manual_only: false,
+    operator: true,
+    reason: "x",
+  });
+  assert.equal(terminal["ok"], false);
+  assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
+
+  const enq2 = await enqueue(store, nativeEnv(), fixPacket(7724));
+  const id2 = (enq2["row"] as JsonObject)["id"] as number;
+  const nothing = await verb(store, hostedEnv(), "manual-only-update", { task_id: id2, worker: "op" });
+  assert.equal(nothing["ok"], false);
+  assert.ok(String(nothing["error"]).includes("nothing to do"), String(nothing["error"]));
+  const badType = await verb(store, hostedEnv(), "manual-only-update", { task_id: id2, worker: "op", manual_only: "yes" });
+  assert.equal(badType["ok"], false);
+  assert.ok(String(badType["error"]).includes("must be a boolean"), String(badType["error"]));
+  const missing = await verb(store, hostedEnv(), "manual-only-update", { task_id: 99999, worker: "op", manual_only: true });
+  assert.equal(missing["ok"], false);
+  assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
+});

@@ -100,6 +100,7 @@ export const HOSTED_DOORS: HostedDoor[] = [
       "POST /v1/queue/link-remove",
       "POST /v1/queue/link-list",
       "POST /v1/queue/repair",
+      "POST /v1/queue/manual-only-update",
       "POST /v1/queue/fallback/status",
       "POST /v1/queue/fallback/claim",
       "POST /v1/queue/fallback/heartbeat",
