@@ -1374,6 +1374,22 @@
       "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "decision-events-worker.release-version-resolver",
+      "paths": [
+        "pm-stack/decision-events-worker/scripts/test-version-resolver.mjs"
+      ],
+      "invocation": "cd pm-stack/decision-events-worker && npm run test:release",
+      "venue": {
+        "workflow": ".github/workflows/decision-events-worker-release.yml",
+        "job_step": "release decision-events Worker / Run Worker tests and typecheck",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18076],
+      "notes": "Added by #18076: the version-resolver suite runs via the package's own test:release script (node scripts/test-version-resolver.mjs) in the decision-events-worker-release.yml step 'Run Worker tests and typecheck' but had no registry entry in any status; the sibling decision-events-worker entry covers only the bun test suite in its pm-stack-tests.yml venue. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "desktop-commander.worker",
       "paths": [
         "pkgs/desktop-commander/worker/test/oauth.test.ts",
