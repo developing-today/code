@@ -18,7 +18,7 @@ chain      build | test
 bundle     inspect
 format     convert | verify
 inventory  list | show | search | audit
-key        generate | inspect
+key        generate | inspect | import | export | rotate
 publish    plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
 dns        plan | render | verify (offline CAA + TLSA/DANE change-sets)
 batch      validate | plan | apply | status (reviewed, all-or-nothing)
@@ -70,8 +70,14 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
 - **`inventory`** provides read-only `list`, `show`, `search` and `audit`
   across certificate bundles. Audit reports drift, missing/orphaned material
   and upcoming expiries; it exits 1 when expired material or drift is found.
-- **`key`** generates or inspects keys. Import/export, escrow, restore and
-  rotation are not part of the currently built surface.
+- **`key`** generates, inspects, imports, exports and rotates keys. Import
+  takes an unencrypted PKCS#8 key (DER or PEM) and refuses it unless it loads
+  under the named algorithm, before anything is written. Export is the
+  public half only (SubjectPublicKeyInfo, PEM or DER) — private-key export
+  stays behind the #9155 custody gates. Rotate mints a fresh successor key
+  in a new owner-only file and leaves the previous key in place; retiring it
+  is a separate, explicit step. Escrow and restore are not part of the
+  currently built surface.
 - **`publish plan|apply|verify`** plans, applies and verifies publication.
   `apply` takes `--bundle <dir> --staging-dir <dir>`; only `status` remains
   deferred (production-gated).

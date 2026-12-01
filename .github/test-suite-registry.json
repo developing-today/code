@@ -71,7 +71,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 27,
+  "uncovered_count": 19,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -729,11 +729,16 @@
     {
       "id": "infra.fleet-paperwork",
       "paths": ["infra/fleet-paperwork/tests/test_fleet_paperwork.py"],
-      "invocation": "Python test; exact command not established",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 5942,
-      "reason": "No workflow, flake, or recipe venue found."
+      "invocation": "python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run fleet-paperwork pacing regression tests (#5942)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5942, 17858],
+      "notes": "Truthed by #17858: the pacing regression suite was already wired in scripts-test.yml (dedicated step running unittest discover over infra/fleet-paperwork/tests) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "infra.worktree-reaper",
@@ -803,19 +808,29 @@
       "id": "id-mail.deploy",
       "paths": ["nixos/services/id-mail/worker/deploy.test.mjs"],
       "invocation": "cd nixos/services/id-mail/worker && npm test",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6082,
-      "reason": "Package test exists, but no workflow venue was found."
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6082, 6351, 17852],
+      "notes": "Truthed by #17852: the deploy-guard suite (4 tests) was already wired in id-mail-worker-tests.yml (job id-mail-worker-tests asserts deploy.test.mjs exists before running npm test, whose script runs deploy.test.mjs with the sibling worker suites) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id-mail.runtime",
       "paths": ["nixos/services/id-mail/worker/runtime.test.mjs"],
-      "invocation": "npm test (scope not confirmed)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6082,
-      "reason": "Test file exists; invocation and coverage are unconfirmed."
+      "invocation": "cd nixos/services/id-mail/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-mail-worker-tests.yml",
+        "job_step": "id-mail-worker-tests / Run the id-mail worker suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6082, 6351, 17852],
+      "notes": "Truthed by #17852: the runtime-contract suite (5 tests) was already wired in id-mail-worker-tests.yml (job id-mail-worker-tests asserts runtime.test.mjs exists before running npm test, whose script runs runtime.test.mjs with the sibling worker suites) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "quota-exporters",
@@ -963,22 +978,34 @@
         "pkgs/pkarr-worker/test/deploy-args.test.ts",
         "pkgs/pkarr-worker/test/deploy-probe.test.ts",
         "pkgs/pkarr-worker/test/deploy-verification.test.ts",
-        "pkgs/pkarr-worker/test/worker.test.ts"
+        "pkgs/pkarr-worker/test/deploy-version.test.ts",
+        "pkgs/pkarr-worker/test/worker.test.ts",
+        "pkgs/pkarr-worker/test/worker.retention.test.ts"
       ],
-      "invocation": "cd pkgs/pkarr-worker && npm test (Vitest)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6093,
-      "reason": "Verified runnable from a clean checkout (2026-11-08 probe at aa01b61853: npm ci succeeds, npm test = 4 files / 61 tests passed); remaining gap is venue wiring (#6093)."
+      "invocation": "cd pkgs/pkarr-worker && npm ci && npm test",
+      "venue": {
+        "workflow": ".github/workflows/pkarr-worker-tests.yml",
+        "job_step": "worker-tests / Run the pkarr worker vitest suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6093, 7949, 17853],
+      "notes": "Truthed by #17853: the vitest suite was already wired in pkarr-worker-tests.yml (job worker-tests asserts the test files exist, then npm ci + npm test) while this entry still read uncovered / venue null. The path list also omitted deploy-version.test.ts (asserted by the workflow, matched by the default project's deploy-* include) and worker.retention.test.ts (run by the config's per-RETENTION_SECONDS projects). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "chat.go",
       "paths": ["pkgs/chat/main_test.go"],
       "invocation": "cd pkgs/chat && go test ./...",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6099,
-      "reason": "go-modules-build.yml builds/vets but does not run tests, and is disabled_manually."
+      "venue": {
+        "workflow": ".github/workflows/go-modules-build.yml",
+        "job_step": "build / Test (chat only)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6099, 17859],
+      "notes": "Truthed by #17859: the pkgs/chat suite was already wired in go-modules-build.yml (job build, step 'Test (chat only)' guards on main_test.go existing and runs go test ./...; the workflow is active) while this entry still read uncovered / venue null with a stale disabled_manually reason. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ready-for-agent.shell",
@@ -1345,16 +1372,16 @@
         "pkgs/cf-container-hello/test/test_probe_hardening.py",
         "pkgs/cf-container-hello/test/test_name_decode.py"
       ],
-      "invocation": "npm test (Python unittest discovery)",
+      "invocation": "cd pkgs/cf-container-hello && npm test (python3 -m unittest discover -s test -p 'test_*.py')",
       "venue": {
         "workflow": ".github/workflows/cf-container-hello.yml",
-        "job_step": "test",
-        "state": "disabled_manually",
+        "job_step": "test / Run the #955 hardening suite",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "cold-store-reaper.python",
@@ -1363,16 +1390,16 @@
         "pkgs/cold-store-reaper/tests/test_nightly_backup.py",
         "pkgs/cold-store-reaper/tests/test_export_turso.py"
       ],
-      "invocation": "Python unittest discovery",
+      "invocation": "python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v",
       "venue": {
         "workflow": ".github/workflows/cold-store-reaper.yml",
-        "job_step": "python-tests",
-        "state": "disabled_manually",
+        "job_step": "python-tests / Run the Python suites",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "cold-store-reaper.worker",
@@ -1381,16 +1408,16 @@
         "pkgs/cold-store-reaper/worker/test/range-ignored.test.mjs",
         "pkgs/cold-store-reaper/worker/test/bounded-decompress.test.mjs"
       ],
-      "invocation": "cd pkgs/cold-store-reaper/worker && npm test",
+      "invocation": "cd pkgs/cold-store-reaper/worker && npm ci && npm test",
       "venue": {
         "workflow": ".github/workflows/cold-store-reaper.yml",
-        "job_step": "worker-proof",
-        "state": "disabled_manually",
+        "job_step": "worker-proof / Run the worker local proof",
+        "state": "active",
         "dispatchable": true
       },
-      "status": "uncovered-in-fact",
+      "status": "mapped",
       "phase3_issue": 6187,
-      "reason": "Only registered workflow is manually disabled."
+      "related_issues": [17870]
     },
     {
       "id": "lab-ops-hub",
@@ -1795,6 +1822,69 @@
       "status": "mapped",
       "phase2_issue": 6185,
       "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot)."
+    },
+    {
+      "id": "atlas-search.python",
+      "paths": [
+        "pkgs/atlas-search/tests/test_branch_concurrency.py",
+        "pkgs/atlas-search/tests/test_eval3_log_hygiene.py",
+        "pkgs/atlas-search/tools/tests/test_atlas_census.py",
+        "pkgs/atlas-search/tools/tests/test_disclosure.py",
+        "pkgs/atlas-search/tools/tests/test_embed_storage_bench.py",
+        "pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py",
+        "pkgs/atlas-search/eval/test_session_cooccurrence.py",
+        "pkgs/atlas-search/docs/test_book_coverage.py"
+      ],
+      "invocation": "python3 -I pkgs/atlas-search/tests/test_branch_concurrency.py (per-file; eval/test_session_cooccurrence.py and docs/test_book_coverage.py run unisolated by path; numpy installed first)",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-python-tests.yml",
+        "job_step": "atlas-search-python-tests / unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17778, 17881, 17891],
+      "notes": "Registered by #17891: the atlas-search Python suites were wired in atlas-search-python-tests.yml (#17778; docs/test_book_coverage.py added by #17881) but had no registry entry in any status — only atlas-search.rust was registered — so the suites were invisible to the registry while check-suite-registry.sh read clean. The workflow asserts each suite file exists before running it. Named exclusion: tests/test_github_comments_checkpoint.py is an oracle script wired in atlas-search-pr.yml (#17794), not this venue, and is not in this entry's paths. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "atlas-search.worker",
+      "paths": [
+        "pkgs/atlas-search/worker/test/admission.test.ts",
+        "pkgs/atlas-search/worker/test/audit_report.test.ts",
+        "pkgs/atlas-search/worker/test/body.test.ts",
+        "pkgs/atlas-search/worker/test/class_a_content.test.ts",
+        "pkgs/atlas-search/worker/test/do_shape.test.ts",
+        "pkgs/atlas-search/worker/test/freshness.test.ts",
+        "pkgs/atlas-search/worker/test/hot_cache.test.ts",
+        "pkgs/atlas-search/worker/test/hot_snapshot.test.ts",
+        "pkgs/atlas-search/worker/test/invalidation.test.ts",
+        "pkgs/atlas-search/worker/test/key.test.ts",
+        "pkgs/atlas-search/worker/test/mcp.test.ts",
+        "pkgs/atlas-search/worker/test/mcp_auth.test.ts",
+        "pkgs/atlas-search/worker/test/mcp_policy.test.ts",
+        "pkgs/atlas-search/worker/test/measurement.test.ts",
+        "pkgs/atlas-search/worker/test/read_path.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_do.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_history.test.ts",
+        "pkgs/atlas-search/worker/test/recommendation_state.test.ts",
+        "pkgs/atlas-search/worker/test/retained_object.test.ts",
+        "pkgs/atlas-search/worker/test/retention_report.test.ts",
+        "pkgs/atlas-search/worker/test/search_history.test.ts",
+        "pkgs/atlas-search/worker/test/service_scope.test.ts",
+        "pkgs/atlas-search/worker/test/space.test.ts",
+        "pkgs/atlas-search/worker/test/version.test.ts",
+        "pkgs/atlas-search/worker/test/worker.test.ts"
+      ],
+      "invocation": "cd pkgs/atlas-search/worker && npm ci && npm test",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-worker-tests.yml",
+        "job_step": "worker-tests / Run the atlas-search worker vitest suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [7683, 17890],
+      "notes": "Registered by #17890: the atlas-search cache Worker's vitest suite (25 test files under pkgs/atlas-search/worker/test/) was wired in atlas-search-worker-tests.yml (#7683) but had no registry entry in any status — only atlas-search.rust was registered — so the suite was invisible to the registry while check-suite-registry.sh read clean. The workflow asserts five suite files plus package.json/package-lock.json exist, then runs npm ci + npm test (vitest run; vitest.config.ts sets no include restriction, so all 25 test files execute). fetch-mock.ts and sql-raw.d.ts in the same directory are helpers, not suites. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "fleet.rust",
