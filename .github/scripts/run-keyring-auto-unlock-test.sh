@@ -92,6 +92,16 @@ exec nix shell "github:NixOS/nixpkgs/${NIXPKGS_REV}#gnome-keyring" \
   "github:NixOS/nixpkgs/${NIXPKGS_REV}#systemd" \
   --command bash -c '
     set -euo pipefail
+    # The suite reads its kernel-key stash back by key ID (keyctl
+    # pipe), which needs possessor rights: the key must be reachable
+    # from the process session keyring. A PAM session links the UID
+    # keyring into the session keyring (pam_keyinit) — the deployed
+    # state — but the runner's systemd session keyring does not, and
+    # keys created here carry possessor-only permissions (user byte
+    # zero; firsthand probe, nix-ci run 46544958590), so ID reads
+    # fail with EACCES until the link exists (remedy proven firsthand
+    # in run 46546331543). Reproduce the PAM-session link here.
+    keyctl link @u @s
     FIX_HOME="${KEYRING_CI_STAGE}/fixture-home"
     FIX_DATA="${KEYRING_CI_STAGE}/fixture-data"
     FIX_RUN="${KEYRING_CI_STAGE}/fixture-run"
