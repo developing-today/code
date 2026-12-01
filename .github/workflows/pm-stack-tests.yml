@@ -50,6 +50,15 @@ jobs:
         working-directory: pm-stack/aggregator
         run: bun test
 
+      # The aggregator's deployment rehearsal (#18121) is a shell suite:
+      # it stubs every external command, installs into an isolated HOME,
+      # and asserts the checkout/state layout (plus failing-sops negative
+      # controls). `bun test` does not run shell scripts, so without this
+      # step the suite ran only by hand.
+      - name: Test aggregator install rehearsal
+        working-directory: pm-stack/aggregator
+        run: bash test/install-rehearsal.sh
+
       - name: Test projector
         working-directory: pm-stack/projector
         run: bun test
