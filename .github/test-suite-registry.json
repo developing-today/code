@@ -759,6 +759,158 @@
       "notes": "Registered by #17941: the fleet-queue-backup systemd entry-point suites (5 files at registration: export arguments, export run record, install-units main-checkout, install-units worktree, update checkout) were already wired in the dedicated fleet-queue-backup-tests.yml workflow (job test, step 'systemd entry-point tests (#17723)' runs every systemd/test-*.sh file under bash and fails on zero matches) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "infra.dns.save-atomic",
+      "paths": [
+        "infra/dns/test_save_atomic.sh"
+      ],
+      "invocation": "bash infra/dns/test_save_atomic.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dns save atomic encryption tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "infra.dns.compress-logs-failure",
+      "paths": [
+        "infra/dns/test_compress_logs_failure.sh"
+      ],
+      "invocation": "bash infra/dns/test_compress_logs_failure.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run dns compress-logs failure-path tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "lib.run-switch",
+      "paths": [
+        "lib/run-switch.test.sh"
+      ],
+      "invocation": "bash lib/run-switch.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run run-switch regression tests (#7667)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        7667,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "lib.sops-atomic-writers",
+      "paths": [
+        "lib/sops-atomic-writers.test.sh"
+      ],
+      "invocation": "bash lib/sops-atomic-writers.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run sops atomic writers regression tests (#6555)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6555,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.roc-test-args",
+      "paths": [
+        "pkgs/id/scripts/roc-test-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/roc-test-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id roc-test argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.rebuild-roc-examples-args",
+      "paths": [
+        "pkgs/id/scripts/rebuild-roc-examples-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/rebuild-roc-examples-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id rebuild-roc-examples argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.five-minute-path-args",
+      "paths": [
+        "pkgs/id/scripts/five-minute-path-args-test.sh"
+      ],
+      "invocation": "bash pkgs/id/scripts/five-minute-path-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id five-minute-path argument contract tests (#17727)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17727,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "identity.provider.core-static",
+      "paths": [
+        "pkgs/identity/provider/core-static-test.sh"
+      ],
+      "invocation": "bash pkgs/identity/provider/core-static-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run identity provider core static confinement regression tests (#6180)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        6180,
+        18034
+      ],
+      "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.worktree-reaper",
       "paths": ["infra/worktree-reaper/tests/test_worktree_reaper.py"],
       "invocation": "python3 -m unittest discover -s infra/worktree-reaper/tests -p test_worktree_reaper.py -v",
