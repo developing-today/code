@@ -132,6 +132,27 @@ jobs:
       - name: Test the restore rehearsal driver
         run: bash pm-stack/scripts/restore-rehearsal.test.sh
 
+      # The restore rehearsal argument contract (#18010):
+      # pm-stack/scripts/restore-rehearsal-args.test.py pins the
+      # #3352 argv contract of restore-rehearsal.sh — accepted argv
+      # reaches the missing-backup guard, rejected argv exits 2
+      # with no external commands and no scratch changes, and a
+      # stale fixture record is REFUSED (exit 3) by the real
+      # restore-point gate — with datetime.date as the Gregorian
+      # validity oracle over a seeded date model. The suite is
+      # hermetic (temporary HOME, fake commands on PATH, no Docker
+      # or network) and was run by no workflow before this step.
+      # The file is named explicitly and asserted to exist first,
+      # so a green run cannot be a silently skipped suite.
+      - name: Test restore-rehearsal argument contract suite
+        run: |
+          t=pm-stack/scripts/restore-rehearsal-args.test.py
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the restore-rehearsal argument contract suite was not run."
+            exit 1
+          fi
+          python3 -I "$t"
+
       # pm-git-sync's clone hygiene (2026-11-20): untracked files in
       # ~/git/code are moved aside with content kept, tracked edits and
       # a non-main branch still refuse.
