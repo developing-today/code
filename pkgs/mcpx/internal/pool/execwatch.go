@@ -367,24 +367,43 @@ func (p *Pool) replaceable(in *Instance) bool {
 // drain waits until the calls running on in have finished, or d has passed,
 // and reports whether they all did. Each call's end broadcasts the pool's
 // condition variable, so the wait is woken by the last one; a timer marks the
-// window expired under p.mu and wakes it at the deadline.
+// window expired under p.mu and wakes it once the full deadline has elapsed,
+// re-arming if Go's runtime timer fires slightly early.
 func (p *Pool) drain(in *Instance, d time.Duration) bool {
 	if d <= 0 {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return in.holders == 0
 	}
+	deadline := time.Now().Add(d)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	expired := false
-	timer := time.AfterFunc(d, func() {
+	done := false
+	var timer *time.Timer
+	var onTimer func()
+	onTimer = func() {
 		p.mu.Lock()
+		if done || in.holders == 0 {
+			p.mu.Unlock()
+			return
+		}
+		if rem := time.Until(deadline); rem > 0 {
+			timer.Reset(rem)
+			p.mu.Unlock()
+			return
+		}
 		expired = true
 		p.cond.Broadcast()
 		p.mu.Unlock()
-	})
-	defer timer.Stop()
+	}
+	timer = time.AfterFunc(d, onTimer)
+	defer func() {
+		done = true
+		timer.Stop()
+	}()
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	for in.holders > 0 && !expired {
 		p.cond.Wait()
 	}
