@@ -191,6 +191,17 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
+
+    #[test]
     fn list_marks_manual_only_rows_9178() {
         let cells = list_row_cells(&json!({
             "id": 7,
