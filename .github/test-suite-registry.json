@@ -2614,7 +2614,7 @@
     },
     {
       "id": "scripts.provider-retirement-gate",
-      "paths": ["scripts/tests/test_check_provider_retirement_gate.py"],
+      "paths": ["scripts/check-provider-retirement-gate.sh", "scripts/tests/test_check_provider_retirement_gate.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
