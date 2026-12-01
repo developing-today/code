@@ -22,15 +22,6 @@ name: mcpx docs
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - "pkgs/mcpx/book.toml"
-      - "pkgs/mcpx/docs/**"
-      - "pkgs/mcpx/README.md"
-      - "pkgs/mcpx/docs.nix"
-      - "scripts/docs-check/**"
-      - ".github/workflows/mcpx-docs.yml"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
