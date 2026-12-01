@@ -1,0 +1,67 @@
+name: muse handoff worker tests
+
+# Test verification for the muse handoff Worker (#17896).
+#
+# The handoff Worker's suites — release-contract.test.mjs (5 tests
+# over release-contract.mjs, the module the production release
+# workflows execute live during uploads and promotions),
+# version.test.mjs (5 tests over the Worker's version answer), and
+# workflow-guards.test.mjs (2 tests pinning the release workflows'
+# safety shape) — were enumerated by no workflow and had no
+# documented CI runner, so they executed only when a human
+# remembered. A release-contract regression would surface first as
+# a broken or mis-verified production release.
+#
+# The tests are plain node:test modules (stdlib only, hermetic:
+# fixture strings plus the two release workflow files read from the
+# repo tree; no network, no credentials, no npm install). The run
+# step first asserts each suite file exists by name, so a green run
+# can never be a silently skipped suite. node --test exits non-zero
+# when any test fails, which fails the job.
+#
+# Trigger policy matches the house pattern since 5a94833ea3:
+# dispatch/schedule only (schedule: daily 06:13 UTC), no push/pull_request triggers.
+# CI tier policy: see .github/ci-policy.md.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily at 06:13 UTC, off the hour, away from the other dailies.
+    - cron: "13 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: "muse-handoff-worker: test suites"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Run the handoff Worker test suites
+        run: |
+          for t in \
+            scripts/muse/handoff/worker/release-contract.test.mjs \
+            scripts/muse/handoff/worker/version.test.mjs \
+            scripts/muse/handoff/worker/workflow-guards.test.mjs; do
+            if [ ! -f "$t" ]; then
+              echo "::error::Missing suite file $t — the handoff Worker suite was not run in full."
+              exit 1
+            fi
+          done
+          node --test \
+            scripts/muse/handoff/worker/release-contract.test.mjs \
+            scripts/muse/handoff/worker/version.test.mjs \
+            scripts/muse/handoff/worker/workflow-guards.test.mjs

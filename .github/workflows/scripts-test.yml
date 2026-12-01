@@ -92,6 +92,10 @@ jobs:
           python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
+      - name: Run 15340 gap-evidence anchor tests (#17905)
+        run: |
+          test -f doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps/test_gap_evidence.py
+          python3 -m unittest discover -s doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps -p 'test_gap_evidence.py' -v
       - name: Run fleet heartbeat lease tests (#17764)
         run: |
           test -f pkgs/fleet/tests/test_heartbeat_lease.py
@@ -333,6 +337,10 @@ jobs:
         run: |
           test -f scripts/tests/test_openchamber_start.py
           python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+      - name: Run id Android shell structural tests (#17917)
+        run: |
+          test -f pkgs/id/android/check-android-shell.sh
+          bash pkgs/id/android/check-android-shell.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
