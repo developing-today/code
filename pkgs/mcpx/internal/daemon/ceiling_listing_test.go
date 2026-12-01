@@ -1,0 +1,96 @@
+package daemon
+
+import (
+	"context"
+	"testing"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/config"
+	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
+)
+
+// The listing half of ceiling enforcement (#13659): a keyed caller
+// discovers only what its ceiling permits it to call — a denied tool
+// is absent from the tool listing, and a namespace with no permitted
+// tool is absent from the namespace listing. Anonymous callers keep
+// the unfiltered listings.
+func TestCeilingFilteredListings(t *testing.T) {
+	docs := newCeilingCallUpstream(t)
+	other := newCeilingCallUpstream(t)
+	dir := t.TempDir()
+	r, err := NewRegistry(&config.Config{MCPServers: map[string]*config.Server{
+		"docs":  {Name: "docs", URL: docs.URL},
+		"other": {Name: "other", URL: other.URL},
+	}}, Paths{State: dir, Cache: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	schema, err := settings.New(settings.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.set = settings.NewSet(schema)
+	if err := r.set.SetRuntime("auth.capabilityCeilings", `[{"name":"restricted","tools":["docs:allowed"]}]`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Warm both pools' schema caches the way a first call would.
+	for _, server := range []string{"docs", "other"} {
+		if _, err := r.Call(context.Background(), server, "allowed", config.CallContext{}, map[string]any{}); err != nil {
+			t.Fatalf("warm %s: %v", server, err)
+		}
+	}
+
+	keyed := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-1", Ceiling: "restricted"})
+
+	tools, err := r.ToolsFor(keyed, nil)
+	if err != nil {
+		t.Fatalf("keyed ToolsFor: %v", err)
+	}
+	if len(tools) != 1 || tools[0].Namespace != "docs" || tools[0].Tool != "allowed" {
+		t.Fatalf("keyed ToolsFor = %+v, want only docs:allowed", tools)
+	}
+
+	infos, err := r.NamespacesFor(keyed, config.Profile{All: true})
+	if err != nil {
+		t.Fatalf("keyed NamespacesFor: %v", err)
+	}
+	if len(infos) != 1 || infos[0].Namespace != "docs" || infos[0].Tools != 1 {
+		t.Fatalf("keyed NamespacesFor = %+v, want only docs with 1 tool", infos)
+	}
+
+	anonTools, err := r.ToolsFor(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("anonymous ToolsFor: %v", err)
+	}
+	if len(anonTools) != 4 {
+		t.Fatalf("anonymous ToolsFor = %d tools, want 4 (unfiltered)", len(anonTools))
+	}
+	anonInfos, err := r.NamespacesFor(context.Background(), config.Profile{All: true})
+	if err != nil {
+		t.Fatalf("anonymous NamespacesFor: %v", err)
+	}
+	if len(anonInfos) != 2 {
+		t.Fatalf("anonymous NamespacesFor = %d namespaces, want 2 (unfiltered)", len(anonInfos))
+	}
+
+	// The legacy owner's full ceiling lists everything.
+	full := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "legacy", Ceiling: CeilingFull})
+	fullTools, err := r.ToolsFor(full, nil)
+	if err != nil {
+		t.Fatalf("full-ceiling ToolsFor: %v", err)
+	}
+	if len(fullTools) != 4 {
+		t.Fatalf("full-ceiling ToolsFor = %d tools, want 4", len(fullTools))
+	}
+
+	// An unresolvable ceiling fails closed on listings, as on calls.
+	unknown := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-2", Ceiling: "missing"})
+	if _, err := r.ToolsFor(unknown, nil); err == nil {
+		t.Fatal("unknown-ceiling ToolsFor unexpectedly succeeded")
+	}
+	if _, err := r.NamespacesFor(unknown, config.Profile{All: true}); err == nil {
+		t.Fatal("unknown-ceiling NamespacesFor unexpectedly succeeded")
+	}
+}
