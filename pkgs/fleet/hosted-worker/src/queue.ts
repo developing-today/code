@@ -3943,6 +3943,113 @@ async function verbOutboxMetrics(store: QueueStore, env: QueueEnv, req: Req): Pr
   });
 }
 
+// ---------------------------------------------------------------------------
+// Read-only query bundle (#18255, slice of #18230): the stewardship /
+// measurement reads the native broker serves and the door refused
+// by name. Read-only by construction — the one verb with a write
+// family, meta, serves only its read ops here (get, keys) and
+// refuses set/unset by name; no write path is added.
+// ---------------------------------------------------------------------------
+
+/** Mirror of METADATA_REGISTRY in the native validate.rs: the
+ *  `meta keys` read. Keep the two lists in step. */
+const METADATA_REGISTRY_ROWS: Array<{ name: string; type: string; meaning: string }> = [
+  { name: "programme", type: "string", meaning: "Owning programme" },
+  { name: "tracking_issue", type: "owner/repo#n string", meaning: "Programme tracking issue" },
+  { name: "source_issue", type: "owner/repo#n string", meaning: "Issue that spawned this task" },
+  { name: "held", type: "{by,reason,since} object", meaning: "Advisory hold mark" },
+  { name: "verification_class", type: "string", meaning: "Verification risk/class" },
+  { name: "external_ids", type: "object", meaning: "Foreign identifiers" },
+  { name: "coverage_exception", type: "string", meaning: "Estate-coverage exception" },
+  { name: "question", type: "{ledger_id,state} object", meaning: "Needs-user question" },
+  { name: "lane_hint", type: "{host?,lane?,session?} object", meaning: "Non-binding routing hint" },
+  { name: "estimate", type: "{minutes?,points?} object", meaning: "Producer estimate" },
+];
+
+async function verbMeta(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const op = str(req["op"]) ?? "";
+  if (op === "keys") {
+    return ok({ row: METADATA_REGISTRY_ROWS });
+  }
+  if (op === "set" || op === "unset") {
+    fail(
+      2,
+      `meta: op ${op} is a write; the hosted door serves only the read ops (get, keys) — use the native broker for meta writes (#18255)`,
+    );
+  }
+  if (op !== "get") {
+    fail(2, `meta: unknown operation ${JSON.stringify(op)}`);
+  }
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "meta: task_id is required");
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `meta: task ${taskId} not found`);
+  const metadata = isObj(row.metadata) ? row.metadata : {};
+  const key = str(req["key"]);
+  return ok({ row: key !== undefined ? (metadata[key] ?? null) : metadata });
+}
+
+async function verbStaleness(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const olderThan = Math.max(0, intOr(req["older_than_seconds"], 86400));
+  const leaseCap = Math.max(0, intOr(req["lease_cap_seconds"], 900));
+  const limit = clampRange(intOr(req["limit"], 200), 1, 50000);
+  const queue = str(req["queue"]) ?? null;
+  const now = env.nowEpoch();
+  const page = await store.stalenessPage({
+    queue,
+    staleCutoffIso: iso(now - olderThan),
+    leaseCutoffIso: iso(now + leaseCap),
+    limit,
+  });
+  return ok({
+    rows: page.rows,
+    claims_near_lease_cap: page.claims,
+    older_than_seconds: olderThan,
+    lease_cap_seconds: leaseCap,
+    queue,
+    now: iso(now),
+  });
+}
+
+async function verbNeedsUser(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const limit = clampRange(intOr(req["limit"], 200), 1, 50000);
+  const queue = str(req["queue"]) ?? null;
+  const rows = await store.needsUserPage({ queue, state: str(req["state"]) ?? null, limit });
+  return ok({ rows, queue });
+}
+
+async function verbSignalCount(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const queue = str(req["queue"]) ?? "";
+  const count = await store.signalCount(queue);
+  return ok({ queued_count: count.queued_count, oldest_queued_at: count.oldest_queued_at });
+}
+
+/** Gregorian date validity, ported from the native lane_share
+ *  valid_day (the /lane-share-rows oracle). */
+function validDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return daysInMonth !== undefined && day >= 1 && day <= daysInMonth;
+}
+
+async function verbLaneShareRows(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const from = str(req["from"]) ?? "";
+  const through = str(req["through"]) ?? "";
+  if (!validDay(from) || !validDay(through) || from > through) {
+    fail(2, "lane-share-rows: from and through must be ordered YYYY-MM-DD dates");
+  }
+  const rows = await store.laneShareRows(from, through);
+  return ok({ rows, from, through });
+}
+
 async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
   const keepDays = clampRange(intOr(req["keep_days"], 30), 1, 3650);
   const cutoff = iso(env.nowEpoch() - keepDays * 86400);
@@ -4017,6 +4124,13 @@ export const QUEUE_VERBS = [
   // never becomes a second sync writer.
   "outbox-list",
   "outbox-metrics",
+  // The read-only query bundle (#18255): the stewardship and
+  // measurement reads. meta serves only its read ops at the door.
+  "meta",
+  "staleness",
+  "needs-user",
+  "signal-count",
+  "lane-share-rows",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4088,6 +4202,16 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbOutboxList(store, env, req);
       case "outbox-metrics":
         return await verbOutboxMetrics(store, env, req);
+      case "meta":
+        return await verbMeta(store, env, req);
+      case "staleness":
+        return await verbStaleness(store, env, req);
+      case "needs-user":
+        return await verbNeedsUser(store, env, req);
+      case "signal-count":
+        return await verbSignalCount(store, env, req);
+      case "lane-share-rows":
+        return await verbLaneShareRows(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
