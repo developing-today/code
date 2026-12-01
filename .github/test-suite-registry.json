@@ -3698,6 +3698,7 @@
         "pkgs/id/crates/id-store/tests/graph_gc_fencing.rs",
         "pkgs/id/crates/id-store/tests/name_lens_model.rs",
         "pkgs/id/crates/id-store/tests/related_links.rs",
+        "pkgs/id/crates/id-store/tests/reference_generation.rs",
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
         "pkgs/id/crates/id-worlds/tests/kitty_golden.rs"
