@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 40] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 41] = [
     "validate",
     "enqueue",
     "claim",
@@ -463,6 +463,9 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 40] = [
     "link-add",
     "link-remove",
     "link-list",
+    // #18272: repair; the door serves the native repair verb over
+    // the same store (slice of #18230's update/recheck family).
+    "repair",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
