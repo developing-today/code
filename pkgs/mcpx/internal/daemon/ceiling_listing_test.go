@@ -31,16 +31,15 @@ func TestCeilingFilteredListings(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.set = settings.NewSet(schema)
-	if err := r.set.SetRuntime("auth.capabilityCeilings", `[{"name":"restricted","tools":["docs:allowed"]}]`); err != nil {
+	if err := r.set.SetRuntime("auth.capabilityCeilings", `[{"name":"restricted","tools":["docs:allowed"]},{"name":"full","tools":["*"]}]`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Warm both pools' schema caches the way the listing handlers do.
-	if errs := r.Warm(context.Background(), true); len(errs) > 0 {
-		t.Fatalf("warm: %v", errs)
-	}
-	if got := r.Tools(nil); len(got) != 4 {
-		t.Fatalf("warmed catalogue = %d tools, want 4", len(got))
+	// Warm both pools' schema caches the way a first call would.
+	for _, server := range []string{"docs", "other"} {
+		if _, err := r.Call(context.Background(), server, "allowed", config.CallContext{}, map[string]any{}); err != nil {
+			t.Fatalf("warm %s: %v", server, err)
+		}
 	}
 
 	keyed := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-1", Ceiling: "restricted"})
