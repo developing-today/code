@@ -677,6 +677,7 @@ fn create_router_inner(state: AppState) -> Router {
         None => router,
     };
     let router = router
+        .merge(super::default_home::default_home_routes())
         .layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
         .with_state(state.clone());
     // #2147 slice 3: dynamic publication mounts intercept here --
@@ -787,23 +788,34 @@ fn is_partial_request(headers: &HeaderMap) -> bool {
     is_partial
 }
 
-/// Index page handler - discovery home.
-async fn index_handler(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
-    let default_world = state
-        .world
-        .as_ref()
-        .map_or("lobby", |hub| hub.default_world());
-    let content = super::home::render_home(
-        &worlds,
-        default_world,
-        state.world.is_some(),
-        &state.web_route,
-    );
+/// Index page handler - Default `id` Layout View (`id-default-home`) on full
+/// page loads, and SPA discovery fragment when `X-Partial-Request` is set.
+async fn index_handler(
+    State(state): State<AppState>,
+    Query(query): Query<super::default_home::DefaultHomeQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if is_partial_request(&headers) {
+        let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
+        let default_world = state
+            .world
+            .as_ref()
+            .map_or("lobby", |hub| hub.default_world());
+        let content = super::home::render_home(
+            &worlds,
+            default_world,
+            state.world.is_some(),
+            &state.web_route,
+        );
         Html(render_main_page_wrapper(&content))
     } else {
-        Html(render_page("Home", &content, "", &state.assets))
+        let view = super::default_home::normalize_default_view(query.view.as_deref());
+        let zero_js_only = query.mode.as_deref() == Some("zero-js");
+        Html(super::default_home::render_default_home_html(
+            &state.default_home,
+            view,
+            zero_js_only,
+        ))
     }
 }
 
@@ -995,15 +1007,36 @@ async fn file_by_name_handler(
     }
 }
 
+/// Optional query parameters for `/hash/{hash}` resolution.
+#[derive(Debug, Default, Deserialize)]
+struct HashRedirectQuery {
+    /// Optional per-test isolation scope (`#176`). When provided, resolution is
+    /// restricted strictly to aliases registered within that scope.
+    scope: Option<String>,
+}
+
 /// Handler for `/hash/:hash` — redirect hash-based URLs to name-based URLs.
 ///
-/// Resolves the hash to a file name and issues a 302 redirect to `/edit/{name}`.
+/// Resolves the hash deterministically to a file name and issues a 302 redirect
+/// to `/edit/{name}` (or `/scope/{scope}/file/{alias}` when `?scope=` is set).
 /// Returns 404 if no file is found with that hash.
 async fn hash_redirect_handler(
     State(state): State<AppState>,
     Path(hash): Path<String>,
+    Query(query): Query<HashRedirectQuery>,
 ) -> impl IntoResponse {
     tracing::info!("[routes] hash_redirect_handler called for hash: {}", hash);
+
+    if let Some(scope) = query.scope.as_deref() {
+        return match state.default_home.resolve_scoped_hash(scope, &hash) {
+            Some(rec) => {
+                let encoded = urlencoding::encode(&rec.alias);
+                let redirect_url = format!("/scope/{}/file/{encoded}", rec.scope_id);
+                (StatusCode::FOUND, [(header::LOCATION, redirect_url)]).into_response()
+            }
+            None => (StatusCode::NOT_FOUND, "File not found for hash in scope").into_response(),
+        };
+    }
 
     if let Some(name) = get_file_name(&state.store, &hash).await {
         let encoded_name = urlencoding::encode(&name);
@@ -1856,31 +1889,43 @@ async fn get_file_list_page(
 
 /// Get the human-readable name for a hash, preferring primary file names.
 ///
-/// When multiple tags share the same hash, returns the first primary
-/// (non-auto, non-archive) name found. Falls back to any matching name.
+/// When multiple tags share the same hash, skips scoped/hidden internal tags
+/// (`scope:` or leading `.`) and returns the lexicographically first primary
+/// (non-auto, non-archive) name so resolution is deterministic regardless of
+/// tag-store iteration order (`#176`). Falls back to the lexicographically
+/// first matching non-primary name if no primary tag exists.
 async fn get_file_name(store: &iroh_blobs::api::Store, hash: &str) -> Option<String> {
     use futures_lite::StreamExt;
 
     // Parse hash
     let hash: iroh_blobs::Hash = hash.parse().ok()?;
 
-    // Find tag with this hash, preferring primary names
+    // Collect matching tags and sort deterministically so identical-content
+    // hashes never resolve non-deterministically by map iteration order (#176).
     let mut tags = store.tags().list().await.ok()?;
-    let mut first_match: Option<String> = None;
+    let mut primary_matches: Vec<String> = Vec::new();
+    let mut fallback_matches: Vec<String> = Vec::new();
     while let Some(Ok(tag_info)) = tags.next().await {
         if tag_info.hash == hash {
-            let name = String::from_utf8_lossy(tag_info.name.as_ref()).to_string();
+            let name = String::from_utf8_lossy(tag_info.name.as_ref()).into_owned();
+            if name.starts_with("scope:") || name.starts_with('.') {
+                continue;
+            }
             let (kind, _) = classify_tag(&name);
             if kind == FileKind::Primary {
-                return Some(name);
-            }
-            if first_match.is_none() {
-                first_match = Some(name);
+                primary_matches.push(name);
+            } else {
+                fallback_matches.push(name);
             }
         }
     }
 
-    first_match
+    primary_matches.sort();
+    if let Some(first) = primary_matches.into_iter().next() {
+        return Some(first);
+    }
+    fallback_matches.sort();
+    fallback_matches.into_iter().next()
 }
 
 /// Get file bytes from the blob store.
@@ -5925,5 +5970,154 @@ mod collab_route_tests {
     #[tokio::test]
     async fn a_real_second_segment_does_not_match() {
         assert_eq!(get_doc("/ws/collab/a/b.md").await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hash_redirect_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use iroh_blobs::store::mem::MemStore;
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+
+    async fn test_state() -> (AppState, tempfile::TempDir) {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: iroh_blobs::api::Store = MemStore::new().into();
+        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let docs = iroh_docs::protocol::Docs::memory()
+            .spawn(endpoint, store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tag_store = Arc::new(
+            id_store::tags::TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let state = AppState::new(
+            store,
+            None,
+            "test-node".to_owned(),
+            tag_store,
+            [11u8; 32],
+            dir.path().join("identities.redb"),
+        )
+        .await
+        .unwrap();
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_resolves_deterministically_and_skips_scoped_tags() {
+        let (state, _dir) = test_state().await;
+        let payload = b"shared content for #176 deterministic hash resolution";
+        let added = state.store.blobs().add_bytes(payload.as_slice()).await.unwrap();
+        let hash_str = added.hash.to_string();
+
+        // Insert a hidden/scoped tag and two primary tags in reverse order.
+        state
+            .store
+            .tags()
+            .set("scope:other:hidden.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("zebra.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("alpha.md", added.hash)
+            .await
+            .unwrap();
+
+        let resolved = get_file_name(&state.store, &hash_str).await;
+        assert_eq!(resolved.as_deref(), Some("alpha.md"));
+
+        let router = create_router(state, WebSecurity::default());
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash_str}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "/edit/alpha.md"
+        );
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_with_scope_query_prevents_cross_scope_collision() {
+        let (state, _dir) = test_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let r1 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-a/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"a-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CREATED);
+        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024).await.unwrap();
+        let j1: serde_json::Value = serde_json::from_slice(&b1).unwrap();
+        let hash = j1["hash"].as_str().unwrap();
+
+        let r2 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-b/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"b-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::CREATED);
+
+        let lookup_b = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash}?scope=scope-b"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lookup_b.status(), StatusCode::FOUND);
+        let loc_b = lookup_b
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(loc_b.contains("b-only.md"));
+        assert!(!loc_b.contains("a-only.md"));
     }
 }

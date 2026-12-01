@@ -49,6 +49,7 @@ mod assets;
 mod collab;
 mod collab_steps;
 mod content_mode;
+pub mod default_home;
 mod explore;
 pub mod gallery;
 mod groups;
@@ -718,6 +719,9 @@ pub struct AppState {
     /// directory, default window) with the server-config directory
     /// journal and the configured window; see [`SeitanState`].
     pub seitan: SeitanState,
+    /// Shared state for the Default `id` Layout View, host `SessionPool`,
+    /// global interactive stream, `#176` scoped store, and protocol helper APIs.
+    pub default_home: Arc<default_home::DefaultHomeState>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -738,6 +742,7 @@ impl std::fmt::Debug for AppState {
             .field("cookie_secure", &self.cookie_secure)
             .field("groups_log", &self.groups_log)
             .field("seitan", &self.seitan)
+            .field("default_home", &self.default_home)
             .field("transport_ad", &self.transport_ad.is_some())
             .field("gallery", &self.gallery.is_some())
             .finish()
@@ -819,6 +824,7 @@ impl AppState {
             cookie_secure: false,
             groups_log: None,
             seitan: SeitanState::default(),
+            default_home: Arc::new(default_home::DefaultHomeState::new()),
         })
     }
 

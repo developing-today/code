@@ -48,7 +48,10 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::world_caps::{Subscription, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known};
+use crate::world_caps::{
+    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, Subscription,
+    UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known,
+};
 
 /// Where the scan reads Roc sources from. Tests use an in-memory map;
 /// the tool reads the file system.
@@ -71,6 +74,26 @@ impl RocSources for BTreeMap<PathBuf, String> {
     fn read(&self, path: &Path) -> Option<String> {
         self.get(path).cloned()
     }
+}
+
+/// Purity partition derived from a [`UsedCaps`] scan against a
+/// [`ProviderRegistry`].
+///
+/// Structural purity requires BOTH `certified == true` (whole-world scan with
+/// no dynamically constructed capability names) AND `used_impure.is_empty()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurityPartition {
+    /// Used capabilities classified as [`PurityClass::Pure`].
+    pub used_pure: BTreeSet<String>,
+    /// Used capabilities classified as [`PurityClass::Impure`] (including
+    /// `<unknown>` or any unregistered name, which fail closed here).
+    pub used_impure: BTreeSet<String>,
+    /// Impurity kind for every entry in `used_impure`.
+    pub impurities: BTreeMap<String, ImpurityKind>,
+    /// Whether the underlying [`UsedCaps`] scan was certified.
+    pub certified: bool,
+    /// True iff `certified && used_impure.is_empty()`.
+    pub certified_pure: bool,
 }
 
 /// The derived used-set (§6.1). Built only through [`UsedCaps::new`],
@@ -158,6 +181,84 @@ impl UsedCaps {
     #[must_use]
     pub const fn unreachable_refs(&self) -> &BTreeSet<String> {
         &self.unreachable_refs
+    }
+
+    /// Partition `self.used()` into pure and impure capabilities against
+    /// [`PROVIDER_REGISTRY`].
+    #[must_use]
+    pub fn partition_by_purity(&self) -> PurityPartition {
+        self.partition_by_purity_with(&PROVIDER_REGISTRY)
+    }
+
+    /// Partition `self.used()` into pure and impure capabilities against an
+    /// explicit `registry`.
+    ///
+    /// Unregistered names and `<unknown>` fail closed into `used_impure` with
+    /// [`ImpurityKind::Unknown`].
+    #[must_use]
+    pub fn partition_by_purity_with(&self, registry: &ProviderRegistry) -> PurityPartition {
+        let mut used_pure = BTreeSet::new();
+        let mut used_impure = BTreeSet::new();
+        let mut impurities = BTreeMap::new();
+        for name in &self.used {
+            match registry.purity_for_name(name) {
+                PurityClass::Pure => {
+                    used_pure.insert(name.clone());
+                }
+                PurityClass::Impure(kind) => {
+                    used_impure.insert(name.clone());
+                    impurities.insert(name.clone(), kind);
+                }
+            }
+        }
+        let certified_pure = self.certified && used_impure.is_empty();
+        PurityPartition {
+            used_pure,
+            used_impure,
+            impurities,
+            certified: self.certified,
+            certified_pure,
+        }
+    }
+
+    /// Used capabilities classified as [`PurityClass::Pure`] in
+    /// [`PROVIDER_REGISTRY`].
+    #[must_use]
+    pub fn used_pure(&self) -> BTreeSet<String> {
+        self.partition_by_purity().used_pure
+    }
+
+    /// Used capabilities classified as [`PurityClass::Pure`] in `registry`.
+    #[must_use]
+    pub fn used_pure_with(&self, registry: &ProviderRegistry) -> BTreeSet<String> {
+        self.partition_by_purity_with(registry).used_pure
+    }
+
+    /// Used capabilities classified as [`PurityClass::Impure`] in
+    /// [`PROVIDER_REGISTRY`].
+    #[must_use]
+    pub fn used_impure(&self) -> BTreeSet<String> {
+        self.partition_by_purity().used_impure
+    }
+
+    /// Used capabilities classified as [`PurityClass::Impure`] in `registry`.
+    #[must_use]
+    pub fn used_impure_with(&self, registry: &ProviderRegistry) -> BTreeSet<String> {
+        self.partition_by_purity_with(registry).used_impure
+    }
+
+    /// True iff this scan is certified AND reaches zero impure capabilities in
+    /// [`PROVIDER_REGISTRY`].
+    #[must_use]
+    pub fn is_certified_pure(&self) -> bool {
+        self.partition_by_purity().certified_pure
+    }
+
+    /// True iff this scan is certified AND reaches zero impure capabilities in
+    /// `registry`.
+    #[must_use]
+    pub fn is_certified_pure_with(&self, registry: &ProviderRegistry) -> bool {
+        self.partition_by_purity_with(registry).certified_pure
     }
 
     /// The §6.2 registry record for `subject` (for example
@@ -2061,6 +2162,96 @@ Cap := { next : U64 }.{
             let used = example(world);
             assert!(used.used().is_empty(), "{world}");
             assert!(used.certified(), "{world}");
+            assert!(used.is_certified_pure(), "{world}");
         }
+        assert!(!chat.is_certified_pure());
+        assert_eq!(chat.used_impure(), names(&["chat.history", "chat.say"]));
+        assert!(chat.used_pure().is_empty());
+    }
+
+    #[test]
+    fn purity_partition_classifies_pure_impure_dynamic_and_partial_scans() {
+        // 1. Pure-only capabilities: certified pure.
+        let pure_used = UsedCaps::new(
+            names(&["layout.self", "embed.slot"]),
+            true,
+            names(&["main.init", "main.wants"]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let part = pure_used.partition_by_purity();
+        assert_eq!(part.used_pure, names(&["layout.self", "embed.slot"]));
+        assert!(part.used_impure.is_empty());
+        assert!(part.impurities.is_empty());
+        assert!(part.certified);
+        assert!(part.certified_pure);
+        assert!(pure_used.is_certified_pure());
+
+        // 2. Mixed pure + impure capabilities: not certified pure.
+        let mixed = UsedCaps::new(
+            names(&["layout.self", "layout.inspect.page", "exec.python"]),
+            true,
+            names(&["main.init", "main.wants"]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let mixed_part = mixed.partition_by_purity();
+        assert_eq!(mixed_part.used_pure, names(&["layout.self"]));
+        assert_eq!(
+            mixed_part.used_impure,
+            names(&["layout.inspect.page", "exec.python"])
+        );
+        assert_eq!(
+            mixed_part.impurities.get("layout.inspect.page"),
+            Some(&ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            mixed_part.impurities.get("exec.python"),
+            Some(&ImpurityKind::ExternalIo)
+        );
+        assert!(!mixed_part.certified_pure);
+        assert!(!mixed.is_certified_pure());
+
+        // 3. Dynamic `<unknown>` usage fails closed as impure & uncertified.
+        let dynamic = UsedCaps::new(
+            names(&["layout.self", UNKNOWN_CAP_USAGE_KEY]),
+            false,
+            names(&["main.init"]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let dyn_part = dynamic.partition_by_purity();
+        assert_eq!(dyn_part.used_pure, names(&["layout.self"]));
+        assert_eq!(dyn_part.used_impure, names(&[UNKNOWN_CAP_USAGE_KEY]));
+        assert_eq!(
+            dyn_part.impurities.get(UNKNOWN_CAP_USAGE_KEY),
+            Some(&ImpurityKind::Unknown)
+        );
+        assert!(!dyn_part.certified);
+        assert!(!dyn_part.certified_pure);
+
+        // 4. Partial-scope scan with zero impure caps is STILL not certified_pure!
+        let partial = UsedCaps::new(
+            names(&["layout.self"]),
+            false,
+            names(&["main.init"]),
+            true,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(partial.used_impure().is_empty());
+        assert!(!partial.certified());
+        assert!(!partial.is_certified_pure());
+
+        // 5. Custom registry missing a cap fails closed to Impure(Unknown).
+        let empty_registry = ProviderRegistry::new(&[]);
+        assert!(!pure_used.is_certified_pure_with(&empty_registry));
+        assert_eq!(
+            pure_used.used_impure_with(&empty_registry),
+            names(&["layout.self", "embed.slot"])
+        );
     }
 }

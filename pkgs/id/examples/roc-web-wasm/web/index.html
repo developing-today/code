@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>id — Unified Multi-App Roc Web WASM Launcher</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="badge">roc-web-wasm</span>
+        <h1>id Unified Multi-App WASM Launcher</h1>
+      </div>
+      <div class="launcher-controls">
+        <label class="group-label" for="layout-preset-select">Layout:</label>
+        <select id="layout-preset-select" class="select-input" aria-label="Workspace layout preset">
+          <option value="single">Single</option>
+          <option value="split_h">Split Horizontal</option>
+          <option value="split_v">Split Vertical</option>
+          <option value="quarters">Quarters (2×2)</option>
+          <option value="id_default_home">Default Home (5-Region)</option>
+        </select>
+        <span id="pool-bg-count" class="badge badge-muted" data-bg-count="0">Background (0)</span>
+      </div>
+    </header>
+
+    <section class="catalog-bar" aria-label="App Categories and Launcher">
+      <nav class="category-tabs" id="category-tabs" aria-label="App Categories"></nav>
+      <nav class="game-tabs" id="game-tabs" aria-label="Choose an app"></nav>
+    </section>
+
+    <section class="session-pool-bar" id="session-pool-bar" aria-label="Live Session Pool">
+      <span class="group-label">Live Sessions (zero restarts):</span>
+      <ul id="session-pills" class="session-pills"></ul>
+    </section>
+
+    <main class="workspace">
+      <section class="stage-card">
+        <div class="stage-header">
+          <div>
+            <h2 id="game-title">Loading…</h2>
+            <p id="game-subtitle" class="subtitle"></p>
+          </div>
+          <div class="stage-actions">
+            <button type="button" id="btn-background" class="btn">Background</button>
+            <button type="button" id="btn-restart" class="btn">Restart</button>
+            <button type="button" id="btn-save" class="btn">Save Snapshot</button>
+            <button type="button" id="btn-load" class="btn">Load Snapshot</button>
+          </div>
+        </div>
+
+        <div id="workspace-slots" class="workspace-slots layout-single">
+          <div class="slot-pane slot-primary" data-slot="primary">
+            <div
+              id="screen-host"
+              class="screen-host"
+              tabindex="0"
+              role="application"
+              aria-label="Active app surface (click to focus keyboard)"
+            ></div>
+          </div>
+          <div id="secondary-slots" class="secondary-slots" hidden></div>
+        </div>
+
+        <div class="controls-bar">
+          <div id="seat-controls" class="control-group" hidden>
+            <span class="group-label">Active Seat:</span>
+            <button type="button" id="btn-seat-1" class="btn btn-sm active">Player 1</button>
+            <button type="button" id="btn-seat-2" class="btn btn-sm">Player 2</button>
+            <button type="button" id="btn-leave-seat" class="btn btn-sm">Hand Seat to AI</button>
+          </div>
+
+          <div id="tick-controls" class="control-group" hidden>
+            <span class="group-label">Clock:</span>
+            <button type="button" id="btn-tick-toggle" class="btn btn-sm">Pause</button>
+            <button type="button" id="btn-tick-speed" class="btn btn-sm">Speed: 1×</button>
+            <button type="button" id="btn-tick-step" class="btn btn-sm">Step Tick</button>
+          </div>
+
+          <div class="control-group keypad" id="keypad">
+            <button type="button" class="btn btn-sm" data-key="ArrowLeft" title="Left">←</button>
+            <button type="button" class="btn btn-sm" data-key="ArrowUp" title="Up">↑</button>
+            <button type="button" class="btn btn-sm" data-key="ArrowDown" title="Down">↓</button>
+            <button type="button" class="btn btn-sm" data-key="ArrowRight" title="Right">→</button>
+            <button type="button" class="btn btn-sm btn-primary" data-key="Enter" title="Enter / Select">
+              Enter
+            </button>
+            <button type="button" class="btn btn-sm" data-key=" " title="Space / Fire">Space</button>
+          </div>
+        </div>
+
+        <p id="status-line" class="status-line"></p>
+      </section>
+
+      <aside class="inspector-card">
+        <h3>Controls</h3>
+        <p id="game-controls" class="help-text"></p>
+
+        <h3>Records (live JSON)</h3>
+        <pre id="records-view" class="code-box">{}</pre>
+
+        <h3>Platform Wants</h3>
+        <pre id="wants-view" class="code-box">{}</pre>
+
+        <h3>Module Info</h3>
+        <dl class="meta-list" id="module-meta"></dl>
+      </aside>
+    </main>
+
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

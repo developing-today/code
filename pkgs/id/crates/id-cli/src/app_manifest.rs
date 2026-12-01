@@ -115,6 +115,32 @@ pub struct AppManifest {
     pub capabilities: Option<Capabilities>,
     #[serde(default)]
     pub resources: Option<Resources>,
+    #[serde(default)]
+    pub platforms: Option<Platforms>,
+}
+
+/// Multi-platform support declaration (`[platforms]` in `app.toml`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Platforms {
+    /// Supported platform IDs (e.g. `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+    #[serde(default)]
+    pub supported: Vec<String>,
+    /// Preferred surface kind (`screen`, `semantic`, `text`).
+    #[serde(default)]
+    pub default_surface: Option<String>,
+    /// Whether the app supports newline-delimited `roc-stdio` line mode.
+    #[serde(default)]
+    pub line_mode: bool,
+    /// Optional relative path to the standalone `roc-web-wasm` bundle.
+    #[serde(default)]
+    pub wasm_bundle: Option<PathBuf>,
+    /// Declared purity class (`pure` or `impure`).
+    #[serde(default)]
+    pub purity: Option<String>,
+    /// Explicit permission / capability names declared for this app.
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +151,12 @@ pub struct AppInfo {
     pub version: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Optional declared purity class (`pure` or `impure`).
+    #[serde(default)]
+    pub purity: Option<String>,
+    /// Optional default composition mode (`embed` or `integrate`).
+    #[serde(default)]
+    pub default_composition_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,6 +390,59 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
                 web.route
             );
         }
+    }
+    if let Some(platforms) = &manifest.platforms {
+        ensure_distinct_entries(&platforms.supported, "platforms.supported")?;
+        for platform in &platforms.supported {
+            ensure!(
+                matches!(
+                    platform.as_str(),
+                    "roc-world"
+                        | "roc-stdio"
+                        | "roc-web-wasm"
+                        | "roc-html"
+                        | "roc-gopher"
+                        | "roc-gemini"
+                        | "roc-telnet"
+                        | "roc-ssh"
+                ),
+                "unknown platform {platform:?} in [platforms].supported"
+            );
+        }
+        if let Some(surface) = &platforms.default_surface {
+            ensure!(
+                matches!(surface.as_str(), "screen" | "semantic" | "text"),
+                "platforms.default_surface must be screen, semantic, or text"
+            );
+        }
+        if let Some(purity) = &platforms.purity {
+            ensure!(
+                matches!(purity.as_str(), "pure" | "impure"),
+                "platforms.purity must be pure or impure"
+            );
+        }
+        if let Some(bundle) = &platforms.wasm_bundle {
+            ensure!(
+                !bundle.as_os_str().is_empty()
+                    && bundle
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_))),
+                "platforms.wasm_bundle must be a non-empty relative path inside the app folder"
+            );
+        }
+        ensure_distinct_entries(&platforms.permissions, "platforms.permissions")?;
+    }
+    if let Some(purity) = &manifest.app.purity {
+        ensure!(
+            matches!(purity.as_str(), "pure" | "impure"),
+            "app.purity must be pure or impure"
+        );
+    }
+    if let Some(mode) = &manifest.app.default_composition_mode {
+        ensure!(
+            matches!(mode.as_str(), "embed" | "integrate"),
+            "app.default_composition_mode must be embed or integrate"
+        );
     }
     Ok(manifest)
 }
@@ -1541,5 +1626,34 @@ commands = ["play"]
         );
         assert_eq!(discovery.apps.len(), 1);
         assert_eq!(discovery.apps[0].manifest.app.id, "tic-tac-toe");
+    }
+
+    #[test]
+    fn all_checked_in_apps_manifests_are_valid() {
+        let apps_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps");
+        let discovery = discover_apps(&apps_root);
+        assert!(
+            discovery.errors.is_empty(),
+            "checked-in app manifest errors: {:?}",
+            discovery.errors
+        );
+        assert!(
+            discovery.apps.len() >= 41,
+            "expected at least 41 discovered apps, got {}",
+            discovery.apps.len()
+        );
+        let layout = discovery
+            .apps
+            .iter()
+            .find(|a| a.manifest.app.id == "layout")
+            .expect("layout app discovered");
+        assert_eq!(layout.manifest.app.purity.as_deref(), Some("pure"));
+        assert_eq!(
+            layout.manifest.app.default_composition_mode.as_deref(),
+            Some("embed")
+        );
     }
 }

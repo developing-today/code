@@ -116,6 +116,7 @@ pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
 pub mod safety_transparency;
+pub mod multi_transport;
 #[cfg(feature = "sandbox")]
 pub mod sandbox;
 mod session_host;
@@ -143,6 +144,7 @@ pub mod world_session;
 pub mod world_ssh;
 pub mod world_storage;
 pub mod world_store;
+pub mod world_telnet;
 pub mod world_template;
 pub mod world_terminal;
 

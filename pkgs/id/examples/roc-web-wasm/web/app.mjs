@@ -1,0 +1,605 @@
+import {
+  encodeKeyEvent,
+  parseTickIntervals,
+  parseView,
+  wantsPlayers,
+} from "./runtime.mjs";
+import { renderPlainText, renderScreen, renderSurface } from "./renderer.mjs";
+import { WasmSessionPool, registerRocWasmApp } from "./embed.mjs";
+
+registerRocWasmApp();
+
+const CATEGORIES = [
+  { id: "all", label: "All Apps" },
+  { id: "games", label: "Games" },
+  { id: "social", label: "Social" },
+  { id: "knowledge", label: "Knowledge" },
+  { id: "viewers", label: "Viewers & Tools" },
+  { id: "protocols", label: "Protocol Viewers" },
+  { id: "meta", label: "Meta / Layout & Default View" },
+];
+
+const APP_CATALOG = [
+  // Games (12)
+  {
+    id: "chess",
+    name: "Chess",
+    category: "games",
+    wasm: "./apps/chess-web.wasm",
+    subtitle: "Full chess rules against a weak 1-ply AI (or 2-player hot-seat).",
+    controls: "Arrow keys / WASD move cursor. Enter or Space selects/confirms. R restarts.",
+    seats: ["White (P1)", "Black (P2)"],
+    caps: ["layout.self", "players"],
+  },
+  {
+    id: "checkers",
+    name: "Checkers",
+    category: "games",
+    wasm: "./apps/checkers-web.wasm",
+    subtitle: "English draughts with forced captures and multi-jumps vs AI or 2P.",
+    controls: "Arrow keys / WASD move cursor. Enter or Space confirms. R restarts.",
+    seats: ["Red (P1)", "Black (P2)"],
+    caps: ["layout.self", "players"],
+  },
+  {
+    id: "space-invaders",
+    name: "Space Invaders",
+    category: "games",
+    wasm: "./apps/space-invaders-web.wasm",
+    subtitle: "4×8 alien formation on a 40×20 field driven by host time.tick events.",
+    controls: "Left/Right or A/D move ship. Space or Up fires. Enter/R retries.",
+    caps: ["layout.self", "time.tick"],
+  },
+  {
+    id: "tic-tac-toe",
+    name: "Tic-Tac-Toe",
+    category: "games",
+    wasm: "./apps/tic-tac-toe-web.wasm",
+    subtitle: "Two-player 3×3 board; ply parity alternates X and O.",
+    controls: "Click any square or press digits 0–8.",
+    caps: ["layout.self"],
+  },
+  { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
+  { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
+  { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
+  { id: "chip8", name: "CHIP-8", category: "games", wasm: "./apps/chip8-web.wasm", subtitle: "Pure Roc CHIP-8 virtual machine.", controls: "Hex keypad 0-9 / A-F; Space steps.", caps: ["layout.self", "time.tick"] },
+  { id: "colony", name: "Colony", category: "games", wasm: "./apps/colony-web.wasm", subtitle: "Resource and settlement simulation.", controls: "Use semantic actions or command keys.", caps: ["layout.self", "time.tick"] },
+  { id: "orbit", name: "Orbit", category: "games", wasm: "./apps/orbit-web.wasm", subtitle: "Orbital gravity arcade simulator.", controls: "Arrow keys adjust thrust; Space steps.", caps: ["layout.self", "time.tick"] },
+  { id: "pacifism", name: "Pacifism", category: "games", wasm: "./apps/pacifism-web.wasm", subtitle: "Arena gate-trigger survival game.", controls: "Arrow keys / WASD steer through gates.", caps: ["layout.self", "time.tick"] },
+  { id: "territory", name: "Territory", category: "games", wasm: "./apps/territory-web.wasm", subtitle: "Turn-based territory capture board game.", controls: "Arrows select cell; Enter claims.", caps: ["layout.self", "players"] },
+
+  // Social (6)
+  { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
+  { id: "phpbb", name: "phpBB Forums", category: "social", wasm: "./apps/phpbb-web.wasm", subtitle: "Threaded boards, replies, quotes, and moderation audit log.", controls: "Navigate boards and topics via semantic links.", caps: ["layout.self"] },
+  { id: "twitter", name: "Microblog / ATProto", category: "social", wasm: "./apps/twitter-web.wasm", subtitle: "Deterministic timeline, petnames, hashtags, and CAR verification.", controls: "Compose posts or filter hashtags.", caps: ["layout.self"] },
+  { id: "instagram", name: "Photo & Media Feed", category: "social", wasm: "./apps/instagram-web.wasm", subtitle: "Content-addressed albums and captions.", controls: "Browse albums or add captions.", caps: ["layout.self"] },
+  { id: "sticky-didit", name: "Sticky Notes & Did-It", category: "social", wasm: "./apps/sticky-didit-web.wasm", subtitle: "Revision heads and WriterSet trust evaluation.", controls: "Create notes, supersede heads, evaluate expectations.", caps: ["layout.self"] },
+  { id: "lounge", name: "Lounge Presence", category: "social", wasm: "./apps/lounge-web.wasm", subtitle: "Multi-participant room presence with web + plaza parity.", controls: "Join seats and tick interval clock.", caps: ["layout.self", "players", "time.tick", "chat.say", "time.now"] },
+
+  // Knowledge (6)
+  { id: "notion", name: "Notion Workspace", category: "knowledge", wasm: "./apps/notion-web.wasm", subtitle: "Pages, databases, filters, rollups, and read-authority rules.", controls: "Browse pages and query tables.", caps: ["layout.self"] },
+  { id: "obsidian", name: "Obsidian Vault", category: "knowledge", wasm: "./apps/obsidian-web.wasm", subtitle: "Wikilinks, verbatim YAML frontmatter, and ACL-safe backlinks.", controls: "Edit notes and inspect wikilink backlinks.", caps: ["layout.self"] },
+  { id: "jira", name: "Jira Tracker", category: "knowledge", wasm: "./apps/jira-web.wasm", subtitle: "Kanban workflow transitions and hard-blocks DAG.", controls: "Create issues, transition statuses, and add links.", caps: ["layout.self"] },
+  { id: "core-graph", name: "Core Graph", category: "knowledge", wasm: "./apps/core-graph-web.wasm", subtitle: "id:// URIs with live vs snapshot transclusion.", controls: "Inspect transcluded objects and delegated grants.", caps: ["layout.self"] },
+  { id: "mind-map", name: "Mind Map", category: "knowledge", wasm: "./apps/mind-map-web.wasm", subtitle: "Stable-ID tree nodes with cross-links and reparenting.", controls: "Add cross-links, reparent, or rename nodes.", caps: ["layout.self"] },
+  { id: "sketch", name: "Sketch", category: "knowledge", wasm: "./apps/sketch-web.wasm", subtitle: "Vector strokes with preview-only drafts and undo/copy provenance.", controls: "Begin draft, confirm stroke, undo, or copy.", caps: ["layout.self"] },
+
+  // Viewers & Tools (11)
+  { id: "docs-viewer", name: "Docs & PDF Viewer", category: "viewers", wasm: "./apps/docs-viewer-web.wasm", subtitle: "Markdown, EPUB TOC, and deterministic PDF 1.4 export.", controls: "Browse chapters and export PDF.", caps: ["layout.self"] },
+  { id: "decks", name: "Decks Slides", category: "viewers", wasm: "./apps/decks-web.wasm", subtitle: "Slide decks with speaker notes and overview grid.", controls: "Left/Right navigate slides.", caps: ["layout.self"] },
+  { id: "image-viewer", name: "Image Viewer", category: "viewers", wasm: "./apps/image-viewer-web.wasm", subtitle: "Pan/zoom, EXIF/BLAKE3 bar, and terminal display ladder.", controls: "Pan/zoom commands or click controls.", caps: ["layout.self"] },
+  { id: "media-viewer", name: "Media & WebVTT", category: "viewers", wasm: "./apps/media-viewer-web.wasm", subtitle: "Bounded media streaming and timed WebVTT captions.", controls: "Step playback cues or inspect stream buffer.", caps: ["layout.self"] },
+  { id: "sheets", name: "Sheets (Python DAG)", category: "viewers", wasm: "./apps/sheets-web.wasm", subtitle: "Reactive spreadsheet DAG with cycle and sandbox isolation.", controls: "Inspect cells and evaluate formulas.", caps: ["layout.self"] },
+  { id: "notebook", name: "Notebooks (Roclet)", category: "viewers", wasm: "./apps/notebook-web.wasm", subtitle: "Jupyter v4 and reactive DAG-ordered cells.", controls: "Run cells or export .ipynb/.html/.roc.", caps: ["layout.self"] },
+  { id: "file-explorer", name: "File Explorer", category: "viewers", wasm: "./apps/file-explorer-web.wasm", subtitle: "ID store browser with BLAKE3 digests and open-with dispatch.", controls: "Browse store items and metadata.", caps: ["layout.self"] },
+  { id: "graph-explorer", name: "Graph Explorer (D5)", category: "viewers", wasm: "./apps/graph-explorer-web.wasm", subtitle: "Deterministic D5 polar radial graph and list/tree floor.", controls: "Focus, open, or inspect nodes and edges.", caps: ["layout.self"] },
+  { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
+  { id: "qotd", name: "QOTD", category: "viewers", wasm: "./apps/qotd-web.wasm", subtitle: "Deterministic daily quote with curated fallback.", controls: "Inspect daily quote and submit additions.", caps: ["layout.self"] },
+  { id: "recommendations", name: "Recommendations", category: "viewers", wasm: "./apps/recommendations-web.wasm", subtitle: "Versioned provenance envelopes with read-authority filtering.", controls: "Browse merged Recent, Recommendations, and Activity.", caps: ["layout.self"] },
+
+  // Protocol Viewers (5)
+  { id: "html-viewer", name: "HTML Viewer", category: "protocols", wasm: "./apps/html-viewer-web.wasm", subtitle: "Sanitized semantic HTML viewer with numbered links.", controls: "Open documents and follow numbered links.", caps: ["layout.self"] },
+  { id: "gopher-viewer", name: "Gopher Viewer", category: "protocols", wasm: "./apps/gopher-viewer-web.wasm", subtitle: "RFC 1436 menu parser, search, and dot-unstuffing.", controls: "Navigate Gopher selectors.", caps: ["layout.self"] },
+  { id: "gemini-viewer", name: "Gemini Viewer", category: "protocols", wasm: "./apps/gemini-viewer-web.wasm", subtitle: "Gemtext viewer with TLS TOFU verification and status 10/11 prompts.", controls: "Browse Gemini capsules.", caps: ["layout.self"] },
+  { id: "telnet-viewer", name: "Telnet Viewer", category: "protocols", wasm: "./apps/telnet-viewer-web.wasm", subtitle: "RFC 854/1073/1091 IAC NAWS/TTYPE client with plaintext gate.", controls: "Send NVT lines or resize viewport.", caps: ["layout.self"] },
+  { id: "ssh-viewer", name: "SSH Viewer", category: "protocols", wasm: "./apps/ssh-viewer-web.wasm", subtitle: "Host-key verified OSC 133 command blocks (raw PTY separated).", controls: "Execute structured commands.", caps: ["layout.self"] },
+
+  // Meta / Layout & Default View (2)
+  {
+    id: "layout",
+    name: "Layout Meta-App",
+    category: "meta",
+    wasm: "./apps/layout-web.wasm",
+    subtitle: "Pure recursive embed-only workspace compositor with 12 presets.",
+    controls: "Switch presets, nest slots, and test XL/LG/MD/SM breakpoints.",
+    caps: ["layout.self", "embed.slot"],
+  },
+  {
+    id: "default-view",
+    name: "Default View",
+    category: "meta",
+    wasm: "./apps/default-view-web.wasm",
+    subtitle: "5-region Default id Layout View (QOTD, Stream, Explore+Graph, Discover, Apps/BG).",
+    controls: "Press 1–5 to switch regions with zero restarts; click + Launch App.",
+    caps: ["layout.self"],
+  },
+];
+
+const categoryTabsEl = document.getElementById("category-tabs");
+const tabsEl = document.getElementById("game-tabs");
+const sessionPillsEl = document.getElementById("session-pills");
+const poolBgCountEl = document.getElementById("pool-bg-count");
+const layoutSelectEl = document.getElementById("layout-preset-select");
+const workspaceSlotsEl = document.getElementById("workspace-slots");
+const secondarySlotsEl = document.getElementById("secondary-slots");
+
+const titleEl = document.getElementById("game-title");
+const subtitleEl = document.getElementById("game-subtitle");
+const controlsEl = document.getElementById("game-controls");
+const screenHost = document.getElementById("screen-host");
+const recordsEl = document.getElementById("records-view");
+const wantsEl = document.getElementById("wants-view");
+const metaEl = document.getElementById("module-meta");
+const statusEl = document.getElementById("status-line");
+
+const seatControlsEl = document.getElementById("seat-controls");
+const btnSeat1 = document.getElementById("btn-seat-1");
+const btnSeat2 = document.getElementById("btn-seat-2");
+const btnLeaveSeat = document.getElementById("btn-leave-seat");
+
+const tickControlsEl = document.getElementById("tick-controls");
+const btnTickToggle = document.getElementById("btn-tick-toggle");
+const btnTickSpeed = document.getElementById("btn-tick-speed");
+const btnTickStep = document.getElementById("btn-tick-step");
+
+const btnBackground = document.getElementById("btn-background");
+const btnRestart = document.getElementById("btn-restart");
+const btnSave = document.getElementById("btn-save");
+const btnLoad = document.getElementById("btn-load");
+const keypadEl = document.getElementById("keypad");
+
+const sessionPool = new WasmSessionPool();
+window.__rocWebSessionPool = sessionPool;
+
+let activeCategory = "all";
+let activeLayoutPreset = "single";
+let activeAppMeta = APP_CATALOG[0];
+let activeSessionId = null;
+let activeParticipant = 1;
+const joinedSeatsBySession = new Map();
+let tickTimers = [];
+let ticksPaused = false;
+let tickSpeed = 1;
+let tickIntervalMs = 1000;
+
+function clearTimers() {
+  for (const id of tickTimers) clearInterval(id);
+  tickTimers = [];
+}
+
+function setStatus(message) {
+  statusEl.textContent = message;
+}
+
+function sessionIdFor(appMeta) {
+  return `sess-${appMeta.id}`;
+}
+
+function getJoinedSet(sid) {
+  let set = joinedSeatsBySession.get(sid);
+  if (!set) {
+    set = new Set();
+    joinedSeatsBySession.set(sid, set);
+  }
+  return set;
+}
+
+function renderSessionPoolBar() {
+  const list = sessionPool.listSessions();
+  const bgCount = list.filter((s) => s.status === "background").length;
+  poolBgCountEl.textContent = `Background (${bgCount})`;
+  poolBgCountEl.dataset.bgCount = String(bgCount);
+
+  sessionPillsEl.replaceChildren();
+  if (list.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "session-pill muted";
+    empty.textContent = "No active sessions yet";
+    sessionPillsEl.append(empty);
+    return;
+  }
+
+  for (const info of list) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `session-pill${info.sessionId === activeSessionId ? " active" : ""}`;
+    btn.textContent = `${info.appId} [${info.status}]`;
+    btn.addEventListener("click", () => {
+      const meta = APP_CATALOG.find((a) => a.id === info.appId);
+      if (meta) selectApp(meta);
+    });
+    li.append(btn);
+    sessionPillsEl.append(li);
+  }
+}
+
+function renderSecondarySlots() {
+  if (!secondarySlotsEl || !workspaceSlotsEl) return;
+  workspaceSlotsEl.className = `workspace-slots layout-${activeLayoutPreset}`;
+  const others = sessionPool
+    .listSessions()
+    .filter((s) => s.sessionId !== activeSessionId);
+
+  if (activeLayoutPreset === "single" || others.length === 0) {
+    secondarySlotsEl.hidden = true;
+    secondarySlotsEl.replaceChildren();
+    return;
+  }
+
+  const maxExtra = activeLayoutPreset === "quarters" ? 3 : activeLayoutPreset === "id_default_home" ? 4 : 1;
+  secondarySlotsEl.hidden = false;
+  secondarySlotsEl.replaceChildren();
+
+  for (const info of others.slice(0, maxExtra)) {
+    const pane = document.createElement("div");
+    pane.className = "slot-pane slot-secondary";
+    pane.dataset.sessionId = info.sessionId;
+
+    const header = document.createElement("div");
+    header.className = "slot-pane-header";
+    const title = document.createElement("strong");
+    title.textContent = `${info.appId} (${info.sessionId})`;
+    const focusBtn = document.createElement("button");
+    focusBtn.type = "button";
+    focusBtn.className = "btn btn-sm";
+    focusBtn.textContent = "Focus";
+    focusBtn.addEventListener("click", () => {
+      const meta = APP_CATALOG.find((a) => a.id === info.appId);
+      if (meta) selectApp(meta);
+    });
+    header.append(title, focusBtn);
+
+    const body = document.createElement("div");
+    body.className = "slot-pane-body";
+    try {
+      const rawView = sessionPool.getView(info.sessionId);
+      renderSurface(body, rawView, {
+        onInput: (input) => {
+          sessionPool.sendInput(info.sessionId, 1, input);
+          renderSecondarySlots();
+        },
+        onAction: (action) => {
+          sessionPool.sendInput(info.sessionId, 1, action);
+          renderSecondarySlots();
+        },
+      });
+    } catch {
+      body.textContent = "(background session alive)";
+    }
+
+    pane.append(header, body);
+    secondarySlotsEl.append(pane);
+  }
+}
+
+function syncTickTimers() {
+  clearTimers();
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  const intervals = parseTickIntervals(sessionPool.getWants(activeSessionId));
+  if (intervals.length === 0) {
+    tickControlsEl.hidden = true;
+    return;
+  }
+  tickControlsEl.hidden = false;
+  tickIntervalMs = intervals[0];
+  btnTickToggle.textContent = ticksPaused ? "Resume" : "Pause";
+  btnTickSpeed.textContent = `Speed: ${tickSpeed}×`;
+  if (ticksPaused) return;
+
+  for (const baseMs of intervals) {
+    const period = Math.max(50, Math.round(baseMs / tickSpeed));
+    const id = setInterval(() => {
+      if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+      sessionPool.sendHostEvent(activeSessionId, {
+        cap: "time.tick",
+        interval: baseMs,
+        now: Date.now(),
+      });
+      sessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: true });
+      render();
+    }, period);
+    tickTimers.push(id);
+  }
+}
+
+function ensureSeatJoined(pid) {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  if (!wantsPlayers(sessionPool.getWants(activeSessionId))) return;
+  const set = getJoinedSet(activeSessionId);
+  if (set.has(pid)) return;
+  set.add(pid);
+  const name = pid === 1 ? "p1" : "p2";
+  sessionPool.sendHostEvent(activeSessionId, {
+    cap: "players",
+    event: "joined",
+    participant: { id: pid, name },
+  });
+}
+
+function render() {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  const rawView = sessionPool.getView(activeSessionId);
+  const parsed = parseView(rawView);
+  if (parsed.kind === "screen") {
+    renderScreen(screenHost, parsed);
+  } else if (parsed.kind === "text" && parsed.version === undefined) {
+    renderPlainText(screenHost, parsed.text, {
+      onInput: (input) => dispatchInput(input),
+    });
+  } else {
+    renderSurface(screenHost, rawView, {
+      onInput: (input) => dispatchInput(input),
+      onAction: (action) => dispatchInput(action),
+      onFormResult: (res) => dispatchInput(JSON.stringify(res)),
+    });
+  }
+
+  const recsRaw = sessionPool.getRecordsRaw(activeSessionId);
+  try {
+    recordsEl.textContent = JSON.stringify(JSON.parse(recsRaw), null, 2);
+  } catch {
+    recordsEl.textContent = recsRaw;
+  }
+
+  const wants = sessionPool.getWants(activeSessionId);
+  wantsEl.textContent = JSON.stringify(wants, null, 2);
+  renderSessionPoolBar();
+  renderSecondarySlots();
+}
+
+function dispatchInput(text) {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  ensureSeatJoined(activeParticipant);
+  sessionPool.sendInput(activeSessionId, activeParticipant, text);
+  render();
+}
+
+function renderAppTabs() {
+  tabsEl.replaceChildren();
+  const visible =
+    activeCategory === "all"
+      ? APP_CATALOG
+      : APP_CATALOG.filter((a) => a.category === activeCategory);
+
+  for (const app of visible) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `tab-btn${app.id === activeAppMeta.id ? " active" : ""}`;
+    btn.dataset.gameId = app.id;
+    btn.textContent = app.name;
+    btn.addEventListener("click", () => {
+      window.location.hash = app.id;
+      selectApp(app);
+    });
+    tabsEl.append(btn);
+  }
+}
+
+function renderCategoryTabs() {
+  categoryTabsEl.replaceChildren();
+  for (const cat of CATEGORIES) {
+    const count =
+      cat.id === "all"
+        ? APP_CATALOG.length
+        : APP_CATALOG.filter((a) => a.category === cat.id).length;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `cat-btn${cat.id === activeCategory ? " active" : ""}`;
+    btn.dataset.categoryId = cat.id;
+    btn.textContent = `${cat.label} (${count})`;
+    btn.addEventListener("click", () => {
+      activeCategory = cat.id;
+      renderCategoryTabs();
+      renderAppTabs();
+    });
+    categoryTabsEl.append(btn);
+  }
+}
+
+async function selectApp(appMeta) {
+  clearTimers();
+  const prevSid = activeSessionId;
+  if (prevSid && prevSid !== sessionIdFor(appMeta) && sessionPool.has(prevSid)) {
+    sessionPool.background(prevSid);
+  }
+
+  activeAppMeta = appMeta;
+  activeParticipant = 1;
+  ticksPaused = false;
+  tickSpeed = 1;
+
+  renderAppTabs();
+  titleEl.textContent = appMeta.name;
+  subtitleEl.textContent = appMeta.subtitle;
+  controlsEl.textContent = appMeta.controls;
+  setStatus(`Mounting ${appMeta.wasm} via WasmSessionPool…`);
+
+  const sid = sessionIdFor(appMeta);
+  try {
+    const seed = BigInt(Date.now() & 0xfffffff);
+    const mounted = await sessionPool.mount({
+      sessionId: sid,
+      appId: appMeta.id,
+      slotId: "primary",
+      pageId: activeLayoutPreset,
+      src: appMeta.wasm,
+      seed,
+      mode: "embed",
+      allowedCaps: appMeta.caps ?? ["layout.self"],
+    });
+    activeSessionId = sid;
+
+    const wants = sessionPool.getWants(sid);
+    const hasPlayers = wantsPlayers(wants);
+    seatControlsEl.hidden = !hasPlayers;
+    if (hasPlayers && appMeta.seats) {
+      btnSeat1.textContent = appMeta.seats[0];
+      btnSeat2.textContent = appMeta.seats[1];
+      btnSeat1.classList.add("active");
+      btnSeat2.classList.remove("active");
+      ensureSeatJoined(1);
+    }
+
+    const sessionInfo = sessionPool.listSessions().find((s) => s.sessionId === sid);
+    metaEl.replaceChildren();
+    const metaEntries = [
+      ["Platform", "roc-web-wasm + WasmSessionPool"],
+      ["Session", `${sid} (${mounted.reused ? "reused live" : "new"})`],
+      ["Category", appMeta.category],
+      ["Module", appMeta.wasm],
+      ["Status", sessionInfo?.status ?? "foreground"],
+      ["Imports", "0 (import-free wasm32)"],
+    ];
+    for (const [k, v] of metaEntries) {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      metaEl.append(dt, dd);
+    }
+
+    syncTickTimers();
+    render();
+    screenHost.focus();
+    setStatus(
+      mounted.reused
+        ? `Reattached live session ${sid} (${appMeta.name}) with 0 restarts.`
+        : `Ready — mounted ${appMeta.name} (${sid}).`,
+    );
+  } catch (err) {
+    activeSessionId = null;
+    screenHost.textContent = `Could not load ${appMeta.wasm}.\nRun: bash pkgs/id/examples/roc-web-wasm/build-apps.sh ${appMeta.id}\n\n${err.message}`;
+    setStatus(`Module not yet built or failed to load: ${err.message}`);
+    renderSessionPoolBar();
+  }
+}
+
+layoutSelectEl.addEventListener("change", () => {
+  activeLayoutPreset = layoutSelectEl.value;
+  renderSecondarySlots();
+  setStatus(`Switched layout preset to "${activeLayoutPreset}" (live sessions preserved).`);
+});
+
+btnBackground.addEventListener("click", () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  sessionPool.background(activeSessionId);
+  renderSessionPoolBar();
+  renderSecondarySlots();
+  setStatus(`Backgrounded ${activeSessionId}; live state preserved.`);
+});
+
+screenHost.addEventListener("keydown", (event) => {
+  const encoded = encodeKeyEvent(event);
+  if (encoded === null) return;
+  event.preventDefault();
+  dispatchInput(encoded);
+});
+
+keypadEl.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-key]");
+  if (!btn) return;
+  const encoded = encodeKeyEvent({ key: btn.dataset.key });
+  if (encoded !== null) dispatchInput(encoded);
+  screenHost.focus();
+});
+
+btnSeat1.addEventListener("click", () => {
+  activeParticipant = 1;
+  btnSeat1.classList.add("active");
+  btnSeat2.classList.remove("active");
+  ensureSeatJoined(1);
+  screenHost.focus();
+  setStatus(`Switched active input to ${btnSeat1.textContent}.`);
+});
+
+btnSeat2.addEventListener("click", () => {
+  activeParticipant = 2;
+  btnSeat2.classList.add("active");
+  btnSeat1.classList.remove("active");
+  ensureSeatJoined(2);
+  screenHost.focus();
+  setStatus(`Switched active input to ${btnSeat2.textContent} (2P hot-seat).`);
+});
+
+btnLeaveSeat.addEventListener("click", () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  if (!wantsPlayers(sessionPool.getWants(activeSessionId))) return;
+  getJoinedSet(activeSessionId).delete(activeParticipant);
+  const name = activeParticipant === 1 ? "p1" : "p2";
+  sessionPool.sendHostEvent(activeSessionId, {
+    cap: "players",
+    event: "left",
+    participant: { id: activeParticipant, name },
+  });
+  render();
+  screenHost.focus();
+  setStatus(`Participant ${activeParticipant} left seat (AI takes over).`);
+});
+
+btnTickToggle.addEventListener("click", () => {
+  ticksPaused = !ticksPaused;
+  syncTickTimers();
+  screenHost.focus();
+});
+
+btnTickSpeed.addEventListener("click", () => {
+  tickSpeed = tickSpeed === 1 ? 2 : tickSpeed === 2 ? 4 : 1;
+  syncTickTimers();
+  screenHost.focus();
+});
+
+btnTickStep.addEventListener("click", () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  sessionPool.sendHostEvent(activeSessionId, {
+    cap: "time.tick",
+    interval: tickIntervalMs,
+    now: Date.now(),
+  });
+  render();
+  screenHost.focus();
+});
+
+btnRestart.addEventListener("click", async () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  joinedSeatsBySession.delete(activeSessionId);
+  sessionPool.destroy(activeSessionId);
+  activeSessionId = null;
+  await selectApp(activeAppMeta);
+  setStatus(`Restarted ${activeAppMeta.name}.`);
+});
+
+btnSave.addEventListener("click", () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  const snap = sessionPool.getSnapshot(activeSessionId);
+  localStorage.setItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`, snap);
+  setStatus(`Saved ${activeAppMeta.name} snapshot (${snap.length} bytes).`);
+});
+
+btnLoad.addEventListener("click", () => {
+  if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+  const snap = localStorage.getItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`);
+  if (!snap) {
+    setStatus(`No saved snapshot for ${activeAppMeta.name}.`);
+    return;
+  }
+  sessionPool.restoreSnapshot(activeSessionId, snap);
+  render();
+  screenHost.focus();
+  setStatus(`Restored ${activeAppMeta.name} snapshot (${snap.length} bytes).`);
+});
+
+renderCategoryTabs();
+const initialHash = window.location.hash.replace(/^#/, "");
+const initialApp = APP_CATALOG.find((a) => a.id === initialHash) ?? APP_CATALOG[0];
+selectApp(initialApp);

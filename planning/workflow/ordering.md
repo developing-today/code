@@ -6,7 +6,7 @@ How relations between concepts and steps become waves of parallel work, and how 
 
 Relation kinds and priority tiers are defined in [DEPENDENCIES.md](../DEPENDENCIES.md#1-dependency-relations). Scheduling uses them like this:
 
-- `requires`: a hard blocker. The source is not ready until the target has merged, or reached the `stage` the relation names. Cycles are rejected.
+- `requires`: a hard blocker. The source is not ready until **every** target has merged, or reached the `stage` the relation names. Cycles are rejected. Do not chain independent steps into an artificial straight line: add `requires` only when step B genuinely requires step A's output or interface so parallel workers can fan out. Every planning surface, issue template, and queue tool must support **multiple issues blocking a single issue** (fan-in DAG edges), and each blocker must state *why* it blocks rather than a bare "blocked" label.
 - `recommended-after`: a soft edge. The source goes one wave after the target, but may start early when writers are idle. Its `rework_if_early` text says what may need redoing, and the worker's brief states the assumption it runs on.
 - `shares-files-with`: never in the same wave.
 - `conflicts-with`: settled by the decision protocol ([decisions.md](decisions.md#disagreement)) before either side is planned.

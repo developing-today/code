@@ -77,6 +77,8 @@ const INPUT_QUEUE: usize = 256;
 const EXPLORE_PREFIX: &str = "explore:";
 /// User-name prefix that opens the line-buffered command shell for a world.
 const COMMAND_PREFIX: &str = "cmd:";
+/// User-name prefix that opens a zero-ESC line-oriented session (`ssh line:<app>@host`).
+const LINE_PREFIX: &str = "line:";
 const MAX_PACKET_BYTES: u32 = 32 * 1024;
 /// The QUIC/`StreamIo` path reaps idle joined sessions on the same
 /// posture via `SessionConfig::idle_timeout`, whose default is this
@@ -426,7 +428,10 @@ impl Handler for SshClient {
         let (world, explore, command_mode) = if let Some(world) = user.strip_prefix(EXPLORE_PREFIX)
         {
             (world, true, false)
-        } else if let Some(world) = user.strip_prefix(COMMAND_PREFIX) {
+        } else if let Some(world) = user
+            .strip_prefix(COMMAND_PREFIX)
+            .or_else(|| user.strip_prefix(LINE_PREFIX))
+        {
             (world, false, true)
         } else {
             (user, false, false)

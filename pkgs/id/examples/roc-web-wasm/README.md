@@ -1,0 +1,73 @@
+# Roc Web WASM Platform (`roc-web-wasm`)
+
+A standalone, browser-native WebAssembly platform for pure Roc interactive apps.
+
+Unlike [`../roc-world/`](../roc-world/README.md) (which compiles apps to Plaza
+ABI modules hosted inside `id serve` / Wasmtime for CLI, SSH, and WebSocket
+sessions), `roc-web-wasm` compiles the **exact same generic Roc game packages**
+directly to standalone, import-free `wasm32` modules that run client-side in any
+modern browser (or Node.js) with zero server required.
+
+## Generic App Architecture
+
+Each packaged app under `pkgs/id/apps/` separates its pure Roc game logic from
+its platform bindings:
+
+```text
+pkgs/id/examples/roc-world/package.roc   # Pure Roc library package (Screen, Key, RocJson, Term, ...)
+pkgs/id/examples/roc-world/platform.roc  # Platform 1: Plaza / `id` CLI & server (`plaza_*` ABI)
+pkgs/id/examples/roc-web-wasm/platform.roc # Platform 2: Standalone browser WASM (`web_*` ABI)
+
+pkgs/id/apps/<game>/
+  game/
+    main.roc      # Pure Roc package (`package [Game] { lib: ".../roc-world/package.roc" }`)
+    Game.roc      # 100% platform-agnostic game logic + `expect` tests
+  program/
+    main.roc      # Thin `roc-world` entrypoint (~10 lines)
+    build.sh      # Builds `<game>.wasm` for `id serve` / CLI
+  web/
+    main.roc      # Thin `roc-web-wasm` entrypoint (~10 lines)
+    build.sh      # Builds `<game>-web.wasm` for standalone browser execution
+```
+
+The four packaged apps currently wired to both platforms are:
+
+- `pkgs/id/apps/chess`
+- `pkgs/id/apps/checkers`
+- `pkgs/id/apps/space-invaders`
+- `pkgs/id/apps/tic-tac-toe`
+
+## Build & Verify
+
+With the pinned Roc nightly (`pkgs/id/nix/roc-version`), Zig (`pkgs/id/nix/zig-version`),
+`wasm-opt`, and `wasm-tools` on `PATH` (for example via `nix develop ./pkgs/id`):
+
+```bash
+# 1. Build the freestanding wasm32 host + all 4 games and stage them into web/apps/
+bash pkgs/id/examples/roc-web-wasm/build-apps.sh
+
+# 2. Run the end-to-end Node.js smoke suite against all 4 built *-web.wasm modules
+node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
+```
+
+## Run in a Browser
+
+Serve the `web/` directory over any static HTTP server (browsers require HTTP
+for `fetch()` of `.wasm` files):
+
+```bash
+python3 -m http.server 8080 --directory pkgs/id/examples/roc-web-wasm/web
+# Open http://localhost:8080/
+```
+
+The browser launcher (`web/index.html`, `web/app.mjs`, `web/runtime.mjs`,
+`web/renderer.mjs`) switches between **Chess**, **Checkers**, **Space Invaders**,
+and **Tic-Tac-Toe**, renders both `Screen` JSON v1 documents (with xterm-256
+colours) and plain-text views, drives `time.tick:<ms>` subscriptions, supports
+1-player vs AI and 2-player hot-seat modes via `players` events, and persists
+snapshots to `localStorage`.
+
+## ABI
+
+See [ABI.md](ABI.md) for the `web_*` v1 host/guest contract exported by
+`host/src/host.zig`.

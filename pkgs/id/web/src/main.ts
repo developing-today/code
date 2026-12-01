@@ -8,7 +8,7 @@ import { initHome } from "./home";
 import "./world";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
-import { DraftStore, draftSyncDecision } from "./draft-store";
+import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -1140,6 +1140,20 @@ async function init(): Promise<void> {
         if (filename) {
           this.lastFilename = filename;
           this.lastFilePath = this.currentPath;
+          // Restore matching offline draft UI state early (#17070) so `#save-btn`
+          // is explicitly enabled even before the collab WebSocket finishes init.
+          void getDraftStore().then((store) => {
+            if (!store) return;
+            const initialSaveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+            return restoreOfflineDraftState({
+              store,
+              filename,
+              currentHash: editorContainer.dataset.hash,
+              saveBtn: initialSaveBtn,
+              editorContainer,
+              onDirty: () => this.autoSave?.markDirty(),
+            });
+          });
         }
 
         // Clear container - server doc comes via WebSocket Init message
@@ -1165,9 +1179,12 @@ async function init(): Promise<void> {
             scrollCleanup = initScrollShowHeader();
             // Update back link based on navigation history
             updateBackLink(this.navHistory, this.currentPath);
-            // Enable save button
+            // Enable save button (#17070: clear both property and HTML attribute)
             const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
-            if (saveBtn) saveBtn.disabled = false;
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.removeAttribute("disabled");
+            }
             // Create AutoSaveManager and wire editor:change listener
             this.autoSave = new AutoSaveManager(() => this.saveFile());
             const onEditorChange = () => this.autoSave?.onContentChange();
@@ -1182,7 +1199,7 @@ async function init(): Promise<void> {
               this.loadFileTags(filename);
             }
             // Sync any offline draft for this file through the store
-            // layer (#14774 slice 4); conflicts stay local by design.
+            // layer (#14774 slice 4, #17070); conflicts stay local by design.
             if (filename) {
               void this.syncDraft(filename);
             }
@@ -1307,6 +1324,8 @@ async function init(): Promise<void> {
 
         // Update the hash in the container (doc_id stays as filename)
         editorContainer.dataset.hash = result.hash;
+        delete editorContainer.dataset.dirty;
+        delete editorContainer.dataset.draftRestored;
 
         // The server now holds this content; any offline draft is stale.
         this.dropDraft(filename);
@@ -1318,8 +1337,11 @@ async function init(): Promise<void> {
         this.persistDraft(filename, hash, state.doc);
         return { ok: false };
       } finally {
-        // Always re-enable save button — fixes the disabled-forever bug
-        if (saveBtn) saveBtn.disabled = false;
+        // Always re-enable save button — fixes the disabled-forever bug (#17070)
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
       }
     },
 
@@ -1358,15 +1380,24 @@ async function init(): Promise<void> {
      * the server version it was written against is still current —
      * otherwise it conflicts and is kept, per the design record
      * (conflicts surface in the store layer, never as silent
-     * overwrites). A failed push keeps the draft for the next open.
+     * overwrites). When restored (`baseHash === currentHash`), `#save-btn`
+     * is explicitly enabled and dirty state is marked (#17070) so a failed
+     * background sync still lets the user save immediately.
      */
     async syncDraft(filename: string): Promise<void> {
       const store = await getDraftStore();
       if (!store) return;
       try {
-        const draft = await store.loadDraft(filename);
         const editorContainer = document.getElementById("editor-container");
-        const decision = draftSyncDecision(draft, editorContainer?.dataset.hash);
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        const { decision, draft } = await restoreOfflineDraftState({
+          store,
+          filename,
+          currentHash: editorContainer?.dataset.hash,
+          saveBtn,
+          editorContainer,
+          onDirty: () => this.autoSave?.markDirty(),
+        });
         if (decision === "none" || draft === null) return;
         if (decision === "conflict") {
           console.warn(
@@ -1400,18 +1431,35 @@ async function init(): Promise<void> {
         }
         if (!response.ok) {
           console.warn(`[id] Draft sync for ${filename} failed: HTTP ${response.status}; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
           return;
         }
         const result: unknown = await response.json();
         if (!isSaveFileResponse(result)) {
           console.warn(`[id] Draft sync for ${filename} failed: unexpected response shape; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
           return;
         }
-        if (editorContainer) editorContainer.dataset.hash = result.hash;
+        if (editorContainer) {
+          editorContainer.dataset.hash = result.hash;
+          delete editorContainer.dataset.dirty;
+          delete editorContainer.dataset.draftRestored;
+        }
         await store.clearDraft(filename);
         console.log(`[id] Offline draft for ${filename} synced`);
       } catch (err) {
         console.warn(`[id] Draft sync for ${filename} failed:`, err);
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
       }
     },
 
