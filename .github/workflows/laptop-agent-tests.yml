@@ -15,7 +15,7 @@ name: laptop-agent tests
 # (pkgs/laptop-agent/package.nix is install-only, no checkPhase) —
 # so any of those behaviours could regress silently.
 #
-# This workflow runs the suites on pushes to main and PRs that touch
+# This workflow runs the suites on pushes to main that touch
 # the laptop-agent package or this workflow, following the house
 # pattern for per-area python test workflows
 # (fleet-queue-backup-tests.yml). Main tier only: not a merge gate.
@@ -34,13 +34,6 @@ on:
         pkgs/laptop-agent/**,
         .github/workflows/laptop-agent-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        pkgs/laptop-agent/**,
-        .github/workflows/laptop-agent-tests.yml,
-      ]
-
 permissions:
   contents: read
 
