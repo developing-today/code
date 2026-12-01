@@ -89,6 +89,17 @@ export interface RelayState {
   /** The first answer per question, kept after its drain so a
    * repeat is answered the same way. */
   answered: AnsweredRecord[];
+  /** Producer-raised notify events not yet delivered to any
+   * subscription (hosted intake, #14950 under Drew's 2026-12-01
+   * laptop-independence order). Bounded + expiring: see
+   * NOTIFY_PENDING_MAX / NOTIFY_RETENTION_MS. */
+  pendingNotify: PendingNotify[];
+  /** Recent producer-event delivery outcomes, oldest first, kept
+   * as the producers' read-back (ring, NOTIFY_DELIVERIES_MAX). */
+  notifyDeliveries: NotifyDeliveryRecord[];
+  /** Event ids the intake has accepted, delivered or pending —
+   * the dedupe horizon (ring, NOTIFY_SEEN_MAX). */
+  notifySeen: string[];
 }
 
 export const emptyRelayState = (): RelayState => ({
@@ -99,6 +110,9 @@ export const emptyRelayState = (): RelayState => ({
   mirrorEvents: [],
   pendingAnswers: [],
   answered: [],
+  pendingNotify: [],
+  notifyDeliveries: [],
+  notifySeen: [],
 });
 
 /** Keep the 30-day mirror log bounded by event time (the laptop's
@@ -394,4 +408,321 @@ export function buildRecoveredPayload(state: RelayState, downtimeMs: number) {
     title: "PM stack recovered",
     body: `The laptop stack is back after ${formatDuration(downtimeMs)} of silence.`,
   };
+}
+
+// ------------------------------------------------- producer intake
+//
+// The hosted notify door (#14950, under Drew's 2026-12-01 ruling
+// that a dead laptop leg stops nothing outside the exempt bundle):
+// a fleet producer anywhere POSTs a needs-user event to /notify
+// and this DO delivers it to the mirrored subscription set at the
+// point of detection — no laptop in the path. The Phase-2 design
+// reserved edge sends beyond stack.silent for a separately
+// reviewed cutover; Drew's order is that review for
+// producer-raised classes, recorded on #14950.
+//
+// Semantics mirror the laptop throat (pm-stack/aggregator
+// src/notifications.ts + push-registry.ts):
+//  - classes are the preference classes, default-on; a stored
+//    explicit `false` wins; the legacy key `needs-drew` reads as
+//    `needs-user` (LEGACY_CLASS_ALIASES).
+//  - quiet hours hold every class except `incident`, which is
+//    breakthrough (quiet never holds an incident).
+//  - an event with no currently-deliverable target is not dropped:
+//    it waits in a bounded pending buffer and flushes on later
+//    contacts — the 2026-11-29 "silent alert reached 0
+//    subscriptions" failure becomes deferred delivery.
+
+/** The preference classes a producer event may carry: exactly the
+ * keys of the aggregator's NOTIFICATION_CLASS_DEFAULTS. */
+export const NOTIFY_CLASS_IDS: readonly string[] = [
+  "incident",
+  "needs-user",
+  "quota-wall",
+  "quota-near-wall",
+  "section-risk",
+  "stack-health",
+  "blocked-age",
+  "prompt",
+];
+
+/** Legacy class ids read as their class of record, never stored. */
+export const NOTIFY_CLASS_ALIASES: Readonly<Record<string, string>> = { "needs-drew": "needs-user" };
+
+export const NOTIFY_PENDING_MAX = 50;
+export const NOTIFY_RETENTION_MS = 7 * 24 * 60 * 60_000;
+export const NOTIFY_DELIVERIES_MAX = 20;
+export const NOTIFY_SEEN_MAX = 100;
+/** Flush attempts on one held event are at most this frequent,
+ * except when a fresh snapshot lands (new send authority). */
+export const NOTIFY_RETRY_MIN_MS = 60_000;
+
+export interface NotifyEvent {
+  eventId: string;
+  /** Normalized class of record (aliases already resolved). */
+  class: string;
+  objectRef: string;
+  title: string;
+  body: string;
+  /** Producer-supplied landing: an absolute https URL or a path
+   * beginning with "/" (resolved against the edge origin). */
+  url: string | null;
+}
+
+export type NotifyHoldReason = "no-targets" | "quiet" | "send-failed";
+
+export interface PendingNotify extends NotifyEvent {
+  receivedAt: number;
+  attempts: number;
+  lastAttemptAt: number | null;
+  holdReason: NotifyHoldReason;
+}
+
+export interface NotifyDeliveryRecord {
+  eventId: string;
+  class: string;
+  at: string;
+  outcome: "sent" | "held";
+  /** Class-enabled subscriptions the event was offered to. */
+  targets: number;
+  sent: number;
+  gone: number;
+  failed: number;
+  holdReason?: NotifyHoldReason;
+  error?: string;
+}
+
+/** The class of record for a producer-supplied class id, or null
+ * when it names no preference class. */
+export function normalizeNotifyClass(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const aliased = NOTIFY_CLASS_ALIASES[raw] ?? raw;
+  return NOTIFY_CLASS_IDS.includes(aliased) ? aliased : null;
+}
+
+/** Validate a POST /notify body into a NotifyEvent. */
+export function validateNotifyEvent(body: unknown): Validation<NotifyEvent> {
+  if (!isRecord(body)) return { ok: false, error: "body must be an object" };
+  const { eventId, objectRef, title, body: text, url } = body;
+  if (typeof eventId !== "string" || eventId.length === 0 || eventId.length > 160) {
+    return { ok: false, error: "eventId must be a non-empty string of at most 160 chars" };
+  }
+  const cls = normalizeNotifyClass(body.class);
+  if (!cls) return { ok: false, error: `class must be one of ${NOTIFY_CLASS_IDS.join(", ")}` };
+  if (objectRef !== undefined && (typeof objectRef !== "string" || objectRef.length === 0 || objectRef.length > 512)) {
+    return { ok: false, error: "objectRef must be a non-empty string of at most 512 chars when present" };
+  }
+  if (typeof title !== "string" || title.length === 0 || title.length > 200) {
+    return { ok: false, error: "title must be a non-empty string of at most 200 chars" };
+  }
+  if (typeof text !== "string" || text.length === 0 || text.length > 2000) {
+    return { ok: false, error: "body must be a non-empty string of at most 2000 chars" };
+  }
+  let landing: string | null = null;
+  if (url !== undefined && url !== null) {
+    if (typeof url !== "string" || url.length === 0 || url.length > 1024) {
+      return { ok: false, error: "url must be a string of at most 1024 chars when present" };
+    }
+    if (url.startsWith("/") && !url.startsWith("//")) {
+      landing = url;
+    } else {
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return { ok: false, error: "url must be a path beginning with / or an https URL" };
+      }
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+        return { ok: false, error: "url must be an https URL without credentials" };
+      }
+      landing = parsed.href;
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      eventId,
+      class: cls,
+      objectRef: objectRef ?? `notify:${eventId}`,
+      title,
+      body: text,
+      url: landing,
+    },
+  };
+}
+
+/** Whether a mirrored subscription takes a class: default-on, an
+ * explicit stored `false` wins, and a stored legacy `needs-drew`
+ * toggle rules `needs-user` when the modern key is absent (the
+ * registry's read rule, push-registry.ts #3702 decision 3). */
+export function classEnabledFor(sub: MirroredSubscription, classId: string): boolean {
+  const direct = sub.classes[classId];
+  if (direct !== undefined) return direct;
+  if (classId === "needs-user") {
+    const legacy = sub.classes["needs-drew"];
+    if (legacy !== undefined) return legacy;
+  }
+  return true;
+}
+
+/** Minutes since local midnight for `now` in `tz`, or null when
+ * the zone cannot be resolved (the caller fails open: an
+ * unreadable quiet window never holds a notification). */
+function localMinuteOfDay(now: number, tz: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(new Date(now));
+    const hour = Number(parts.find((p) => p.type === "hour")?.value);
+    const minute = Number(parts.find((p) => p.type === "minute")?.value);
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+    return (hour % 24) * 60 + minute;
+  } catch {
+    return null;
+  }
+}
+
+const toMinuteOfDay = (hhmm: string): number | null => {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour <= 23 && minute <= 59 ? hour * 60 + minute : null;
+};
+
+/** Whether `now` falls inside the subscription's quiet window —
+ * the throat's rule (notifications.ts): the window is live unless
+ * explicitly disabled; a window whose start is after its end
+ * wraps midnight. */
+export function inQuietHours(quiet: MirroredSubscription["quiet"], now: number): boolean {
+  if (quiet.enabled === false) return false;
+  const start = toMinuteOfDay(quiet.start);
+  const end = toMinuteOfDay(quiet.end);
+  if (start === null || end === null || start === end) return false;
+  const minute = localMinuteOfDay(now, quiet.tz);
+  if (minute === null) return false;
+  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+export interface NotifyTargets {
+  /** Subscriptions the event may be sent to right now. */
+  deliverable: MirroredSubscription[];
+  /** Class-enabled subscriptions whose quiet window holds it. */
+  quietHeld: number;
+  /** Every class-enabled subscription (deliverable + quietHeld). */
+  enabled: number;
+}
+
+/** Split the mirrored set for one event: class toggles first,
+ * then quiet (which never holds the breakthrough class). */
+export function notifyTargets(state: RelayState, event: NotifyEvent, now: number): NotifyTargets {
+  const subs = state.snapshot?.subscriptions ?? [];
+  const enabledSubs = subs.filter((sub) => classEnabledFor(sub, event.class));
+  const deliverable =
+    event.class === SILENT_CLASS ? enabledSubs : enabledSubs.filter((sub) => !inQuietHours(sub.quiet, now));
+  return { deliverable, quietHeld: enabledSubs.length - deliverable.length, enabled: enabledSubs.length };
+}
+
+const holdReasonFor = (targets: NotifyTargets): NotifyHoldReason =>
+  targets.enabled === 0 ? "no-targets" : "quiet";
+
+/** Drop pending events older than the retention window (by the
+ * DO's receipt time, so retries cannot extend an event's life). */
+export function prunePendingNotify(pending: PendingNotify[], now: number): PendingNotify[] {
+  const cutoff = now - NOTIFY_RETENTION_MS;
+  return pending.filter((event) => event.receivedAt >= cutoff);
+}
+
+export type NotifyAcceptOutcome = "queued" | "duplicate" | "full";
+
+/** Accept one validated producer event: dedupe against everything
+ * the intake has seen (pending or delivered, within the seen
+ * ring), then queue it for a delivery attempt. Delivery itself is
+ * the caller's step (it owns the VAPID secret + sendPush). */
+export function applyNotifyEvent(
+  state: RelayState,
+  event: NotifyEvent,
+  now: number,
+): { state: RelayState; outcome: NotifyAcceptOutcome } {
+  const pending = prunePendingNotify(state.pendingNotify, now);
+  const pruned = { ...state, pendingNotify: pending };
+  if (state.notifySeen.includes(event.eventId) || pending.some((p) => p.eventId === event.eventId)) {
+    return { state: pruned, outcome: "duplicate" };
+  }
+  if (pending.length >= NOTIFY_PENDING_MAX) return { state: pruned, outcome: "full" };
+  const queued: PendingNotify = { ...event, receivedAt: now, attempts: 0, lastAttemptAt: null, holdReason: "no-targets" };
+  return {
+    state: {
+      ...pruned,
+      pendingNotify: [...pending, queued],
+      notifySeen: [...state.notifySeen, event.eventId].slice(-NOTIFY_SEEN_MAX),
+    },
+    outcome: "queued",
+  };
+}
+
+/** Record one delivery attempt's outcome for a pending event.
+ * Delivered (sent to at least one subscription) removes it from
+ * the buffer; anything else keeps it queued with its hold reason
+ * updated. Every recorded attempt joins the read-back ring. */
+export function settleNotifyDelivery(
+  state: RelayState,
+  record: NotifyDeliveryRecord,
+  targets: NotifyTargets,
+): RelayState {
+  const delivered = record.outcome === "sent";
+  const pendingNotify = state.pendingNotify
+    .map((p) =>
+      p.eventId === record.eventId
+        ? {
+            ...p,
+            attempts: p.attempts + 1,
+            lastAttemptAt: Date.parse(record.at),
+            holdReason: record.holdReason ?? holdReasonFor(targets),
+          }
+        : p,
+    )
+    .filter((p) => !(delivered && p.eventId === record.eventId));
+  return {
+    ...state,
+    pendingNotify,
+    notifyDeliveries: [...state.notifyDeliveries, record].slice(-NOTIFY_DELIVERIES_MAX),
+  };
+}
+
+/** Refresh a held event's attempt bookkeeping without a delivery
+ * record: opportunistic flush attempts that found no deliverable
+ * target stay out of the read-back ring, so the ring only carries
+ * outcomes a producer would act on. */
+export function touchPendingNotify(state: RelayState, eventId: string, targets: NotifyTargets, now: number): RelayState {
+  return {
+    ...state,
+    pendingNotify: state.pendingNotify.map((p) =>
+      p.eventId === eventId ? { ...p, attempts: p.attempts + 1, lastAttemptAt: now, holdReason: holdReasonFor(targets) } : p,
+    ),
+  };
+}
+
+/** Whether a held event is due another flush attempt: a fresh
+ * snapshot (new send authority) always retries; otherwise the
+ * retry floor applies so a 60s heartbeat cadence cannot spin. */
+export function notifyFlushDue(event: PendingNotify, now: number, freshSnapshot: boolean): boolean {
+  if (freshSnapshot) return true;
+  return event.lastAttemptAt === null || now - event.lastAttemptAt >= NOTIFY_RETRY_MIN_MS;
+}
+
+/** The producer event's push payload, in the aggregator's
+ * PushPayload shape so the phone's service worker renders it
+ * exactly like a laptop-sent notification of the same class. */
+export function buildNotifyPayload(state: RelayState, event: NotifyEvent) {
+  const url =
+    event.url === null
+      ? statusUrl(state.origin)
+      : event.url.startsWith("/") && state.origin
+        ? `${state.origin}${event.url}`
+        : event.url;
+  return { class: event.class, objectRef: event.objectRef, url, title: event.title, body: event.body };
 }

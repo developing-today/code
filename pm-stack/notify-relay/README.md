@@ -9,6 +9,13 @@ skeleton + dead-man's switch.** Steps 2 (event mirror), 3 (edge
 answer intake) and 4 (cron narrowing) are separate issues; their
 routes are deliberately not routed yet.
 
+**Producer intake added 2026-12-01** ([#14950](https://github.com/developing-today/code/issues/14950),
+under Drew's laptop-independence order of the same day): the
+`POST /notify` door below. It extends the edge's send authority
+beyond `stack.silent`/`recovered` to producer-raised events —
+the design's separately-reviewed cutover, granted by that order
+and recorded on the issue.
+
 ## What it does
 
 The aggregator on the laptop POSTs a heartbeat every ~60s and
@@ -34,6 +41,7 @@ NO-GO half of the ruling); the only read surface is `GET /status`.
 | ---------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
 | `POST /mirror/subscriptions`                                     | shared secret      | step 1 (this package)                                                                    |
 | `POST /heartbeat`                                                | shared secret      | step 1 (this package)                                                                    |
+| `POST /notify`                                                   | shared secret      | #14950 producer intake (2026-12-01): deliver a producer-raised event to the mirrored set |
 | `GET /status`                                                    | none (minimal)     | step 1 (this package)                                                                    |
 | `POST /mirror/event`                                             | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge |
 | `GET /answer/:ledgerId`, `POST /api/needs-drew/:ledgerId/answer` | per-question token | step 3                                                                                   |
@@ -42,6 +50,51 @@ NO-GO half of the ruling); the only read surface is `GET /status`.
 Everything else 404s. The heartbeat response carries
 `pendingAnswers`, the count of answers taken at the edge and not yet
 drained; the aggregator drains when it is above 0.
+
+## Producer intake (`POST /notify`, #14950)
+
+The hosted notify door: any fleet producer raises a needs-user
+event and the Durable Object delivers it to the mirrored
+subscription set at the point of detection — no laptop in the
+path, which is the point: when the laptop is down, the throat's
+own sends die with it, and before this door the edge could only
+ever say "the stack is down", never the thing a producer actually
+needed Drew to hear.
+
+- Body: `{eventId, class, title, body, objectRef?, url?}`. The
+  `eventId` is the dedupe key (derive it from the event, e.g.
+  `decisions:<setId>`; a retry with the same id is acked as
+  `duplicate` and never double-sends). Classes are the throat's
+  preference classes; `needs-drew` normalizes to `needs-user`.
+- Semantics mirror the throat: a class is delivered unless the
+  subscription explicitly toggled it off; quiet hours hold every
+  class except breakthrough `incident`.
+- An event with no currently-deliverable target is **held**, not
+  dropped: it waits in a bounded pending buffer (50 events,
+  7-day expiry) and flushes on the contacts the DO already has —
+  a fresh subscription snapshot, a heartbeat, the alarm, or the
+  next `/notify`. The 2026-11-29 failure (the silent alert
+  reached 0 subscriptions and was gone) becomes deferred
+  delivery.
+- The response and `GET /status` (`lastNotifyDelivery`,
+  `pendingNotify`) are the read-back: `{outcome: "sent" |
+  "held" | "duplicate", delivery: {sent, gone, failed, targets,
+  holdReason?}}` with `holdReason` one of `no-targets`, `quiet`,
+  `send-failed`.
+- Producer CLI: `scripts/send-notify.ts` (strict arguments;
+  resolves the shared secret by name, never prints it).
+
+Oracles: `test/notify.test.ts`.
+
+One honest limit, verified 2026-12-01: delivery needs a
+subscription to deliver *to*. Both registry stores
+(`push_endpoints` in Turso and D1 fleet-platform) read 0 rows —
+no device has a live push subscription registered, so until a
+subscription is created from a real browser (the console's
+alerts/preferences page, a device-side act), every send —
+laptop or edge — reaches nobody, and this door's events wait in
+the pending buffer. The moment a subscription registers, the
+aggregator mirrors it within a beat and held events flush.
 
 ## Answer intake (step 3)
 
