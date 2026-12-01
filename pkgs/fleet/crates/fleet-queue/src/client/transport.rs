@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 25] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 26] = [
     "validate",
     "enqueue",
     "claim",
@@ -437,6 +437,9 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 25] = [
     "events-seen",
     "events-count",
     "events-prune",
+    // #18245: the broker path for the events read; the door serves
+    // it as an alias of its "timeline" verb.
+    "events-list",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
