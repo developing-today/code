@@ -100,8 +100,14 @@ class DocsWorkflowTests(unittest.TestCase):
                 self.assertIsInstance(triggers, dict, msg=f"Missing `on:` in {filename}")
                 assert isinstance(triggers, dict)
 
-                # Triggers per .github/ci-policy.md: push (main), schedule (cron),
-                # workflow_dispatch; pull_request / pull_request_target / merge_group MUST be absent.
+                # Triggers: push (main), schedule (cron), workflow_dispatch.
+                # House CI policy (.github/ci-policy.md, owner rulings
+                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
+                # on main (nightly schedule + push for deploy workflows)
+                # and manual dispatch only. Asserting the absence of
+                # PR-derived triggers keeps this suite aligned with
+                # that policy (#18193); pull_request /
+                # pull_request_target / merge_group MUST be absent.
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
