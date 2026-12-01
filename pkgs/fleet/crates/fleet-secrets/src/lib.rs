@@ -736,6 +736,11 @@ impl Resolver {
             sources.push(Box::new(direct));
             broker_retry = RetryPolicy::NONE;
         }
+        // The Cloudflare door (#17181): local broker → Cloudflare
+        // door → laptop broker, when its token file is configured.
+        if let Some(door) = CloudflareDoorSource::from_config(config) {
+            sources.push(Box::new(door));
+        }
         sources.push(Box::new(
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
@@ -788,6 +793,9 @@ impl Resolver {
                     broker_legs.push(Box::new(direct));
                     first_owns_budget = RetryPolicy::NONE;
                 }
+                if let Some(door) = CloudflareDoorSource::from_config(config) {
+                    broker_legs.push(Box::new(door));
+                }
                 broker_legs.push(Box::new(
                     BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                         .with_retry_policy(first_owns_budget),
@@ -795,6 +803,9 @@ impl Resolver {
             }
             CacheBypass::Upstream | CacheBypass::NoCache => {
                 if bypass == CacheBypass::Upstream {
+                    if let Some(door) = CloudflareDoorSource::from_config(config) {
+                        broker_legs.push(Box::new(door));
+                    }
                     broker_legs.push(Box::new(
                         BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                             .with_retry_policy(session_retry),
@@ -1619,6 +1630,168 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
+/// Per-attempt ceiling on a single Cloudflare-door exchange
+/// (connect + write + read). The door leg is a fast cache leg
+/// ahead of the laptop broker leg: a dead door must fail over in
+/// seconds, never wedge the chain — the same discipline as
+/// [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Source: the Cloudflare secrets door (#17181; the door itself
+/// is #17180, a slice of #17141). An HTTPS `GET
+/// <door>/v1/secrets/lookup?name=<name>` against the fleet-hosted
+/// Worker, authenticated with the door-scoped service token read
+/// from the token file `[secrets] cloudflare_door_token_file`
+/// names — fleet reads that file itself (the door has no broker
+/// to read it for us) and holds the value in memory only, for the
+/// one request. The door answers from its Cloudflare-side store
+/// and names its route in the answer (`cloudflare-secrets-door`,
+/// #17180), which is the name this source reports.
+///
+/// Chain position (Drew's 2026-11-30 order: local broker →
+/// Cloudflare door → laptop broker): in
+/// [`Resolver::default_chain`] the door sits after the local
+/// direct broker leg and before the session-broker (laptop) leg
+/// and the stores. A door `found:false` is a fall-through, not a
+/// definitive answer — the Cloudflare store is a synced copy and
+/// the sync may lag — so it surfaces as [`SecretError::NotFound`]
+/// and the chain moves on to the laptop leg, exactly as it does
+/// for a broker 404. The leg joins the chain only when its token
+/// file is configured ([`CloudflareDoorSource::from_config`]);
+/// an unconfigured seat's chain is byte-for-byte the historical
+/// one.
+pub struct CloudflareDoorSource {
+    /// The door's base URL (no trailing slash).
+    pub base_url: String,
+    /// Path of the door-scoped service-token file. Read per
+    /// resolve; never logged, never persisted by this crate.
+    pub token_file: PathBuf,
+    agent: ureq::Agent,
+}
+
+impl CloudflareDoorSource {
+    pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        // Platform root store, not webpki-roots alone, for the
+        // same reason as fleet-queue's HTTPS legs (#13122): a seat
+        // behind a TLS-intercepting egress proxy presents the
+        // proxy's CA, which only the platform store carries.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(DOOR_ATTEMPT_TIMEOUT))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build()
+            .into();
+        CloudflareDoorSource {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token_file,
+            agent,
+        }
+    }
+
+    /// The door source for a resolved fleet config, when the
+    /// operator configured the door leg (`[secrets]
+    /// cloudflare_door_token_file`). The base URL is `[secrets]
+    /// cloudflare_door_url` or the compiled-in fleet-hosted
+    /// Worker URL.
+    pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
+        let token_file = config.secrets_cloudflare_door_token_file()?;
+        Some(CloudflareDoorSource::new(
+            config.secrets_cloudflare_door_url(),
+            token_file,
+        ))
+    }
+
+    fn lookup(&self, name: &str) -> Result<SecretValue, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "cloudflare-secrets-door",
+            name: name.to_string(),
+            detail,
+        };
+        let token = std::fs::read_to_string(&self.token_file)
+            .map_err(|e| unavailable(format!("door token file unreadable: {}", e.kind())))?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(unavailable("door token file is empty".to_string()));
+        }
+        let url = format!(
+            "{}/v1/secrets/lookup?name={}",
+            self.base_url,
+            percent_encode_query_value(name)
+        );
+        let mut response = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(|e| unavailable(format!("cloudflare door unreachable: {e}")))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(unavailable(format!(
+                "cloudflare door answered HTTP {status}"
+            )));
+        }
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unavailable(format!("cloudflare door read failed: {e}")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| unavailable("cloudflare door answered invalid JSON".to_string()))?;
+        match parsed.get("found").and_then(serde_json::Value::as_bool) {
+            Some(true) => {
+                let value = parsed
+                    .get("value")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        unavailable("cloudflare door answered found without a value".to_string())
+                    })?;
+                Ok(SecretValue::from_resolved(value.to_string()))
+            }
+            // Absence in the Cloudflare store is not definitive
+            // (the sync may lag): NotFound, and the chain falls
+            // through to the laptop leg.
+            Some(false) => Err(SecretError::NotFound {
+                source: "cloudflare-secrets-door",
+                name: name.to_string(),
+            }),
+            None => Err(unavailable(
+                "cloudflare door answer carried no found flag".to_string(),
+            )),
+        }
+    }
+}
+
+impl SecretSource for CloudflareDoorSource {
+    fn source_name(&self) -> &'static str {
+        "cloudflare-secrets-door"
+    }
+
+    fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        self.lookup(name)
+    }
+}
+
+/// Percent-encode a query value: RFC 3986 unreserved bytes pass
+/// through, everything else is `%XX`. Secret names are already
+/// validated to a narrow alphabet before any source sees them;
+/// this keeps the door's query string honest for the rest.
+fn percent_encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 /// Source 2: the `bws` CLI fallback — `bws secret list` to find the
 /// id for a name, then `bws secret get <id>`, exactly the shape the
 /// secrets broker's own cache refresh uses.
@@ -1941,7 +2114,6 @@ pub use op::{OpSource, OpStore, OpTokenRunner};
 
 #[cfg(test)]
 use op::op_token_from;
-
 
 /// One side of a dual-write `put` (#17143): a store the verb can
 /// write a value plus its sync stamp to in one call. `store_kind`
@@ -2607,6 +2779,160 @@ mod tests {
             vault: Some("vault-a".to_string()),
         };
         assert_eq!(names(&Resolver::chain_for(&config, &op)), ["op"]);
+    }
+
+    /// A one-shot HTTP server on 127.0.0.1 for the door tests:
+    /// captures the raw request, answers with the given status and
+    /// body, then exits. Returns the base URL and a receiver for
+    /// the captured request text.
+    fn door_test_server(
+        status: u16,
+        body: &'static str,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let reason = if status == 200 { "OK" } else { "Forbidden" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn door_token_file(contents: &str) -> PathBuf {
+        // Unique per call: parallel door tests must never share
+        // a token path — a reader could catch another test's
+        // truncate-then-write window and see an empty file.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-secrets-door-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("door-token");
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn door_resolves_found_value_and_sends_the_bearer_token() {
+        // Oracle (#17181 acceptance): a configured door leg
+        // resolves by name over HTTPS with the door-scoped token,
+        // and the answer is the door's value.
+        let (base, rx) = door_test_server(
+            200,
+            "{\"name\":\"some.name\",\"found\":true,\"route\":\"cloudflare-secrets-door\",\"value\":\"door-value\"}",
+        );
+        let source = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        let value = source.resolve("some.name").unwrap();
+        assert_eq!(value.expose(), "door-value");
+        let request = rx.recv().unwrap();
+        assert!(
+            request.starts_with("GET /v1/secrets/lookup?name=some.name "),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: Bearer door-token-test"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn door_found_false_falls_through_to_the_next_source() {
+        // Oracle (#17181 design): absence in the Cloudflare store
+        // is not definitive — the chain continues to the next leg.
+        let (base, _rx) = door_test_server(
+            200,
+            "{\"name\":\"gone\",\"found\":false,\"route\":\"cloudflare-secrets-door\"}",
+        );
+        let door = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        match door.resolve("gone") {
+            Err(SecretError::NotFound { source, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door")
+            }
+            other => panic!("expected door NotFound, got {other:?}"),
+        }
+        struct NextLeg;
+        impl SecretSource for NextLeg {
+            fn source_name(&self) -> &'static str {
+                "next-leg"
+            }
+            fn resolve(&self, _name: &str) -> Result<SecretValue, SecretError> {
+                Ok(SecretValue::from_resolved("next-value".to_string()))
+            }
+        }
+        let resolver = Resolver::new(vec![Box::new(door), Box::new(NextLeg)]);
+        assert_eq!(resolver.resolve("gone").unwrap().expose(), "next-value");
+    }
+
+    #[test]
+    fn door_refusal_is_unavailable_never_a_value() {
+        // Oracle (#17180 token scoping, client side): a refused
+        // token (403) is an Unavailable naming the status — the
+        // chain moves on; no value is ever fabricated.
+        let (base, _rx) = door_test_server(403, "{\"error\":\"service_token_route_scope\"}");
+        let door = CloudflareDoorSource::new(base, door_token_file("wrong-scope-token\n"));
+        match door.resolve("some.name") {
+            Err(SecretError::Unavailable { source, detail, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door");
+                assert!(detail.contains("HTTP 403"), "{detail}");
+            }
+            other => panic!("expected door Unavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn door_leg_sits_between_local_and_laptop_broker_legs() {
+        // Oracle (#17181 chain order, Drew 2026-11-30): local
+        // broker → Cloudflare door → laptop broker → stores. The
+        // door joins only when its token file is configured, and
+        // the cache bypass treats it as a broker leg (Upstream
+        // keeps it, NoCache drops it).
+        let mut config = fleet_config::Config::default();
+        // Unconfigured: the historical chain, no door.
+        assert!(
+            !Resolver::default_chain(&config)
+                .source_names()
+                .contains(&"cloudflare-secrets-door")
+        );
+        config.secrets.cloudflare_door_token_file = Some("door/token".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let door_at = names
+            .iter()
+            .position(|n| *n == "cloudflare-secrets-door")
+            .expect("door leg present");
+        // The session-broker (laptop) leg follows the door.
+        assert_eq!(names[door_at + 1], "secrets-broker", "{names:?}");
+        // At most the one local direct leg precedes it.
+        assert!(
+            names[..door_at].iter().all(|n| *n == "secrets-broker"),
+            "{names:?}"
+        );
+        let auto = StoreSelection::auto();
+        let upstream =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::Upstream).source_names();
+        assert!(
+            upstream.contains(&"cloudflare-secrets-door"),
+            "{upstream:?}"
+        );
+        let no_cache =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::NoCache).source_names();
+        assert!(
+            !no_cache.contains(&"cloudflare-secrets-door"),
+            "{no_cache:?}"
+        );
     }
 
     #[test]
