@@ -36,6 +36,7 @@ import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
 import type { DecisionsStore } from "./decisions-door.ts";
+import type { DecisionEventsPublisher } from "./decision-events-publish.ts";
 import type { FeedStore } from "./feed-door.ts";
 import { FailClosed } from "./errors.ts";
 import type {
@@ -154,6 +155,13 @@ export interface AuthDeps {
    * the hosted decision-set records. Absent → the decisions door
    * fails closed with 503, like unconfigured auth. */
   decisionsStore?: DecisionsStore;
+  /** The decisions door's decision-events publisher (#18231 item 2,
+   * src/decision-events-publish.ts): pushes a door-raised set's
+   * definitions to the decision-events Worker so the set appears on
+   * the console Questions surface. Absent → the door stores and
+   * serves as before, publishing nothing (the local/dev posture);
+   * publishing itself is fail-soft at the door. */
+  decisionEvents?: DecisionEventsPublisher;
   /** The feed door's store (#18229, src/feed-door.ts): the one
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */

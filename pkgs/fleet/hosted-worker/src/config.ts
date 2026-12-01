@@ -40,6 +40,16 @@ export interface HostedEnv {
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
+  /** Decision-events publishing (#18231 item 2): the decision-events
+   * Worker's webhook URL (its /events endpoint or base URL — a plain
+   * var, not a secret) and the shared webhook secret. The secret is
+   * resolved BY NAME (`cloudflare.decision-events.webhook-secret`)
+   * and installed as a Worker secret at deploy time; it never lives
+   * in this repo and is never logged. Both must be present for the
+   * decisions door to publish definitions; absent either, it
+   * publishes nothing. */
+  DECISION_EVENTS_WEBHOOK_URL?: string;
+  DECISION_EVENTS_WEBHOOK_SECRET?: string;
   TENANCY_FIXTURE_JSON?: string;
   /** Additive tenancy records (#17074): the same fixture shape as
    * TENANCY_FIXTURE_JSON, consulted after it (the primary wins on a
