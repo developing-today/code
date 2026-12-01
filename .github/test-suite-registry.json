@@ -1772,20 +1772,6 @@
       "notes": "Registered by #17974: the contract-test suite pm-scheduled-task-resolver.yml runs in its basic-tier job was wired but had no registry entry in any status — no entry named the suite or its venue — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
-      "id": "ci.openclaw-unit-wants-contract",
-      "paths": [".github/scripts/check-openclaw-unit-wants.test.sh"],
-      "invocation": ".github/scripts/check-openclaw-unit-wants.test.sh (invoked directly, as nix-ci.yml runs it)",
-      "venue": {
-        "workflow": ".github/workflows/nix-ci.yml",
-        "job_step": "basic: proxy port fallbacks / Self-test the openclaw unit Wants guard",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "mapped",
-      "related_issues": [17979],
-      "notes": "Registered by #17979: the contract-test suite for the OpenClaw unit-Wants guard was wired in nix-ci.yml's basic-tier proxy-port-fallbacks job (and mirrored in proxy-port-fallbacks.yml) but had no registry entry in any status — the nixos.home.shell-checks entry covers the nixos/home/*.test.sh family under the same job, not this .github/scripts suite — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
-    },
-    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
