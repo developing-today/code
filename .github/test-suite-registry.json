@@ -976,13 +976,20 @@
         "pkgs/pkarr-worker/test/deploy-args.test.ts",
         "pkgs/pkarr-worker/test/deploy-probe.test.ts",
         "pkgs/pkarr-worker/test/deploy-verification.test.ts",
-        "pkgs/pkarr-worker/test/worker.test.ts"
+        "pkgs/pkarr-worker/test/deploy-version.test.ts",
+        "pkgs/pkarr-worker/test/worker.test.ts",
+        "pkgs/pkarr-worker/test/worker.retention.test.ts"
       ],
-      "invocation": "cd pkgs/pkarr-worker && npm test (Vitest)",
-      "venue": null,
-      "status": "uncovered",
-      "phase2_issue": 6093,
-      "reason": "Verified runnable from a clean checkout (2026-11-08 probe at aa01b61853: npm ci succeeds, npm test = 4 files / 61 tests passed); remaining gap is venue wiring (#6093)."
+      "invocation": "cd pkgs/pkarr-worker && npm ci && npm test",
+      "venue": {
+        "workflow": ".github/workflows/pkarr-worker-tests.yml",
+        "job_step": "worker-tests / Run the pkarr worker vitest suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6093, 7949, 17853],
+      "notes": "Truthed by #17853: the vitest suite was already wired in pkarr-worker-tests.yml (job worker-tests asserts the test files exist, then npm ci + npm test) while this entry still read uncovered / venue null. The path list also omitted deploy-version.test.ts (asserted by the workflow, matched by the default project's deploy-* include) and worker.retention.test.ts (run by the config's per-RETENTION_SECONDS projects). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "chat.go",
