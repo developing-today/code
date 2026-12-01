@@ -1592,6 +1592,20 @@
       "notes": "Registered by #17950 (boundary-external orphan census, lane 0900-IC): the board-games artifact-reuse contract suite was already wired in id-roc-game.yml (active; latest main runs 46492359694 and 46243588413 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "github.id-runtime-artifact",
+      "paths": [".github/tests/test_id_runtime_artifact.py"],
+      "invocation": "python3 .github/tests/test_id_runtime_artifact.py",
+      "venue": {
+        "workflow": ".github/workflows/id-runtime-artifact.yml",
+        "job_step": "packaging-contract / Test packaging protocol without a compiler",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [15112, 17955],
+      "notes": "Registered by #17955 (boundary-external orphan census, lane 0900-IC): the id runtime packaging-contract suite was already wired in its dispatch-only workflow (active) while no registry entry named it. The venue's only run (46011339102, 2026-11-27) shows the packaging-contract job successful; that run's workflow-level failure was the downstream runtime build job, not this suite. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
