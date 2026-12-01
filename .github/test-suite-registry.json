@@ -2818,6 +2818,31 @@
         17775
       ],
       "notes": "Hermetic unittest suite. Wired by #17775 (orphan census, lane 0900-GS)."
+    },
+    {
+      "id": "laptop-agent.python",
+      "paths": [
+        "pkgs/laptop-agent/tests/test_bind_guard.py",
+        "pkgs/laptop-agent/tests/test_ctx_14186.py",
+        "pkgs/laptop-agent/tests/test_ctx_14188.py",
+        "pkgs/laptop-agent/tests/test_endpoint_tls.py",
+        "pkgs/laptop-agent/tests/test_files_routes.py",
+        "pkgs/laptop-agent/tests/test_laptop_agent.py",
+        "pkgs/laptop-agent/tests/parity_roundtrip.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/laptop-agent/tests -v && python3 pkgs/laptop-agent/tests/parity_roundtrip.py",
+      "venue": {
+        "workflow": ".github/workflows/laptop-agent-tests.yml",
+        "job_step": "laptop-agent-tests / Run the laptop-agent unittest suites + Run the client-protocol parity round-trip",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17729,
+        17919
+      ],
+      "notes": "Boundary-external suites: wired by #17729 in laptop-agent-tests.yml (push/PR on pkgs/laptop-agent paths + dispatch) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Six unittest suites (136 test methods) plus the parity_roundtrip.py client-protocol check for the resident fleet execution agent (#10131); the venue asserts every suite file exists and refuses a vacuous 0-test discovery. Registered by #17919 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
