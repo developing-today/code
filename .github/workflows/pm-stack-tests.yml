@@ -181,6 +181,23 @@ jobs:
       - name: Test the Android app's sign-and-release script
         run: bash pm-stack/console/android/release-built.test.sh
 
+      # The OpenCode scheduled jobs' contract suite (#18092):
+      # pm-stack/opencode-scheduled-jobs/test.sh pins the
+      # quota-freshness-summary job against a fake opencode executable
+      # in a temporary directory (hermetic: no network, no Docker) —
+      # including that the fixture's planted secret and usage numbers
+      # never reach the job's prompt. The file is named explicitly
+      # and asserted to exist first, so a green run cannot be a
+      # silently skipped suite, and any failure fails the job.
+      - name: Test the OpenCode scheduled jobs contract
+        run: |
+          t=pm-stack/opencode-scheduled-jobs/test.sh
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the opencode-scheduled-jobs contract suite was not run."
+            exit 1
+          fi
+          bash "$t"
+
       # Script suite for #5993: pm-stack/scripts/
       # tailnet-bindings.test.sh (the #781 regression pin for the
       # Pad/Grist tailnet bindings) was run by no workflow. The

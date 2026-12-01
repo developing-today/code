@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 14,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -1796,6 +1796,20 @@
       "related_issues": [6090]
     },
     {
+      "id": "pm-stack.opencode-scheduled-jobs",
+      "paths": ["pm-stack/opencode-scheduled-jobs/test.sh"],
+      "invocation": "bash pm-stack/opencode-scheduled-jobs/test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test the OpenCode scheduled jobs contract",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18092],
+      "notes": "Registered by #18092: the OpenCode scheduled-jobs contract suite (test.sh — hermetic: a temporary directory and a fake opencode executable; pins the quota-freshness-summary job's argument contract and that the fixture's planted secret and usage numbers never reach the job's prompt) was run by no workflow and had no registry row at all. The same change wires it into pm-stack-tests.yml (job test, dedicated step 'Test the OpenCode scheduled jobs contract' that asserts the file exists before running it, so a green run cannot be a silently skipped suite). Verified green at main before wiring (fleet queue dispatch run 46558671673, log line 'opencode-scheduled-jobs: PASS'). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.dispatch-hosted",
       "paths": ["pm-stack/dispatch-hosted/test/auth.test.ts", "pm-stack/dispatch-hosted/test/jobs.test.ts", "pm-stack/dispatch-hosted/test/worker.test.ts"],
       "invocation": "cd pm-stack/dispatch-hosted && bun test",
@@ -2241,12 +2255,17 @@
       "paths": [
         ".github/scripts/fleet-sync-probe.test.sh",
         ".github/scripts/check-workflows.test.sh",
+        ".github/scripts/check-workflows.sh",
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
+        ".github/scripts/check-ci-policy-agreement.sh",
         ".github/scripts/check-suite-registry.test.sh",
+        ".github/scripts/check-suite-registry.sh",
         ".github/scripts/check-controlled-pool-tests.test.sh",
+        ".github/scripts/check-controlled-pool-tests.sh",
         ".github/scripts/ci-queue-snapshot.test.sh",
         ".github/scripts/check-rust-module-reach.test.sh",
+        ".github/scripts/check-rust-module-reach.sh",
         ".github/scripts/main-broken-budget.test.sh",
         ".github/scripts/main-broken-find-existing.test.sh",
         ".github/scripts/check-fork-schedule-stall.test.sh"
@@ -2380,7 +2399,7 @@
     },
     {
       "id": "scripts.nix-dep-gate",
-      "paths": ["scripts/tests/test_check_nix_dep_gate.py"],
+      "paths": ["scripts/check-nix-dep-gate.sh", "scripts/tests/test_check_nix_dep_gate.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_check_nix_dep_gate.py' -v",
       "venue": {
         "workflow": ".github/workflows/nix-dep-gate.yml",
@@ -2394,7 +2413,7 @@
     },
     {
       "id": "scripts.nix-dep-refresh",
-      "paths": ["scripts/tests/test_refresh_nix_dep_pins.py"],
+      "paths": ["scripts/refresh-nix-dep-pins.sh", "scripts/tests/test_refresh_nix_dep_pins.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_refresh_nix_dep_pins.py' -v",
       "venue": {
         "workflow": ".github/workflows/nix-dep-gate.yml",
@@ -2623,7 +2642,7 @@
     },
     {
       "id": "scripts.provider-retirement-gate",
-      "paths": ["scripts/tests/test_check_provider_retirement_gate.py"],
+      "paths": ["scripts/check-provider-retirement-gate.sh", "scripts/tests/test_check_provider_retirement_gate.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
@@ -4802,14 +4821,20 @@
         "pkgs/sigterm-witness/sigterm-witness.c"
       ],
       "invocation": "bash ./check.sh ./sigterm-witness (pkgs/sigterm-witness/package.nix checkPhase, doCheck = true, when the derivation is built)",
-      "venue": null,
-      "status": "uncovered",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run sigterm-witness behavioural checks (#18081)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [
         8777,
         10386,
-        18046
+        18046,
+        18081
       ],
-      "reason": "Registered by #18046 (boundary-external census, lane 0900-JN): the suite is wired only as the Nix checkPhase of the sigterm-witness derivation, which is consumed solely by nixos/services/pm-stack/default.nix via callPackage for the laptop NixOS configuration; no GitHub Actions workflow builds that derivation or names the suite, so no registry-mappable venue executes it in CI. It runs when the laptop configuration is built. check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this suite."
+      "notes": "Wired by #18081 (lane 0900-JZ): registered uncovered by #18046 (boundary-external census, lane 0900-JN) — the suite was wired only as the Nix checkPhase of the sigterm-witness derivation, consumed solely by the laptop NixOS configuration; no GitHub Actions workflow built that derivation or named the suite. The suite's own invocation (bash pkgs/sigterm-witness/check.sh, which compiles sigterm-witness.c itself with cc when given no binary argument) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "just-recipes-root.drift-guard",
