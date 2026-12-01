@@ -74,6 +74,14 @@ PR_MERGE_WINDOW_SECONDS = 900
 # not the scan window, decides what is new).
 SCAN_OVERLAP_SECONDS = 3600
 
+# Hard bound on every gh subprocess call (#18151). The fleet gh cache
+# daemon has an accepts-but-never-answers failure mode; with no
+# timeout one wedged call hung the whole watchdog run silently until
+# the cron job's own timeout killed it, and because state was saved
+# only at the very end, every later run restarted from the same
+# watermarks — a livelock. A bounded call surfaces as a named error.
+GH_TIMEOUT_SECONDS = 30
+
 CLOSING_KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE
 )
@@ -169,7 +177,18 @@ class GhClient:
     """The gh boundary. Tests replace this with an in-memory fake."""
 
     def run(self, args, check=True):
-        out = subprocess.run(["gh"] + args, capture_output=True, text=True)
+        try:
+            out = subprocess.run(
+                ["gh"] + args,
+                capture_output=True,
+                text=True,
+                timeout=GH_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"gh {' '.join(args[:3])} timed out after "
+                f"{GH_TIMEOUT_SECONDS}s (wedged gh call, #18151)"
+            ) from None
         if check and out.returncode != 0:
             raise RuntimeError(
                 f"gh {' '.join(args[:3])} failed: {out.stderr.strip()[:300]}"
@@ -261,7 +280,13 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
         since = datetime.now(timezone.utc) - timedelta(hours=1)
     actions = []
     new_watermark = watermark_iso
-    for issue in client.recently_closed_issues(repo, since.isoformat()):
+    issues = client.recently_closed_issues(repo, since.isoformat())
+    print(
+        f"closure-watchdog: {repo}: {len(issues)} recently closed "
+        f"issue(s) since {since.isoformat()} (watermark {watermark_iso})",
+        flush=True,
+    )
+    for issue in issues:
         number = issue["number"]
         events = client.timeline(repo, number)
         close = latest_close(events)
@@ -270,10 +295,25 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
         closed_at, actor, human_before = close
         if watermark_iso and closed_at <= watermark_iso:
             continue
+        # Progress as each close is examined (#18151): if the run is
+        # killed later, the output shows exactly where it stalled.
+        print(
+            f"closure-watchdog: {repo}#{number} closed by {actor} "
+            f"at {closed_at}",
+            flush=True,
+        )
         if new_watermark is None or closed_at > new_watermark:
             new_watermark = closed_at
         closing_pr = find_closing_pr(events, parse_iso(closed_at))
-        open_subs = client.open_sub_issue_count(repo, number)
+        # Cheapest-first (#18151): the sub_issues call is a per-issue
+        # gh request, and decide_close can only fire for a policed
+        # automation actor with no human close in the guard window —
+        # every other close is left untouched regardless of its open
+        # sub-issues, so only fetch the count when it can matter.
+        if actor in AUTOMATION_ACTORS and not human_before:
+            open_subs = client.open_sub_issue_count(repo, number)
+        else:
+            open_subs = 0
         rules, _reason = decide_close(
             actor=actor,
             human_close_before=human_before,
@@ -348,6 +388,11 @@ def main(argv=None):
             client, repo, state.get(repo), dry_run=args.dry_run
         )
         state[repo] = new_watermark
+        # Save per repo, as each repo finishes (#18151): a run killed
+        # mid-way (timeout, restart) keeps the progress it made
+        # instead of restarting every repo from the same watermarks.
+        if not args.dry_run:
+            save_state(args.state, state)
         total += len(actions)
         for a in actions:
             verb = "WOULD REOPEN" if a["dry_run"] else "REOPENED"
