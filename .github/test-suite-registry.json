@@ -1531,6 +1531,20 @@
       "notes": "Truthed by #17876: the lab-ops-hub workflow is active (Actions API, 2026-11-30) and its scheduled runs on main conclude success (run 46505013847, 2026-11-30T20:20:20Z; also 46283506963 on 2026-11-29), while this entry still read uncovered-in-fact / disabled_manually from the 2026-11-05 audit. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "github.board-games-artifact-reuse",
+      "paths": [".github/tests/test_board_games_artifact_reuse.py"],
+      "invocation": "python3 -I .github/tests/test_board_games_artifact_reuse.py",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "artifact-reuse-contract / Test source validation and compile-free consumer graph",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [14862, 17950],
+      "notes": "Registered by #17950 (boundary-external orphan census, lane 0900-IC): the board-games artifact-reuse contract suite was already wired in id-roc-game.yml (active; latest main runs 46492359694 and 46243588413 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
