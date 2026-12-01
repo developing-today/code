@@ -3726,6 +3726,34 @@
         17986
       ],
       "notes": "Boundary-external suite: wired in voice-line-worker-deploy.yml (Voice line Worker upload) — the upload job stages a release copy, runs bun test plus the three node contract suites (deployment-config.test.mjs is installed from ci/deployment-config.check.mjs), and typechecks before building/uploading the Worker — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #17986 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "fleet.placement",
+      "paths": [
+        "pkgs/fleet/placement/audit_test.go",
+        "pkgs/fleet/placement/evaluate_test.go",
+        "pkgs/fleet/placement/hard_stops_test.go",
+        "pkgs/fleet/placement/hard_stops_writer_test.go",
+        "pkgs/fleet/placement/monthly_guard_test.go",
+        "pkgs/fleet/placement/quota_current_test.go",
+        "pkgs/fleet/placement/quota_current_retained_test.go",
+        "pkgs/fleet/placement/cmd/placement-hard-stop/main_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/main_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/hard_stops_test.go",
+        "pkgs/fleet/placement/cmd/placement-record/quota_fallback_test.go"
+      ],
+      "invocation": "go test ./... (working-directory pkgs/fleet/placement)",
+      "venue": {
+        "workflow": ".github/workflows/placement-build.yml",
+        "job_step": "build / Test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18011
+      ],
+      "notes": "Boundary-external suite: wired in placement-build.yml (job 'basic: go build + test (placement)') — the Test step asserts all 11 suite files exist before running go test ./..., after the build and vet steps — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Distinct from scripts.fleet-machine-placement (a Python suite). Registered by #18011 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
