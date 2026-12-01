@@ -2134,7 +2134,10 @@
     },
     {
       "id": "cargo-target-broker.python",
-      "paths": ["infra/cargo-target-broker/tests/test_cargo_target_broker.py"],
+      "paths": [
+        "infra/cargo-target-broker/tests/test_cargo_target_broker.py",
+        "infra/cargo-target-broker/tests/test_sccache_watchdog.py"
+      ],
       "invocation": "python3 -m unittest discover -s infra/cargo-target-broker/tests -v",
       "venue": {
         "workflow": ".github/workflows/cargo-target-broker-tests.yml",
@@ -2143,8 +2146,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [11417],
-      "notes": "Eviction accounting for the cargo target broker: a failed LRU removal keeps its row and re-measured bytes (#11417). The broker had no tests before this suite."
+      "related_issues": [11417, 13367],
+      "notes": "Eviction accounting for the cargo target broker: a failed LRU removal keeps its row and re-measured bytes (#11417). The broker had no tests before this suite. Paths truthed by #17939: the venue's unittest discovery also runs test_sccache_watchdog.py (the #13367 sccache wedge watchdog suite) on every nightly run — latest main schedules green (46505214535, 2026-11-30) — but the entry previously named only the broker suite file."
     },
     {
       "id": "yard-reaper.python",
