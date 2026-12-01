@@ -2211,6 +2211,139 @@
       "related_issues": [17748, 17758]
     },
     {
+      "id": "scripts.fleet-completion-usage",
+      "paths": [
+        "scripts/test_fleet_completion_usage.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_completion_usage.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run completed-cohort usage measurement tests (#2140)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2140,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-binding-history",
+      "paths": [
+        "scripts/test_fleet_binding_history.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_binding_history.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run binding-history collector tests (#2140)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        2140,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.ainventory-gather",
+      "paths": [
+        "scripts/test_ainventory_gather.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_ainventory_gather.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run ainventory gather tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-machine-watchdog",
+      "paths": [
+        "scripts/test_fleet_machine_watchdog.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_watchdog.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet machine watchdog tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.fleet-schedule-registry-roster",
+      "paths": [
+        "scripts/test_fleet_schedule_registry_roster.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_schedule_registry_roster.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run fleet schedule registry roster tests (#17748)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17748,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.id-gate",
+      "paths": [
+        "scripts/id/test_gate.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/id -p 'test_gate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id gate planner tests (#17717)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17717,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.id-affected-crates",
+      "paths": [
+        "scripts/id/test_affected_crates.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id affected-crates tests (#17717)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17717,
+        18032
+      ],
+      "notes": "Registered by #18032: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "scripts.fleet-dns-cold-start",
       "paths": ["scripts/test_fleet_dns_cold_start.py"],
       "invocation": "python3 -I -m unittest discover -s scripts -p 'test_fleet_dns_cold_start.py' -v",
