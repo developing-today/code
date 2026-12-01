@@ -1513,7 +1513,7 @@
     },
     {
       "id": "pm-stack.aggregator",
-      "paths": ["pm-stack/aggregator/test/*.test.ts", "pm-stack/aggregator/src/*.test.ts"],
+      "paths": ["pm-stack/aggregator/test/*.test.ts", "pm-stack/aggregator/src/*.test.ts", "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"],
       "invocation": "cd pm-stack/aggregator && bun test",
       "venue": {
         "workflow": ".github/workflows/pm-aggregator-tests.yml",
