@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 12,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -3258,11 +3258,15 @@
       "paths": [
         "pkgs/idp-provider/tests/*.rs"
       ],
-      "invocation": "cargo test in pkgs/idp-provider (10 integration test files at registration: account, consumer, doors, endpoints, flow, passkey_surface, passkeys, rollover, saml_rollover, saml_sso); the default.nix buildRustPackage route would run them at build time but nothing consumes that derivation",
-      "venue": null,
-      "status": "uncovered",
-      "related_issues": [18005],
-      "reason": "Registered by #18005 (boundary-external census remainder, lane 0900-IU): no venue executes this suite — no workflow file mentions idp-provider, the crate is not referenced by the root flake.nix so no flake check builds it, and nothing outside pkgs/idp-provider itself and docs references the crate. It runs only when a human runs cargo test in the package by hand (corroborated by #17728: the package once could not build and its test suite never ran). Boundary-external: the checker's on-disk discovery scans only pkgs/id + pkgs/mcpx, so the omission was invisible to it."
+      "invocation": "cargo +1.99.1 test --manifest-path pkgs/idp-provider/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/idp-provider-tests.yml",
+        "job_step": "idp-provider-tests / Test the idp-provider crate",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18005, 18082]
     },
     {
       "id": "mcpx-fix-test-guard.shell",
