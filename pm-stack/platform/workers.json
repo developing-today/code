@@ -36,10 +36,11 @@
       "path": "pm-stack/dispatch-hosted",
       "does": "The hosted pm-dispatch control plane (#16886, slice 1 of #16850): health and version endpoints, a read-only jobs API over the D1 fleet-dispatch-jobs store (reached through the d1-gateway service binding), and a 15-minute heartbeat-only cron. No scheduling or launches: the laptop pm-dispatch remains the only scheduler in this slice.",
       "state": "not deployed",
-      "deploy": "none",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "cf-worker-versions-release.yml",
       "address": null,
-      "next": "Stood up in the repository 2026-11-30 (#16886); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet \u2014 its workers.dev health address answered Cloudflare error 1042 on 2026-11-30 (#17455). Caller provisioning is installed at deploy time by the #16850 coordinator."
+      "next": "Stood up in the repository 2026-11-30 (#16886); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet \u2014 its workers.dev health address answered Cloudflare error 1042 on 2026-11-30 (#17455). Caller provisioning is installed at deploy time by the #16850 coordinator.",
+      "lastDeployedCommit": "64a24442d8e3303ee336cae0cbb594ed711f65eb"
     },
     {
       "name": "message-bridge",
