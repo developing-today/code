@@ -96,7 +96,7 @@ exec nix shell "github:NixOS/nixpkgs/${NIXPKGS_REV}#gnome-keyring" \
     # pipe), which needs possessor rights: the key must be reachable
     # from the process session keyring. A PAM session links the UID
     # keyring into the session keyring (pam_keyinit) — the deployed
-    # state — but the runner's systemd session keyring does not, and
+    # state — but the systemd session keyring on the runner does not, and
     # keys created here carry possessor-only permissions (user byte
     # zero; firsthand probe, nix-ci run 46544958590), so ID reads
     # fail with EACCES until the link exists (remedy proven firsthand
