@@ -564,13 +564,57 @@ pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Res
     Ok(parsed)
 }
 
+/// Route order for one verb (#18230): which leg `broker_roundtrip`
+/// consults first. Pure over its three inputs so the selection is
+/// testable without touching env, files, or the network.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RouteOrder {
+    DoorFirst,
+    NativeFirst,
+}
+
+pub(super) fn route_order(
+    hosted_configured: bool,
+    has_direct_route: bool,
+    verb: &str,
+) -> RouteOrder {
+    // #18230: a seat with a hosted door configured and NO direct
+    // broker route reaches its broker only through the session
+    // proxy to the laptop — when the laptop is down every native
+    // attempt burns the proxy timeout (measured 25–60 s per call)
+    // before the door answers. Such a seat consults the door
+    // first for door-served verbs. Seats WITH a direct route
+    // (laptop / direct-route seats) keep native-first, unchanged,
+    // and native-only verbs never go to the door first (the door
+    // refuses them by name).
+    if hosted_configured && !has_direct_route && HOSTED_QUEUE_VERBS.contains(&verb) {
+        RouteOrder::DoorFirst
+    } else {
+        RouteOrder::NativeFirst
+    }
+}
+
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
+    let verb = path.trim_start_matches('/');
+    let hosted = hosted_queue_url();
+    if route_order(hosted.is_some(), direct_route().is_some(), verb)
+        == RouteOrder::DoorFirst
+    {
+        let base = hosted.expect("door-first implies a configured door");
+        // Door first; a door transport failure still falls back
+        // to the native legs, so a door outage never strands a
+        // call the laptop route could have served.
+        return match hosted_roundtrip(&base, path, body) {
+            Ok(v) => Ok(v),
+            Err(_) => broker_roundtrip_native(path, body),
+        };
+    }
     match broker_roundtrip_native(path, body) {
         Ok(v) => Ok(v),
-        Err(e) => match hosted_queue_url() {
-            // #17074: the hosted door is the last leg — consulted
-            // only when the native routes did not answer and a
-            // door is configured.
+        Err(e) => match hosted {
+            // #17074: with a direct route (or a native-only verb)
+            // the hosted door remains the last leg — consulted
+            // only when the native routes did not answer.
             Some(base) => hosted_roundtrip(&base, path, body),
             None => Err(e),
         },
@@ -1169,6 +1213,35 @@ mod bounded_tests {
         );
         assert_eq!(hosted_queue_url_from(Some("  "), Some("")), None);
         assert_eq!(hosted_queue_url_from(None, None), None);
+    }
+
+    #[test]
+    fn route_order_is_door_first_only_for_doorless_direct_seats() {
+        // Oracle (#18230): door-first requires all three — a
+        // configured door, no direct broker route, and a
+        // door-served verb. A direct-route (laptop) seat stays
+        // native-first; an unconfigured seat has no door to prefer;
+        // a native-only verb never goes to the door first.
+        assert_eq!(
+            route_order(true, false, "health"),
+            RouteOrder::DoorFirst
+        );
+        assert_eq!(
+            route_order(true, false, "claim"),
+            RouteOrder::DoorFirst
+        );
+        assert_eq!(
+            route_order(true, true, "health"),
+            RouteOrder::NativeFirst
+        );
+        assert_eq!(
+            route_order(false, false, "health"),
+            RouteOrder::NativeFirst
+        );
+        assert_eq!(
+            route_order(true, false, "claim-flow"),
+            RouteOrder::NativeFirst
+        );
     }
 
     #[test]
