@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
@@ -44,20 +45,41 @@ func TestCeilingFilteredListings(t *testing.T) {
 
 	keyed := WithKeyIdentity(context.Background(), KeyIdentity{KeyID: "key-1", Ceiling: "restricted"})
 
-	tools, err := r.ToolsFor(keyed, nil)
-	if err != nil {
-		t.Fatalf("keyed ToolsFor: %v", err)
-	}
-	if len(tools) != 1 || tools[0].Namespace != "docs" || tools[0].Tool != "allowed" {
-		t.Fatalf("keyed ToolsFor = %+v, want only docs:allowed", tools)
+	// A pool's schema cache can be mid-refresh when a listing reads
+	// it (the same transient an anonymous listing can show), so poll
+	// until the keyed listing converges on the full warmed catalogue.
+	var tools []ToolInfo
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		tools, err = r.ToolsFor(keyed, nil)
+		if err != nil {
+			t.Fatalf("keyed ToolsFor: %v", err)
+		}
+		if len(tools) == 1 && tools[0].Namespace == "docs" && tools[0].Tool == "allowed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("keyed ToolsFor = %+v, want only docs:allowed", tools)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 
-	infos, err := r.NamespacesFor(keyed, config.Profile{All: true})
-	if err != nil {
-		t.Fatalf("keyed NamespacesFor: %v", err)
-	}
-	if len(infos) != 1 || infos[0].Namespace != "docs" || infos[0].Tools != 1 {
-		t.Fatalf("keyed NamespacesFor = %+v, want only docs with 1 tool", infos)
+	var infos []NamespaceInfo
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		infos, err = r.NamespacesFor(keyed, config.Profile{All: true})
+		if err != nil {
+			t.Fatalf("keyed NamespacesFor: %v", err)
+		}
+		if len(infos) == 1 && infos[0].Namespace == "docs" && infos[0].Tools == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("keyed NamespacesFor = %+v, want only docs with 1 tool", infos)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 
 	anonTools, err := r.ToolsFor(context.Background(), nil)
