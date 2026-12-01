@@ -3340,25 +3340,6 @@
       "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
-      "id": "scripts.fleet.drift-census-report",
-      "paths": [
-        "scripts/fleet/test_drift_census_report.py"
-      ],
-      "invocation": "python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v",
-      "venue": {
-        "workflow": ".github/workflows/scripts-test.yml",
-        "job_step": "update-nixpkgs-inputs-contract / Run drift census report tests (#14134 U1 slice 2)",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "mapped",
-      "related_issues": [
-        14134,
-        18033
-      ],
-      "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
-    },
-    {
       "id": "fleet.python-client",
       "paths": [
         "pkgs/fleet/tests/test_heartbeat_lease.py",
