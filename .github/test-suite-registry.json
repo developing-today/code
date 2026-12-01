@@ -945,6 +945,23 @@
       "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered — the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
     },
     {
+      "id": "d1-gateway.worker",
+      "paths": [
+        "pkgs/d1-gateway/worker/test/hrana.test.mjs",
+        "pkgs/d1-gateway/worker/test/version.test.mjs"
+      ],
+      "invocation": "node --test test/*.test.mjs (pkgs/d1-gateway/worker/package.nix checkPhase, via nix build .#d1Gateway)",
+      "venue": {
+        "workflow": ".github/workflows/d1-gateway-deploy.yml",
+        "job_step": "deploy / Build and test the Worker package",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17966],
+      "notes": "Registered by #17966: the d1-gateway Worker's hermetic node suites (Hrana protocol over a node:sqlite D1 stand-in, plus the version answer) were already wired — package.nix runs them in checkPhase and d1-gateway-deploy.yml builds the package on every push and PR touching pkgs/d1-gateway/** — while no registry entry named them. fake-d1.mjs is a test helper, not a suite. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "decision-events-worker",
       "paths": [
         "pm-stack/decision-events-worker/test/answers.test.ts",
