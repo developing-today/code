@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 11,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -895,6 +895,24 @@
         17989
       ],
       "notes": "Registered by #17989: the restore rehearsal driver suite was already wired in pm-stack-tests.yml (job test, step 'Test the restore rehearsal driver') but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.restore-rehearsal-args",
+      "paths": [
+        "pm-stack/scripts/restore-rehearsal-args.test.py"
+      ],
+      "invocation": "python3 -I pm-stack/scripts/restore-rehearsal-args.test.py",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test restore-rehearsal argument contract suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        18010
+      ],
+      "notes": "Wired and registered by #18010: the restore-rehearsal argument contract suite (the #3352 argv contract for restore-rehearsal.sh, hermetic — temporary HOME, fake commands on PATH, real restore-point gate) was run by no workflow and had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). pm-stack-tests.yml job test gains a guarded step asserting the file exists before running it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.pm-git-sync-quarantine",
