@@ -65,7 +65,7 @@ jobs:
           PM_EDGE_DEMO_PUBLIC_HOST=10.0.2.2 nohup bun run pm-stack/console/scripts/edge-demo.ts 4897 >edge-demo.log 2>&1 &
           echo $! >edge-demo.pid
           disown
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS --max-time 5 "http://127.0.0.1:4897/console/health" >/dev/null 2>&1; then
               echo "demo edge answers at http://127.0.0.1:4897/console/health"
               exit 0

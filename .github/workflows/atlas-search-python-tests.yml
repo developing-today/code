@@ -13,7 +13,7 @@ name: atlas-search python tests
 # session cooccurrence) could regress silently.
 #
 # This workflow runs each suite with `python3 -I` on pushes to
-# main and PRs that touch pkgs/atlas-search or this workflow,
+# main that touch pkgs/atlas-search or this workflow,
 # following the house pattern for per-area python test workflows
 # (fleet-queue-backup-tests.yml). Main tier only: not a merge
 # gate. test_branch_concurrency.py needs numpy (its header says
@@ -43,13 +43,6 @@ on:
         pkgs/atlas-search/**,
         .github/workflows/atlas-search-python-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        pkgs/atlas-search/**,
-        .github/workflows/atlas-search-python-tests.yml,
-      ]
-
 permissions:
   contents: read
 
