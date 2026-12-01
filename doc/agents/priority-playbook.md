@@ -133,7 +133,7 @@ Tracked machine-readably in `scripts/graph-hygiene/class_c_ledger.json` and `scr
 
 | Class [C] Category | Count | Escalation Boundary & Required Action |
 |---|---:|---|
-| **D5-a Hardware / Human / Held Gates** | **58** | Physical Lab bring-up, electrician/power capacity (`#1104`, `#1105`), owner design/product decisions (`#8581`, `#8807`, `#8808`), and safety-stop labeled items (`#6073`, `#1687`, etc.). |
+| **D5-a Hardware / Human / Held Gates** | **58** | Physical Lab bring-up & electrician/power capacity (`#1080`, `#1083`, `#1095`–`#1097`, `#6070`), owner design/product decisions (`#194`, `#1054`, `#8807`, `#8809`, `#8810`, `#15008`), flag-held/stand-down gates (`#1093`, `#1377`, `#1658`, `#4904`, `#14718`), and `#1184`-capped hierarchy (`#9060`). |
 | **Shipped Tracking Homes** | **20** | Long-lived tracking-home issues (e.g., `#8820`, `#8832`, `#8833`) retained intentionally as operational anchors — never auto-close. |
 | **External Boundaries** | **3** | (1) **`#16050`** Cloudflare R2 secret/write-access sync blocking `#15539` → `#15515`/`#15501–#15503`/`#16207`; (2) private sister repo **`dezren39/hatch-personal`** (outside integration visibility); (3) **`ProjectsV2`** board/field mutations (strictly forbidden for automated tooling). |
 | **Held / `DO NOT MERGE` Pull Requests** | **10** | Open PRs explicitly held by owner or carrying `do-not-merge` / draft gates — never auto-merge or auto-close. |

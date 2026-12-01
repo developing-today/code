@@ -15,8 +15,7 @@ supersedes the census text, the item carries a B2 note rather than a
 silent rewrite. The ranking itself is unchanged — no dependency fact
 moved an item between tiers or within one. Two trackers the frozen
 census missed are folded in: #16561 (the mcpx main-broken chain, item
-25) and #14866 (the Cloudflare-first programme, item 26). The PM book's
-roadmap chapter and the Lab book's issue-map chapter, both missing at
+25) and #14866 (the Cloudflare-first programme, item 26). The [PM book's roadmap chapter](https://developing-today.github.io/code/pm/development/high-level-roadmap.html) and the [Lab book's issue-map chapter](https://developing-today.github.io/code/lab/roadmap/issue-map.html), both missing at
 census, have landed (2026-11-30), so every primary-book link below now
 resolves to a real chapter.
 

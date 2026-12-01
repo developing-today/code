@@ -13,7 +13,8 @@ The programme tracker
 closed `COMPLETED` on **2026-11-26** after all four initial
 deliverables landed; no active open Lab Book tracker issue
 currently exists, and follow-up work continues on its own owning
-issues (`#13910`, `#13920`, and the cluster programme below).
+issues (`#13910`, `#13920`, `#17071`, and the cluster programme below).
+This chapter expands the 46-issue 7-label (`app/lab-cluster`, `epic/lab-cluster*`, `primary-parent/lab-cluster*`, `roadmap/lab-cluster`) census with the full 49-issue union, native dependency DAG, `#6073 ↔ #6067/#6068` cycle-inversion guard, and hygiene ledger.
 
 ## Scope and snapshot summary (`2026-11-30T10:29Z`)
 
