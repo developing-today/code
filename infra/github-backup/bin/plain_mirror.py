@@ -90,6 +90,49 @@ def _gh(args):
     return result.stdout.strip()
 
 
+def _actions_enabled(repository):
+    raw = _gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    raise RuntimeError(
+        f"unexpected Actions permissions answer for {repository}: {raw[:120]!r}"
+    )
+
+
+def ensure_actions_disabled(repository):
+    """Assert a plain mirror never runs GitHub Actions (#18167).
+
+    A mirror with Actions enabled runs the mirrored codebase's own
+    scheduled workflows inside the mirror repo; their bot commits land
+    on the mirror's main and the copy diverges from its source — the
+    #17325 root cause, which stayed silent until a freshness alert
+    noticed. So the publish step defends the invariant itself: read
+    the Actions permissions, re-disable when they are found enabled,
+    read back, and fail the sync loudly when the mirror does not read
+    disabled afterwards. Returns True when a re-disable was needed.
+    """
+    if not _actions_enabled(repository):
+        return False
+    _gh(
+        [
+            f"repos/{repository}/actions/permissions",
+            "--method",
+            "PUT",
+            "-F",
+            "enabled=false",
+        ]
+    )
+    if _actions_enabled(repository):
+        raise RuntimeError(
+            f"plain mirror {repository} still has GitHub Actions enabled "
+            "after a re-disable attempt; refusing to publish a mirror "
+            "that can commit back to itself"
+        )
+    return True
+
+
 def sync_mirror(source, destination):
     """Push all source refs and verify the destination has the identical set."""
     if not valid_mirror(source):
@@ -102,6 +145,11 @@ def sync_mirror(source, destination):
     # Push replacement refs before changing GitHub metadata or pruning: GitHub
     # refuses deletion of a repository's current default branch.
     repository = _github_repository(destination)
+    if repository:
+        # Before any ref is pushed: a push into an Actions-enabled
+        # mirror can trigger the mirrored workflows immediately
+        # (#18167, follow-on of #17325).
+        ensure_actions_disabled(repository)
     default_branch = None
     if repository:
         default_branch = _gh([f"repos/{repository}", "--jq", ".default_branch"])
