@@ -54,6 +54,7 @@ import type {
   OutboxSnapshot,
   LinkRow,
   NoteRow,
+  ReprioritizeSyncRow,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -172,6 +173,18 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     ON queue_links(other_kind, other_repo, other_number, other_task_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS queue_links_active_key
     ON queue_links(task_id, link_kind, link_key) WHERE removed_at IS NULL`,
+  // #18274: the native reprioritize label-sync outbox (core.rs
+  // SCHEMA, verbatim names and shapes) — the door records the
+  // intent on a reprioritize; the broker's sync worker fulfills
+  // it. IF NOT EXISTS: on the live fleet-queue DB it already exists.
+  `CREATE TABLE IF NOT EXISTS reprioritize_sync_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL,
+    repo TEXT NOT NULL, issue INTEGER NOT NULL, category TEXT NOT NULL,
+    label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0, available_at TEXT NOT NULL,
+    last_error_class TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS reprioritize_sync_due
+    ON reprioritize_sync_outbox(state, available_at)`,
 ];
 
 // core.rs TASK_COLS / LEDGER_COLS order: the SELECT column order the
@@ -376,6 +389,41 @@ export function readLink(r: Record<string, unknown>): LinkRow {
  *  integers, everything else as text-or-null (the native shapes). */
 export function encodeNoteLinkValue(col: string, v: unknown): SqlParam {
   if (col === "id" || col === "task_id" || col === "other_number" || col === "other_task_id") {
+    return intOrNull(v, col);
+  }
+  return textOrNull(v, col);
+}
+
+export const REPRIORITIZE_SYNC_COLS =
+  "id, task_id, repo, issue, category, label, state, attempts, available_at, " +
+  "last_error_class, created_at, updated_at";
+export const REPRIORITIZE_SYNC_INSERT_COLS = REPRIORITIZE_SYNC_COLS.split(", ").filter((c) => c !== "id");
+
+export function readReprioritizeSync(r: Record<string, unknown>): ReprioritizeSyncRow {
+  const need = (col: string): unknown => {
+    if (!(col in r)) failWhere(`reprioritize sync row lacks column ${col}`);
+    return r[col];
+  };
+  return {
+    id: intOrNull(need("id"), "id") ?? failWhere("reprioritize sync row has null id"),
+    task_id: intOrNull(need("task_id"), "task_id") ?? failWhere("reprioritize sync row has null task_id"),
+    repo: textOrNull(need("repo"), "repo") ?? "",
+    issue: intOrNull(need("issue"), "issue") ?? failWhere("reprioritize sync row has null issue"),
+    category: textOrNull(need("category"), "category") ?? "",
+    label: textOrNull(need("label"), "label") ?? "",
+    state: textOrNull(need("state"), "state") ?? "",
+    attempts: intOrNull(need("attempts"), "attempts") ?? 0,
+    available_at: textOrNull(need("available_at"), "available_at") ?? "",
+    last_error_class: textOrNull(need("last_error_class"), "last_error_class"),
+    created_at: textOrNull(need("created_at"), "created_at") ?? "",
+    updated_at: textOrNull(need("updated_at"), "updated_at") ?? "",
+  };
+}
+
+/** Encode one reprioritize-sync column value for storage:
+ *  ids/counts as integers, everything else as text-or-null. */
+export function encodeReprioritizeSyncValue(col: string, v: unknown): SqlParam {
+  if (col === "id" || col === "task_id" || col === "issue" || col === "attempts") {
     return intOrNull(v, col);
   }
   return textOrNull(v, col);
@@ -1295,6 +1343,19 @@ export class LibSQLQueueStore implements QueueStore {
       removedAt, removedBy, id,
     );
     return this.changes() === 1;
+  }
+
+  async insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = REPRIORITIZE_SYNC_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT INTO reprioritize_sync_outbox (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeReprioritizeSyncValue(c, rec[c]) as string | number | bigint | boolean | null),
+    );
+    const got = this.db.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = last_insert_rowid()`).toArray();
+    if (got.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
+    return readReprioritizeSync(got[0] as Record<string, unknown>);
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {
