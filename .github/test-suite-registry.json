@@ -3697,6 +3697,7 @@
         "pkgs/id/crates/id-store/tests/bucket_locator.rs",
         "pkgs/id/crates/id-store/tests/graph_gc_fencing.rs",
         "pkgs/id/crates/id-store/tests/name_lens_model.rs",
+  "pkgs/id/crates/id-store/tests/reference_generation.rs",
         "pkgs/id/crates/id-store/tests/related_links.rs",
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
@@ -3711,7 +3712,7 @@
       },
       "status": "mapped",
       "related_issues": [17808],
-      "notes": "Registered by #17808: these 25 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
+      "notes": "Registered by #17808: these 26 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
     },
     {
       "id": "id.rust.hw-shell-tests",
