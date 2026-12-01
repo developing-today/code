@@ -3157,6 +3157,32 @@
         17921
       ],
       "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "pm-stack.voice-line-worker",
+      "paths": [
+        "pm-stack/voice-line-worker/test/control.test.ts",
+        "pm-stack/voice-line-worker/test/ingest.test.ts",
+        "pm-stack/voice-line-worker/test/intent.test.ts",
+        "pm-stack/voice-line-worker/test/ledger.test.ts",
+        "pm-stack/voice-line-worker/test/vad.test.ts",
+        "pm-stack/voice-line-worker/test/version.test.ts",
+        "pm-stack/voice-line-worker/test/wav.test.ts",
+        "pm-stack/voice-line-worker/test/deploy-contract.test.mjs",
+        "pm-stack/voice-line-worker/test/release-safety.test.mjs"
+      ],
+      "invocation": "bun test && node --test test/{deployment-config,deploy-contract,release-safety}.test.mjs (working-directory: the staged release copy of pm-stack/voice-line-worker; bun test is the package test script)",
+      "venue": {
+        "workflow": ".github/workflows/voice-line-worker-deploy.yml",
+        "job_step": "upload / Test offline worker and deployment contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        17986
+      ],
+      "notes": "Boundary-external suite: wired in voice-line-worker-deploy.yml (Voice line Worker upload) — the upload job stages a release copy, runs bun test plus the three node contract suites (deployment-config.test.mjs is installed from ci/deployment-config.check.mjs), and typechecks before building/uploading the Worker — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #17986 (boundary-external census, lane 0900-IA)."
     }
   ],
   "waivers": []
