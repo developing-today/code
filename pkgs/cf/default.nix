@@ -70,7 +70,7 @@ buildNpmPackage {
   # npmDepsFetcherVersion 2 caches packuments: required because the
   # undici override below forces `npm ci` to re-resolve metadata offline.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  npmDepsHash = "sha256-fkIajVBNd962sGtM9a4sixqz+sgfX1/vUuA/TKQmwDU=";
 
   npmFlags = [
     "--ignore-scripts"
