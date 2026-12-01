@@ -100,12 +100,16 @@ use id_sync::relay_gate::RelayGate;
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
 mod gossip;
+mod protocols;
 mod startup;
 
 use gossip::{
     GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,
     evaluate_group_warnings, presence_heartbeat_period, receive_presence_heartbeat,
     run_gossip_loop, select_stale_probe_batch, unix_now,
+};
+use protocols::{
+    ProtocolLockInfo, ProtocolServeOptions, bind_protocol_listeners, validate_protocol_options,
 };
 #[cfg(feature = "web")]
 use startup::build_blob_gate;
@@ -184,6 +188,21 @@ pub struct ServeInfo {
     /// back to PID-existence liveness only.
     #[serde(default)]
     pub start_time: Option<u64>,
+    /// Standalone `roc-html` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html_addr: Option<String>,
+    /// Standalone `roc-gopher` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gopher_addr: Option<String>,
+    /// Standalone `roc-gemini` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_addr: Option<String>,
+    /// Lowercase hex SHA-256 TOFU fingerprint of the standalone Gemini TLS cert, if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_fingerprint: Option<String>,
+    /// Standalone `roc-telnet` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telnet_addr: Option<String>,
 }
 
 /// Ownership token for the discovery lock written by one `id serve` process.
@@ -315,6 +334,22 @@ pub async fn create_serve_lock(
     web_port: Option<u16>,
     web_bindings: Vec<String>,
 ) -> Result<ServeLock> {
+    create_serve_lock_with_protocols(
+        node_id,
+        addrs,
+        web_port,
+        web_bindings,
+        ProtocolLockInfo::default(),
+    )
+}
+
+fn create_serve_lock_with_protocols(
+    node_id: &EndpointId,
+    addrs: &[SocketAddr],
+    web_port: Option<u16>,
+    web_bindings: Vec<String>,
+    protocols: ProtocolLockInfo,
+) -> Result<ServeLock> {
     let info = ServeInfo {
         node_id: node_id.to_string(),
         pid: std::process::id(),
@@ -322,6 +357,11 @@ pub async fn create_serve_lock(
         web_port,
         web_bindings,
         start_time: get_process_start_time(std::process::id()),
+        html_addr: protocols.html_addr,
+        gopher_addr: protocols.gopher_addr,
+        gemini_addr: protocols.gemini_addr,
+        gemini_fingerprint: protocols.gemini_fingerprint,
+        telnet_addr: protocols.telnet_addr,
     };
     let contents = serde_json::to_string_pretty(&info)?;
     let lock_path = Path::new(SERVE_LOCK);
@@ -494,6 +534,24 @@ pub struct ServeOptions {
     pub allow_node: Vec<String>,
     /// Let every peer modify the store.
     pub open_writes: bool,
+    /// Directory containing unpacked multi-platform Roc apps (`app.toml` folders).
+    pub apps_dir: Option<PathBuf>,
+    /// Standalone zero-WASM semantic HTML listener port (`0` = random).
+    pub html_port: Option<u16>,
+    /// Standalone RFC 1436 Gopher listener port (`0` = random).
+    pub gopher_port: Option<u16>,
+    /// Standalone TLS Gemini listener port (`0` = random).
+    pub gemini_port: Option<u16>,
+    /// Standalone Telnet listener port (`0` = random).
+    pub telnet_port: Option<u16>,
+    /// Bind address override for standalone Telnet (defaults to `bind`).
+    pub telnet_bind: Option<std::net::IpAddr>,
+    /// Opt-in `#13929 Q4` override allowing non-loopback plaintext Telnet over an encrypted overlay.
+    pub telnet_allow_encrypted_overlay: bool,
+    /// Run standalone Telnet in escape-free NVT line mode (zero `0x1B` bytes).
+    pub telnet_line_mode: bool,
+    /// Initial `roc-telnet` app ID selected for newly connected Telnet sessions.
+    pub telnet_app: Option<String>,
 }
 
 /// What a web listener serves: the content target of a binding
@@ -1427,6 +1485,15 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         world_runtime,
         allow_node,
         open_writes,
+        apps_dir,
+        html_port,
+        gopher_port,
+        gemini_port,
+        telnet_port,
+        telnet_bind,
+        telnet_allow_encrypted_overlay,
+        telnet_line_mode,
+        telnet_app,
     } = opts;
     // Resolved early (not at the group-warning block below) so the gossip
     // receive task can fold the same log for receipt-side membership scoping
@@ -1439,12 +1506,23 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // mode that left web-waiting integration tests to die on a startup
     // timeout instead of hearing the real reason.
     #[cfg(not(feature = "web"))]
-    if web || !web_listen.is_empty() || port_explicit || bind_explicit {
-        anyhow::bail!(
-            "the web interface was requested (--web/--web-listen/--port/--bind), \
-             but this id binary was built without the `web` feature; \
-             rebuild with `--features web` to serve it"
-        );
+    {
+        let any_non_web_listener = world_ssh_port.is_some()
+            || html_port.is_some()
+            || gopher_port.is_some()
+            || gemini_port.is_some()
+            || telnet_port.is_some();
+        if web
+            || !web_listen.is_empty()
+            || port_explicit
+            || (bind_explicit && !any_non_web_listener)
+        {
+            anyhow::bail!(
+                "the web interface was requested (--web/--web-listen/--port/--bind), \
+                 but this id binary was built without the `web` feature; \
+                 rebuild with `--features web` to serve it"
+            );
+        }
     }
     validate_world_options(
         world,
@@ -1554,20 +1632,31 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             status!("{warning}");
         }
     }
-    let apps_root = std::env::var_os("ID_APPS_DIR")
-        .map(PathBuf::from)
+    let apps_root = apps_dir
+        .or_else(|| std::env::var_os("ID_APPS_DIR").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("apps"));
     let app_discovery = crate::app_manifest::discover_apps(&apps_root);
     // #14226: the discovered apps' run manifests, which the web
     // surface's `POST /v1/runs` loader checks app runs against.
     #[cfg(feature = "web")]
     let run_apps = crate::app_manifest::run_apps(&app_discovery.apps);
-    for app in app_discovery.apps {
+    for app in &app_discovery.apps {
         info!(app = %app.manifest.app.id, path = %app.path.display(), "serve: discovered app");
     }
-    for error in app_discovery.errors {
+    for error in &app_discovery.errors {
         warn!(%error, "serve: app discovery failed");
     }
+    let protocol_opts = ProtocolServeOptions {
+        html_port,
+        gopher_port,
+        gemini_port,
+        telnet_port,
+        telnet_bind,
+        telnet_allow_encrypted_overlay,
+        telnet_line_mode,
+        telnet_app,
+    };
+    validate_protocol_options(&protocol_opts, bind, &app_discovery.apps)?;
     #[cfg(not(feature = "world"))]
     let _ = (&world_allowed_caps, &world_module_trust_keys);
     let key = load_or_create_keypair(KEY_FILE).await?;
@@ -2377,11 +2466,19 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         "this build has no SSH support (feature `ssh`)"
     );
 
+    let protocol_listeners =
+        bind_protocol_listeners(&protocol_opts, bind, &app_discovery.apps).await?;
+
     // Write the lock file before printing status so it exists when callers
     // detect the server via stdout output (integration tests depend on this).
     info!("serve startup: writing serve lock (#190 breadcrumb)");
-    let serve_lock =
-        create_serve_lock(&serve_node_id, &local_addrs, web_port, web_binding_addrs).await?;
+    let serve_lock = create_serve_lock_with_protocols(
+        &serve_node_id,
+        &local_addrs,
+        web_port,
+        web_binding_addrs,
+        protocol_listeners.lock_info(),
+    )?;
     info!("serve startup: serve lock written, printing node status (#190 breadcrumb)");
 
     status!("node: {serve_node_id}");
@@ -2721,6 +2818,11 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         })
     });
 
+    for line in protocol_listeners.status_lines() {
+        status!("{line}");
+    }
+    let protocol_handles = protocol_listeners.spawn();
+
     // Group warnings (P4.9, #799): one persistent Evaluator for the life of
     // the process. The first pass runs here so active warnings surface in
     // the CLI status output at startup; the spawned task then re-evaluates
@@ -2788,6 +2890,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         ssh_task.abort();
         let _ = ssh_task.await;
     }
+    protocol_handles.shutdown().await;
     #[cfg(feature = "world")]
     if let Some(flush) = outbox_flush {
         flush.abort();
@@ -3045,6 +3148,11 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         })
         .unwrap();
         let current = r#"{"pid":42}"#;
@@ -3747,6 +3855,11 @@ mod tests {
             web_port: Some(3000),
             web_bindings: vec!["127.0.0.1:3000".to_owned()],
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         assert_eq!(info.node_id, node_id.to_string());
@@ -3769,6 +3882,11 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         let cloned = info.clone();
@@ -3787,6 +3905,11 @@ mod tests {
             web_port: Some(3001),
             web_bindings: vec!["127.0.0.1:3001".to_owned(), "[::1]:3001".to_owned()],
             start_time: None,
+            html_addr: Some("127.0.0.1:8081".to_owned()),
+            gopher_addr: Some("127.0.0.1:7070".to_owned()),
+            gemini_addr: Some("127.0.0.1:1965".to_owned()),
+            gemini_fingerprint: Some("a".repeat(64)),
+            telnet_addr: Some("127.0.0.1:2323".to_owned()),
         };
 
         let json = serde_json::to_string(&info).unwrap();
@@ -3795,6 +3918,11 @@ mod tests {
         assert_eq!(parsed.pid, 42);
         assert_eq!(parsed.addrs.len(), 2);
         assert_eq!(parsed.web_port, Some(3001));
+        assert_eq!(parsed.html_addr.as_deref(), Some("127.0.0.1:8081"));
+        assert_eq!(parsed.gopher_addr.as_deref(), Some("127.0.0.1:7070"));
+        assert_eq!(parsed.gemini_addr.as_deref(), Some("127.0.0.1:1965"));
+        assert_eq!(parsed.gemini_fingerprint.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(parsed.telnet_addr.as_deref(), Some("127.0.0.1:2323"));
     }
 
     #[test]
@@ -3806,11 +3934,22 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains("html_addr"));
+        assert!(!json.contains("gopher_addr"));
+        assert!(!json.contains("gemini_addr"));
+        assert!(!json.contains("gemini_fingerprint"));
+        assert!(!json.contains("telnet_addr"));
         let parsed: ServeInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.web_port, None);
+        assert_eq!(parsed.html_addr, None);
     }
 
     #[test]
