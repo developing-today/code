@@ -54,6 +54,7 @@ import type {
   OutboxSnapshot,
   LinkRow,
   NoteRow,
+  StackRow,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -172,6 +173,30 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     ON queue_links(other_kind, other_repo, other_number, other_task_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS queue_links_active_key
     ON queue_links(task_id, link_kind, link_key) WHERE removed_at IS NULL`,
+  // #18276: the native merge-intent table (merge_intent.rs
+  // MERGE_INTENT_DDL, the DDL of record), verbatim name and
+  // shape — the door's store extension for the stack verbs.
+  // IF NOT EXISTS: on the live fleet-queue DB it already exists.
+  `CREATE TABLE IF NOT EXISTS merge_intents (
+    id INTEGER PRIMARY KEY,
+    stack_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    base_branch TEXT NOT NULL,
+    head_sha TEXT,
+    base_head_sha TEXT,
+    issue_number INTEGER,
+    pr_number INTEGER,
+    owner_lane TEXT NOT NULL,
+    owner_worker TEXT NOT NULL,
+    owner_session TEXT,
+    state TEXT NOT NULL DEFAULT 'intended',
+    conflict_detail TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (stack_id, position),
+    UNIQUE (repo, branch))`,
 ];
 
 // core.rs TASK_COLS / LEDGER_COLS order: the SELECT column order the
@@ -376,6 +401,50 @@ export function readLink(r: Record<string, unknown>): LinkRow {
  *  integers, everything else as text-or-null (the native shapes). */
 export function encodeNoteLinkValue(col: string, v: unknown): SqlParam {
   if (col === "id" || col === "task_id" || col === "other_number" || col === "other_task_id") {
+    return intOrNull(v, col);
+  }
+  return textOrNull(v, col);
+}
+
+// Native MERGE_INTENT_COLS order (merge_intent.rs /
+// turso_queue::stacks_outbox): the SELECT column order
+// readStack relies on.
+export const STACK_COLS =
+  "id, stack_id, position, repo, branch, base_branch, head_sha, base_head_sha, issue_number, pr_number, " +
+  "owner_lane, owner_worker, owner_session, state, conflict_detail, created_at, updated_at";
+export const STACK_INSERT_COLS = STACK_COLS.split(", ").filter((c) => c !== "id");
+
+export function readStack(r: Record<string, unknown>): StackRow {
+  const need = (col: string): unknown => {
+    if (!(col in r)) failWhere(`stack row lacks column ${col}`);
+    return r[col];
+  };
+  return {
+    id: intOrNull(need("id"), "id") ?? failWhere("stack row has null id"),
+    stack_id: textOrNull(need("stack_id"), "stack_id") ?? "",
+    position: intOrNull(need("position"), "position") ?? failWhere("stack row has null position"),
+    repo: textOrNull(need("repo"), "repo") ?? "",
+    branch: textOrNull(need("branch"), "branch") ?? "",
+    base_branch: textOrNull(need("base_branch"), "base_branch") ?? "",
+    head_sha: textOrNull(need("head_sha"), "head_sha"),
+    base_head_sha: textOrNull(need("base_head_sha"), "base_head_sha"),
+    issue_number: intOrNull(need("issue_number"), "issue_number"),
+    pr_number: intOrNull(need("pr_number"), "pr_number"),
+    owner_lane: textOrNull(need("owner_lane"), "owner_lane") ?? "",
+    owner_worker: textOrNull(need("owner_worker"), "owner_worker") ?? "",
+    owner_session: textOrNull(need("owner_session"), "owner_session"),
+    state: textOrNull(need("state"), "state") ?? "",
+    conflict_detail: textOrNull(need("conflict_detail"), "conflict_detail"),
+    created_at: textOrNull(need("created_at"), "created_at") ?? "",
+    updated_at: textOrNull(need("updated_at"), "updated_at") ?? "",
+  };
+}
+
+/** Encode one merge-intent column value for storage: position
+ *  and the issue/PR numbers as integers, everything else as
+ *  text-or-null (the native shapes). */
+export function encodeStackValue(col: string, v: unknown): SqlParam {
+  if (col === "id" || col === "position" || col === "issue_number" || col === "pr_number") {
     return intOrNull(v, col);
   }
   return textOrNull(v, col);
@@ -1293,6 +1362,55 @@ export class LibSQLQueueStore implements QueueStore {
     this.db.exec(
       "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
       removedAt, removedBy, id,
+    );
+    return this.changes() === 1;
+  }
+
+  async stackIntents(stackId: string): Promise<StackRow[]> {
+    return this.db
+      .exec(`SELECT ${STACK_COLS} FROM merge_intents WHERE stack_id = ? ORDER BY position ASC`, stackId)
+      .toArray()
+      .map((r) => readStack(r as Record<string, unknown>));
+  }
+
+  async insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = STACK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT INTO merge_intents (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeStackValue(c, rec[c]) as string | number | bigint | boolean | null),
+    );
+    const got = this.db.exec(`SELECT ${STACK_COLS} FROM merge_intents WHERE id = last_insert_rowid()`).toArray();
+    if (got.length === 0) failWhere("insertStackIntent lost the inserted row");
+    return readStack(got[0] as Record<string, unknown>);
+  }
+
+  async transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean> {
+    this.db.exec(
+      "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND state = ?",
+      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+    );
+    return this.changes() === 1;
+  }
+
+  async restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean> {
+    this.db.exec(
+      "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
+      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
     );
     return this.changes() === 1;
   }
