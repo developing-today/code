@@ -18,9 +18,9 @@ ID lives in the `developing-today/code` monorepo, in the directory `pkgs/id/`. T
 
 There is no `src/bin/` directory anywhere in the workspace. Five binaries exist: three by Cargo's implicit `src/main.rs` rule — `id` from the root package, `id-native-shell` from `crates/id-native-shell/src/main.rs`, and `id-tui-shell` from `crates/id-tui-shell/src/main.rs` — and two declared by explicit `[[bin]]` sections in their `Cargo.toml`: `id-bevy-presenter` and `id-import-atproto`.
 
-## The 24 crates
+## The 27 crates
 
-`crates/` holds the 24 sub-crates. The workspace has 25 members in total: the root plus these 24. `default-members` lists 19 packages — the root plus 18 crates. `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` are members but not default members, so a plain `cargo build` in `pkgs/id/` never builds the shell crates.
+`crates/` holds the 27 sub-crates. The workspace has 28 members in total: the root plus these 27. `default-members` lists 22 packages — the root plus 21 crates. `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` are members but not default members, so a plain `cargo build` in `pkgs/id/` never builds the shell crates.
 
 | Crate                  | Role in one line                                                                                                                                                                                             |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -32,7 +32,7 @@ There is no `src/bin/` directory anywhere in the workspace. Five binaries exist:
 | `id-groups`            | Group policy and enforcement remainder over the model in `id-events`: blob gate, group encryption, group actions and log.                                                                                    |
 | `id-sync`              | Log sync, the meta protocol, envelopes, signed artifacts and FileOps transfer.                                                                                                                               |
 | `id-directory`         | Home-server directory, views, auth, mail, invites, keysets and seitan admission.                                                                                                                             |
-| `id-worlds`            | World runtime, sessions, the wasmtime sandbox, the shell contract and the program gallery. The second-largest crate in the workspace by `.rs` file count (117), after `id-core` (139).                                                                               |
+| `id-worlds`            | World runtime, sessions, the wasmtime sandbox, the shell contract and the program gallery. The second-largest crate in the workspace by `.rs` file count (120), after `id-core` (143).                                                                               |
 | `id-web`               | The HTTP and WebSocket server: routes, templates and markdown for the web UI.                                                                                                                                |
 | `id-cli`               | The application layer: the clap parser in `src/cli/`, the command handlers in `src/commands/`, the REPL, and the server-config loader.                                                                       |
 | `id-currency-registry` | Currency control-plane registry: the ledger allocator, the account factory and the Postgres schema and migrations.                                                                                           |
@@ -48,6 +48,9 @@ There is no `src/bin/` directory anywhere in the workspace. Five binaries exist:
 | `id-android-remote`    | Android remote-drive transport bridge (#1831): an Iroh session bridge speaking the `/id-world/1` shell session protocol as a client only. Not a default member.                                              |
 | `id-bevy-bridge`       | Bevy projection bridge for id worlds (slices 1–3, #13702–#13704): journal tail, entity map, schema as data, intents and the replay oracle over `bevy_ecs`. Not a default member.                             |
 | `id-bevy-presenter`    | Bevy presenter-client reference app (slices 4–5, #13705–#13706): the 2D presenter that joins a hosted world, over `id-bevy-bridge`. Not a default member.                                                    |
+| `id-platform-html`     | Standalone zero-WASM semantic HTML5 + WASM-in-HTML platform for pure Roc apps (multiplatform suite, 2026-12-01): one `src/lib.rs`, no modules, surface at the crate root. A default member. |
+| `id-platform-gopher`   | Standalone RFC 1436 Gopher platform server and web-compat gateway for pure Roc apps (multiplatform suite, 2026-12-01): one `src/lib.rs`, no modules, surface at the crate root. A default member. |
+| `id-platform-gemini`   | Standalone TLS Gemini (gemini://) platform server and web-compat gateway for pure Roc apps (multiplatform suite, 2026-12-01): one `src/lib.rs`, no modules, surface at the crate root. A default member. |
 
 Dependency direction runs downward to `id-core`. Nothing in the split family depends on the facade in production code; the two original shells depend on the facade, and `id-store` dev-depends on it for tests. The full per-crate surface is [The crates](../library/crates.md).
 
