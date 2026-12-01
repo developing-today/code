@@ -1645,6 +1645,32 @@
       "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually \u2014 so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "ci.workflow-lint",
+      "paths": [
+        ".github/scripts/fleet-sync-probe.test.sh",
+        ".github/scripts/check-workflows.test.sh",
+        ".github/scripts/pm-dispatch-queue-post.test.sh",
+        ".github/scripts/check-ci-policy-agreement.test.sh",
+        ".github/scripts/check-suite-registry.test.sh",
+        ".github/scripts/check-controlled-pool-tests.test.sh",
+        ".github/scripts/ci-queue-snapshot.test.sh",
+        ".github/scripts/check-rust-module-reach.test.sh",
+        ".github/scripts/main-broken-budget.test.sh",
+        ".github/scripts/main-broken-find-existing.test.sh",
+        ".github/scripts/check-fork-schedule-stall.test.sh"
+      ],
+      "invocation": "bash .github/scripts/fleet-sync-probe.test.sh (per-file bash, as workflow-lint.yml runs each suite in its own step)",
+      "venue": {
+        "workflow": ".github/workflows/workflow-lint.yml",
+        "job_step": "basic: workflow lint / Contract tests steps; basic: every Rust source file is in its crate / Contract tests for the Rust module-reach check (#12232); basic: main-broken automation contract tests / Contract tests steps",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912],
+      "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
