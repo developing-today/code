@@ -4239,7 +4239,10 @@
         "pm-stack/opencode-claimant/run_hermetic_tests.py",
         "pm-stack/opencode-claimant/test_claimant_args.py",
         "pm-stack/opencode-claimant/test_harness_safety.py",
-        "pm-stack/opencode-claimant/test_poll_transport.py"
+        "pm-stack/opencode-claimant/test_poll_transport.py",
+        "pm-stack/opencode-claimant/test_babysitter.py",
+        "pm-stack/opencode-claimant/test_nudges.py",
+        "pm-stack/opencode-claimant/test_prompt_constants.py"
       ],
       "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py",
       "venue": {
