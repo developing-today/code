@@ -1824,6 +1824,65 @@
       "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "ci.fleet-smoke-contracts",
+      "paths": [
+        ".github/scripts/check-fleet-smoke.test.sh",
+        ".github/scripts/check-fleet-lock.test.sh"
+      ],
+      "invocation": "bash .github/scripts/check-fleet-smoke.test.sh (per-file bash, as fleet-smoke.yml runs them)",
+      "venue": {
+        "workflow": ".github/workflows/fleet-smoke.yml",
+        "job_step": "basic: fleet per-variant smoke suite / Contract — wiring matches registry and policy (#6400), Fleet Cargo.lock matches the atlas manifests (#10363)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6400, 10363, 17969],
+      "notes": "Registered by #17969: the two contract-test suites fleet-smoke.yml runs in its basic-tier job were wired but had no registry entry in any status (the fleet.smoke entry covers only pkgs/fleet/smoke.sh, the per-variant smoke suite itself), while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so these two were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "ci.fleet-rust-tests-contract",
+      "paths": [".github/scripts/check-fleet-rust-tests.test.sh"],
+      "invocation": "bash .github/scripts/check-fleet-rust-tests.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-rust-tests.yml",
+        "job_step": "basic: fleet Rust workspace tests / Contract — wiring matches registry, policy, and toolchain pin (#8941)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [8941, 17970],
+      "notes": "Registered by #17970: the contract-test suite fleet-rust-tests.yml runs in its basic-tier job was wired but had no registry entry in any status (the fleet.rust entry covers the crate sources run by the workspace test step), while sibling .github/scripts suites were registered individually — so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "ci.fleet-search-parity-contract",
+      "paths": [".github/scripts/check-fleet-search-parity.test.sh"],
+      "invocation": "bash .github/scripts/check-fleet-search-parity.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-search-parity-guard.yml",
+        "job_step": "basic: fleet-search/atlas-search parity (#5920) / Guard contract tests (#5920)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5920, 5433, 17971],
+      "notes": "Registered by #17971: the contract-test suite fleet-search-parity-guard.yml runs in its basic-tier job was wired but had no registry entry in any status — the string search-parity appeared nowhere in the registry — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "ci.pm-scheduled-task-resolver-contract",
+      "paths": [".github/scripts/resolve-pm-scheduled-tasks.test.sh"],
+      "invocation": "bash .github/scripts/resolve-pm-scheduled-tasks.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-scheduled-task-resolver.yml",
+        "job_step": "basic: pm-scheduled task resolver contract (#5738) / Run task resolver contract tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5738, 17974],
+      "notes": "Registered by #17974: the contract-test suite pm-scheduled-task-resolver.yml runs in its basic-tier job was wired but had no registry entry in any status — no entry named the suite or its venue — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "ci.production-line-limit",
       "paths": [".github/scripts/check-production-line-limit.test.sh"],
       "invocation": "bash .github/scripts/check-production-line-limit.test.sh",
