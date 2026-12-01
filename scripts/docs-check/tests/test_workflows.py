@@ -1,4 +1,4 @@
-"""Validate all 7 .github/workflows/*-docs.yml files via yq and structural checks."""
+"""Validate all 7 .github/workflows/*-docs.yml files via yq and CI policy checks."""
 
 from __future__ import annotations
 
@@ -15,70 +15,24 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 WORKFLOW_SPECS: dict[str, dict[str, object]] = {
     "atlas-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book atlas",
-        "required_paths": [
-            "pkgs/atlas-search/book.toml",
-            "pkgs/atlas-search/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/atlas-docs.yml",
-        ],
     },
     "code-book-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py",
-        "required_paths": [
-            "pkgs/code-book/book.toml",
-            "pkgs/code-book/book/**",
-            "pkgs/bedside-and-away/WORK-GRAPH.md",
-            "doc/agents/priority-playbook.md",
-            "scripts/docs-check/**",
-            ".github/workflows/code-book-docs.yml",
-        ],
     },
     "fleet-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book fleet",
-        "required_paths": [
-            "pkgs/fleet/book.toml",
-            "pkgs/fleet/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/fleet-docs.yml",
-        ],
     },
     "id-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book id",
-        "required_paths": [
-            "pkgs/id/book.toml",
-            "pkgs/id/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/id-docs.yml",
-        ],
     },
     "lab-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book lab",
-        "required_paths": [
-            "pkgs/lab/book.toml",
-            "pkgs/lab/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/lab-docs.yml",
-        ],
     },
     "mcpx-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py",
-        "required_paths": [
-            "pkgs/mcpx/book.toml",
-            "pkgs/mcpx/docs/**",
-            "pkgs/mcpx/README.md",
-            "pkgs/mcpx/docs.nix",
-            "scripts/docs-check/**",
-            ".github/workflows/mcpx-docs.yml",
-        ],
     },
     "pm-docs.yml": {
         "check_cmd": "scripts/docs-check/check_books.py --book pm-stack",
-        "required_paths": [
-            "pm-stack/book.toml",
-            "pm-stack/book/**",
-            "scripts/docs-check/**",
-            ".github/workflows/pm-docs.yml",
-        ],
     },
 }
 
@@ -146,16 +100,23 @@ class DocsWorkflowTests(unittest.TestCase):
                 self.assertIsInstance(triggers, dict, msg=f"Missing `on:` in {filename}")
                 assert isinstance(triggers, dict)
 
-                # Triggers: push, pull_request (with paths), schedule (cron), workflow_dispatch
+                # Triggers per .github/ci-policy.md: push (main), schedule (cron),
+                # workflow_dispatch; pull_request / pull_request_target / merge_group MUST be absent.
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
-                self.assertIn("pull_request", triggers)
-                pr_cfg = triggers["pull_request"]
-                self.assertEqual(pr_cfg["branches"], ["main"])
-                pr_paths = pr_cfg["paths"]
-                for req_path in spec["required_paths"]:  # type: ignore[attr-defined]
-                    self.assertIn(req_path, pr_paths)
+                for forbidden in (
+                    "pull_request",
+                    "pull_request_target",
+                    "pull_request_review",
+                    "pull_request_review_comment",
+                    "merge_group",
+                ):
+                    self.assertNotIn(
+                        forbidden,
+                        triggers,
+                        msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                    )
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]
@@ -175,12 +136,20 @@ class DocsWorkflowTests(unittest.TestCase):
                 step_1_run = str(build_steps[1].get("run", ""))
                 step_2_run = str(build_steps[2].get("run", ""))
                 self.assertIn(
-                    "unittest discover -s scripts/docs-check -p \"test_*.py\"",
+                    'unittest discover -s scripts/docs-check -p "test_*.py"',
                     step_1_run,
                 )
                 self.assertIn(str(spec["check_cmd"]), step_2_run)
                 if filename in ("code-book-docs.yml", "mcpx-docs.yml"):
                     self.assertNotIn("--book", step_2_run)
+
+                if filename == "mcpx-docs.yml":
+                    all_runs = "\n".join(str(s.get("run", "")) for s in build_steps)
+                    self.assertIn(
+                        "lychee",
+                        all_runs,
+                        msg="mcpx-docs.yml must preserve upstream offline lychee link check",
+                    )
 
     def test_mcpx_deploy_and_publish_remain_main_only(self) -> None:
         wf_path = _REPO_ROOT / ".github" / "workflows" / "mcpx-docs.yml"
@@ -196,6 +165,27 @@ class DocsWorkflowTests(unittest.TestCase):
                 EXPECTED_MAIN_DEPLOY_GUARD,
                 msg=f"mcpx-docs.yml job '{job_name}' guard changed: {guard!r}",
             )
+
+    def test_ci_policy_agreement_script_passes(self) -> None:
+        policy_script = _REPO_ROOT / ".github" / "scripts" / "check-ci-policy-agreement.sh"
+        if not policy_script.is_file():
+            return
+        proc = subprocess.run(
+            ["bash", str(policy_script)],
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=(
+                f"check-ci-policy-agreement.sh failed (rc={proc.returncode}):\n"
+                f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+            ),
+        )
 
     def test_load_workflow_via_yq_mikefarah_v4_fallback(self) -> None:
         fake_path = Path("/tmp/fake-docs.yml")
