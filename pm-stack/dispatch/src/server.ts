@@ -40,7 +40,7 @@ import {
   randomDispatchSuffix,
   validatePayload,
 } from "./packet.ts";
-import { ClaimLostError, QueueClient, QueueError, type TaskRow } from "./queue.ts";
+import { ClaimLostError, DISPATCH_WORKER, QueueClient, QueueError, type TaskRow } from "./queue.ts";
 import {
   compensateOrphanedIssue,
   handleLaunchFailure,
@@ -386,6 +386,27 @@ async function launchSession(
   });
 
   log.leg("claim");
+
+  // Origination mapping (#16909 R2b): when the caller supplied an
+  // origin context id, record which context started this session
+  // through the broker seam R2a landed (PR #17001). Post-claim and
+  // best-effort like the annotations below — a broker failure here
+  // surfaces as a warning and never rejects the launch.
+  if (req.originContextId !== undefined) {
+    try {
+      await requireQueue().recordOrigination({
+        openclawContextId: req.originContextId,
+        opencodeSessionId: session.id,
+        worker: describeCaller(caller),
+        startedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      warnings.push(
+        `origination record failed (launch unaffected): ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    log.leg("origination");
+  }
 
   // The lane ledger is recorded inside claimTask's claim-flow (a
   // lane-step failure there is noted on the task by the client and
@@ -1031,6 +1052,25 @@ async function handleAgentWake(req: Request): Promise<Response> {
     });
   } catch (error) {
     return json(502, { error: error instanceof Error ? error.message : String(error) });
+  }
+  // Origination mapping (#16909 R2b): a wake starts a session with
+  // no task, so the caller-supplied context id is the only origin
+  // identity available; record it best-effort under the dispatch
+  // worker identity when present. A failure is logged, never a 502 —
+  // the wake session already exists.
+  if (wake.originContextId !== undefined) {
+    try {
+      await requireQueue().recordOrigination({
+        openclawContextId: wake.originContextId,
+        opencodeSessionId: session.id,
+        worker: DISPATCH_WORKER,
+        startedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error(
+        `[dispatch-wake] origination record failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
   const prompt =
     `A Message Bridge wake arrived for Fleet agent ${wake.agent} (message ids ${wake.messageIds.join(", ")}).\n\n` +

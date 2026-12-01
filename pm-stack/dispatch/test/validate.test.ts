@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   MIN_PROMPT_SPEC_CHARS,
   ValidationError,
+  parseAgentWakeRequest,
   parseModel,
   parseSessionRequest,
   parseTaskRequest,
@@ -533,5 +534,39 @@ describe("session directory symlink confinement (issue #3999)", () => {
     symlinkSync(clone, alias, "dir");
     expect(resolveSessionDirectory("oidc", code, alias, repoDirs)).toBe(clone);
     expect(resolveSessionDirectory("oidc", code, join(alias, "inner"), repoDirs)).toBe(inner);
+  });
+});
+
+describe("origin_context_id (#16909 R2b)", () => {
+  const prompt = "Fix the parser so trailing whitespace in a mark is rejected";
+
+  test("a session request carries a supplied origin_context_id, trimmed", () => {
+    const r = parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: " ctx-1 " });
+    expect(r.originContextId).toBe("ctx-1");
+  });
+
+  test("an absent or blank origin_context_id is undefined (no record is made)", () => {
+    expect(parseSessionRequest({ repo: "developing-today/code", prompt }).originContextId).toBeUndefined();
+    expect(
+      parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: "  " }).originContextId,
+    ).toBeUndefined();
+  });
+
+  test("a non-string origin_context_id is a validation error", () => {
+    expect(() => parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: 7 })).toThrow(
+      /origin_context_id/,
+    );
+  });
+
+  test("a wake request carries a supplied origin_context_id", () => {
+    const w = parseAgentWakeRequest({
+      event: "message.created",
+      address: "agent:xaltha",
+      message_ids: [1],
+      origin_context_id: "ctx-2",
+    });
+    expect(w.originContextId).toBe("ctx-2");
+    const bare = parseAgentWakeRequest({ event: "message.created", address: "agent:xaltha", message_ids: [1] });
+    expect(bare.originContextId).toBeUndefined();
   });
 });

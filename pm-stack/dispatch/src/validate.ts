@@ -157,6 +157,11 @@ export interface SessionRequest {
   priority: number;
   issue: boolean;
   wait: boolean;
+  /** Optional originating-context identity (#16909 R2b, option (a)
+   * of the design recorded on the issue): when the caller supplies
+   * one, pm-dispatch records the OpenClaw origination mapping for
+   * the launched session; when absent, nothing is recorded. */
+  originContextId?: string;
 }
 
 /** Minimum spec floor for a session prompt with no explicit title (#4925):
@@ -178,6 +183,7 @@ export function parseSessionRequest(body: unknown): SessionRequest {
     priority: resolvePriority(b.priority),
     issue: optBool(b, "issue", true),
     wait: optBool(b, "wait", true),
+    originContextId: optNonBlankString(b, "origin_context_id"),
   };
   // Minimum-spec gate (#4925). It runs after every field validation above so
   // existing per-field errors keep precedence; an explicit title is the
@@ -355,6 +361,9 @@ export function parseTaskRequest(body: unknown): TaskRequest {
 interface AgentWakeRequest {
   agent: string;
   messageIds: number[];
+  /** Optional originating-context identity (#16909 R2b): recorded
+   * as the wake session's origination mapping when supplied. */
+  originContextId?: string;
 }
 
 /** Parse the Message Bridge's generic webhook for one Fleet agent address. */
@@ -378,7 +387,7 @@ export function parseAgentWakeRequest(body: unknown): AgentWakeRequest {
     }
     messageIds.push(id);
   }
-  return { agent: match[1]!, messageIds };
+  return { agent: match[1]!, messageIds, originContextId: optNonBlankString(b, "origin_context_id") };
 }
 
 /** First line of a prompt, trimmed and length-capped — the fallback title. */
