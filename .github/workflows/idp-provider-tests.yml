@@ -51,10 +51,10 @@ jobs:
             exit 1
           fi
 
-      - name: Install system headers (openssl-sys + libxml + xmlsec dependencies)
+      - name: Install system headers (openssl-sys + libxml + xmlsec + bindgen libclang dependencies)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libxml2-dev libxmlsec1-dev pkg-config
+          sudo apt-get install -y libssl-dev libxml2-dev libxmlsec1-dev libclang-dev pkg-config
 
       - name: Install Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
