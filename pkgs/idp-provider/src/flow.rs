@@ -89,6 +89,12 @@ pub struct FlowState {
     /// presents the credential (or the provider restarts).
     pub pending_passkey_registrations:
         Mutex<HashMap<String, webauthn_rs::prelude::PasskeyRegistration>>,
+    /// Parked passkey authentication ceremonies, by handle
+    /// (slice 3 of #13973, #18178): the login begin step's
+    /// webauthn-rs state, held until the finish step presents
+    /// the assertion (or the provider restarts).
+    pub pending_passkey_authentications:
+        Mutex<HashMap<String, webauthn_rs::prelude::PasskeyAuthentication>>,
 }
 
 /// An account tokens can be issued for, resolved by id: the
@@ -179,6 +185,7 @@ impl FlowState {
             issuer,
             passkeys,
             pending_passkey_registrations: Mutex::new(HashMap::new()),
+            pending_passkey_authentications: Mutex::new(HashMap::new()),
         }
     }
 
