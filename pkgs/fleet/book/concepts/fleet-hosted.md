@@ -406,21 +406,28 @@ open.
 
 The fleet package holds a second hosted Worker, in
 `pkgs/fleet/conductor-hosted/`: the conductor's control plane on
-Cloudflare (#16851, programme #14866), landed as a scaffold slice
-mirroring the pm-dispatch-hosted pattern. It serves `GET /health`
-and `GET /version` unauthenticated, and `GET /driver` behind
+Cloudflare (#16851, programme #14866), first landed as a scaffold
+slice mirroring the pm-dispatch-hosted pattern, then as the driver
+slice that makes the hosted plane the default driver. It serves
+`GET /health` and `GET /version` unauthenticated, and behind
 fleet-hosted-style caller auth (fail-closed; an unprovisioned
-deployment answers 503 on the authenticated door): the
-`conductor_driver` single-driver lease row from the dedicated
-`fleet-conductor` D1 store, with the current holder computed by the
-handover rule. A `*/15 * * * *` cron writes one heartbeat row into
-its own `conductor_hosted_meta` table naming the lease holder it
-observed. It makes no cycle decisions, dispatches nothing, and
-never writes `conductor_driver` — the laptop conductor remains the
-only conductor in this slice; claiming the lease is the cutover
-slice's act. Its own README is the package record; deployment runs
-through the CF-1 versions workflow, with caller provisioning owned
-by the #14866 coordinator.
+deployment answers 503 on the authenticated doors): `GET /driver`
+(the `conductor_driver` single-driver lease row from the dedicated
+`fleet-conductor` D1 store, with the current holder computed by
+the handover rule), `GET /cycles` (recent `conductor_cycles`
+rows), `POST /driver/claim` and `POST /driver/release` (the lease
+moving only under the rule — no pre-emption of a live lease,
+holder-only release), and `POST /cycles` (a completed cycle
+recorded only for the driver the lease names). The
+`*/15 * * * *` cron is the hosted driver cycle: it claims the
+lease as `hosted`, records one cycle row per held tick, and
+stands down under another driver's live lease. The control plane
+— arbitration, cycle records, cursors — is what moved; session
+dispatch judgment remains agent work on its session homes, and
+the laptop conductor is a fallback claimant through the same
+door. Its own README is the package record; deployment runs
+through the CF-1 versions workflow, with caller provisioning by
+hash only (the token's plaintext lives in the vault by name).
 
 ## Sources
 
