@@ -62,6 +62,12 @@
 # imports the secrets, the condition may be retired (the module comment
 # says exactly that) and the check stands down on its own.
 #
+# The same script also guards the #18289 embedding loud failure: the
+# openclaw-embedding unit must carry NO Condition* (a condition skips
+# silently; it never fails a unit), must keep its ExecStartPre model
+# check, and the gateway must Require it — see the section at the end
+# of this script.
+#
 # Usage: check-openclaw-unit-wants.sh [repo-root]
 set -euo pipefail
 
@@ -344,9 +350,47 @@ else
   secrets_verdict="all ${total_hosts} host(s) provision the openclaw secrets; condition not required"
 fi
 
+# --- the #18289 embedding loud-failure guard ------------------------------
+# The embedding unit once carried a ConditionPathExists on its model
+# file under a comment claiming the condition "fails this unit
+# loudly". It does not: an unmet Condition* SKIPS a unit silently,
+# and the gateway only Wanted the embedding unit, so a cleared
+# opencode cache killed memory-lancedb's vector recall with every
+# unit green. The fix's three load-bearing pieces are pinned here:
+#   1. no Condition* on the openclaw-embedding unit;
+#   2. its ExecStartPre model check (openclaw-embedding-model-check)
+#      is present, so a missing model/binary is a real failure;
+#   3. the gateway's Unit carries Requires on
+#      openclaw-embedding.service (with its After), so that failure
+#      fails the gateway's start instead of being silently tolerated.
+embedding_block="$(unit_block "$openclaw_nix" openclaw-embedding)"
+[[ -n $embedding_block ]] ||
+  fail "found no readable openclaw-embedding block in ${openclaw_nix#"$repo_root"/} — parse drift."
+embedding_verdict="no Condition*, ExecStartPre model check present, gateway Requires it"
+if grep -qE '^[[:space:]]*Condition[A-Za-z]*[[:space:]]*=' <<<"$embedding_block"; then
+  echo "::error::openclaw-embedding in home/openclaw/default.nix carries a Condition* again — an unmet condition SKIPS the unit silently, it never fails it (#18289). Remove the condition; the ExecStartPre openclaw-embedding-model-check is the loud failure path."
+  failed=1
+fi
+if ! grep -qF "openclaw-embedding-model-check" <<<"$embedding_block"; then
+  echo "::error::openclaw-embedding in home/openclaw/default.nix lost its ExecStartPre model check (openclaw-embedding-model-check) — without it a cleared opencode cache no longer fails the unit loudly (#18289)."
+  failed=1
+fi
+requires_embedding=0
+in_requires=0
+while IFS= read -r req_line; do
+  if [[ $req_line =~ Requires[[:space:]]*=[[:space:]]*\[ ]]; then in_requires=1; fi
+  if [[ $in_requires -eq 1 && $req_line == *'"openclaw-embedding.service"'* ]]; then requires_embedding=1; fi
+  if [[ $in_requires -eq 1 && $req_line == *']'* ]]; then in_requires=0; fi
+done <<<"$gateway_block"
+if [[ $requires_embedding -eq 0 ]]; then
+  echo "::error::openclaw-gateway in home/openclaw/default.nix does not Require openclaw-embedding.service — with only a Wants, a failed embedding start leaves the gateway healthy against a dead embedding endpoint, silently losing vector recall (#18289)."
+  failed=1
+fi
+
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
 
 echo "openclaw proxy Wants guard: ${#consumers[@]} consumers, ${checked} proxy dependencies, all sanctioned (${#proxy_units[@]} proxy units in the universe)."
 echo "openclaw secrets condition guard (#2875): ${secrets_verdict}."
+echo "openclaw embedding loud-failure guard (#18289): ${embedding_verdict}."
