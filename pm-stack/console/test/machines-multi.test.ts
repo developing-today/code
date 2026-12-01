@@ -386,8 +386,13 @@ describe("sessions across machines (#13491)", () => {
     const removeRes = await s.ownerBrowse(`/console/api/machines/${secondKid}`, { method: "DELETE" });
     expect(removeRes.status).toBe(200);
     const after = (await core()).sessions!;
-    expect(after.moving.map((m) => [m.id, m.machine])).toEqual([["s-laptop", "laptop"]]);
-    expect(after.machines).toEqual([{ name: "laptop", moving: 1, waiting: 1 }]);
+    // One machine again: its copy is served exactly as it reported it,
+    // with no by-machine shape — that appears only while a second
+    // machine's sessions are joined.
+    expect(after.moving.map((m) => m.id)).toEqual(["s-laptop"]);
+    expect(after.moving[0].machine).toBeUndefined();
+    expect(after.waiting.map((m) => m.id)).toEqual(["w-laptop"]);
+    expect(after.machines).toBeUndefined();
   });
 });
 
