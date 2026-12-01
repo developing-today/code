@@ -1787,6 +1787,20 @@
       "related_issues": [6090]
     },
     {
+      "id": "pm-stack.opencode-scheduled-jobs",
+      "paths": ["pm-stack/opencode-scheduled-jobs/test.sh"],
+      "invocation": "bash pm-stack/opencode-scheduled-jobs/test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "test / Test the OpenCode scheduled jobs contract",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18092],
+      "notes": "Registered by #18092: the OpenCode scheduled-jobs contract suite (test.sh — hermetic: a temporary directory and a fake opencode executable; pins the quota-freshness-summary job's argument contract and that the fixture's planted secret and usage numbers never reach the job's prompt) was run by no workflow and had no registry row at all. The same change wires it into pm-stack-tests.yml (job test, dedicated step 'Test the OpenCode scheduled jobs contract' that asserts the file exists before running it, so a green run cannot be a silently skipped suite). Verified green at main before wiring (fleet queue dispatch run 46558671673, log line 'opencode-scheduled-jobs: PASS'). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "pm-stack.dispatch-hosted",
       "paths": ["pm-stack/dispatch-hosted/test/auth.test.ts", "pm-stack/dispatch-hosted/test/jobs.test.ts", "pm-stack/dispatch-hosted/test/worker.test.ts"],
       "invocation": "cd pm-stack/dispatch-hosted && bun test",
