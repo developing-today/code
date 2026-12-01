@@ -3550,6 +3550,34 @@
       "reason": "mcpx-test.yml runs this suite (step 'Run-seed wrapper regressions (#1949)'). Row was stale; updated by #10330 triage."
     },
     {
+      "id": "mcpx.scripts.darwin-compile-check",
+      "paths": ["pkgs/mcpx/scripts/darwin-compile-check.sh"],
+      "invocation": "bash scripts/darwin-compile-check.sh (working-directory pkgs/mcpx)",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "test + stress-pr / Darwin compile gate",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18090],
+      "reason": "Registered by #18090 (boundary-external census, lane 0900-JV): the darwin cross-compile gate runs as a named step in two mcpx.yml jobs, against a single exception list that must empty as #237's compile fix lands, but no registry entry named it in any status while sibling pkgs/mcpx/scripts suites (conformance, tier2-containers, the Python suites) were registered. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "mcpx.scripts.openapi-sdk-check",
+      "paths": ["pkgs/mcpx/scripts/openapi-sdk-check.sh"],
+      "invocation": "bash scripts/openapi-sdk-check.sh (in the mcpx.yml lint job's SDK-generation proof step)",
+      "venue": {
+        "workflow": ".github/workflows/mcpx.yml",
+        "job_step": "lint / OpenAPI SDK-generation proof (#1851)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18090],
+      "reason": "Registered by #18090 (boundary-external census, lane 0900-JV): the proof generates one client from the current /v1 spec and compiles it, so spec drift that breaks generated SDK consumers fails in the lint job, but no registry entry named it in any status. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "mcpx.scripts.e2e-shard-packer-test",
       "paths": ["pkgs/mcpx/scripts/tests/test_e2e_shard_packer.py"],
       "invocation": "python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_e2e_shard_packer.py' -v",
