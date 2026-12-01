@@ -2601,6 +2601,22 @@
       "related_issues": [17766]
     },
     {
+      "id": "infra.fleet-queue-backup",
+      "paths": [
+        "infra/fleet-queue-backup/tests/test_*.py"
+      ],
+      "invocation": "python3 -I infra/fleet-queue-backup/tests/test_<suite>.py (one process per test file, looped by the venue)",
+      "venue": {
+        "workflow": ".github/workflows/fleet-queue-backup-tests.yml",
+        "job_step": "test / unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [17922],
+      "notes": "Registered by #17922 (boundary-external orphan census, lane 0900-IC): the suite was already wired in its dedicated workflow (active; latest main runs 46523437097 and 46315930222 concluded success) while no registry entry named it. The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "infra.laptop-db-backup.import",
       "paths": [
         "infra/laptop-db-backup/tests/test_import_to_turso.py"
