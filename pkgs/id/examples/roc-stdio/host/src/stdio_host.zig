@@ -1,13 +1,20 @@
 //! Native `x64musl` line-oriented stdio host for `roc-stdio`.
 //!
 //! Protocol:
-//! - Calls `roc_init(0)` and writes the initial `roc_view(model)` line(s) to stdout.
+//! - Strictly validates `ID_DISPLAY` (`auto` | `alternate` | `primary` | `text`,
+//!   or unset/empty defaulting to `auto`). Any other value fails closed with
+//!   exit status `2` and a canonical stderr message (never echoing client input).
+//! - Calls `roc_init(@intFromEnum(display_mode))` (`0=auto`, `1=alternate`,
+//!   `2=primary`, `3=text`) and writes the initial `roc_view(model)` line(s) to stdout.
 //! - Reads newline-delimited lines from stdin (`\n` or `\r\n`, plus any final
 //!   non-empty unterminated line at EOF), bounded to `MAX_LINE_BYTES`.
-//! - Calls `model = roc_update(model, line)` and writes `roc_view(model)` to stdout.
-//! - Strips all ANSI escape sequences (CSI, OSC, DCS/APC/PM/SOS, 2-byte ESC) and
-//!   any stray `0x1B` byte at the stdout boundary so zero `0x1B` bytes are ever
-//!   emitted to stdout.
+//! - Calls `model = roc_update(model, line)` and writes `roc_view(model)` to stdout,
+//!   exiting cleanly (`0`) after rendering the response to a `quit`/`/quit`/`QUIT`
+//!   line so PTY callers do not hang awaiting EOF.
+//! - Strips all ANSI escape sequences (CSI, OSC, DCS/APC/PM/SOS, 2-byte ESC),
+//!   stray `0x1B` bytes, UTF-8 C1 controls (`U+0080..U+009F`, including `0xC2 0x9B`
+//!   C1 CSI), and lone raw `0x9B` at the stdout boundary while preserving valid
+//!   2/3/4-byte UTF-8 sequences.
 
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
@@ -17,6 +24,17 @@ extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
 
 /// Maximum accepted length of a single stdin line (1 MiB).
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// Canonical refusal message aligned with `id-worlds::world_ssh` and E2E contract.
+const INVALID_DISPLAY_MSG = "world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n";
+
+/// Display modes negotiated via `ID_DISPLAY` (matching `id-worlds::world_terminal::DisplayMode`).
+const DisplayMode = enum(u64) {
+    auto = 0,
+    alternate = 1,
+    primary = 2,
+    text = 3,
+};
 
 var env: abi.RocEnv = undefined;
 var roc_host: abi.RocHost = undefined;
@@ -71,6 +89,32 @@ fn writeAll(fd: c_int, data: []const u8) bool {
     return true;
 }
 
+/// Strictly parse `ID_DISPLAY` (case-sensitive).
+/// Unset or empty defaults safely to `.auto`; any other value fails closed (`null`).
+fn parseDisplayMode() ?DisplayMode {
+    const raw = std.c.getenv("ID_DISPLAY") orelse return .auto;
+    const val = std.mem.span(raw);
+    if (val.len == 0) return .auto;
+    if (std.mem.eql(u8, val, "auto")) return .auto;
+    if (std.mem.eql(u8, val, "alternate")) return .alternate;
+    if (std.mem.eql(u8, val, "primary")) return .primary;
+    if (std.mem.eql(u8, val, "text")) return .text;
+    return null;
+}
+
+fn isUtf8Cont(b: u8) bool {
+    return (b & 0xC0) == 0x80;
+}
+
+/// Skip CSI parameter/intermediate bytes up to and including final byte `0x40..0x7E`.
+fn skipCsiParams(slice: []const u8, start: usize) usize {
+    var i = start;
+    while (i < slice.len) : (i += 1) {
+        if (slice[i] >= 0x40 and slice[i] <= 0x7E) return i + 1;
+    }
+    return slice.len;
+}
+
 /// Skip an ANSI escape sequence starting immediately after `0x1B`.
 fn skipEscape(slice: []const u8, start: usize) usize {
     var i = start;
@@ -78,11 +122,7 @@ fn skipEscape(slice: []const u8, start: usize) usize {
     const b = slice[i];
     if (b == '[') {
         // CSI: ESC [ ... final byte 0x40..0x7E
-        i += 1;
-        while (i < slice.len) : (i += 1) {
-            if (slice[i] >= 0x40 and slice[i] <= 0x7E) return i + 1;
-        }
-        return slice.len;
+        return skipCsiParams(slice, i + 1);
     } else if (b == ']' or b == 'P' or b == 'X' or b == '^' or b == '_') {
         // OSC / DCS / SOS / PM / APC terminated by BEL (0x07) or ST (ESC \)
         i += 1;
@@ -103,8 +143,12 @@ fn skipEscape(slice: []const u8, start: usize) usize {
     return i;
 }
 
-/// Write `slice` to stdout with every ANSI escape sequence and stray `0x1B`
-/// stripped, ensuring a trailing newline is always emitted.
+/// Write `slice` to stdout with every ANSI escape sequence, stray `0x1B`,
+/// UTF-8 C1 control (`U+0080..U+009F`, including C1 CSI `0xC2 0x9B`), and lone
+/// raw `0x9B` stripped, while preserving valid multi-byte UTF-8 sequences
+/// (including 2/3/4-byte code points containing `0x9B` continuation bytes such
+/// as `Û`, `Λ`, `Л`, `♛`, or `┛`) and ensuring a trailing newline is always
+/// emitted.
 fn writeSanitizedStdout(slice: []const u8) bool {
     var buf: [4096]u8 = undefined;
     var used: usize = 0;
@@ -118,14 +162,74 @@ fn writeSanitizedStdout(slice: []const u8) bool {
             i = skipEscape(slice, i + 1);
             continue;
         }
+        if (b == 0xC2 and i + 1 < slice.len and slice[i + 1] == 0x9B) {
+            // UTF-8 C1 CSI (U+009B)
+            i = skipCsiParams(slice, i + 2);
+            continue;
+        }
+        if (b == 0xC2 and i + 1 < slice.len and slice[i + 1] >= 0x80 and slice[i + 1] <= 0x9F) {
+            // Other UTF-8 C1 control characters (U+0080..U+009F; U+009B handled above)
+            i += 2;
+            continue;
+        }
+        if (b >= 0xC2 and b <= 0xDF and i + 1 < slice.len and isUtf8Cont(slice[i + 1])) {
+            // Valid 2-byte UTF-8 sequence (forwarded atomically so 0x9B continuation bytes stay intact)
+            if (used + 2 > buf.len) {
+                if (!writeAll(1, buf[0..used])) return false;
+                used = 0;
+            }
+            buf[used] = slice[i];
+            buf[used + 1] = slice[i + 1];
+            used += 2;
+            last_byte = slice[i + 1];
+            wrote_any = true;
+            i += 2;
+            continue;
+        }
+        if (b >= 0xE0 and b <= 0xEF and i + 2 < slice.len and isUtf8Cont(slice[i + 1]) and isUtf8Cont(slice[i + 2])) {
+            // Valid 3-byte UTF-8 sequence (must be forwarded atomically so 0x9B continuation bytes stay intact)
+            if (used + 3 > buf.len) {
+                if (!writeAll(1, buf[0..used])) return false;
+                used = 0;
+            }
+            buf[used] = slice[i];
+            buf[used + 1] = slice[i + 1];
+            buf[used + 2] = slice[i + 2];
+            used += 3;
+            last_byte = slice[i + 2];
+            wrote_any = true;
+            i += 3;
+            continue;
+        }
+        if (b >= 0xF0 and b <= 0xF4 and i + 3 < slice.len and isUtf8Cont(slice[i + 1]) and isUtf8Cont(slice[i + 2]) and isUtf8Cont(slice[i + 3])) {
+            // Valid 4-byte UTF-8 sequence
+            if (used + 4 > buf.len) {
+                if (!writeAll(1, buf[0..used])) return false;
+                used = 0;
+            }
+            buf[used] = slice[i];
+            buf[used + 1] = slice[i + 1];
+            buf[used + 2] = slice[i + 2];
+            buf[used + 3] = slice[i + 3];
+            used += 4;
+            last_byte = slice[i + 3];
+            wrote_any = true;
+            i += 4;
+            continue;
+        }
+        if (b == 0x9B) {
+            // Lone raw 8-bit C1 CSI byte (not a continuation byte of a valid UTF-8 sequence)
+            i = skipCsiParams(slice, i + 1);
+            continue;
+        }
+        if (used + 1 > buf.len) {
+            if (!writeAll(1, buf[0..used])) return false;
+            used = 0;
+        }
         buf[used] = b;
         used += 1;
         last_byte = b;
         wrote_any = true;
-        if (used == buf.len) {
-            if (!writeAll(1, buf[0..used])) return false;
-            used = 0;
-        }
         i += 1;
     }
     if (used > 0) {
@@ -151,11 +255,23 @@ fn stripTrailingCr(line: []const u8) []const u8 {
     return line;
 }
 
+fn isQuitLine(line: []const u8) bool {
+    const trimmed = std.mem.trim(u8, line, " \t\r");
+    return std.mem.eql(u8, trimmed, "quit") or
+        std.mem.eql(u8, trimmed, "/quit") or
+        std.mem.eql(u8, trimmed, "QUIT");
+}
+
 pub fn main() u8 {
+    const display_mode = parseDisplayMode() orelse {
+        _ = writeAll(2, INVALID_DISPLAY_MSG);
+        return 2;
+    };
+
     env = .{ .allocator = std.heap.c_allocator, .roc_io = abi.RocIo.native() };
     roc_host = abi.makeRocHost(&env);
 
-    var model = abi.roc_init(0);
+    var model = abi.roc_init(@intFromEnum(display_mode));
     if (!writeView(model)) return 1;
 
     var line_buf: std.ArrayList(u8) = .empty;
@@ -181,10 +297,12 @@ pub fn main() u8 {
         for (chunk) |ch| {
             if (ch == '\n') {
                 const trimmed = stripTrailingCr(line_buf.items);
+                const should_quit = isQuitLine(trimmed);
                 const s = abi.RocStr.fromSlice(trimmed, &roc_host);
                 model = abi.roc_update(model, s);
                 line_buf.clearRetainingCapacity();
                 if (!writeView(model)) return 1;
+                if (should_quit) return 0;
             } else {
                 if (line_buf.items.len >= MAX_LINE_BYTES) {
                     _ = writeAll(2, "roc-stdio: input line exceeds maximum length\n");

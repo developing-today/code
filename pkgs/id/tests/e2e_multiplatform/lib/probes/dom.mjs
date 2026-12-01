@@ -31,6 +31,24 @@ export function findChromeExecutable() {
   throw new MissingArtifactError('headless Chrome executable', '/usr/bin/google-chrome');
 }
 
+/**
+ * Pick a short writable temp base for Chrome user-data-dir & TMPDIR so that
+ * `<base>/e2e-chrome-dump-XXXXXX/t/com.google.Chrome.XXXXXX/SingletonSocket`
+ * stays well below Linux's 107-byte AF_UNIX sun_path limit.
+ */
+function resolveShortChromeTmpBase() {
+  const sysTmp = os.tmpdir();
+  if (Buffer.byteLength(sysTmp, 'utf8') <= 24) {
+    return sysTmp;
+  }
+  try {
+    fs.accessSync('/tmp', fs.constants.W_OK | fs.constants.X_OK);
+    return '/tmp';
+  } catch {
+    return sysTmp;
+  }
+}
+
 class CdpSession {
   constructor(wsUrl) {
     this.wsUrl = wsUrl;
@@ -496,7 +514,10 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
   if (!chromePath || !fs.existsSync(chromePath)) {
     throw new MissingArtifactError('headless Chrome executable', chromePath);
   }
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-chrome-'));
+  const tmpBase = resolveShortChromeTmpBase();
+  const userDataDir = fs.mkdtempSync(path.join(tmpBase, 'e2e-chrome-'));
+  const chromeTmpDir = path.join(userDataDir, 't');
+  fs.mkdirSync(chromeTmpDir, { recursive: true });
 
   const args = [
     '--headless=new',
@@ -514,7 +535,7 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
   ];
 
   const child = spawn(chromePath, args, {
-    env: buildToolchainEnv(),
+    env: buildToolchainEnv({ TMPDIR: chromeTmpDir }),
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
@@ -577,11 +598,25 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
   let usedInitialTarget = false;
 
   async function listPageTargets() {
-    const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    const list = await res.json();
-    return list.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) {
+          throw new Error(`DevTools /json/list returned HTTP ${res.status}`);
+        }
+        const list = await res.json();
+        return list.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   async function createNewPageTarget() {
@@ -851,7 +886,10 @@ export async function dumpDomFast(url, opts = {}) {
 
   const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
   const MAX_STDERR_TAIL_CHARS = 8192;
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-chrome-dump-'));
+  const tmpBase = resolveShortChromeTmpBase();
+  const userDataDir = fs.mkdtempSync(path.join(tmpBase, 'e2e-chrome-dump-'));
+  const chromeTmpDir = path.join(userDataDir, 't');
+  fs.mkdirSync(chromeTmpDir, { recursive: true });
 
   const args = [
     '--headless=new',
@@ -870,7 +908,7 @@ export async function dumpDomFast(url, opts = {}) {
 
   try {
     const child = spawn(chromePath, args, {
-      env: buildToolchainEnv(),
+      env: buildToolchainEnv({ TMPDIR: chromeTmpDir }),
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });

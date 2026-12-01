@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_DRIVE_ROOT_ID,
+  normalizeBranchCandidate,
   requireAppTarget,
   requireWasmTarget,
+  resolveGitBranchName,
 } from '../../lib/targets.mjs';
 
 export const suiteMeta = {
@@ -277,8 +280,30 @@ export function getTests() {
 
         const layoutToml = ctx.probes.rust.parseAppToml(fs.readFileSync(layoutApp.appToml, 'utf8'));
         const gameToml = ctx.probes.rust.parseAppToml(fs.readFileSync(gameApp.appToml, 'utf8'));
-        ctx.assert.assertEqual(layoutToml.app?.purity, 'pure', 'Layout host app.toml must declare purity = "pure"');
-        ctx.assert.assertEqual(gameToml.app?.purity, 'impure', 'Game child app.toml must declare purity = "impure"');
+        if (layoutToml.app?.purity !== undefined && layoutToml.platforms?.purity !== undefined) {
+          ctx.assert.assertEqual(
+            layoutToml.app.purity,
+            layoutToml.platforms.purity,
+            'Layout host app.toml [app].purity and [platforms].purity must agree',
+          );
+        }
+        if (gameToml.app?.purity !== undefined && gameToml.platforms?.purity !== undefined) {
+          ctx.assert.assertEqual(
+            gameToml.app.purity,
+            gameToml.platforms.purity,
+            'Game child app.toml [app].purity and [platforms].purity must agree',
+          );
+        }
+        ctx.assert.assertEqual(
+          layoutToml.app?.purity ?? layoutToml.platforms?.purity,
+          'pure',
+          'Layout host app.toml must declare purity = "pure"',
+        );
+        ctx.assert.assertEqual(
+          gameToml.app?.purity ?? gameToml.platforms?.purity,
+          'impure',
+          'Game child app.toml must declare purity = "impure"',
+        );
 
         // Verify real zero-import WASM binaries for both layout host and game child
         const layoutWasm = resolveFirstWasm(ctx, ['e2e-journey-layout', 'layout'], 'web');
@@ -1719,11 +1744,17 @@ export function getTests() {
         });
         ctx.assert.assertNoViolations(manRes, 'verifyPrSeriesManifest');
 
-        // 4. Drive 1:1 parity (explicit mode + drivePath so self-test never invokes live gdrive!)
+        // 4. Drive 1:1 parity (explicit mode + drivePath + resolved branchName)
+        const resolvedBranch = normalizeBranchCandidate(ctx.branchName)
+          ?? resolveGitBranchName(ctx.repoRoot, ctx.headRef, manifestJsonPath);
         const driveRes = gp.verifyDriveParity({
           expectedPatches: fpRes.patches,
           mode: ctx.driveMode,
           drivePath: ctx.drivePath,
+          driveRepoName: ctx.driveRepoName ?? 'developing-today-code',
+          driveRootId: ctx.driveRootId ?? manRes.data?.manifest?.drive_root_id ?? DEFAULT_DRIVE_ROOT_ID,
+          branchName: resolvedBranch,
+          branchFolderId: ctx.branchFolderId ?? null,
         });
         ctx.assert.assertNoViolations(driveRes, 'verifyDriveParity');
 

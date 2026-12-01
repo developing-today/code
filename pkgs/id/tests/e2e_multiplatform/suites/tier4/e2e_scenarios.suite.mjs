@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { requireWasmTarget } from '../../lib/targets.mjs';
+import {
+  DEFAULT_DRIVE_ROOT_ID,
+  normalizeBranchCandidate,
+  requireWasmTarget,
+  resolveGitBranchName,
+} from '../../lib/targets.mjs';
 
 export const suiteMeta = {
   name: 'tier4-e2e-scenarios',
@@ -1350,10 +1355,16 @@ export function getTests() {
         ctx.assert.assertNoViolations(man, 'verifyPrSeriesManifest');
 
         // 4. Verify 1:1 Drive parity in ctx.driveMode + mock-json listing when present
+        const resolvedBranch = normalizeBranchCandidate(ctx.branchName)
+          ?? resolveGitBranchName(ctx.repoRoot, ctx.headRef, manifestJsonPath);
         const driveParity = gp.verifyDriveParity({
           expectedPatches: codePatches.patches,
           mode: ctx.driveMode,
           drivePath: ctx.drivePath,
+          driveRepoName: ctx.driveRepoName ?? 'developing-today-code',
+          driveRootId: ctx.driveRootId ?? man.data?.manifest?.drive_root_id ?? DEFAULT_DRIVE_ROOT_ID,
+          branchName: resolvedBranch,
+          branchFolderId: ctx.branchFolderId ?? null,
         });
         ctx.assert.assertNoViolations(driveParity, 'verifyDriveParity (ctx.driveMode)');
 

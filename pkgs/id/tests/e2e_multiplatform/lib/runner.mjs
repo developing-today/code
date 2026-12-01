@@ -19,10 +19,13 @@ import * as stdioProbe from './probes/stdio.mjs';
 import * as telnetProbe from './probes/telnet.mjs';
 import * as wasmProbe from './probes/wasm.mjs';
 import {
+  DEFAULT_DRIVE_ROOT_ID,
   DEFAULT_FLEET_REPO,
   DEFAULT_TARGET_REPO,
   discoverTargets,
   ensureToolchainPath,
+  normalizeBranchCandidate,
+  resolveGitBranchName,
 } from './targets.mjs';
 import { computeFeatureCoverage } from '../suites/registry.mjs';
 
@@ -51,8 +54,12 @@ export function createTestContext({
   fleetRoot = DEFAULT_FLEET_REPO,
   baseRef = 'main',
   headRef = 'HEAD',
+  branchName = null,
   driveMode = 'live',
   drivePath = null,
+  driveRootId = DEFAULT_DRIVE_ROOT_ID,
+  driveRepoName = 'developing-today-code',
+  branchFolderId = null,
   endpoints = {},
   targets = {},
   tmpDir = null,
@@ -63,6 +70,8 @@ export function createTestContext({
   const resolvedRepo = repoRoot ? path.resolve(repoRoot) : null;
   const resolvedFleet = fleetRoot ? path.resolve(fleetRoot) : null;
   const discoveredTargets = discoverTargets(resolvedRepo, resolvedFleet, targets);
+  const resolvedBranchName = normalizeBranchCandidate(branchName)
+    ?? resolveGitBranchName(resolvedRepo, headRef, discoveredTargets.manifestJson);
   const ownedTmpDirs = [];
   const noteList = notes ?? [];
 
@@ -74,8 +83,12 @@ export function createTestContext({
     fleetRoot: resolvedFleet,
     baseRef,
     headRef,
+    branchName: resolvedBranchName,
     driveMode,
     drivePath,
+    driveRootId,
+    driveRepoName,
+    branchFolderId,
     endpoints: { ...endpoints },
     targets: discoveredTargets,
     tmpDir: effectiveTmpDir,
@@ -208,16 +221,24 @@ export async function runTests(tests, ctxOptions = {}, { onResult = null } = {})
   const errored = results.filter((r) => r.status === 'ERROR').length;
   const missingArtifacts = results.filter((r) => r.errorCode === 'MISSING_ARTIFACT').length;
 
+  const rawRepoRoot = ctxOptions.repoRoot === undefined ? DEFAULT_TARGET_REPO : ctxOptions.repoRoot;
+  const rawFleetRoot = ctxOptions.fleetRoot === undefined ? DEFAULT_FLEET_REPO : ctxOptions.fleetRoot;
+  const resolvedRepoRoot = typeof rawRepoRoot === 'string' && rawRepoRoot ? path.resolve(rawRepoRoot) : null;
+  const resolvedFleetRoot = typeof rawFleetRoot === 'string' && rawFleetRoot ? path.resolve(rawFleetRoot) : null;
+  const resolvedBranchName = normalizeBranchCandidate(ctxOptions.branchName)
+    ?? resolveGitBranchName(resolvedRepoRoot, ctxOptions.headRef ?? 'HEAD', ctxOptions.targets?.manifestJson ?? null);
+
   return {
     schemaVersion: 1,
     startedAt: startedAtIso,
     finishedAt: new Date().toISOString(),
     durationMs: Date.now() - startTime,
     config: {
-      repoRoot: typeof ctxOptions.repoRoot === 'string' && ctxOptions.repoRoot ? path.resolve(ctxOptions.repoRoot) : null,
-      fleetRoot: typeof ctxOptions.fleetRoot === 'string' && ctxOptions.fleetRoot ? path.resolve(ctxOptions.fleetRoot) : null,
+      repoRoot: resolvedRepoRoot,
+      fleetRoot: resolvedFleetRoot,
       baseRef: ctxOptions.baseRef ?? 'main',
       headRef: ctxOptions.headRef ?? 'HEAD',
+      branchName: resolvedBranchName,
       driveMode: ctxOptions.driveMode ?? 'live',
       drivePath: ctxOptions.drivePath ?? null,
       timeoutMs: ctxOptions.timeoutMs ?? 30000,

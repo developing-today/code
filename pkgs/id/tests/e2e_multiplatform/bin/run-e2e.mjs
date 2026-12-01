@@ -40,6 +40,7 @@ Target & Environment Options:
   --fleet-repo <path>       Target fleet repo (default: ${DEFAULT_FLEET_REPO})
   --base-ref <ref>          Base git ref (default: main)
   --head-ref <ref>          Head git ref (default: HEAD)
+  --branch-name <name>      Explicit git branch name for Drive parity lookups
   --drive-mode <mode>       Drive verification mode: live | local-dir | mock-json (default: live)
   --drive-path <path>       Path for local-dir or mock-json Drive modes
   --timeout <ms>            Per-test timeout in milliseconds (default: 30000)
@@ -97,6 +98,7 @@ function parseCliArgs(argv) {
     fleetRepo: process.env.E2E_FLEET_REPO || DEFAULT_FLEET_REPO,
     baseRef: 'main',
     headRef: 'HEAD',
+    branchName: null,
     driveMode: 'live',
     drivePath: null,
     jsonOut: null,
@@ -172,6 +174,10 @@ function parseCliArgs(argv) {
       opts.headRef = requireValue(arg, i++);
     } else if (arg.startsWith('--head-ref=')) {
       opts.headRef = arg.slice('--head-ref='.length);
+    } else if (arg === '--branch-name') {
+      opts.branchName = parseNonEmptyValue('--branch-name', requireValue(arg, i++));
+    } else if (arg.startsWith('--branch-name=')) {
+      opts.branchName = parseNonEmptyValue('--branch-name', arg.slice('--branch-name='.length));
     } else if (arg === '--drive-mode') {
       opts.driveMode = requireValue(arg, i++);
     } else if (arg.startsWith('--drive-mode=')) {
@@ -296,13 +302,11 @@ async function main() {
     process.exit(2);
   }
 
-  const selected = opts.all
-    ? discovered.tests
-    : filterTests(discovered.tests, {
-      tiers: opts.tiers,
-      suites: opts.suites,
-      testFilters: opts.testFilters,
-    });
+  const selected = filterTests(discovered.tests, {
+    tiers: opts.tiers,
+    suites: opts.suites,
+    testFilters: opts.testFilters,
+  });
 
   // Mode 2: --list
   if (opts.list) {
@@ -354,6 +358,7 @@ async function main() {
     fleetRoot: opts.fleetRepo,
     baseRef: opts.baseRef,
     headRef: opts.headRef,
+    branchName: opts.branchName,
     driveMode: opts.driveMode,
     drivePath: opts.drivePath,
     timeoutMs: opts.timeoutMs,
