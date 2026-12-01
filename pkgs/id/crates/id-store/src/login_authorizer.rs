@@ -264,8 +264,7 @@ mod tests {
         let path = directory.path().join("id.redb");
         let database = Arc::new(Database::create(&path).expect("create store"));
         let store = LoginBindingStore::new(database).expect("binding store");
-        let authorizer =
-            LoginAuthorizer::new(store, "id-login", 300).expect("authorizer");
+        let authorizer = LoginAuthorizer::new(store, "id-login", 300).expect("authorizer");
         (authorizer, path)
     }
 
@@ -288,7 +287,10 @@ mod tests {
         assert_eq!(LoginRoute::UpdateBinding.method(), "PUT");
         assert_eq!(LoginRoute::ReadBinding.method(), "GET");
         assert_eq!(LoginRoute::IssueChallenge.path(), "/login/challenges");
-        assert_eq!(LoginRoute::VerifyChallenge.path(), "/login/challenges/verify");
+        assert_eq!(
+            LoginRoute::VerifyChallenge.path(),
+            "/login/challenges/verify"
+        );
     }
 
     #[test]
@@ -323,7 +325,10 @@ mod tests {
         let LoginResponse::Binding(stored) = enrol(&authorizer, &account, &key) else {
             panic!("enrol route must answer with the stored binding");
         };
-        assert_eq!(stored.statement.id_public_key, key.verifying_key().to_bytes());
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
         let read = authorizer.dispatch(
             LoginRequest::Read {
                 account: account.clone(),
@@ -350,9 +355,7 @@ mod tests {
             LoginRequest::IssueChallenge {
                 account: account.clone(),
                 purpose: ChallengePurpose::DeviceEnrolment {
-                    device_key: SigningKey::from_bytes(&[5; 32])
-                        .verifying_key()
-                        .to_bytes(),
+                    device_key: SigningKey::from_bytes(&[5; 32]).verifying_key().to_bytes(),
                     scope: vec!["world:alpha:read".to_owned()],
                 },
             },
@@ -362,10 +365,8 @@ mod tests {
             panic!("issue route must answer with a challenge");
         };
         let response = challenge.sign(&key)?;
-        let LoginResponse::Verified(verified) = authorizer.dispatch(
-            LoginRequest::VerifyChallenge { response },
-            NOW + 1,
-        )?
+        let LoginResponse::Verified(verified) =
+            authorizer.dispatch(LoginRequest::VerifyChallenge { response }, NOW + 1)?
         else {
             panic!("verify route must answer with the verified challenge");
         };
@@ -401,10 +402,8 @@ mod tests {
         };
         let stranger = SigningKey::from_bytes(&[7; 32]);
         let forged = challenge.sign(&stranger)?;
-        let refused = authorizer.dispatch(
-            LoginRequest::VerifyChallenge { response: forged },
-            NOW + 1,
-        );
+        let refused =
+            authorizer.dispatch(LoginRequest::VerifyChallenge { response: forged }, NOW + 1);
         assert!(matches!(
             refused.unwrap_err().downcast_ref::<BindingError>(),
             Some(BindingError::BadSignature { .. })
@@ -412,10 +411,7 @@ mod tests {
         // The failed attempt consumed the challenge: even the right
         // key cannot answer it now.
         let response = challenge.sign(&key)?;
-        let replay = authorizer.dispatch(
-            LoginRequest::VerifyChallenge { response },
-            NOW + 2,
-        );
+        let replay = authorizer.dispatch(LoginRequest::VerifyChallenge { response }, NOW + 2);
         assert!(matches!(
             replay.unwrap_err().downcast_ref::<BindingError>(),
             Some(BindingError::UnknownChallenge)
