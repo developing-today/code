@@ -2358,6 +2358,20 @@
       "related_issues": [12136]
     },
     {
+      "id": "ci.proxy-port-fallbacks",
+      "paths": [".github/scripts/check-proxy-port-fallbacks.sh"],
+      "invocation": "bash .github/scripts/check-proxy-port-fallbacks.sh",
+      "venue": {
+        "workflow": ".github/workflows/proxy-port-fallbacks.yml",
+        "job_step": "basic: proxy port fallbacks / Check proxy port fallbacks match their definitions",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [434, 435, 18113],
+      "reason": "Registered by #18113 (lane 0900-KA census): the local-proxy port drift guard (#434, #435) executes as a direct step in its dedicated dispatchable workflow proxy-port-fallbacks.yml and again in nix-ci.yml, but no registry entry named it in any status and it has no contract-test file — prior filings #17973 / #17995 registered the other suites of the nix-ci proxy-port-fallbacks job, not this guard script itself."
+    },
+    {
       "id": "bin.node-tests",
       "paths": ["bin/*.test.mjs"],
       "invocation": "node --test bin/*.test.mjs",
