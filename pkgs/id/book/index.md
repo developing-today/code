@@ -30,9 +30,9 @@ system are:
   this book says so wherever it describes it.
 
 The code lives in `pkgs/id/` in the `developing-today/code` repository: a
-Rust workspace of 25 packages — the root `id` crate (the facade) plus 24
+Rust workspace of 28 packages — the root `id` crate (the facade) plus 27
 crates under `pkgs/id/crates/` — surveyed at commit `1ccb4a19457` on
-2026-11-23 and re-derived on 2026-11-30 (#17273).
+2026-11-23 and re-derived on 2026-12-01 (#18214).
 
 ## Why ID exists
 
@@ -91,7 +91,7 @@ explains how the pieces fit together.
 
 | Surface                      | What it is                                                                                                                                                                                                                                                                           | Where it is covered                                                                                   |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| The crates                   | 25 packages: the `id` facade plus `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-directory`, `id-worlds`, `id-web`, `id-cli`, `id-config`, `id-currency-registry`, `id-render`, `id-import-notion`, `id-import-atproto`, `id-client`, `id-pg`, `id-grants`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter`                 | [The crates](library/crates.md), [The id facade crate](library/facade.md)                             |
+| The crates                   | 28 packages: the `id` facade plus `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-directory`, `id-worlds`, `id-web`, `id-cli`, `id-config`, `id-currency-registry`, `id-render`, `id-import-notion`, `id-import-atproto`, `id-client`, `id-pg`, `id-grants`, `id-native-shell`, `id-hw-shell`, `id-tui-shell`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`, `id-platform-html`, `id-platform-gopher`, and `id-platform-gemini`                 | [The crates](library/crates.md), [The id facade crate](library/facade.md)                             |
 | The `id` binary              | The CLI: 38 top-level commands and 156 leaf commands (recounted 2026-11-30), including `serve`, the only command that hosts files, a world, or the web UI                                                                                                                             | [The id command line](reference/cli.md)                                                               |
 | The `id-native-shell` binary | A Bevy desktop client for the world shell contract; a workspace member but not a default member, so a normal `id` build never builds it                                                                                                                                              | [id-native-shell](reference/native-shell.md)                                                          |
 | The REPL                     | The interactive shell started by `id repl` or by bare `id`, with its own parser, its own command set, and shell features (command substitution, the `                                                                                                                                | >` pipe-in operator, here-strings, and heredocs)                                                      | [The interactive REPL](reference/repl.md) |
