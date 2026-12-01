@@ -321,8 +321,9 @@ production has replaced so far:
 | `FixtureQueueStore`                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring |
 | The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` and `TENANCY_EXTRA_2_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                   |
 
-`wrangler.toml` declares the `QUEUE_D1` binding and the bridge
-service binding; it declares no KV, R2, Durable Objects or queues,
+`wrangler.toml` declares the `QUEUE_D1` binding, the bridge
+service binding, and the secrets door's `SECRETS_KV` KV namespace
+binding (#17141); it declares no R2, Durable Objects or queues,
 and `INGESTION_REPOS` is commented out, so a scope-less sweep
 call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
