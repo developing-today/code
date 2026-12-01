@@ -2613,9 +2613,14 @@
       "id": "nixos.services.keyring-auto-unlock",
       "paths": ["nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"],
       "invocation": "bash nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "notes": "Wiring attempted by #17799 (split from #17747): with dbus/keyutils/gnome-keyring installed the suite starts and its addressing leg passes, but leg 1's locked-fresh-default-collection state does not reproduce under Ubuntu's gnome-keyring (run 46531762776). Split to #17824 (locked-login fixture or deployed-package venue); do not wire it red.",
+      "venue": {
+        "workflow": ".github/workflows/nix-ci.yml",
+        "job_step": "host-eval / Test the keyring auto-unlock suite (#17824)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Wired by #17824 (split from #17799/#17747): .github/scripts/run-keyring-auto-unlock-test.sh runs the suite in nix-ci's nix-provided host-eval job under the flake.lock nixpkgs pin. Leg 1's locked-fresh-default-collection state exists only when a real login.keyring file is present (stock runners of every package lineage present an ephemeral unlocked default instead: runs 46531762776, 46537825474, 46539163536), so the runner mints a genuine fixture login.keyring each run (known fixture password piped to gnome-keyring-daemon --unlock; mint + locked presentation proven in run 46541326232) and runs the suite with XDG_DATA_HOME pointed at it. The runner also installs the vendored .github/scripts/dbus-session.conf as /etc/dbus-1/session.conf for the nixpkgs dbus-daemon, and links the UID keyring into the session keyring (the pam_keyinit link a PAM session provides; without it the suite's ID-based keyctl reads EACCES in this environment, run 46544958590). The suite and leg 1's assertion are unchanged.",
       "related_issues": [17824, 17799, 17747, 10724]
     },
     {
