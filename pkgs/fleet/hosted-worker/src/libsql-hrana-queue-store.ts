@@ -34,6 +34,12 @@ import type {
   EventRow,
   HealthSnapshot,
   LaneRow,
+  LaneShareRow,
+  LeasePressureRow,
+  NeedsUserFilter,
+  NeedsUserRow,
+  StalenessFilter,
+  StalenessRow,
   LedgerRow,
   LeaseRow,
   QueueStore,
@@ -47,9 +53,16 @@ import {
   TASK_COLS,
   TASK_INSERT_COLS,
   encodeTaskValue,
+  LANE_SHARE_ROWS_SQL,
   eventCountSql,
   eventListSql,
-  taskPageSql,
+  leaseRowsSql,
+  needsUserRowsSql,
+  readLaneShareRow,
+  readLeasePressureRow,
+  readNeedsUserRow,
+  readStalenessRow,
+  stalenessRowsSql,  taskPageSql,
   failWhere,
   intOrNull,
   jsonValue,
@@ -394,6 +407,37 @@ export class HranaQueueStore implements QueueStore {
       limit,
     );
     return rows.map((r) => readEvent(r as Record<string, unknown>));
+  }
+
+  async signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }> {
+    const { rows } = await this.exec(
+      "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM tasks WHERE queue = ? AND status = 'queued'",
+      queue,
+    );
+    const row = rows[0] as Record<string, unknown>;
+    return { queued_count: Number(row.n ?? 0), oldest_queued_at: typeof row.oldest === "string" ? row.oldest : null };
+  }
+
+  async stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }> {
+    const stale = stalenessRowsSql(filter);
+    const lease = leaseRowsSql(filter);
+    const staleRows = (await this.exec(stale.sql, ...stale.args)).rows;
+    const leaseRows = (await this.exec(lease.sql, ...lease.args)).rows;
+    return {
+      rows: staleRows.map((r) => readStalenessRow(r as Record<string, unknown>)),
+      claims: leaseRows.map((r) => readLeasePressureRow(r as Record<string, unknown>)),
+    };
+  }
+
+  async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
+    const q = needsUserRowsSql(filter);
+    const { rows } = await this.exec(q.sql, ...q.args);
+    return rows.map((r) => readNeedsUserRow(r as Record<string, unknown>));
+  }
+
+  async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
+    const { rows } = await this.exec(LANE_SHARE_ROWS_SQL, from, through);
+    return rows.map((r) => readLaneShareRow(r as Record<string, unknown>));
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
