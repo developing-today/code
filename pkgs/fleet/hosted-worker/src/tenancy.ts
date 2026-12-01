@@ -121,15 +121,17 @@ export function parseTenancyFixture(json: string): FixtureTenancyDirectory {
  *
  * This is how additive tenancy configuration works (#17074): the
  * primary fixture (TENANCY_FIXTURE_JSON) is the standing record, and
- * the extra source (TENANCY_EXTRA_JSON, a Worker secret) carries
- * records issued later — per-caller service tokens above all. The
- * primary is a secret whose full contents an issuer cannot read
- * back, so rewriting it to add one caller would risk every record
- * already in it; the extra source makes issuance and revocation
- * touch only the records being issued or revoked. Order is
- * precedence: on a key collision the earlier directory's record
- * stands, so the extra source can add callers but never silently
- * override the standing record. */
+ * the extra sources (TENANCY_EXTRA_JSON, then TENANCY_EXTRA_2_JSON —
+ * Worker secrets) carry records issued later — per-caller service
+ * tokens above all. Every source is a secret whose full contents an
+ * issuer cannot read back, so rewriting one to add a caller would
+ * risk every record already in it; the extra sources make issuance
+ * and revocation touch only the records being issued or revoked,
+ * and a new issuance generation opens a new source rather than
+ * rewriting an older one blind (#17141). Order is precedence: on a
+ * key collision the earlier directory's record stands, so an extra
+ * source can add callers but never silently override the standing
+ * record. */
 export class CompositeTenancyDirectory implements TenancyDirectory {
   private readonly directories: TenancyDirectory[];
 
