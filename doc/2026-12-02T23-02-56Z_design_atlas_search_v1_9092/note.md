@@ -204,3 +204,13 @@ Each slice is filed under #9092 and cross-linked, not duplicating #5773, #9133, 
 - §5: a model test over event sequences (advance, lost event, unknown watermark, window edge, both flags) gives the exact serve or run decision for each step.
 - §4: the report names its corpus digest and parameter vector, and its tables recompute from the raw samples it ships.
 - Remote CI only (house rule).
+
+## 2026-12-02T23:12:00Z correction: `no_cache` is in the service's cache key
+
+§5.3 says both flags are excluded from the cache key, and #18628 says `realtime` is excluded "as `no_cache` is". That was wrong about the service. `SearchParametersV1::canonical_key_material` (`atlas-proto/src/lib.rs`) renders `no_cache`, and the proto tests require it ("no_cache must be in the key"). That follows #5668 §3.2: every field that could change the response is key material. So a `no_cache` request in the service refreshes the entry for its own key, not the plain request's entry.
+
+What this changes:
+
+- **The service keeps `no_cache` in its key.** Changing that would reverse a #5668 decision, which this design does not do. The §5.3 claim that `no_cache` "refreshes the entry" holds for the Worker (A3), where the flag is new and is excluded from the Durable Object key.
+- **`realtime` is excluded from the key.** It is the one documented exception to "every field is key material", because it never changes a correct answer. `canonical_key_material`'s comment says so.
+- **In the service, `realtime` is the default behaviour.** Result-cache entries are bound to the current snapshot id, so an entry for an older corpus is never read. A2 adds the field, the CLI flag and the service field, and a test that a `realtime` request after a snapshot change runs rather than serves. The staleness window, and so the difference `realtime` makes, lives in the Worker (A3, A4).
