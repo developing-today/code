@@ -68,33 +68,38 @@ deploys upload the flake-built bundle, never the committed one.
 
 ## Deploy (GitHub Actions, staging gate required)
 
-The `cold-store-rehydrator-upload` workflow builds the lockfile-pinned
-bundle and uploads a git-SHA-tagged immutable version with the pinned `cf`
-binary. It captures the currently serving deployment before upload and
-checks that it is unchanged afterward. Uploading a version does not change
-traffic.
+The deployment sequence is **upload → private staging → promote**. The
+`cold-store-rehydrator-upload` workflow builds the lockfile-pinned bundle,
+uploads that exact `worker.js` as the `cold-store-rehydrator-bundle` artifact,
+and uploads a git-SHA-tagged immutable version with the pinned `cf` binary.
+It captures the currently serving deployment before upload and checks that
+it is unchanged afterward. Uploading a version does not change traffic.
 
 Cloudflare does not generate Version URLs for Workers with Durable Objects.
 This Worker uses `BUNDLE_FLIGHT`, so the upload workflow does not assign a
 preview alias, send requests to a purported preview URL, enable public
-preview access, or use production refresh secrets for test traffic. No
-independent isolated private staging workflow exists yet. As a result,
-`cold-store-rehydrator-promote` fails closed unless given a successful trusted
-run of `.github/workflows/cold-store-rehydrator-private-staging.yml` with an
-`cold-store-rehydrator-private-staging-evidence` artifact. That evidence must
-identify the exact upload run, version ID, and source SHA, report
-`result: "passed"`, and assert isolated private staging with no production
-secrets or production-resource access. Do not add such a workflow until its
-isolation and runtime bindings can be independently verified. Until then,
-production promotion is unavailable through Actions.
+preview access, or use production refresh secrets for test traffic. The
+trusted `.github/workflows/cold-store-rehydrator-private-staging.yml`
+workflow takes the successful upload run ID, validates its version record,
+checks out the uploaded source SHA, and deploys the exact bundle artifact to
+the separate staging Worker and D1. It runs the staging smoke checks and
+uploads a `cold-store-rehydrator-private-staging-evidence` artifact bound to
+the upload run, version ID, and source SHA. Staging uses isolated resources
+and no production secrets.
 
-If private staging is later implemented, promotion also compares the current
-serving deployment fingerprint with the exact baseline captured by the
-successful upload run. It refuses a stale or malformed artifact and refuses
-to promote a version unless its tag matches the uploaded source SHA, and
-refuses a version missing any existing secret binding names. The deploy app
-itself accepts promotion only from the trusted GitHub workflow after its
-staging evidence checks; a local operator invocation cannot bypass this gate.
+After private staging succeeds, the
+`cold-store-rehydrator-promote` workflow takes both run IDs, verifies the
+evidence contract and that the serving baseline has not changed, then
+promotes the uploaded version. Missing or mismatched evidence keeps
+promotion fail-closed.
+
+Promotion compares the current serving deployment fingerprint with the exact
+baseline captured by the successful upload run. It refuses a stale or
+malformed artifact and refuses to promote a version unless its tag matches
+the uploaded source SHA, and refuses a version missing any existing secret
+binding names. The deploy app itself accepts promotion only from the trusted
+GitHub workflow after its staging evidence checks; a local operator
+invocation cannot bypass this gate.
 Runtime secret values are never fetched or copied by these workflows; the
 Worker continues to use its existing Cloudflare secret bindings. The D1 and
 Durable Object bindings, the existing SQLite `BundleFlight` class, the
@@ -114,7 +119,7 @@ Bitwarden token lookup (`cloudflare.api-token-day-to-day`, overridable with
 `CLOUDFLARE_API_TOKEN` environment values. Runtime API and Google refresh
 secrets are not fetched or copied. Local no-argument invocation uploads an
 immutable version. Promotion/rollback is available only through the trusted
-workflow after the staging gate is implemented and passed.
+workflow after private staging passes.
 
 Until `sync-manifest` has run at least once against a manifest containing
 verified bundles, every `/fetch/<sha>` is a well-formed 404.
