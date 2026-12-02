@@ -208,6 +208,7 @@ class VendorExceptionTests(unittest.TestCase):
             "vendor_versions": {
                 "claude": {"installed": "2.1.306 (Claude Code)", "latest": "2.1.334"},
                 "codex": {"installed": "codex-cli 0.163.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.1", "latest": "0.12.1"},
             },
         }
         report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
@@ -228,6 +229,7 @@ class VendorExceptionTests(unittest.TestCase):
             "vendor_versions": {
                 "claude": {"installed": "2.1.334 (Claude Code)", "latest": "2.1.334"},
                 "codex": {"installed": "codex-cli 0.173.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.1", "latest": "0.12.1"},
             },
         }
         report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
