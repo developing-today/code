@@ -541,8 +541,25 @@ describe("a machine started with the owner's code (#13492 slice 3)", () => {
     return { link, calls };
   };
 
+  // The edge knows its owner from the first machine's report: before
+  // it, nothing is answered for the owner, minting a code included.
+  const withFirst = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const first = await newKeyPair();
+    await s.edge.fetch(
+      new Request("https://pm.internal/internal/key", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: first.publicJwk }),
+      }),
+    );
+    s.now.t += 1000;
+    expect((await syncAs(s, first, "laptop", s.now.t)).res.status).toBe(200);
+    return first;
+  };
+
   test("enrolls with the code, then reports under its own key", async () => {
     const s = await setup();
+    await withFirst(s);
     const minted = await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} });
     const { code } = (await minted.json()) as { code: string };
     const logs: string[] = [];
@@ -558,11 +575,15 @@ describe("a machine started with the owner's code (#13492 slice 3)", () => {
     const answer = (await (await s.ownerBrowse("/console/api/machines")).json()) as {
       machines: { name: string; enrolled?: boolean }[];
     };
-    expect(answer.machines.map((m) => [m.name, m.enrolled === true])).toEqual([["desktop", true]]);
+    expect(answer.machines.map((m) => [m.name, m.enrolled === true])).toEqual([
+      ["laptop", false],
+      ["desktop", true],
+    ]);
   });
 
   test("a code that ran out is refused once, and the report is turned away", async () => {
     const s = await setup();
+    await withFirst(s);
     const minted = await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} });
     const { code } = (await minted.json()) as { code: string };
     s.now.t += 16 * 60_000;
@@ -584,6 +605,7 @@ describe("a machine started with the owner's code (#13492 slice 3)", () => {
 
   test("past the limit of machines a code is refused and kept for later", async () => {
     const s = await setup();
+    await withFirst(s);
     const enrollOne = async (code: string) => {
       const pair = await newKeyPair();
       return s.edge.fetch(
@@ -602,10 +624,12 @@ describe("a machine started with the owner's code (#13492 slice 3)", () => {
     const refused = await enrollOne(extra);
     expect(refused.status).toBe(409);
     // Removing one makes room, and the same code still works.
-    const listed = (await (await s.ownerBrowse("/console/api/machines")).json()) as { machines: { kid: string }[] };
-    expect((await s.ownerBrowse(`/console/api/machines/${listed.machines[0].kid}`, { method: "DELETE" })).status).toBe(
-      200,
-    );
+    const listed = (await (await s.ownerBrowse("/console/api/machines")).json()) as {
+      machines: { kid: string; enrolled?: boolean }[];
+    };
+    const enrolled = listed.machines.filter((m) => m.enrolled === true);
+    expect(enrolled.length).toBe(MAX_MACHINES);
+    expect((await s.ownerBrowse(`/console/api/machines/${enrolled[0].kid}`, { method: "DELETE" })).status).toBe(200);
     expect((await enrollOne(extra)).status).toBe(200);
   });
 });
