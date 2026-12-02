@@ -678,16 +678,8 @@ window.__idWasmHost = Object.freeze({
         }
     }
 
-    let ssr_public_recs: Vec<RecommendationEdge> = state
-        .snapshot_recommendation_edges()
-        .into_iter()
-        .filter(|e| {
-            viewer_can_read(e, None)
-                && e.age_hours <= 48
-                && e.expires_at_ms.is_none_or(|exp| exp > now_ms)
-                && !(e.signal == "similar-user" && e.cohort_k < 5)
-        })
-        .collect();
+    let all_edges = state.snapshot_recommendation_edges();
+    let ssr_public_recs = select_capped_recommendations(&all_edges, None, None, false, now_ms);
     let mut recs_list_html = String::new();
     if ssr_public_recs.is_empty() {
         recs_list_html.push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
@@ -1832,17 +1824,20 @@ fn build_sidebar_data(state: &DefaultHomeState, envelopes: &[Value]) -> Value {
     })
 }
 
-fn build_recommendations_payload(
-    state: &DefaultHomeState,
+fn select_capped_recommendations<'a>(
+    edges: &'a [RecommendationEdge],
     viewer: Option<&str>,
     subject: Option<&str>,
     opt_out: bool,
     now_ms: u64,
-) -> Value {
-    let mut surviving: Vec<RecommendationEdge> = state
-        .snapshot_recommendation_edges()
-        .into_iter()
+) -> Vec<&'a RecommendationEdge> {
+    let mut surviving: Vec<&'a RecommendationEdge> = edges
+        .iter()
         .filter(|edge| {
+            // Unconditionally drop self-recommendation edges whether `?subject=` is scoped or omitted.
+            if edge.subject_id.as_deref().map(str::trim) == Some(edge.object_id.trim()) {
+                return false;
+            }
             if let Some(subj) = subject
                 && (edge.subject_id.as_deref() != Some(subj) || edge.object_id == subj)
             {
@@ -1864,8 +1859,39 @@ fn build_recommendations_payload(
         })
         .collect();
 
-    surviving.sort_by_key(|e| e.version);
-    let envelopes: Vec<Value> = surviving
+    surviving.sort_by(|a, b| {
+        b.score_millis
+            .cmp(&a.score_millis)
+            .then_with(|| a.version.cmp(&b.version))
+    });
+
+    let (top1, mut normal): (Vec<&'a RecommendationEdge>, Vec<&'a RecommendationEdge>) =
+        surviving.into_iter().partition(|edge| edge.top1_pct);
+
+    // Enforce <= 20% top-1% popularity slot cap (at most floor(normal / 4) top1 edges).
+    let max_top1 = normal.len() / 4;
+    normal.extend(top1.into_iter().take(max_top1));
+    normal.sort_by(|a, b| {
+        b.score_millis
+            .cmp(&a.score_millis)
+            .then_with(|| a.version.cmp(&b.version))
+    });
+    normal
+}
+
+fn build_recommendations_payload(
+    state: &DefaultHomeState,
+    viewer: Option<&str>,
+    subject: Option<&str>,
+    opt_out: bool,
+    now_ms: u64,
+) -> Value {
+    let all_edges = state.snapshot_recommendation_edges();
+    let ranked = select_capped_recommendations(&all_edges, viewer, subject, opt_out, now_ms);
+
+    let mut by_version = ranked.clone();
+    by_version.sort_by_key(|e| e.version);
+    let envelopes: Vec<Value> = by_version
         .iter()
         .map(|edge| {
             json!({
@@ -1884,35 +1910,19 @@ fn build_recommendations_payload(
         })
         .collect();
 
-    surviving.sort_by(|a, b| {
-        b.score_millis
-            .cmp(&a.score_millis)
-            .then_with(|| a.version.cmp(&b.version))
-    });
-
-    let mut normal_items: Vec<Value> = Vec::new();
-    let mut top1_items: Vec<Value> = Vec::new();
-    for edge in &surviving {
-        let item = json!({
-            "object_id": edge.object_id,
-            "signal": edge.signal,
-            "cohort_k": edge.cohort_k,
-            "age_hours": edge.age_hours,
-            "top1_pct": edge.top1_pct,
-            "score": f64::from(edge.score_millis) / 1000.0,
-        });
-        if edge.top1_pct {
-            top1_items.push(item);
-        } else {
-            normal_items.push(item);
-        }
-    }
-    // Enforce <= 20% top-1% popularity slot cap (at most floor(normal / 4) top1 items).
-    let max_top1 = normal_items.len() / 4;
-    let mut items = normal_items;
-    for top_item in top1_items.into_iter().take(max_top1) {
-        items.push(top_item);
-    }
+    let items: Vec<Value> = ranked
+        .iter()
+        .map(|edge| {
+            json!({
+                "object_id": edge.object_id,
+                "signal": edge.signal,
+                "cohort_k": edge.cohort_k,
+                "age_hours": edge.age_hours,
+                "top1_pct": edge.top1_pct,
+                "score": f64::from(edge.score_millis) / 1000.0,
+            })
+        })
+        .collect();
 
     let sidebar = build_sidebar_data(state, &envelopes);
     json!({
@@ -2084,6 +2094,11 @@ async fn api_recommendations(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let subject = query
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
     let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
     (
@@ -2091,7 +2106,7 @@ async fn api_recommendations(
         Json(build_recommendations_payload(
             &state.default_home,
             viewer,
-            query.subject.as_deref(),
+            subject,
             opt_out,
             now_ms,
         )),
@@ -2107,12 +2122,17 @@ async fn api_home_sidebar(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let subject = query
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
     let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
     let full = build_recommendations_payload(
         &state.default_home,
         viewer,
-        query.subject.as_deref(),
+        subject,
         opt_out,
         now_ms,
     );

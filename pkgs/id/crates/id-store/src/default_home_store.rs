@@ -3461,7 +3461,7 @@ mod tests {
         {
             let store = DefaultHomeStore::open(&db_path, None).unwrap();
             let initial = store.load_or_seed(sample_seed()).unwrap();
-            assert!(initial.recommendation_edges.is_empty());
+            assert_eq!(initial.recommendation_edges, Vec::new());
 
             let e1 = store
                 .add_recommendation_edge(|version| RecommendationEdge {
