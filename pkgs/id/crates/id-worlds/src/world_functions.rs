@@ -40,9 +40,11 @@
 //! under the `sandbox` feature), which owns a registry and drives it with
 //! real outcomes.
 //!
-//! Not here, and arriving with later slices: the per-function budgets
-//! inside the world's per-tick budget (§4), draining in-flight calls on the
-//! old instance, and persistence of this state.
+//! The call path, crash recovery from the last good snapshot, and the
+//! world's per-tick fuel ceiling over per-function budgets (§4) are host
+//! concerns too and live in `world_function_host`; a crash never changes
+//! this mapping. Not here, and arriving with later slices: persistence of
+//! this state.
 
 use std::collections::BTreeMap;
 
