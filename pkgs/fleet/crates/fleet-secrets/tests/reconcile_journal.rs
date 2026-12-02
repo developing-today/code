@@ -26,11 +26,11 @@ use fleet_secrets::reconcile::contract::{
     EncryptedArtifactRef, EventKind, EventRecord, JournalPort, LogicalId, OutboxPort, PortError,
 };
 use fleet_secrets::reconcile::journal::{
-    AnchorPort, AnchorStatus, DeliveryReport, EncryptedJournal, FileFrameStore, GENESIS_DIGEST,
-    JournalConfig, JournalError, JournalKey, Keyring, MemAnchor, MemFrameStore, MemOutbox, MemSink,
-    MetadataRow, MetadataSink, NonceSource, OsNonceSource, SecrecyScan, append_then,
-    canonical_envelope, event_digest, parse_canonical_event, rebuild_projection, replay,
-    seal_frame,
+    AnchorPort, AnchorStatus, AppendOutcome, DeliveryReport, EncryptedJournal, FileFrameStore,
+    GENESIS_DIGEST, JournalConfig, JournalError, JournalKey, Keyring, MemAnchor, MemFrameStore,
+    MemOutbox, MemSink, MetadataRow, MetadataSink, NonceSource, OsNonceSource, SecrecyScan,
+    TailHead, append_then, canonical_envelope, event_digest, parse_canonical_event,
+    rebuild_projection, recover_torn_tail, replay, seal_frame,
 };
 
 const JID: &str = "journal-a";
@@ -382,7 +382,10 @@ fn canonical_event_golden() {
         Box::new(OsNonceSource),
     )
     .unwrap();
-    assert_eq!(journal.append_event(&record).unwrap(), 1);
+    assert_eq!(
+        journal.append_event(&record).unwrap(),
+        AppendOutcome::Authorized(1)
+    );
     assert_eq!(journal.events().unwrap()[0].event_digest, GOLDEN_DIGEST);
     assert_eq!(journal.head().unwrap().digest, GOLDEN_DIGEST);
 
@@ -562,16 +565,114 @@ fn torn_tail_is_quarantined_not_discarded() {
 }
 
 #[test]
+fn torn_tail_recovers_into_a_new_journal_against_the_anchor() {
+    let store = Arc::new(MemFrameStore::new());
+    let keyring = Keyring::new(key(1));
+    let journal = open_mem(&store, keyring.clone());
+    journal
+        .append_event(&rec("evt-1", EventKind::RunCreated))
+        .unwrap();
+    let first = store.snapshot();
+    journal
+        .append_event(&rec("evt-2", EventKind::WriteIntent))
+        .unwrap();
+    let events = journal.events().unwrap();
+    drop(journal);
+    let bytes = store.snapshot();
+    let torn = &bytes[..bytes.len() - 5];
+
+    // The anchor acknowledged event 1 only: event 2's append was cut.
+    let anchor = Arc::new(MemAnchor::new());
+    anchor
+        .acknowledge(&TailHead {
+            journal_id: JID.to_string(),
+            sequence: 1,
+            digest: events[0].event_digest.clone(),
+        })
+        .unwrap();
+    let recovery =
+        recover_torn_tail(JID, torn, &keyring, Some(&*anchor as &dyn AnchorPort)).unwrap();
+    assert_eq!(recovery.intact_prefix, first);
+    assert_eq!(recovery.quarantined_tail, torn[first.len()..].to_vec());
+    assert_eq!(
+        recovery.report.anchor,
+        AnchorStatus::Anchored {
+            anchored_sequence: 1,
+            unacknowledged_tail: 0
+        }
+    );
+
+    // The intact prefix opens as a new journal and work continues.
+    let fresh = Arc::new(MemFrameStore::new());
+    fresh.replace(recovery.intact_prefix.clone());
+    let resumed = open_anchored(&fresh, &anchor);
+    assert_eq!(
+        resumed
+            .append_event(&rec("evt-2", EventKind::WriteIntent))
+            .unwrap(),
+        AppendOutcome::Authorized(2)
+    );
+
+    // If the anchor had acknowledged the torn event, recovery fails
+    // closed: the journal must be restored, not truncated.
+    let ahead = Arc::new(MemAnchor::new());
+    ahead
+        .acknowledge(&TailHead {
+            journal_id: JID.to_string(),
+            sequence: 2,
+            digest: events[1].event_digest.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        recover_torn_tail(JID, torn, &keyring, Some(&*ahead as &dyn AnchorPort)),
+        Err(JournalError::RollbackDetected {
+            anchored: 2,
+            present: 1
+        })
+    );
+}
+
+#[test]
+fn a_second_writer_on_one_store_is_refused() {
+    let store = Arc::new(MemFrameStore::new());
+    let keyring = Keyring::new(key(1));
+    let first = open_mem(&store, keyring.clone());
+    let second = open_mem(&store, keyring.clone());
+    assert_eq!(
+        first
+            .append_event(&rec("evt-1", EventKind::RunCreated))
+            .unwrap(),
+        AppendOutcome::Authorized(1)
+    );
+    assert_eq!(
+        second.append_event(&rec("evt-2", EventKind::RunCreated)),
+        Err(JournalError::ConcurrentWriter)
+    );
+    assert_eq!(
+        replay(JID, &store.snapshot(), &keyring, None)
+            .unwrap()
+            .prefix_len(),
+        1
+    );
+}
+
+#[test]
 fn event_id_projection_is_unique() {
     let store = Arc::new(MemFrameStore::new());
     let keyring = Keyring::new(key(1));
     let journal = open_mem(&store, keyring.clone());
     let event = rec("evt-1", EventKind::HistoryIntent);
-    assert_eq!(journal.append_event(&event).unwrap(), 1);
+    assert_eq!(
+        journal.append_event(&event).unwrap(),
+        AppendOutcome::Authorized(1)
+    );
     let after_one = store.snapshot();
 
     // An identical repeat is an already-applied delivery.
-    assert_eq!(journal.append_event(&event).unwrap(), 1);
+    assert_eq!(
+        journal.append_event(&event).unwrap(),
+        AppendOutcome::AlreadyApplied(1)
+    );
     assert_eq!(journal.prefix_len().unwrap(), 1);
     assert_eq!(store.snapshot(), after_one);
 
@@ -626,7 +727,7 @@ fn nonce_reuse_is_refused() {
         journal
             .append_event(&rec("evt-2", EventKind::ItemObserved))
             .unwrap(),
-        2
+        AppendOutcome::Authorized(2)
     );
 
     // Replay rejects a reused (key, nonce) pair too.
@@ -671,7 +772,7 @@ fn key_rollover_and_missing_key_fail_closed() {
         journal
             .append_event(&rec("evt-2", EventKind::ItemObserved))
             .unwrap(),
-        2
+        AppendOutcome::Authorized(2)
     );
     drop(journal);
     let bytes = store.snapshot();
@@ -695,7 +796,7 @@ fn key_rollover_and_missing_key_fail_closed() {
     ));
 
     // Appending with an older key after rollover is a downgrade.
-    let backwards = Keyring::new(key(1)).with_retired(key(2));
+    let backwards = Keyring::new(key(1)).with_retired(key(2)).unwrap();
     let journal = open_mem(&store, backwards);
     assert_eq!(
         journal.append_event(&rec("evt-3", EventKind::ItemObserved)),
@@ -703,6 +804,28 @@ fn key_rollover_and_missing_key_fail_closed() {
     );
     let mut ring = Keyring::new(key(2));
     assert!(ring.rotate(key(1)).is_err());
+
+    // One AES key has one ID: no alias, no overwrite.
+    assert!(matches!(
+        Keyring::new(key(1)).with_retired(JournalKey::new(2, [1u8; 32])),
+        Err(JournalError::KeyConflict(2))
+    ));
+    assert!(matches!(
+        Keyring::new(key(1)).with_retired(JournalKey::new(1, [9u8; 32])),
+        Err(JournalError::KeyConflict(1))
+    ));
+    let mut ring = Keyring::new(key(1)).with_retired(key(2)).unwrap();
+    assert_eq!(
+        ring.rotate(JournalKey::new(2, [7u8; 32])),
+        Err(JournalError::KeyConflict(2))
+    );
+    assert_eq!(
+        ring.rotate(JournalKey::new(3, [1u8; 32])),
+        Err(JournalError::KeyConflict(3))
+    );
+    assert_eq!(ring.active_key_id(), 1);
+    ring.rotate(key(2)).unwrap();
+    assert_eq!(ring.active_key_id(), 2);
 
     // Key material never shows in Debug output.
     let shown = format!("{rolled:?} {:?}", key(1));
@@ -735,8 +858,16 @@ fn anchor_outage_blocks_effect_until_acknowledged() {
     assert_eq!(journal.prefix_len().unwrap(), 1);
     assert_eq!(anchor.latest(JID).unwrap().unwrap().sequence, 1);
 
+    // The same intent never authorizes a second effect, on this
+    // handle or after reopening.
+    assert!(append_then(&journal, &intent, |_| calls.set(calls.get() + 1)).is_err());
+    drop(journal);
+    let reopened = open_anchored(&store, &anchor);
+    assert!(append_then(&reopened, &intent, |_| calls.set(calls.get() + 1)).is_err());
+    assert_eq!(calls.get(), 1);
+
     // The anchor is monotonic.
-    let stale = fleet_secrets::reconcile::journal::TailHead {
+    let stale = TailHead {
         journal_id: JID.to_string(),
         sequence: 0,
         digest: GENESIS_DIGEST.to_string(),
@@ -823,6 +954,45 @@ fn outbox_dedups_keeps_pending_and_never_replays() {
 }
 
 #[test]
+fn outbox_rows_are_allowlisted_and_sequences_refine() {
+    let outbox = MemOutbox::new(SecrecyScan::none());
+    let free_text = MetadataRow {
+        event_id: "evt-1".to_string(),
+        run_id: "run-1".to_string(),
+        sequence: Some(1),
+        action: "password hunter2",
+        schema_version: 1,
+    };
+    assert!(matches!(
+        outbox.enqueue_row(free_text),
+        Err(JournalError::Schema(_))
+    ));
+
+    // A pending row without a sequence is refined by the verified one.
+    let event = rec("evt-1", EventKind::WriteAccepted);
+    outbox.enqueue(&event).unwrap();
+    let mut verified = MetadataRow::from_record(&event);
+    verified.sequence = Some(1);
+    outbox.enqueue_row(verified.clone()).unwrap();
+    // A later row without a sequence never erases it.
+    outbox.enqueue(&event).unwrap();
+    assert_eq!(outbox.rows().unwrap(), vec![verified.clone()]);
+    let sink = MemSink::new();
+    outbox.deliver(&sink).unwrap();
+    assert_eq!(sink.rows(), vec![verified.clone()]);
+
+    // The sink refines a provisional row the same way.
+    let sink = MemSink::new();
+    sink.receive(&MetadataRow::from_record(&event)).unwrap();
+    sink.receive(&verified).unwrap();
+    sink.receive(&MetadataRow::from_record(&event)).unwrap();
+    assert_eq!(sink.rows(), vec![verified.clone()]);
+    let mut moved = verified;
+    moved.sequence = Some(2);
+    assert!(sink.receive(&moved).is_err());
+}
+
+#[test]
 fn file_store_round_trip() {
     let dir = std::env::temp_dir().join(format!(
         "fleet-recon-journal-{}-{}",
@@ -848,6 +1018,11 @@ fn file_store_round_trip() {
     };
 
     let journal = open_file(keyring.clone());
+    #[cfg(unix)]
+    assert!(
+        FileFrameStore::open(&path).is_err(),
+        "a second writer opened a held journal file"
+    );
     journal
         .append_event(&rec("evt-1", EventKind::RunCreated))
         .unwrap();
@@ -862,7 +1037,7 @@ fn file_store_round_trip() {
         reopened
             .append_event(&rec("evt-3", EventKind::RunCompleted))
             .unwrap(),
-        3
+        AppendOutcome::Authorized(3)
     );
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(replay(JID, &bytes, &keyring, None).unwrap().prefix_len(), 3);

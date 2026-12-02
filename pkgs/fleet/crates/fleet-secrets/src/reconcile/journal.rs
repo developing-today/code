@@ -70,9 +70,18 @@
 //!    the journal with [`rebuild_projection`].
 //!
 //! Synthetic fixtures only: no provider calls, no live entrypoint,
-//! no SQL deployment. Plan-digest binding of intent/receipt events
-//! needs a field the step-1 [`EventRecord`] does not carry yet; that
-//! is a contract revision for step 1, not an edit here.
+//! no SQL deployment.
+//!
+//! **Envelope vs the pinned design schema.** The envelope here
+//! serializes exactly the step-1 [`EventRecord`] (event, run, kind,
+//! item, artifact ref) plus the chain fields. The design's proposed
+//! `reconciliation-event-v1.schema.json` additionally requires
+//! `action`/`outcome`, `occurred_at`, `causal_event_ids`,
+//! `plan_digest`, `scope_epoch_id`, actor/policy/mapping refs and
+//! more, which the step-1 contract does not carry. Aligning the two
+//! is a step-1 contract revision (a separate prerequisite change),
+//! after which this serializer and parser follow the revised record.
+//! Until then journals written here are synthetic fixtures only.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -172,6 +181,11 @@ pub enum JournalError {
     Anchor(String),
     /// A previous storage failure halted this handle; reopen it.
     Halted,
+    /// Key material conflicts with a key already in the ring: an ID
+    /// reused with other bytes, or the same bytes under a second ID.
+    KeyConflict(u32),
+    /// The store changed underneath this handle (another writer).
+    ConcurrentWriter,
 }
 
 impl std::fmt::Display for JournalError {
@@ -220,6 +234,18 @@ impl std::fmt::Display for JournalError {
             JournalError::Storage(why) => write!(f, "journal storage failure: {why}"),
             JournalError::Anchor(why) => write!(f, "journal anchor failure: {why}"),
             JournalError::Halted => write!(f, "journal halted after a failed append; reopen it"),
+            JournalError::KeyConflict(id) => {
+                write!(
+                    f,
+                    "journal key {id} conflicts with key material already held"
+                )
+            }
+            JournalError::ConcurrentWriter => {
+                write!(
+                    f,
+                    "journal store changed underneath this handle (concurrent writer)"
+                )
+            }
         }
     }
 }
@@ -292,8 +318,10 @@ pub fn validate_record(record: &EventRecord) -> Result<(), JournalError> {
     if !is_opaque_ref(&record.run_id) {
         return Err(JournalError::Schema("run_id is not an opaque reference"));
     }
-    if let Some(item) = &record.item
-        && !is_opaque_ref(item.as_str())
+    if record
+        .item
+        .as_ref()
+        .is_some_and(|item| !is_opaque_ref(item.as_str()))
     {
         return Err(JournalError::Schema("item is not an opaque reference"));
     }
@@ -638,13 +666,20 @@ impl Keyring {
     }
 
     /// Keep a retired key for decrypting older frames only.
-    pub fn with_retired(mut self, key: JournalKey) -> Keyring {
-        self.keys.entry(key.key_id).or_insert(key);
-        self
+    /// Refuses an ID already held with other bytes, and the same
+    /// bytes under a second ID (one AES key must have one ID, or
+    /// per-ID nonce tracking could miss a reuse).
+    pub fn with_retired(mut self, key: JournalKey) -> Result<Keyring, JournalError> {
+        if self.check_material(&key)? {
+            return Ok(self);
+        }
+        self.keys.insert(key.key_id, key);
+        Ok(self)
     }
 
     /// Roll over to a newer key. The new ID must be greater than the
-    /// current active ID; the old key stays for decryption.
+    /// current active ID and its material must not conflict with a
+    /// held key; the old key stays for decryption.
     pub fn rotate(&mut self, next: JournalKey) -> Result<(), JournalError> {
         if next.key_id <= self.active {
             return Err(JournalError::KeyDowngrade {
@@ -652,9 +687,30 @@ impl Keyring {
                 active: next.key_id,
             });
         }
+        let already_held = self.check_material(&next)?;
         self.active = next.key_id;
-        self.keys.insert(next.key_id, next);
+        if !already_held {
+            self.keys.insert(next.key_id, next);
+        }
         Ok(())
+    }
+
+    /// `Ok(true)` when exactly this key is already held, `Ok(false)`
+    /// when it is new, `Err` when its ID or bytes conflict.
+    fn check_material(&self, key: &JournalKey) -> Result<bool, JournalError> {
+        let mut held = false;
+        for (id, existing) in &self.keys {
+            let same_bytes = existing.key == key.key;
+            if *id == key.key_id {
+                if !same_bytes {
+                    return Err(JournalError::KeyConflict(key.key_id));
+                }
+                held = true;
+            } else if same_bytes {
+                return Err(JournalError::KeyConflict(key.key_id));
+            }
+        }
+        Ok(held)
     }
 
     pub fn active_key_id(&self) -> u32 {
@@ -741,9 +797,30 @@ struct ReplayedFrames {
     events: Vec<JournalEnvelope>,
     used_nonces: HashSet<(u32, [u8; 12])>,
     last_key_id: Option<u32>,
+    /// Bytes covered by intact frames.
+    intact_len: usize,
+    /// True when an incomplete final frame follows the intact ones.
+    torn_tail: bool,
 }
 
+/// Strict replay: a torn tail is an error.
 fn replay_frames(
+    journal_id: &str,
+    bytes: &[u8],
+    keyring: &Keyring,
+) -> Result<ReplayedFrames, JournalError> {
+    let frames = replay_frames_lenient(journal_id, bytes, keyring)?;
+    if frames.torn_tail {
+        return Err(JournalError::TornTail {
+            intact_events: frames.events.len() as u64,
+        });
+    }
+    Ok(frames)
+}
+
+/// Replay that stops at an incomplete final frame instead of
+/// failing; every other defect still fails.
+fn replay_frames_lenient(
     journal_id: &str,
     bytes: &[u8],
     keyring: &Keyring,
@@ -752,17 +829,17 @@ fn replay_frames(
         events: Vec::new(),
         used_nonces: HashSet::new(),
         last_key_id: None,
+        intact_len: 0,
+        torn_tail: false,
     };
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut offset = 0usize;
     while offset < bytes.len() {
         let expected = out.events.len() as u64 + 1;
-        let torn = JournalError::TornTail {
-            intact_events: out.events.len() as u64,
-        };
         let rest = &bytes[offset..];
         if rest.len() < FRAME_HEADER_LEN {
-            return Err(torn);
+            out.torn_tail = true;
+            break;
         }
         if rest[..4] != FRAME_MAGIC || rest[4] != FRAME_VERSION {
             return Err(JournalError::CorruptFrame { sequence: expected });
@@ -776,7 +853,8 @@ fn replay_frames(
             return Err(JournalError::CorruptFrame { sequence: expected });
         }
         if rest.len() < FRAME_HEADER_LEN + ct_len {
-            return Err(torn);
+            out.torn_tail = true;
+            break;
         }
         let ciphertext = &rest[FRAME_HEADER_LEN..FRAME_HEADER_LEN + ct_len];
         if sequence != expected {
@@ -785,9 +863,7 @@ fn replay_frames(
         let key = keyring
             .get(key_id)
             .ok_or(JournalError::KeyUnavailable(key_id))?;
-        if let Some(last) = out.last_key_id
-            && key_id < last
-        {
+        if let Some(last) = out.last_key_id.filter(|&last| key_id < last) {
             return Err(JournalError::KeyDowngrade {
                 last,
                 active: key_id,
@@ -829,6 +905,7 @@ fn replay_frames(
         out.last_key_id = Some(key_id);
         out.events.push(envelope);
         offset += FRAME_HEADER_LEN + ct_len;
+        out.intact_len = offset;
     }
     Ok(out)
 }
@@ -945,26 +1022,71 @@ pub fn replay(
     })
 }
 
+/// The split of a journal with an interrupted final append.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TornTailRecovery {
+    /// The verified intact frames, to be written to a *new* journal
+    /// file. Never truncate the original in place.
+    pub intact_prefix: Vec<u8>,
+    /// The incomplete final frame, kept as suspect evidence.
+    pub quarantined_tail: Vec<u8>,
+    /// Replay of the intact prefix, including its anchor status.
+    pub report: ReplayReport,
+}
+
+/// Recover from an interrupted append. Every intact frame must still
+/// verify (interior corruption fails as in [`replay`]), and the
+/// intact prefix is checked against the independent anchor: if the
+/// anchor acknowledged the torn event, recovery fails closed
+/// (`RollbackDetected`) and the journal must be restored instead.
+/// The caller writes `intact_prefix` to a fresh journal and keeps
+/// the original file, with its quarantined tail, as evidence.
+pub fn recover_torn_tail(
+    journal_id: &str,
+    bytes: &[u8],
+    keyring: &Keyring,
+    anchor: Option<&dyn AnchorPort>,
+) -> Result<TornTailRecovery, JournalError> {
+    let frames = replay_frames_lenient(journal_id, bytes, keyring)?;
+    let status = check_anchor(journal_id, &frames.events, anchor)?;
+    let (intact, tail) = bytes.split_at(frames.intact_len.min(bytes.len()));
+    Ok(TornTailRecovery {
+        intact_prefix: intact.to_vec(),
+        quarantined_tail: tail.to_vec(),
+        report: ReplayReport {
+            events: frames.events,
+            anchor: status,
+        },
+    })
+}
+
 /// Durable byte storage for frames.
 pub trait FrameStore {
     /// Append `bytes` and make them durable (fsync) before returning.
     fn append_durable(&self, bytes: &[u8]) -> Result<(), PortError>;
     /// Every stored byte, in order.
     fn read_all(&self) -> Result<Vec<u8>, PortError>;
+    /// The stored length in bytes, used to detect another writer.
+    fn stored_len(&self) -> Result<u64, PortError> {
+        Ok(self.read_all()?.len() as u64)
+    }
 }
 
-/// A single append-only journal file, created 0600, appended with
-/// fsync after every frame. Creating it also fsyncs the directory.
-#[derive(Debug, Clone)]
+/// A single append-only journal file, created 0600 and held under
+/// an exclusive advisory lock (`flock`) for the store's lifetime, so
+/// a second writer cannot open it. Every frame is appended with
+/// fsync; creating the file also fsyncs its directory.
+#[derive(Debug)]
 pub struct FileFrameStore {
     path: PathBuf,
+    file: Mutex<std::fs::File>,
 }
 
 impl FileFrameStore {
     pub fn open(path: impl AsRef<Path>) -> Result<FileFrameStore, PortError> {
         let path = path.as_ref().to_path_buf();
         let mut options = OpenOptions::new();
-        options.create(true).append(true);
+        options.create(true).append(true).read(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -973,15 +1095,34 @@ impl FileFrameStore {
         let file = options
             .open(&path)
             .map_err(|_| PortError("journal file could not be opened".to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: flock on a descriptor owned by `file`, which
+            // outlives the call; no memory is passed.
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                return Err(PortError(
+                    "journal file is locked by another writer".to_string(),
+                ));
+            }
+        }
         file.sync_all()
             .map_err(|_| PortError("journal file could not be synced".to_string()))?;
-        if let Some(parent) = path.parent()
-            && let Ok(dir) = std::fs::File::open(parent)
+        #[cfg(unix)]
         {
-            dir.sync_all()
+            let parent = match path.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+                _ => PathBuf::from("."),
+            };
+            std::fs::File::open(&parent)
+                .and_then(|dir| dir.sync_all())
                 .map_err(|_| PortError("journal directory could not be synced".to_string()))?;
         }
-        Ok(FileFrameStore { path })
+        Ok(FileFrameStore {
+            path,
+            file: Mutex::new(file),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -991,10 +1132,10 @@ impl FileFrameStore {
 
 impl FrameStore for FileFrameStore {
     fn append_durable(&self, bytes: &[u8]) -> Result<(), PortError> {
-        let mut file = OpenOptions::new()
-            .append(true)
-            .open(&self.path)
-            .map_err(|_| PortError("journal file could not be opened".to_string()))?;
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| PortError("journal file lock poisoned".to_string()))?;
         file.write_all(bytes)
             .and_then(|_| file.sync_all())
             .map_err(|_| PortError("journal append or fsync failed".to_string()))
@@ -1008,6 +1149,12 @@ impl FrameStore for FileFrameStore {
             .map_err(|_| PortError("journal file could not be read".to_string()))?;
         Ok(bytes)
     }
+
+    fn stored_len(&self) -> Result<u64, PortError> {
+        std::fs::metadata(&self.path)
+            .map(|m| m.len())
+            .map_err(|_| PortError("journal file could not be read".to_string()))
+    }
 }
 
 impl<T: FrameStore + ?Sized> FrameStore for std::sync::Arc<T> {
@@ -1017,6 +1164,10 @@ impl<T: FrameStore + ?Sized> FrameStore for std::sync::Arc<T> {
 
     fn read_all(&self) -> Result<Vec<u8>, PortError> {
         (**self).read_all()
+    }
+
+    fn stored_len(&self) -> Result<u64, PortError> {
+        (**self).stored_len()
     }
 }
 
@@ -1187,6 +1338,13 @@ struct JournalState {
     last_key_id: Option<u32>,
     anchored_through: u64,
     halted: bool,
+    /// Stored bytes this handle has verified or written.
+    byte_len: u64,
+    /// Event IDs whose append already returned an authorizing
+    /// outcome through this handle. Events replayed at open are
+    /// included: whether their effect ran is unknown here, so a
+    /// repeat must reconcile, never re-run the effect.
+    authorized: HashSet<String>,
 }
 
 /// The encrypted append-only journal: the step-5 [`JournalPort`].
@@ -1239,6 +1397,11 @@ impl EncryptedJournal {
             .enumerate()
             .map(|(i, e)| (e.record.event_id.clone(), i))
             .collect();
+        let authorized = frames
+            .events
+            .iter()
+            .map(|e| e.record.event_id.clone())
+            .collect();
         Ok(EncryptedJournal {
             journal_id: config.journal_id,
             store: config.store,
@@ -1253,6 +1416,8 @@ impl EncryptedJournal {
                 last_key_id: frames.last_key_id,
                 anchored_through,
                 halted: false,
+                byte_len: bytes.len() as u64,
+                authorized,
             }),
         })
     }
@@ -1290,12 +1455,16 @@ impl EncryptedJournal {
         Ok(())
     }
 
-    /// Append one event and return its sequence (the durable prefix
-    /// length it landed at). A repeated identical event is an
-    /// already-applied delivery: no new frame, its old sequence. An
-    /// `Ok` means the frame is fsynced and, with an anchor, that the
-    /// anchor acknowledged it.
-    pub fn append_event(&self, record: &EventRecord) -> Result<u64, JournalError> {
+    /// Append one event. [`AppendOutcome::Authorized`] means the
+    /// frame is fsynced, any anchor acknowledged it, and this is the
+    /// first time this handle reports it: the guarded effect may run
+    /// once. A repeated identical event is an already-applied
+    /// delivery: no new frame, no new sequence, and
+    /// [`AppendOutcome::AlreadyApplied`] — its effect must be
+    /// reconciled, never run again. The one exception is a retry
+    /// after this handle failed to anchor the event: that retry is
+    /// the first authorizing outcome, since no effect could have run.
+    pub fn append_event(&self, record: &EventRecord) -> Result<AppendOutcome, JournalError> {
         validate_record(record)?;
         let mut state = self.lock()?;
         if state.halted {
@@ -1310,15 +1479,17 @@ impl EncryptedJournal {
                 return Err(JournalError::DuplicateEventId);
             }
             self.ensure_anchored(&mut state)?;
-            return Ok(index as u64 + 1);
+            let sequence = index as u64 + 1;
+            if state.authorized.insert(record.event_id.clone()) {
+                return Ok(AppendOutcome::Authorized(sequence));
+            }
+            return Ok(AppendOutcome::AlreadyApplied(sequence));
         }
         let key = self
             .keyring
             .active_key()
             .ok_or(JournalError::KeyUnavailable(self.keyring.active_key_id()))?;
-        if let Some(last) = state.last_key_id
-            && key.key_id < last
-        {
+        if let Some(last) = state.last_key_id.filter(|&last| key.key_id < last) {
             return Err(JournalError::KeyDowngrade {
                 last,
                 active: key.key_id,
@@ -1350,10 +1521,19 @@ impl EncryptedJournal {
         let mut plaintext = canonical.into_bytes();
         plaintext.push(b'\n');
         let frame = seal_frame(&self.journal_id, key, sequence, nonce, &plaintext)?;
+        let stored = self
+            .store
+            .stored_len()
+            .map_err(|e| JournalError::Storage(e.0))?;
+        if stored != state.byte_len {
+            state.halted = true;
+            return Err(JournalError::ConcurrentWriter);
+        }
         if let Err(e) = self.store.append_durable(&frame) {
             state.halted = true;
             return Err(JournalError::Storage(e.0));
         }
+        state.byte_len += frame.len() as u64;
         state.used_nonces.insert((key.key_id, nonce));
         state.last_key_id = Some(key.key_id);
         let index = state.events.len();
@@ -1366,7 +1546,8 @@ impl EncryptedJournal {
             record: record.clone(),
         });
         self.ensure_anchored(&mut state)?;
-        Ok(sequence)
+        state.authorized.insert(record.event_id.clone());
+        Ok(AppendOutcome::Authorized(sequence))
     }
 
     /// Every verified event, in sequence order.
@@ -1389,9 +1570,35 @@ impl EncryptedJournal {
     }
 }
 
+/// What one append did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendOutcome {
+    /// Durable (and anchored, with an anchor) for the first time:
+    /// the guarded effect may run once.
+    Authorized(u64),
+    /// Already applied at this sequence: reconcile, do not re-run.
+    AlreadyApplied(u64),
+}
+
+impl AppendOutcome {
+    pub fn sequence(&self) -> u64 {
+        match self {
+            AppendOutcome::Authorized(seq) | AppendOutcome::AlreadyApplied(seq) => *seq,
+        }
+    }
+}
+
 impl JournalPort for EncryptedJournal {
+    /// Only an authorizing outcome is `Ok`; an already-applied
+    /// repeat is an error, so [`append_then`] never runs a second
+    /// effect for one intent.
     fn append(&self, event: &EventRecord) -> Result<u64, PortError> {
-        Ok(self.append_event(event)?)
+        match self.append_event(event)? {
+            AppendOutcome::Authorized(seq) => Ok(seq),
+            AppendOutcome::AlreadyApplied(seq) => Err(PortError(format!(
+                "journal event already applied at sequence {seq}; reconcile its effect"
+            ))),
+        }
     }
 
     fn prefix_len(&self) -> Result<u64, PortError> {
@@ -1443,6 +1650,14 @@ impl MetadataRow {
         }
     }
 
+    /// True when both rows describe the same event (sequence aside).
+    pub fn same_identity(&self, other: &MetadataRow) -> bool {
+        self.event_id == other.event_id
+            && self.run_id == other.run_id
+            && self.action == other.action
+            && self.schema_version == other.schema_version
+    }
+
     /// Canonical bytes of the row (sorted keys), used for equality
     /// and canary scanning.
     pub fn canonical_bytes(&self) -> Vec<u8> {
@@ -1459,6 +1674,34 @@ impl MetadataRow {
         }
         out.into_bytes()
     }
+}
+
+/// Check a metadata row against the index allowlist.
+pub fn validate_row(row: &MetadataRow) -> Result<(), JournalError> {
+    if !is_opaque_ref(&row.event_id) || !is_opaque_ref(&row.run_id) {
+        return Err(JournalError::Schema(
+            "metadata row identifiers are not opaque",
+        ));
+    }
+    if parse_event_kind(row.action).is_none() {
+        return Err(JournalError::Schema(
+            "metadata row action is not a schema-v1 kind",
+        ));
+    }
+    if row.schema_version != EVENT_SCHEMA_VERSION {
+        return Err(JournalError::UnsupportedSchema(u64::from(
+            row.schema_version,
+        )));
+    }
+    if row
+        .sequence
+        .is_some_and(|seq| seq == 0 || seq > MAX_SAFE_INTEGER)
+    {
+        return Err(JournalError::Schema(
+            "metadata row sequence is out of range",
+        ));
+    }
+    Ok(())
 }
 
 /// Rebuild the metadata projection from verified journal events.
@@ -1516,6 +1759,9 @@ impl MemSink {
 }
 
 impl MetadataSink for MemSink {
+    /// Deduplicates by event ID. A verified sequence refines a stored
+    /// row that had none; a known sequence is never replaced by none;
+    /// a conflicting row for the same ID is refused.
     fn receive(&self, row: &MetadataRow) -> Result<(), PortError> {
         if self.down.lock().map(|d| *d).unwrap_or(true) {
             return Err(PortError("metadata sink unavailable".to_string()));
@@ -1524,7 +1770,18 @@ impl MetadataSink for MemSink {
             .rows
             .lock()
             .map_err(|_| PortError("sink lock poisoned".to_string()))?;
-        if rows.contains_key(&row.event_id) {
+        if let Some(existing) = rows.get_mut(&row.event_id) {
+            let conflicting = !existing.same_identity(row)
+                || matches!((existing.sequence, row.sequence), (Some(a), Some(b)) if a != b);
+            if conflicting {
+                return Err(PortError(
+                    "metadata sink row conflicts with event ID".to_string(),
+                ));
+            }
+            if existing.sequence.is_none() && row.sequence.is_some() {
+                existing.sequence = row.sequence;
+                return Ok(());
+            }
             if let Ok(mut d) = self.duplicates.lock() {
                 *d += 1;
             }
@@ -1571,31 +1828,32 @@ impl MemOutbox {
             .map_err(|_| JournalError::Storage("outbox lock poisoned".to_string()))
     }
 
-    /// Enqueue one projected row. The same event ID with the same
-    /// row is deduplicated; with a different row it is refused.
+    /// Enqueue one projected row. The action must be a schema-v1
+    /// event kind and the IDs opaque references. The same event ID
+    /// with the same row is deduplicated (a verified sequence
+    /// refines a pending row that had none, never the reverse); a
+    /// conflicting row is refused.
     pub fn enqueue_row(&self, row: MetadataRow) -> Result<(), JournalError> {
-        if !is_opaque_ref(&row.event_id) || !is_opaque_ref(&row.run_id) {
-            return Err(JournalError::Schema(
-                "metadata row identifiers are not opaque",
-            ));
-        }
+        validate_row(&row)?;
         if self.secrecy.contains_secret(&row.canonical_bytes()) {
             return Err(JournalError::SecretCanary);
         }
         let mut state = self.lock()?;
-        if let Some((existing, _)) = state.rows.get(&row.event_id) {
-            let same = existing.event_id == row.event_id
-                && existing.run_id == row.run_id
-                && existing.action == row.action
-                && existing.schema_version == row.schema_version
-                && (existing.sequence.is_none()
-                    || row.sequence.is_none()
-                    || existing.sequence == row.sequence);
-            return if same {
-                Ok(())
-            } else {
-                Err(JournalError::DuplicateEventId)
-            };
+        if let Some((existing, delivered)) = state.rows.get_mut(&row.event_id) {
+            if !existing.same_identity(&row) {
+                return Err(JournalError::DuplicateEventId);
+            }
+            match (existing.sequence, row.sequence) {
+                (Some(a), Some(b)) if a != b => return Err(JournalError::DuplicateEventId),
+                (None, Some(b)) => {
+                    existing.sequence = Some(b);
+                    // The sink holds the provisional row; send the
+                    // refinement too (the sink deduplicates).
+                    *delivered = false;
+                }
+                _ => {}
+            }
+            return Ok(());
         }
         state.order.push(row.event_id.clone());
         state.rows.insert(row.event_id.clone(), (row, false));
