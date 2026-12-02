@@ -141,10 +141,10 @@
       "does": "The fleet's own relay for remote desktop commands, in place of the vendor's metered one.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "desktop-commander-worker-publish.yml",
-      "address": "https://desktop-commander.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "workflow": "desktop-commander-auto-release.yml",
+      "address": "https://commander.security.cab",
+      "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "45b22063b942ecfb5e00a58c23e3a48f39f3102f"
     },
     {
       "name": "fleet-hosted",
