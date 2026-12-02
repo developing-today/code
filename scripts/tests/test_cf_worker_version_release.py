@@ -35,13 +35,16 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         self.wrangler_log = self.tmp / "wrangler.jsonl"
         self.curl_log = self.tmp / "curl.jsonl"
         self.github_output = self.tmp / "github-output"
+        self.events_log = self.tmp / "events.jsonl"
         self.wrangler = self.tmp / "wrangler"
         self.curl = self.tmp / "curl"
         self.wrangler.write_text(
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
             "args = sys.argv[1:]\n"
+            "record = {'tool': 'wrangler', 'args': args}\n"
             "with open(os.environ['WRANGLER_LOG'], 'a') as f: f.write(json.dumps(args) + '\\n')\n"
+            "with open(os.environ['EVENT_LOG'], 'a') as f: f.write(json.dumps(record) + '\\n')\n"
             "if args[:2] == ['deployments', 'list']:\n"
             " print('Active deployment\\n" + OLD_VERSION + " 100%')\n"
             "elif args[:2] == ['versions', 'upload']:\n"
@@ -57,7 +60,9 @@ class VersionReleaseFixtureTest(unittest.TestCase):
             "import json, os, sys\n"
             "args = sys.argv[1:]\n"
             "header = next((x for x in args if x.startswith('Cloudflare-Workers-Version-Overrides:')), '')\n"
+            "record = {'tool': 'curl', 'override': bool(header), 'args': args}\n"
             "with open(os.environ['CURL_LOG'], 'a') as f: f.write(json.dumps({'override': bool(header), 'args': args}) + '\\n')\n"
+            "with open(os.environ['EVENT_LOG'], 'a') as f: f.write(json.dumps(record) + '\\n')\n"
             "if os.environ.get('CURL_MODE') == 'candidate-mismatch' and header:\n"
             " print(json.dumps({'ok': True, 'service': 'github-ci', 'version': os.environ['OLD_COMMIT']}))\n"
             "elif os.environ.get('CURL_MODE') == 'post-promote-mismatch' and not header:\n"
@@ -73,6 +78,7 @@ class VersionReleaseFixtureTest(unittest.TestCase):
             {
                 "WRANGLER_LOG": str(self.wrangler_log),
                 "CURL_LOG": str(self.curl_log),
+                "EVENT_LOG": str(self.events_log),
                 "OLD_COMMIT": OLD_COMMIT,
                 "MERGE_COMMIT": MERGE_COMMIT,
                 "CURL_MODE": mode,
@@ -96,6 +102,9 @@ class VersionReleaseFixtureTest(unittest.TestCase):
     def wrangler_calls(self):
         return [json.loads(line) for line in self.wrangler_log.read_text().splitlines()]
 
+    def events(self):
+        return [json.loads(line) for line in self.events_log.read_text().splitlines()]
+
     def test_success_stages_zero_then_checks_exact_sha_then_promotes(self):
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -105,6 +114,10 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         checks = [json.loads(line) for line in self.curl_log.read_text().splitlines()]
         self.assertTrue(checks[0]["override"], "candidate health must use a version override")
         self.assertLess(stage, promote)
+        events = self.events()
+        candidate_gate = next(i for i, item in enumerate(events) if item["tool"] == "curl" and item["override"])
+        promote_event = next(i for i, item in enumerate(events) if item["tool"] == "wrangler" and CANDIDATE_VERSION + "@100" in item["args"])
+        self.assertLess(candidate_gate, promote_event, "the exact-SHA gate must precede 100% promotion")
         self.assertEqual(len(checks), 2, "candidate and post-promotion health are both checked")
         outputs = self.github_output.read_text()
         self.assertIn("deployed_commit=" + MERGE_COMMIT, outputs)
@@ -117,6 +130,10 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         self.assertTrue(any(args[:2] == ["versions", "deploy"] and CANDIDATE_VERSION + "@0" in args for args in calls))
         self.assertTrue(any(args[:2] == ["versions", "deploy"] and args[2] == OLD_VERSION + "@100" for args in calls))
         self.assertFalse(any(args[:2] == ["versions", "deploy"] and CANDIDATE_VERSION + "@100" in args for args in calls))
+        events = self.events()
+        failed_gate = max(i for i, item in enumerate(events) if item["tool"] == "curl" and item["override"])
+        rollback = next(i for i, item in enumerate(events) if i > failed_gate and item["tool"] == "wrangler" and OLD_VERSION + "@100" in item["args"])
+        self.assertLess(failed_gate, rollback, "a failed candidate check restores the prior serving version")
 
     def test_post_promotion_mismatch_rolls_back(self):
         result = self.run_helper(mode="post-promote-mismatch")
@@ -141,10 +158,13 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
         self.assertIn(".github/scripts/cf-worker-version-release.sh", generic)
         self.assertNotIn("npx wrangler deploy --var", github_ci)
 
-    def test_github_ci_push_path_calls_shared_versions_release(self):
+    def test_github_ci_push_path_calls_exact_version_release(self):
         github_ci = GITHUB_CI_WORKFLOW.read_text()
+        generic = GENERIC_WORKFLOW.read_text()
         self.assertRegex(github_ci, r'paths:[\s\S]*?"pkgs/github-ci/worker/\*\*"')
-        self.assertIn("VERSION:${GITHUB_SHA}", github_ci + GENERIC_WORKFLOW.read_text())
+        self.assertIn("--commit \"$GITHUB_SHA\"", github_ci)
+        self.assertIn("--health-url \"$VERSION_URL\"", generic)
+        self.assertIn("VERSION:${GITHUB_SHA}", generic)
 
 
 if __name__ == "__main__":

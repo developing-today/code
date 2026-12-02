@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+#
+# Upload, stage, health-check, and promote one Cloudflare Worker version.
+#
+# Command line (all options required):
+#   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
+#     --wrangler-bin PATH --curl-bin PATH --github-output PATH \
+#     [--attempts N] [--delay-seconds N]
+#
+# Defaults: --attempts 20, --delay-seconds 6. Unknown, duplicate,
+# missing, or malformed arguments exit 2 before any subprocess, network
+# request, file write, or deployment. This script handles an existing
+# deployment only; first-deploy bootstrap remains an explicit workflow
+# path because there is no prior serving version to preserve.
+
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
+  --wrangler-bin PATH --curl-bin PATH --github-output PATH \
+  [--attempts N] [--delay-seconds N]
+EOF
+}
+
+usage_error() {
+  printf 'cf-worker-version-release.sh: %s\n' "$1" >&2
+  usage
+  exit 2
+}
+
+worker=""
+commit=""
+health_url=""
+wrangler_bin=""
+curl_bin=""
+github_output=""
+attempts="20"
+delay_seconds="6"
+seen_worker=false
+seen_commit=false
+seen_health_url=false
+seen_wrangler_bin=false
+seen_curl_bin=false
+seen_github_output=false
+seen_attempts=false
+seen_delay=false
+
+while (($#)); do
+  option="$1"
+  if [[ "$option" == *=* ]]; then
+    usage_error "--opt=value is not supported: $option"
+  fi
+  case "$option" in
+    --worker|--commit|--health-url|--wrangler-bin|--curl-bin|--github-output|--attempts|--delay-seconds)
+      if (($# < 2)); then
+        usage_error "missing value for $option"
+      fi
+      value="$2"
+      case "$option" in
+        --worker)
+          [[ "$seen_worker" == false ]] || usage_error "duplicate --worker"
+          worker="$value"; seen_worker=true ;;
+        --commit)
+          [[ "$seen_commit" == false ]] || usage_error "duplicate --commit"
+          commit="$value"; seen_commit=true ;;
+        --health-url)
+          [[ "$seen_health_url" == false ]] || usage_error "duplicate --health-url"
+          health_url="$value"; seen_health_url=true ;;
+        --wrangler-bin)
+          [[ "$seen_wrangler_bin" == false ]] || usage_error "duplicate --wrangler-bin"
+          wrangler_bin="$value"; seen_wrangler_bin=true ;;
+        --curl-bin)
+          [[ "$seen_curl_bin" == false ]] || usage_error "duplicate --curl-bin"
+          curl_bin="$value"; seen_curl_bin=true ;;
+        --github-output)
+          [[ "$seen_github_output" == false ]] || usage_error "duplicate --github-output"
+          github_output="$value"; seen_github_output=true ;;
+        --attempts)
+          [[ "$seen_attempts" == false ]] || usage_error "duplicate --attempts"
+          attempts="$value"; seen_attempts=true ;;
+        --delay-seconds)
+          [[ "$seen_delay" == false ]] || usage_error "duplicate --delay-seconds"
+          delay_seconds="$value"; seen_delay=true ;;
+      esac
+      shift 2 ;;
+    *)
+      usage_error "unexpected argument: $option" ;;
+  esac
+done
+
+[[ "$seen_worker" == true ]] || usage_error "missing required --worker"
+[[ "$seen_commit" == true ]] || usage_error "missing required --commit"
+[[ "$seen_health_url" == true ]] || usage_error "missing required --health-url"
+[[ "$seen_wrangler_bin" == true ]] || usage_error "missing required --wrangler-bin"
+[[ "$seen_curl_bin" == true ]] || usage_error "missing required --curl-bin"
+[[ "$seen_github_output" == true ]] || usage_error "missing required --github-output"
+[[ "$worker" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || usage_error "invalid worker name"
+[[ "$commit" =~ ^[0-9a-fA-F]{40}$ ]] || usage_error "commit must be a full 40-character SHA"
+[[ "$health_url" =~ ^https://[^[:space:]]+$ ]] || usage_error "health URL must be an HTTPS URL without whitespace"
+[[ "$attempts" =~ ^[1-9][0-9]*$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
+[[ "$delay_seconds" =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
+[[ -x "$wrangler_bin" ]] || usage_error "wrangler binary is not executable"
+[[ -x "$curl_bin" ]] || usage_error "curl binary is not executable"
+
+version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+list_output="$("$wrangler_bin" deployments list 2>/dev/null)" || {
+  echo "$worker: cannot read the current deployment; refusing to upload" >&2
+  exit 1
+}
+previous="$(printf '%s\n' "$list_output" | grep -oE "$version_pattern" | head -n 1 || true)"
+if [[ -z "$previous" ]]; then
+  echo "$worker: no current deployment; use the explicit first-deploy bootstrap path" >&2
+  exit 1
+fi
+
+upload_output="$("$wrangler_bin" versions upload \
+  --tag "gha-${commit:0:12}" \
+  --message "GHA deploy $commit" \
+  --var "VERSION:$commit" 2>/dev/null)" || {
+  echo "$worker: version upload failed; the serving deployment is unchanged" >&2
+  exit 1
+}
+candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
+if [[ -z "$candidate" ]]; then
+  echo "$worker: version upload returned no version id; the serving deployment is unchanged" >&2
+  exit 1
+fi
+
+restore_previous() {
+  local reason="$1"
+  if ! "$wrangler_bin" versions deploy "${previous}@100" --yes \
+    --message "restore previous version after $reason" >/dev/null 2>&1; then
+    echo "$worker: restore command failed; the staged deployment still assigns 100% to the previous version" >&2
+  fi
+}
+
+if ! "$wrangler_bin" versions deploy "${previous}@100" "${candidate}@0" --yes \
+  --message "stage $commit at 0 percent before health gate" >/dev/null 2>&1; then
+  restore_previous "staging failure"
+  echo "$worker: could not stage candidate at 0 percent; no candidate traffic was promoted" >&2
+  exit 1
+fi
+
+reported_version() {
+  local body
+  body="$("$curl_bin" -fsS --max-time 10 \
+    --header "Cloudflare-Workers-Version-Overrides: ${worker}=\"${candidate}\"" \
+    "$health_url" 2>/dev/null)" || return 1
+  printf '%s' "$body" | python3 -c 'import json,sys; value=json.load(sys.stdin); print(value.get("version", "") if isinstance(value, dict) else "")' 2>/dev/null
+}
+
+healthy=false
+for ((attempt = 1; attempt <= attempts; attempt++)); do
+  observed="$(reported_version || true)"
+  if [[ "$observed" == "$commit" ]]; then
+    healthy=true
+    break
+  fi
+  if ((attempt < attempts && delay_seconds > 0)); then
+    sleep "$delay_seconds"
+  fi
+done
+if [[ "$healthy" != true ]]; then
+  restore_previous "candidate health gate failure"
+  echo "$worker: candidate /version did not report the merge SHA; previous version remains at 100%" >&2
+  exit 1
+fi
+
+if ! "$wrangler_bin" versions deploy "${candidate}@100" --yes \
+  --message "promote health-verified $commit" >/dev/null 2>&1; then
+  restore_previous "promotion failure"
+  echo "$worker: candidate promotion failed; previous version restored" >&2
+  exit 1
+fi
+
+healthy=false
+for ((attempt = 1; attempt <= attempts; attempt++)); do
+  body="$("$curl_bin" -fsS --max-time 10 "$health_url" 2>/dev/null || true)"
+  observed="$(printf '%s' "$body" | python3 -c 'import json,sys; value=json.load(sys.stdin); print(value.get("version", "") if isinstance(value, dict) else "")' 2>/dev/null || true)"
+  if [[ "$observed" == "$commit" ]]; then
+    healthy=true
+    break
+  fi
+  if ((attempt < attempts && delay_seconds > 0)); then
+    sleep "$delay_seconds"
+  fi
+done
+if [[ "$healthy" != true ]]; then
+  restore_previous "post-promotion health failure"
+  echo "$worker: normal /version route did not report the merge SHA; previous version restored" >&2
+  exit 1
+fi
+
+{
+  printf 'version_id=%s\n' "$candidate"
+  printf 'deployed_commit=%s\n' "$commit"
+} >> "$github_output"
+printf '%s: promoted version %s after exact commit health gate\n' "$worker" "$candidate"

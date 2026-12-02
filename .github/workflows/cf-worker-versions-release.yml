@@ -1,19 +1,16 @@
 name: cf-worker versions release
 
-# CF-1 (#14941, programme #14866): the versions deploy standard of
-# doc/2026-11-25_design_cloudflare-first-migration.md §4, as one
-# parameterized workflow for the in-scope Workers that still deploy by
-# hand and have no bespoke release workflow of their own:
+# CF-1 (#14941, programme #14866): manual release and rollback surface
+# for the Workers on the versions deploy standard of
+# doc/2026-11-25_design_cloudflare-first-migration.md §4. The
+# github-ci Worker also has an automatic main-push workflow; both paths
+# use .github/scripts/cf-worker-version-release.sh.
 #
-#   github-ci, fleet-hosted, cold-store-rehydrator, fleet-git-rehost,
-#   lab-ops-hub, cf-container-hello, pm-dispatch-hosted,
-#   fleet-conductor-hosted
-#
-# Workers that already run a versions-style release workflow keep it
-# (message-bridge, voice-line, muse-agent-handoff, desktop-commander,
-# developing-today-backup, pm-console-edge, decision-events); this file
-# is the standard for the rest, and a Worker graduates to a bespoke
-# workflow by copying this one's shape.
+# Other workers already have bespoke release workflows (message-bridge,
+# voice-line, muse-agent-handoff, desktop-commander,
+# developing-today-backup, pm-console-edge, decision-events). U6 moves
+# non-PM Workers onto an automatic, fail-closed main-push path one at a
+# time; this manual workflow remains the controlled rollback surface.
 #
 # The standard, per run:
 #   1. build in Actions (npm ci / npm install in the Worker's own
@@ -25,13 +22,19 @@ name: cf-worker versions release
 #      so when no deployment exists the step bootstraps with a plain
 #      `wrangler deploy` (creates the Worker, serving at 100%) and the
 #      health gate below applies unchanged;
-#   3. record the currently-serving version id, then
-#      `wrangler versions deploy <new>@100`;
-#   4. health gate: the Worker's own public health marker must answer
-#      (table below) — on failure the previously-serving version is
-#      deployed back at 100% and the run fails;
-#   5. rollback is the same workflow with operation=rollback and the
-#      version id to put back: a version promotion, never a redeploy.
+#   3. keep the currently-serving version at 100% and stage the
+#      candidate at 0%;
+#   4. send an explicit version override to the Worker's public
+#      /version endpoint and require its response to equal the merge
+#      SHA before promoting the candidate to 100%; a failed check keeps
+#      the previous version at 100%;
+#   5. verify the normal route after promotion; restore the previous
+#      version if it fails. Manual rollback is a version promotion,
+#      never a redeploy.
+#
+# First release of an undeployed Worker remains an explicit bootstrap
+# exception: there is no previous version to retain. The release path
+# still verifies the exact deployed commit on /version before recording.
 #
 # A separate record job then writes the deploy state into
 # pm-stack/platform/workers.json (lastDeployedCommit, deploy, workflow)
@@ -155,40 +158,48 @@ jobs:
           WORKER: ${{ inputs.worker }}
         run: |
           set -euo pipefail
-          # dir | health URL | health marker (substring of the body)
+          # dir | bootstrap/rollback health URL | health marker | exact-version URL
           case "$WORKER" in
             github-ci)
               dir="pkgs/github-ci/worker"; build=""
               health_url="https://github-ci.developing-today.workers.dev/"
-              health_marker="github-ci worker ok" ;;
+              health_marker="github-ci worker ok"
+              version_url="https://github-ci.developing-today.workers.dev/version" ;;
             fleet-hosted)
               dir="pkgs/fleet/hosted-worker"; build=""
               health_url="https://fleet-hosted.developing-today.workers.dev/health"
-              health_marker='"ok"' ;;
+              health_marker='"ok"'
+              version_url="https://fleet-hosted.developing-today.workers.dev/version" ;;
             cold-store-rehydrator)
               dir="pkgs/cold-store-reaper/worker"; build="npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"
-              health_marker='"ok":true' ;;
+              health_marker='"ok":true'
+              version_url="https://cold-store-rehydrator.developing-today.workers.dev/version" ;;
             fleet-git-rehost)
               dir="infra/github-backup/rehost/worker"; build=""
               health_url="https://git.security.cab/"
-              health_marker="fleet-git-rehost" ;;
+              health_marker="fleet-git-rehost"
+              version_url="https://git.security.cab/version" ;;
             lab-ops-hub)
               dir="pkgs/lab-ops-hub"; build=""
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
-              health_marker="lab-ops-hub" ;;
+              health_marker="lab-ops-hub"
+              version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
             cf-container-hello)
               dir="pkgs/cf-container-hello"; build=""
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
-              health_marker="" ;;
+              health_marker=""
+              version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
             pm-dispatch-hosted)
               dir="pm-stack/dispatch-hosted"; build=""
               health_url="https://pm-dispatch-hosted.developing-today.workers.dev/health"
-              health_marker='"service":"pm-dispatch-hosted"' ;;
+              health_marker='"service":"pm-dispatch-hosted"'
+              version_url="https://pm-dispatch-hosted.developing-today.workers.dev/version" ;;
             fleet-conductor-hosted)
               dir="pkgs/fleet/conductor-hosted"; build=""
               health_url="https://fleet-conductor-hosted.developing-today.workers.dev/health"
-              health_marker='"service":"fleet-conductor-hosted"' ;;
+              health_marker='"service":"fleet-conductor-hosted"'
+              version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version" ;;
             *)
               echo "No table row for worker: $WORKER" >&2; exit 1 ;;
           esac
@@ -197,6 +208,7 @@ jobs:
             echo "build=$build"
             echo "health_url=$health_url"
             echo "health_marker=$health_marker"
+            echo "version_url=$version_url"
           } >> "$GITHUB_OUTPUT"
       - name: Install the Worker's toolchain
         if: steps.secrets.outputs.ready == 'true'
@@ -209,16 +221,28 @@ jobs:
             npm install --no-audit --no-fund
           fi
           if [ -x ./node_modules/.bin/wrangler ]; then
-            echo "WRANGLER=./node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+            wrangler_bin="$PWD/node_modules/.bin/wrangler"
           else
-            # fleet-git-rehost pins no wrangler of its own; use the
-            # estate's current pinned release (github-backup worker).
-            echo "WRANGLER=npx --yes wrangler@4.163.0" >> "$GITHUB_ENV"
+            # fleet-git-rehost pins no Wrangler of its own; use the
+            # estate's currently pinned release through this runner wrapper.
+            wrangler_bin="$RUNNER_TEMP/wrangler"
+            cat > "$wrangler_bin" <<'WRANGLER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec npx --yes wrangler@4.163.0 "$@"
+          WRANGLER
+            chmod +x "$wrangler_bin"
           fi
+          echo "WRANGLER_BIN=$wrangler_bin" >> "$GITHUB_ENV"
       - name: Build the Worker bundle
         if: steps.secrets.outputs.ready == 'true' && steps.row.outputs.build != ''
         working-directory: ${{ steps.row.outputs.dir }}
         run: ${{ steps.row.outputs.build }}
+      - name: Test the release gate fixtures
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_record_worker_deploy.py
       - name: Upload, deploy, and health-gate the version
         id: deploy
         if: steps.secrets.outputs.ready == 'true'
@@ -231,75 +255,53 @@ jobs:
           ROLLBACK_VERSION: ${{ inputs.version_id }}
           HEALTH_URL: ${{ steps.row.outputs.health_url }}
           HEALTH_MARKER: ${{ steps.row.outputs.health_marker }}
+          VERSION_URL: ${{ steps.row.outputs.version_url }}
         run: |
           set -euo pipefail
-          # The version serving now, so a failed health gate can put it
-          # back. Empty when the Worker has never been deployed.
-          previous="$($WRANGLER deployments list 2>/dev/null \
-            | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' \
+          previous="$("$WRANGLER_BIN" deployments list 2>/dev/null \
+            | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' \
             | head -n 1 || true)"
-          if [ "$OPERATION" = "rollback" ]; then
-            version_id="$ROLLBACK_VERSION"
-          else
-            # #15793: stamp the deployed commit as the VERSION var for
-            # the Workers whose /version route reads it (per-Worker
-            # slices; fleet-git-rehost landed first, cf-container-hello
-            # second, cold-store-rehydrator third, lab-ops-hub fourth,
-            # fleet-hosted fifth, pm-dispatch-hosted sixth (#16886),
-            # fleet-conductor-hosted seventh (#16851).
-            var_args=()
-            if [ "$WORKER" = "fleet-git-rehost" ] || [ "$WORKER" = "cf-container-hello" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            if [ "$WORKER" = "cold-store-rehydrator" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            if [ "$WORKER" = "lab-ops-hub" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            if [ "$WORKER" = "fleet-hosted" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            if [ "$WORKER" = "pm-dispatch-hosted" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            if [ "$WORKER" = "fleet-conductor-hosted" ]; then
-              var_args+=(--var "VERSION:${GITHUB_SHA}")
-            fi
-            bootstrapped=false
-            if [ -z "$previous" ]; then
-              # First release (#18233): `wrangler versions upload`
-              # cannot create a Worker ("You cannot upload a new
-              # version of a Worker that does not yet exist"), so
-              # bootstrap with a plain deploy — it creates the Worker
-              # with this version serving at 100%, and the health gate
-              # below applies unchanged. Later releases take the
-              # versions path.
-              deploy_log="$RUNNER_TEMP/deploy.log"
-              $WRANGLER deploy "${var_args[@]}" | tee "$deploy_log"
-              version_id="$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$deploy_log" | tail -n 1 || true)"
-              if [ -z "$version_id" ]; then
-                echo "wrangler deploy printed no version id" >&2
-                exit 1
-              fi
-              bootstrapped=true
-              echo "Bootstrapped ${WORKER}: first deploy created the Worker (version $version_id)." >> "$GITHUB_STEP_SUMMARY"
-            else
-              upload_log="$RUNNER_TEMP/upload.log"
-              upload_args=(--tag "gha-${GITHUB_SHA:0:12}" --message "GHA deploy $GITHUB_SHA (#14941)" "${var_args[@]}")
-              $WRANGLER versions upload "${upload_args[@]}" | tee "$upload_log"
-              version_id="$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$upload_log" | tail -n 1 || true)"
-              if [ -z "$version_id" ]; then
-                echo "wrangler versions upload printed no version id" >&2
-                exit 1
-              fi
-            fi
+          if [ "$OPERATION" = "deploy" ] && [ -n "$previous" ]; then
+            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+              --worker "$WORKER" \
+              --commit "$GITHUB_SHA" \
+              --health-url "$VERSION_URL" \
+              --wrangler-bin "$WRANGLER_BIN" \
+              --curl-bin "$(command -v curl)" \
+              --github-output "$GITHUB_OUTPUT"
+            exit 0
           fi
-          if [ "${bootstrapped:-false}" != "true" ]; then
-            $WRANGLER versions deploy "${version_id}@100" --yes \
-              --message "GHA $OPERATION $GITHUB_SHA (#14941)"
+          if [ "$OPERATION" = "deploy" ]; then
+            # First release (#18233): an undeployed Worker has no previous
+            # version to preserve and versions upload cannot create it.
+            # Bootstrap directly, then require the exact SHA on /version.
+            deploy_log="$RUNNER_TEMP/deploy.log"
+            "$WRANGLER_BIN" deploy --var "VERSION:${GITHUB_SHA}" | tee "$deploy_log"
+            version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deploy_log" | tail -n 1 || true)"
+            if [ -z "$version_id" ]; then
+              echo "wrangler deploy printed no version id" >&2
+              exit 1
+            fi
+            healthy=false
+            for _ in $(seq 1 20); do
+              body="$(curl -fsS --max-time 10 "$VERSION_URL" 2>/dev/null || true)"
+              version="$(printf '%s' "$body" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version", "") if isinstance(d, dict) else "")' 2>/dev/null || true)"
+              if [ "$version" = "$GITHUB_SHA" ]; then healthy=true; break; fi
+              sleep 6
+            done
+            if [ "$healthy" != true ]; then
+              echo "${WORKER} first-release health gate did not report $GITHUB_SHA at $VERSION_URL" >&2
+              exit 1
+            fi
+            echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "Bootstrapped ${WORKER} and verified exact commit $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          # Health gate: the Worker's own marker must answer.
+          # Rollback path: the requested historical version is promoted
+          # directly, then the existing public health marker is checked.
+          "$WRANGLER_BIN" versions deploy "${ROLLBACK_VERSION}@100" --yes \
+            --message "GHA rollback $WORKER to $ROLLBACK_VERSION"
           healthy=false
           for _ in $(seq 1 20); do
             body="$(curl -fsS --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
@@ -308,20 +310,16 @@ jobs:
             fi
             sleep 6
           done
-          if [ "$healthy" != "true" ]; then
-            echo "${WORKER} did not answer its health gate ($HEALTH_URL) as version $version_id" >&2
-            if [ -n "$previous" ] && [ "$previous" != "$version_id" ]; then
-              $WRANGLER versions deploy "${previous}@100" --yes \
-                --message "auto-restore after failed health gate, run $GITHUB_RUN_ID" || true
-              echo "Put the previous version ($previous) back at 100%." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$healthy" != true ]; then
+            echo "${WORKER} did not answer its rollback health gate ($HEALTH_URL) as version $ROLLBACK_VERSION" >&2
+            if [ -n "$previous" ] && [ "$previous" != "$ROLLBACK_VERSION" ]; then
+              "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
+                --message "auto-restore after failed rollback health gate, run $GITHUB_RUN_ID" || true
             fi
             exit 1
           fi
-          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
-          if [ "$OPERATION" = "deploy" ]; then
-            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          fi
-          echo "${WORKER} version $version_id is serving and answers $HEALTH_URL." >> "$GITHUB_STEP_SUMMARY"
+          echo "version_id=$ROLLBACK_VERSION" >> "$GITHUB_OUTPUT"
+          echo "${WORKER} rollback to $ROLLBACK_VERSION is healthy." >> "$GITHUB_STEP_SUMMARY"
 
   record:
     name: record the deploy in workers.json
