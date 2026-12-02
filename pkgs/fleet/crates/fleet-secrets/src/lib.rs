@@ -2112,6 +2112,10 @@ mod op;
 
 pub use op::{OpSource, OpStore, OpTokenRunner};
 
+pub mod model;
+pub mod provider;
+pub mod reconcile;
+
 #[cfg(test)]
 use op::op_token_from;
 
