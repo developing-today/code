@@ -144,6 +144,12 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             json,
         } => import_act(&root, &file, &source, actor, json).await,
         HostCommand::Drill { root, world, json } => drill_act(&root, &world, json).await,
+        HostCommand::DrillStatus {
+            root,
+            world,
+            max_age,
+            json,
+        } => drill_status_act(&root, world.as_deref(), &max_age, json),
         HostCommand::Snapshots {
             root,
             world,
@@ -448,6 +454,64 @@ fn drill_line(report: &id_worlds::host_drill::DrillReport) -> String {
         record.world,
         record.journal_identical,
         report.record_path.display(),
+    )
+}
+
+/// Print the missing-success alarm for `root` (one world, or every world
+/// the host file records) and fail when any of them is stale, naming the
+/// stale worlds. Reads only; never runs a drill.
+fn drill_status_act(
+    root: &std::path::Path,
+    world: Option<&str>,
+    max_age: &str,
+    json: bool,
+) -> Result<()> {
+    let max_age_secs = parse_duration_secs(max_age).context("--max-age")?;
+    let now = id_worlds::host_drill::now_secs();
+    let statuses = id_worlds::host_drill::drill_status(root, world, now, max_age_secs)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&statuses)?);
+    } else {
+        for status in &statuses {
+            print!("{}", drill_status_line(status, now));
+        }
+    }
+    let stale: Vec<&str> = statuses
+        .iter()
+        .filter(|status| !status.fresh)
+        .map(|status| status.world.as_str())
+        .collect();
+    if stale.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "no passing restore drill within {max_age} for: {}",
+            stale.join(", ")
+        )
+    }
+}
+
+/// `drill-status <world> <fresh|stale> last-pass=<age|never>
+/// last-attempt=<age|never>[ <pass|fail>]`, ages as whole seconds before
+/// `now` (`0s` for a record stamped after `now`).
+fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -> String {
+    let age = |at: Option<u64>| {
+        at.map_or_else(
+            || "never".to_owned(),
+            |at| format!("{}s", now.saturating_sub(at)),
+        )
+    };
+    let verdict = if status.fresh { "fresh" } else { "stale" };
+    let outcome = match status.last_attempt_outcome {
+        Some(id_worlds::host_drill::DrillOutcome::Pass) => " pass",
+        Some(id_worlds::host_drill::DrillOutcome::Fail) => " fail",
+        None => "",
+    };
+    format!(
+        "drill-status {} {verdict} last-pass={} last-attempt={}{outcome}\n",
+        status.world,
+        age(status.last_pass_at_secs),
+        age(status.last_attempt_at_secs),
     )
 }
 
@@ -1229,6 +1293,31 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, vec![".drills.jsonl".to_owned(), "w".to_owned()]);
+
+        // The missing-success alarm (#13744 slice 2) reads that record:
+        // fresh inside the window, stale past it, and an unknown world is
+        // refused rather than reported.
+        let drilled_at = 1_700_000_001;
+        let fresh = host_drill::drill_status(root.path(), None, drilled_at + 60, 3_600).unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert!(fresh[0].fresh);
+        assert_eq!(fresh[0].last_pass_at_secs, Some(drilled_at));
+        let stale =
+            host_drill::drill_status(root.path(), Some("w"), drilled_at + 3_601, 3_600).unwrap();
+        assert!(!stale[0].fresh);
+        assert_eq!(
+            drill_status_line(&stale[0], drilled_at + 3_601),
+            "drill-status w stale last-pass=3601s last-attempt=3601s pass\n"
+        );
+        assert!(host_drill::drill_status(root.path(), Some("nope"), drilled_at, 60).is_err());
+
+        // The command fails on a stale world, naming it, and passes when
+        // the window covers the pass. It never adds a file.
+        let error = drill_status_act(root.path(), None, "7d", false).unwrap_err();
+        assert!(format!("{error:#}").contains(": w"), "got {error:#}");
+        drill_status_act(root.path(), Some("w"), "100000d", true).unwrap();
+        assert!(drill_status_act(root.path(), None, "soon", false).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
     #[test]

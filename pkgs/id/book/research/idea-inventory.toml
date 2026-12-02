@@ -2202,7 +2202,7 @@ unblocks = "Human-readable links inside documents and posts"
 [[idea]]
 id = "IDEA-0168"
 title = "Host restore-drill scheduling, missing-success alarm, and cross-host adoption"
-statement = "Drill scheduling cadence and the missing-success alarm stay follow-ups on #13744, as does cross-host adoption of a drilled world."
+statement = "Drill scheduling cadence stays a follow-up on #13744, as does cross-host adoption of a drilled world; the missing-success alarm landed as `id host drill-status`."
 area = "store-and-data"
 kind = "todo"
 size = "M"
