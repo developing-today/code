@@ -20,9 +20,13 @@ import (
 )
 
 func resolved(t *testing.T, bin string, ex *config.Extras) *config.Resolved {
+	return resolvedWithEnv(t, bin, ex, nil)
+}
+
+func resolvedWithEnv(t *testing.T, bin string, ex *config.Extras, env map[string]string) *config.Resolved {
 	t.Helper()
 	cfg := &config.Config{MCPServers: map[string]*config.Server{
-		"fake": {Name: "fake", Command: bin, Mcpx: ex},
+		"fake": {Name: "fake", Command: bin, Env: env, Mcpx: ex},
 	}}
 	r, err := cfg.Resolve("fake")
 	if err != nil {
@@ -94,6 +98,40 @@ func TestSharedModeHandlesConcurrentCalls(t *testing.T) {
 	// before calling it a failure, so a loaded machine cannot fail it.
 	const n = 10
 	barrier(t, p, "global", n)
+}
+
+func TestConcurrentCallsForOneScopeShareTheStartingInstance(t *testing.T) {
+	bin := testsupport.FakeMCPBinary(t)
+	r := resolvedWithEnv(t, bin, &config.Extras{
+		Sharing: config.SharingShared,
+		Scope:   config.ScopeSession,
+		Max:     2,
+	}, map[string]string{"FAKEMCP_START_DELAY": "250ms"})
+	p := pool.New(r)
+	defer p.Close()
+
+	const callers = 2
+	start := make(chan struct{})
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = p.Call(context.Background(), config.ResolvedScope{Key: "session:same"}, "echo", map[string]any{"message": "ready"})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("same-session call %d: %v", i, err)
+		}
+	}
+	if got := p.Status().Live; got != 1 {
+		t.Fatalf("same-session callers must share one starting instance, got %d live instances", got)
+	}
 }
 
 // barrier makes n concurrent calls on key that each block in the fake until
