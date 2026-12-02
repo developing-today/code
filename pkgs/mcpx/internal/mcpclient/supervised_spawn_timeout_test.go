@@ -11,11 +11,12 @@ import (
 
 // #13481 item 5: the spawn-attach wait must tolerate a supervisor that
 // is healthy but slow to come up. Oracle: with the default spawn
-// timeout, a supervisor whose spawn is delayed past the old 20s bound
-// still attaches (the full race/shuffle run timed out at 20s before a
-// healthy supervisor attached), while a supervisor that never comes
-// up still fails inside the caller's explicit timeout with the
-// did-not-attach error.
+// timeout, a supervisor whose spawn is delayed past the old 5s bound
+// still attaches (the old code reported "did not attach within 5s"
+// for exactly this case, which is how TestRestartReportsAServerThat-
+// DoesNotComeBack failed in the full suite under load), while a
+// supervisor that never comes up still fails inside the caller's
+// explicit timeout with the did-not-attach error.
 
 func TestNewSupervisedAttachesToASlowStartingSupervisor(t *testing.T) {
 	exe, err := os.Executable()
@@ -30,12 +31,12 @@ func TestNewSupervisedAttachesToASlowStartingSupervisor(t *testing.T) {
 		InheritEnv: true,
 	}
 	slowSpawn := func(sock string, o SupervisedOptions) error {
-		time.Sleep(21 * time.Second)
+		time.Sleep(6 * time.Second)
 		return spawnSupervisorProcess(sock, o)
 	}
 	tr, err := newSupervised(opts, slowSpawn)
 	if err != nil {
-		t.Fatalf("a supervisor delayed 21s should still attach under the default spawn timeout: %v", err)
+		t.Fatalf("a supervisor delayed 6s should still attach under the default spawn timeout: %v", err)
 	}
 	defer func() {
 		_ = tr.Close()
