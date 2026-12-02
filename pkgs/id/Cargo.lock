@@ -5140,9 +5140,13 @@ dependencies = [
  "id-groups",
  "id-store",
  "id-sync",
+ "iroh",
+ "p2panda-core",
  "rand 0.10.4",
  "serde",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
