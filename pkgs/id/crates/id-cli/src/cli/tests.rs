@@ -3560,6 +3560,72 @@ fn test_cli_parse_gallery_admin() {
 }
 
 #[test]
+fn test_cli_parse_registry_commands() {
+    match Cli::parse_from([
+        "id",
+        "registry",
+        "--list",
+        "/lists",
+        "--list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+        "search",
+        "harbor",
+        "--tag",
+        "sailing",
+        "--occupancy",
+        "near-full",
+        "--json",
+    ])
+    .command
+    {
+        Some(Command::Registry(RegistryArgs {
+            lists,
+            registry_keys,
+            json,
+            command: RegistryCommand::Search { q, tag, occupancy },
+        })) => {
+            assert_eq!(lists.len(), 2);
+            assert_eq!(registry_keys, ["ab"]);
+            assert!(json);
+            assert_eq!(q, "harbor");
+            assert_eq!(tag.as_deref(), Some("sailing"));
+            assert_eq!(occupancy, Some(id_sync::announcement::Occupancy::NearFull));
+        }
+        _ => panic!("Expected registry search"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "browse"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Browse { occupancy: None },
+            json: false,
+            ..
+        })) => {}
+        _ => panic!("Expected registry browse"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "detail", "1a2b"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Detail { world },
+            ..
+        })) => assert_eq!(world, "1a2b"),
+        _ => panic!("Expected registry detail"),
+    }
+    assert!(Cli::try_parse_from(["id", "registry", "browse"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "registry",
+            "--list",
+            "/l",
+            "browse",
+            "--occupancy",
+            "busy"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn test_cli_parse_keyset_commands() {
     let show = Cli::parse_from(["id", "keyset", "show", "--client"]);
     assert!(matches!(
