@@ -63,13 +63,36 @@ broker's own agent token — the value in
 `cloudflare.access.queue-broker-client-id` /
 `cloudflare.access.queue-broker-client-secret`).
 
-## Run
+## Run locally
 
 ```sh
-npm install
+npm ci
 npm test        # vitest + @cloudflare/vitest-plugin
-npm run deploy  # wrangler deploy (fleet Cloudflare account)
+npm run dev     # local Worker preview
 ```
+
+## Production release
+
+Changes to `pkgs/github-ci/worker/` on `main` run
+`.github/workflows/github-ci-worker-deploy.yml`. The release tests and
+type-checks the Worker, uploads a version, stages it at 0% traffic, and
+requests `/version` with a Cloudflare version override. Promotion to 100%
+requires the answer to equal that merge commit; a failed gate leaves the
+previous version serving. A successful release records its commit and
+workflow in `pm-stack/platform/workers.json`. Newly deployed Workers
+with no prior version use the explicit bootstrap path; this Worker used
+the staged promotion path.
+
+The first automatic release completed on 2026-12-02: run
+[46862439118](https://github.com/developing-today/code/actions/runs/46862439118)
+promoted version `14da5bba-5851-43c8-9174-882620661d87`; the public
+`/version` route and `workers.json` both report commit
+`29313e4e735199412d0eae18e1bb1eae4189c26d`.
+
+For a deliberate rollback, use the `rollback` operation in
+`.github/workflows/cf-worker-versions-release.yml` from `main`, supplying
+the target Worker and full version UUID. There is no package-level direct
+production deploy command; use `npm run dev` for local work.
 
 The cutover from the earlier Postgres receiver is complete (#5693,
 closeout below).
