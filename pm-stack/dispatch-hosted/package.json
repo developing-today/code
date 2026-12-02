@@ -1,5 +1,5 @@
 {
-  "description": "Hosted pm-dispatch control plane, slice 1 (#16886): health + read-only jobs API over the D1 fleet-dispatch-jobs store through the d1-gateway, fail-closed caller auth, cron heartbeat only — no scheduling, no launches.",
+  "description": "Hosted pm-dispatch control plane (#16850): health + read-only jobs API over the D1 fleet-dispatch-jobs store through the d1-gateway, fail-closed caller auth, the driver door (single-driver lease + cycle records), and the wake-cycle cron — the hosted plane schedules and records under the lease; it never launches.",
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261128.1",
     "typescript": "^7.0.2",

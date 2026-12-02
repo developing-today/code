@@ -34,12 +34,12 @@
       "title": "PM dispatch hosted",
       "group": "platform",
       "path": "pm-stack/dispatch-hosted",
-      "does": "The hosted pm-dispatch control plane (#16886, slice 1 of #16850): health and version endpoints, a read-only jobs API over the D1 fleet-dispatch-jobs store (reached through the d1-gateway service binding), and a 15-minute heartbeat-only cron. No scheduling or launches: the laptop pm-dispatch remains the only scheduler in this slice.",
+      "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
       "state": "in service",
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
-      "next": "Deployed 2026-12-01 (#16886): a bootstrap wrangler deploy created the Worker, then the versions release ran from main 64a24442 (run 46697375650); serving version 30bd388f, first caller record provisioned by versions secret put. /health answers, D1 store reachable; a jobs row reads back via the hosted API with the laptop down. Remainder on #16850: the scheduling/wake slice plus the fallback drill.",
+      "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
       "lastDeployedCommit": "64a24442d8e3303ee336cae0cbb594ed711f65eb"
     },
     {
