@@ -13,6 +13,7 @@ import {
   repairLegacySendRow,
   rollupNotificationSends,
   sendTimestamp,
+  type ConsoleNotificationCandidate,
   type NotificationCandidate,
   type NotificationSnapshot,
 } from "../src/notifications.ts";
@@ -35,7 +36,7 @@ function snapshot(overrides: Partial<NotificationSnapshot> = {}): NotificationSn
 
 describe("dashboard notification candidate derivation", () => {
   test("console trouble candidate enters the unified candidate pipeline", () => {
-    const consoleCandidate: NotificationCandidate = {
+    const consoleCandidate: ConsoleNotificationCandidate = {
       class: "trouble",
       objectRef: "console:trouble:unit-pm-aggregator.service",
       stateFingerprint: "failed:since:1733250000000",
