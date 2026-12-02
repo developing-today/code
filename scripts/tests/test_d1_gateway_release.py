@@ -14,7 +14,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "pkgs" / "d1-gateway" / "worker" / "deploy.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "d1-gateway-deploy.yml"
 VERSION_ID = "11111111-1111-4111-8111-111111111111"
