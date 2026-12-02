@@ -74,6 +74,63 @@ def record(state, gen, artifact, action="deploy", result="activated"):
 
 
 class RenderTests(unittest.TestCase):
+    def test_unit_renders_working_directory_and_environment_files(self):
+        # Oracle: the existing NixOS pm-aggregator unit's systemd
+        # WorkingDirectory and EnvironmentFile inputs must survive the
+        # deploy-generation renderer without putting file contents in
+        # the registry.
+        defn = dict(
+            DEFN,
+            workingDirectory="/home/user/pm stack",
+            environmentFiles=[
+                "/home/user/.local/state/pm-aggregator/.env",
+                "-/home/user/.local/state/opencode/mistral-api-key.env",
+            ],
+        )
+        unit = deploy.render_unit("svc", defn, base=BASE)
+        self.assertIn('WorkingDirectory="/home/user/pm stack"', unit)
+        self.assertIn(
+            "EnvironmentFile=/home/user/.local/state/pm-aggregator/.env", unit
+        )
+        self.assertIn(
+            "EnvironmentFile=-/home/user/.local/state/opencode/mistral-api-key.env",
+            unit,
+        )
+        self.assertEqual(deploy.validate({"svc": defn}), [])
+
+    def test_unit_location_fields_reject_relative_or_multiline_paths(self):
+        # Oracle: each path must remain one absolute systemd directive;
+        # invalid paths cannot inject another unit setting.
+        for field, value in (
+            ("workingDirectory", "relative/path"),
+            ("workingDirectory", "/tmp/run\nEnvironment=EVIL=1"),
+            ("environmentFiles", ["relative.env"]),
+            ("environmentFiles", ["/tmp/run\nEnvironment=EVIL=1"]),
+        ):
+            with self.subTest(field=field, value=value):
+                errors = deploy.validate({"svc": dict(DEFN, **{field: value})})
+                self.assertTrue(
+                    any(field in error for error in errors),
+                    f"expected {field} validation error, got {errors!r}",
+                )
+
+    def test_unit_location_fields_are_systemd_only(self):
+        # Oracle: launchd and Cloudflare renderers cannot silently ignore
+        # systemd-only working-directory or EnvironmentFile settings.
+        defn = dict(
+            DEFN,
+            **{
+                "class": "launchd",
+                "workingDirectory": "/home/user/state",
+                "environmentFiles": ["/home/user/state/.env"],
+            },
+        )
+        errors = deploy.validate({"svc": defn})
+        self.assertTrue(
+            any("require a systemd or sandbox class" in error for error in errors),
+            errors,
+        )
+
     def test_unit_points_at_profile_current_link(self):
         unit = deploy.render_unit("svc", DEFN, base=BASE)
         self.assertIn(

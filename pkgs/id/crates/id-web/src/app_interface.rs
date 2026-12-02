@@ -130,6 +130,8 @@ pub(crate) const HOST_RESERVED_ROUTES: &[&str] = &[
     "/api/peers",
     "/api/blocks",
     "/api/blocks/remove",
+    "/api/talk/threads",
+    "/talk/threads",
     "/api/save",
     "/api/new",
     "/api/rename",

@@ -37,6 +37,11 @@ in
         };
         Service = {
           ExecStart = "${fleetPackage}/bin/fleet serve queue-broker";
+          # Every lane's queue read waits on this daemon, and it shares
+          # the laptop with lane builds (load 22+, queue reads 8-28s,
+          # #13894 cause 2). Under contention it gets nine times a
+          # default unit's CPU share, like the pm-stack control plane.
+          CPUWeight = 900;
           Restart = "on-failure";
           Environment = [
             "PORT=4801"
@@ -55,6 +60,8 @@ in
         };
         Service = {
           ExecStart = "${fleetPackage}/bin/fleet serve secrets-broker";
+          # Same contention protection as the queue broker (#13894).
+          CPUWeight = 900;
           Restart = "on-failure";
           Environment = [ "PORT=4800" ];
         };

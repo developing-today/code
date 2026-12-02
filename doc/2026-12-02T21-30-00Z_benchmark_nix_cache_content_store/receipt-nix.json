@@ -1,0 +1,472 @@
+{
+ "runs": [
+  {
+   "arms": {
+    "mono": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 0.557,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.047,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.03,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 443100,
+        "paths": 100
+       },
+       "output": {
+        "bytes": 409600,
+        "paths": 100
+       },
+       "source": {
+        "bytes": 428570,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 1281270,
+       "paths": 201
+      }
+     }
+    },
+    "mono-ca": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 0.559,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.044,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.032,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 442100,
+        "paths": 100
+       },
+       "output": {
+        "bytes": 409600,
+        "paths": 100
+       },
+       "source": {
+        "bytes": 436970,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 1288670,
+       "paths": 201
+      }
+     }
+    },
+    "per-item": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 0.923,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.075,
+       "stderr_tail": []
+      },
+      "lock": {
+       "rc": 0,
+       "seconds": 0.082,
+       "stderr_tail": []
+      },
+      "lock_file_bytes": 45800,
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.036,
+       "stderr_tail": []
+      },
+      "single_item_eval": {
+       "failures": 0,
+       "median_seconds": 0.028,
+       "samples": 20
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 443100,
+        "paths": 100
+       },
+       "output": {
+        "bytes": 409600,
+        "paths": 100
+       },
+       "source": {
+        "bytes": 516600,
+        "paths": 102
+       }
+      },
+      "total": {
+       "bytes": 1369300,
+       "paths": 302
+      }
+     }
+    },
+    "raw": {
+     "steps": {
+      "eval": {
+       "rc": 0,
+       "seconds": 0.037,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "output": {
+        "bytes": 409600,
+        "paths": 100
+       }
+      },
+      "total": {
+       "bytes": 409600,
+       "paths": 100
+      }
+     }
+    }
+   },
+   "n": 100,
+   "raw_content_bytes": 409600
+  },
+  {
+   "arms": {
+    "mono": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 3.102,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.141,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.066,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 2215500,
+        "paths": 500
+       },
+       "output": {
+        "bytes": 2048000,
+        "paths": 500
+       },
+       "source": {
+        "bytes": 2142570,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 6406070,
+       "paths": 1001
+      }
+     }
+    },
+    "mono-ca": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 3.303,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.135,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.077,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 2210500,
+        "paths": 500
+       },
+       "output": {
+        "bytes": 2048000,
+        "paths": 500
+       },
+       "source": {
+        "bytes": 2184570,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 6443070,
+       "paths": 1001
+      }
+     }
+    },
+    "per-item": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 15.632,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.291,
+       "stderr_tail": []
+      },
+      "lock": {
+       "rc": 0,
+       "seconds": 0.312,
+       "stderr_tail": []
+      },
+      "lock_file_bytes": 228600,
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.074,
+       "stderr_tail": []
+      },
+      "single_item_eval": {
+       "failures": 0,
+       "median_seconds": 0.058,
+       "samples": 20
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 2215500,
+        "paths": 500
+       },
+       "output": {
+        "bytes": 2048000,
+        "paths": 500
+       },
+       "source": {
+        "bytes": 2581800,
+        "paths": 502
+       }
+      },
+      "total": {
+       "bytes": 6845300,
+       "paths": 1502
+      }
+     }
+    },
+    "raw": {
+     "steps": {
+      "eval": {
+       "rc": 0,
+       "seconds": 0.091,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "output": {
+        "bytes": 2048000,
+        "paths": 500
+       }
+      },
+      "total": {
+       "bytes": 2048000,
+       "paths": 500
+      }
+     }
+    }
+   },
+   "n": 500,
+   "raw_content_bytes": 2048000
+  },
+  {
+   "arms": {
+    "mono": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 8.629,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.28,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.076,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 4431000,
+        "paths": 1000
+       },
+       "output": {
+        "bytes": 4096000,
+        "paths": 1000
+       },
+       "source": {
+        "bytes": 4285070,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 12812070,
+       "paths": 2001
+      }
+     }
+    },
+    "mono-ca": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 7.753,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.209,
+       "stderr_tail": []
+      },
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.092,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 4421000,
+        "paths": 1000
+       },
+       "output": {
+        "bytes": 4096000,
+        "paths": 1000
+       },
+       "source": {
+        "bytes": 4369070,
+        "paths": 1
+       }
+      },
+      "total": {
+       "bytes": 12886070,
+       "paths": 2001
+      }
+     }
+    },
+    "per-item": {
+     "steps": {
+      "build_all": {
+       "rc": 0,
+       "seconds": 88.551,
+       "stderr_tail": []
+      },
+      "eval_drvpaths": {
+       "rc": 0,
+       "seconds": 0.499,
+       "stderr_tail": []
+      },
+      "lock": {
+       "rc": 0,
+       "seconds": 0.522,
+       "stderr_tail": []
+      },
+      "lock_file_bytes": 459100,
+      "reeval_median": {
+       "rc": 0,
+       "seconds": 0.104,
+       "stderr_tail": []
+      },
+      "single_item_eval": {
+       "failures": 0,
+       "median_seconds": 0.069,
+       "samples": 20
+      }
+     },
+     "store": {
+      "by_kind": {
+       "drv": {
+        "bytes": 4431000,
+        "paths": 1000
+       },
+       "output": {
+        "bytes": 4096000,
+        "paths": 1000
+       },
+       "source": {
+        "bytes": 5167300,
+        "paths": 1002
+       }
+      },
+      "total": {
+       "bytes": 13694300,
+       "paths": 3002
+      }
+     }
+    },
+    "raw": {
+     "steps": {
+      "eval": {
+       "rc": 0,
+       "seconds": 0.176,
+       "stderr_tail": []
+      }
+     },
+     "store": {
+      "by_kind": {
+       "output": {
+        "bytes": 4096000,
+        "paths": 1000
+       }
+      },
+      "total": {
+       "bytes": 4096000,
+       "paths": 1000
+      }
+     }
+    }
+   },
+   "n": 1000,
+   "raw_content_bytes": 4096000
+  }
+ ],
+ "size": 4096,
+ "tool": "nix",
+ "version": "nix (Nix) 2.35.4"
+}

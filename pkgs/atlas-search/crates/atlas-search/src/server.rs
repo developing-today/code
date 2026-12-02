@@ -38,8 +38,8 @@ use atlas_core::{
 use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
     JobCreated, JobDeleted, JobListResponse, JobStatus, JobStatusResponse, JobSummary,
-    SearchMode as ProtoSearchMode, SearchPage, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend, normalize_corpora,
+    MAX_POOL_ENTRIES, SearchMode as ProtoSearchMode, SearchPage, SearchRequest,
+    Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend, normalize_corpora,
 };
 use serde_json::{Value as Json, json};
 
@@ -255,10 +255,10 @@ fn build_filters(
 
 fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), ServerError> {
     generic_filters(req, surface)?;
-    if req.pool == 0 || req.pool > 400 {
-        return Err(ServerError::bad_request(
-            "pool must be between 1 and 400 (design section 2)",
-        ));
+    if req.pool == 0 || req.pool > MAX_POOL_ENTRIES {
+        return Err(ServerError::bad_request(format!(
+            "pool must be between 1 and {MAX_POOL_ENTRIES} (design section 2)"
+        )));
     }
     if req.k == 0 {
         return Err(ServerError::bad_request("k must be at least 1"));

@@ -24,7 +24,7 @@
 // PR): the claim-flow composite (a client-side composite of
 // claim+lane+bind, all present here), the sweep and
 // quarantine-recheck background verbs (dep-recheck IS ported,
-// including wake's forced recheck), merge-intent stack verbs,
+// including wake's forced recheck),
 // the creation-outbox WRITE verbs (the read-only pair
 // outbox-list/outbox-metrics IS ported, #18257), signal-count,
 // coverage. The sweep's
@@ -53,10 +53,27 @@ import {
   type OutboxRow,
   type LinkRow,
   type NoteRow,
+  type StackRow,
+  type LaneRow,
   type QueueDepProbe,
   type QueueStore,
   type TaskRow,
 } from "./queue-store.ts";
+import {
+  canTransition,
+  nextBaseBranch,
+  nextPosition,
+  parseIntentState,
+  planAppend,
+  planRestack,
+  replayPrefix,
+  validateAppend,
+  validateAppendAgainstStack,
+  type AppendRequest,
+  type IntentState,
+  type MergeIntent,
+  type RestackRequest,
+} from "./merge-intent.ts";
 import { executeActionsExecVerb, type ActionsExecEnv } from "./actions-exec.ts";
 import type { ActionsExecStore } from "./actions-exec-store.ts";
 
@@ -5239,6 +5256,314 @@ async function verbTimeRecheck(store: QueueStore, env: QueueEnv, req: Req): Prom
 }
 
 // ---------------------------------------------------------------------------
+// Merge-intent stack family (#18276, slice of #18230): the door
+// port of the native stack verbs (turso_queue::stacks_outbox over
+// merge_intent.rs). The door's store now models the merge_intents
+// rows, so stack-record / stack-list / stack-transition /
+// stack-restack serve the same shapes the native verbs serve.
+// Every rule — append validation and planning, the transition
+// table, restack planning and taint — is the pure core's
+// (merge-intent.ts); these verbs only read rows, ask the core,
+// and write the planned row back, with the native CAS discipline
+// on both write verbs. No GitHub work happens here: the client
+// executor drives git/gh and reports each state change, so the
+// stack state stays fully visible from the database alone.
+// ---------------------------------------------------------------------------
+
+function stackRowJson(r: StackRow): JsonObject {
+  return {
+    id: r.id,
+    stack_id: r.stack_id,
+    position: r.position,
+    repo: r.repo,
+    branch: r.branch,
+    base_branch: r.base_branch,
+    head_sha: r.head_sha,
+    base_head_sha: r.base_head_sha,
+    issue_number: r.issue_number,
+    pr_number: r.pr_number,
+    owner_lane: r.owner_lane,
+    owner_worker: r.owner_worker,
+    owner_session: r.owner_session,
+    state: r.state,
+    conflict_detail: r.conflict_detail,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+/** The core shape of one stored row, or null when the row does
+ *  not parse (the native merge_intent_core filter_map). */
+function mergeIntentCore(r: StackRow): MergeIntent | null {
+  const state = parseIntentState(r.state);
+  if (state === null) return null;
+  return {
+    stack_id: r.stack_id,
+    position: r.position,
+    repo: r.repo,
+    branch: r.branch,
+    base_branch: r.base_branch,
+    head_sha: r.head_sha,
+    base_head_sha: r.base_head_sha,
+    issue_number: r.issue_number,
+    pr_number: r.pr_number,
+    owner_lane: r.owner_lane,
+    owner_worker: r.owner_worker,
+    owner_session: r.owner_session,
+    state,
+  };
+}
+
+function stackCores(rows: StackRow[]): MergeIntent[] {
+  const out: MergeIntent[] = [];
+  for (const r of rows) {
+    const c = mergeIntentCore(r);
+    if (c !== null) out.push(c);
+  }
+  return out;
+}
+
+/** The stack state the list endpoint answers: every recorded
+ *  intent in merge order, plus the core's derived view (the
+ *  replay walk, and where the next append lands) — all from the
+ *  database alone. */
+function stackStateJson(stackId: string, rows: StackRow[]): JsonObject {
+  const core = stackCores(rows);
+  const walk = replayPrefix(core, stackId).map((i) => ({
+    position: i.position,
+    branch: i.branch,
+    base_branch: i.base_branch,
+  }));
+  return {
+    stack_id: stackId,
+    intents: rows.map(stackRowJson),
+    replay_prefix: walk,
+    next_position: nextPosition(core, stackId),
+    next_base_branch: nextBaseBranch(core, stackId),
+  };
+}
+
+async function verbStackRecord(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const append: AppendRequest = {
+    stack_id: str(req["stack_id"]) ?? "",
+    repo: str(req["repo"]) ?? "",
+    branch: str(req["branch"]) ?? "",
+    base_branch: str(req["base_branch"]) ?? null,
+    head_sha: str(req["head_sha"]) ?? null,
+    issue_number: intOrNull(req["issue_number"]),
+    pr_number: intOrNull(req["pr_number"]),
+    owner_lane: str(req["owner_lane"]) ?? "",
+    owner_worker: str(req["owner_worker"]) ?? "",
+    owner_session: str(req["owner_session"]) ?? null,
+  };
+  const invalid = validateAppend(append);
+  if (invalid !== null) fail(2, invalid);
+  // Owner lane/worker pair validation against the lane registry:
+  // a recorded intent's conflict is routed to its owner pair, so
+  // the pair must be one the registry actually holds — an unknown
+  // lane, a lane owned by a different worker, or a disabled lane
+  // would strand that routing. Mirrors the native stack_record
+  // registry check (and the claim preamble's, minus the queue
+  // binding: stack recording is not a claim).
+  const lane = await store.getLane(append.owner_lane);
+  if (lane === null) {
+    fail(2, `stack_record: unknown owner lane_id ${append.owner_lane}`);
+  }
+  if ((lane as LaneRow).worker_id !== append.owner_worker) {
+    fail(
+      2,
+      `stack_record: lane ${append.owner_lane} belongs to worker ${(lane as LaneRow).worker_id ?? ""}, not ${append.owner_worker}`,
+    );
+  }
+  if ((lane as LaneRow).enabled === 0) {
+    fail(2, `stack_record: lane ${append.owner_lane} is disabled`);
+  }
+  // One stack, one repository: refuse a cross-repo append before
+  // planning — planAppend would otherwise base the new branch on
+  // a tip from the other repository.
+  const preExisting = stackCores(await store.stackIntents(append.stack_id));
+  const crossRepo = validateAppendAgainstStack(preExisting, append);
+  if (crossRepo !== null) fail(2, crossRepo);
+  // Concurrent lanes recording into the same stack can read the
+  // same rows and plan the same next position; the loser's INSERT
+  // then hits UNIQUE(stack_id, position). Retry the whole
+  // read/plan/insert cycle on that conflict so position AND base
+  // branch are recalculated from the winner's row. Other errors —
+  // including the UNIQUE(repo, branch) duplicate-branch refusal —
+  // return immediately.
+  for (let attempt = 1; ; attempt++) {
+    const existing = stackCores(await store.stackIntents(append.stack_id));
+    // Safety net for a cross-repo row landing between the
+    // pre-check above and this read: never plan on its tip.
+    const crossRepo2 = validateAppendAgainstStack(existing, append);
+    if (crossRepo2 !== null) fail(2, crossRepo2);
+    const planned = planAppend(existing, append);
+    const now = nowIso(env);
+    let inserted: StackRow;
+    try {
+      inserted = await store.insertStackIntent({
+        stack_id: planned.stack_id,
+        position: planned.position,
+        repo: planned.repo,
+        branch: planned.branch,
+        base_branch: planned.base_branch,
+        head_sha: planned.head_sha,
+        base_head_sha: planned.base_head_sha,
+        issue_number: planned.issue_number,
+        pr_number: planned.pr_number,
+        owner_lane: planned.owner_lane,
+        owner_worker: planned.owner_worker,
+        owner_session: planned.owner_session,
+        state: planned.state,
+        conflict_detail: null,
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (attempt < 5 && msg.includes("UNIQUE constraint failed") && msg.includes("stack_id")) {
+        continue;
+      }
+      throw e;
+    }
+    const rows = await store.stackIntents(append.stack_id);
+    return ok({ row: { intent: stackRowJson(inserted), stack: stackStateJson(append.stack_id, rows) } });
+  }
+}
+
+async function verbStackList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const rows = await store.stackIntents(stackId as string);
+  return ok({ row: stackStateJson(stackId as string, rows) });
+}
+
+async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const position = intOrNull(req["position"]);
+  if (position === null) fail(2, "position is required");
+  const rawTo = str(req["to_state"]);
+  const to = rawTo !== undefined ? parseIntentState(rawTo) : null;
+  if (to === null) {
+    fail(
+      2,
+      `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`,
+    );
+  }
+  const rows = await store.stackIntents(stackId as string);
+  const row = rows.find((r) => r.position === position);
+  if (row === undefined) {
+    fail(2, `stack_transition: no intent at stack ${stackId} position ${position}`);
+  }
+  const current = mergeIntentCore(row as StackRow);
+  if (current === null) {
+    fail(2, "stack_transition: stored intent row is unparseable");
+  }
+  if (!canTransition((current as MergeIntent).state, to as IntentState)) {
+    fail(
+      2,
+      `stack_transition: illegal move ${(current as MergeIntent).state} -> ${to} for stack ${stackId} position ${position}`,
+    );
+  }
+  // A landing records the PR that landed it; an explicit number
+  // wins, otherwise the recorded one (if any) is kept.
+  const prNumber = intOrNull(req["pr_number"]) ?? (current as MergeIntent).pr_number;
+  // The conflict detail lives only while the intent is
+  // conflicted: a fresh detail replaces it, a move out of
+  // conflicted clears it.
+  const conflictDetail =
+    to === "conflicted" ? (str(req["conflict_detail"]) ?? (row as StackRow).conflict_detail) : null;
+  // Condition the write on the state that was validated above:
+  // the broker serves connections concurrently, so a second
+  // transition can land between this verb's read and its UPDATE
+  // — an unconditional write would let it overwrite a terminal
+  // state the core has already sealed. With the validated state
+  // in the predicate, a lost race affects 0 rows and is refused
+  // as a concurrent change.
+  const landed = await store.transitionStackIntent(stackId as string, position as number, (current as MergeIntent).state, {
+    state: to as string,
+    pr_number: prNumber,
+    conflict_detail: conflictDetail,
+    updated_at: nowIso(env),
+  });
+  if (!landed) {
+    fail(
+      2,
+      `stack_transition: intent at stack ${stackId} position ${position} changed concurrently (validated state ${(current as MergeIntent).state} is no longer current); re-read the stack and retry`,
+    );
+  }
+  const fresh = await store.stackIntents(stackId as string);
+  const updated = fresh.find((r) => r.position === position);
+  return ok({
+    row: {
+      intent: updated !== undefined ? stackRowJson(updated) : null,
+      stack: stackStateJson(stackId as string, fresh),
+    },
+  });
+}
+
+async function verbStackRestack(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const position = intOrNull(req["position"]);
+  if (position === null) fail(2, "position is required");
+  const newBase = str(req["new_base_branch"]);
+  if (newBase === undefined) fail(2, "new_base_branch is required");
+  const rows = await store.stackIntents(stackId as string);
+  const core = stackCores(rows);
+  const restack: RestackRequest = {
+    stack_id: stackId as string,
+    position: position as number,
+    new_base_branch: newBase as string,
+    new_head_sha: str(req["head_sha"]) ?? null,
+  };
+  let planned: MergeIntent;
+  try {
+    planned = planRestack(core, restack);
+  } catch (e) {
+    fail(2, e instanceof Error ? e.message : String(e));
+  }
+  // planRestack found the intent; its validated base AND its
+  // validated lifecycle state are the CAS predicates for the
+  // write below. The state predicate matters: transitions do not
+  // change base_branch, so a base-only predicate would let a
+  // restack acknowledgement rewrite the recorded base/head of an
+  // intent that a concurrent transition just landed or abandoned
+  // — terminal records are sealed.
+  const currentIntent = core.find((i) => i.position === position);
+  const currentBase = (currentIntent as MergeIntent).base_branch;
+  const currentState = (currentIntent as MergeIntent).state;
+  const landed = await store.restackStackIntent(
+    stackId as string,
+    position as number,
+    currentBase,
+    currentState,
+    {
+      base_branch: (planned as MergeIntent).base_branch,
+      head_sha: (planned as MergeIntent).head_sha,
+      base_head_sha: (planned as MergeIntent).base_head_sha,
+      updated_at: nowIso(env),
+    },
+  );
+  if (!landed) {
+    fail(
+      2,
+      `stack_restack: intent at stack ${stackId} position ${position} changed concurrently (validated base or lifecycle state is no longer current); re-read the stack and retry`,
+    );
+  }
+  const fresh = await store.stackIntents(stackId as string);
+  const updated = fresh.find((r) => r.position === position);
+  return ok({
+    row: {
+      intent: updated !== undefined ? stackRowJson(updated) : null,
+      stack: stackStateJson(stackId as string, fresh),
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
 
@@ -5349,6 +5674,13 @@ export const QUEUE_VERBS = [
   "actions-exec-extend-request",
   "actions-exec-extend-decide",
   "actions-exec-close",
+  // #18276: the merge-intent stack family — stack-record,
+  // stack-list, stack-transition, stack-restack over the door's
+  // merge_intents store extension (slice of #18230).
+  "stack-record",
+  "stack-list",
+  "stack-transition",
+  "stack-restack",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -5474,6 +5806,14 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         delete clean["_oidc_jwt"];
         return await executeActionsExecVerb(env.actionsExec.store, env.actionsExec.env, verb, clean);
       }
+      case "stack-record":
+        return await verbStackRecord(store, env, req);
+      case "stack-list":
+        return await verbStackList(store, env, req);
+      case "stack-transition":
+        return await verbStackTransition(store, env, req);
+      case "stack-restack":
+        return await verbStackRestack(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

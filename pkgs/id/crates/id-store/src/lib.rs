@@ -65,6 +65,7 @@ pub mod note_links;
 pub mod note_projections;
 pub mod notes;
 pub mod numeric_registry;
+pub mod opaque_accounts;
 pub mod policy;
 pub mod port_adapter;
 pub mod range;
@@ -87,5 +88,8 @@ pub mod thread_text;
 pub mod turso;
 pub mod vector_envelope;
 pub mod vector_job;
+pub mod vfs_manifest;
+pub mod vfs_rebuild;
+pub mod vfs_rows;
 
 pub use store::STORE_PATH;

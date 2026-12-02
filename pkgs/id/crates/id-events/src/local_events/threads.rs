@@ -33,6 +33,18 @@ use id_store::notes::accepting_edits;
 use id_store::thread_resolution::{
     ThreadAuthority, ThreadEvent, ThreadEventRecord, ThreadProjection, project_threads,
 };
+use id_store::thread_text::{ThreadCommand, format_command, parse_command, render_projection};
+
+/// One thread step that [`LocalEvents::send_thread_line`] signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentThreadStep {
+    /// The event's kind, as [`ThreadEvent::kind`] names it.
+    pub kind: &'static str,
+    /// The signed event's ID.
+    pub event: Hash,
+    /// The step's terminal line in its canonical form.
+    pub line: String,
+}
 
 /// This node's answer to the fold's authority questions for one group (see the module
 /// documentation).
@@ -172,5 +184,61 @@ impl LocalEvents {
         let projection = self.thread_projection(group)?;
         let can_read_object = |object: &ObjectRef| self.visible_object(object.object_id).is_ok();
         Ok(projection.visible_to(&|_: &Hash| true, &can_read_object))
+    }
+
+    /// Whether this node's key is on `group`'s roster, the rule every thread read and
+    /// write checks first.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be read.
+    pub fn is_member(&self, group: Hash) -> Result<bool> {
+        let author = self.author();
+        Ok(self
+            .read_store(|store| store.roster(&group))?
+            .contains(&author))
+    }
+
+    /// [`Self::thread_view`] read back as text lines, one per resolution head and per
+    /// proposal, as `id talk threads` prints them and the web view shows them. A proposal
+    /// on a note this store holds is marked stale against the note's current heads.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::thread_view`], or if the store's notes cannot be read.
+    pub fn thread_lines(&self, group: Hash) -> Result<Vec<String>> {
+        let view = self.thread_view(group)?;
+        let heads: BTreeMap<ObjectRef, Vec<Hash>> = self
+            .notes()?
+            .into_iter()
+            .filter_map(|note| Some((note.object()?, note.heads)))
+            .collect();
+        let object_heads = |object: &ObjectRef| heads.get(object).cloned();
+        let text = render_projection(&view, &object_heads);
+        Ok(text.lines().map(str::to_owned).collect())
+    }
+
+    /// Signs the thread step one terminal line names ([`id_store::thread_text`]) in
+    /// `group`, so `id talk` and the web form write the same events by the same rules.
+    ///
+    /// The line is parsed and written back in its canonical form, so the signed event
+    /// passes the fold's own field checks. `accept` names no event of its own (accepting
+    /// is the note revision that cites the proposal), so it is refused here.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the line breaks the grammar or a field rule, names no thread event, or
+    /// [`Self::send_thread_event`] refuses the write.
+    pub fn send_thread_line(&mut self, group: Hash, line: &str) -> Result<SentThreadStep> {
+        let command = parse_command(line)?;
+        let line = format_command(&command)?;
+        let ThreadCommand::Event(event) = command else {
+            bail!(
+                "`{line}` names no thread event: accepting a proposal is a revision of its note, which takes the new content"
+            );
+        };
+        let kind = event.kind();
+        let event = self.send_thread_event(group, *event)?;
+        Ok(SentThreadStep { kind, event, line })
     }
 }

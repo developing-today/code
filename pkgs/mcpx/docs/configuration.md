@@ -357,7 +357,9 @@ per-provider `baseURL` and explicitly named `apiKeyEnv` entries;
 `model.profiles` is a JSON object of named, ordered `provider/model` fallback
 chains, optionally bounded by a token budget and per-attempt timeout. Either
 `model.default` or a per-operation model override may name a profile or a
-provider/model id. mcpx never scans the environment for key names. An
+provider/model id. `prompt.model` is that override for intent generation and
+prompt hooks: a request or hook that names no model asks for it ahead of
+`model.default`. mcpx never scans the environment for key names. An
 OpenAI-compatible local endpoint can serve Qwen when explicitly configured.
 The singular `model.baseURL` and `model.apiKeyEnv` remain the fallback for
 `model.provider` and keep single-provider configurations working.
@@ -992,6 +994,7 @@ No registry install or project link is performed unless prepare is requested.
 | `prompt.autonomy` | enum | `propose` | call | yes | `--prompt-autonomy` | `MCPX_PROMPT_AUTONOMY` | whether a request returns the script (propose) or runs it (run) | `TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment` |
 | `prompt.catalogBudget` | int | `1200` | call | yes | `--prompt-catalog-budget` | `MCPX_PROMPT_CATALOG_BUDGET` | approximate token ceiling for the slice of catalog sent with a sampling request | `TestPromptCatalogBudgetBoundsTheCatalogSentToTheModel` |
 | `prompt.maxTokens` | int | `1500` | call | yes | `--prompt-max-tokens` | `MCPX_PROMPT_MAX_TOKENS` | *(plumbing)* maxTokens on the sampling request | `TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment` |
+| `prompt.model` | string | *(empty)* | daemon | no | `--prompt-model` | `MCPX_PROMPT_MODEL` | the model or profile intent generation and prompt hooks use when the request names none | `TestPromptModelNamesAHooksModelFromTheEnvironment` |
 | `prompt.runTimeout` | duration | `5m0s` | call | yes | `--prompt-run-timeout` | `MCPX_PROMPT_RUN_TIMEOUT` | how long a recipe or generated script may run | `TestPromptRunTimeoutBoundsARecipeRun` |
 | `prompt.sample` | enum | `never` | daemon | no | `--prompt-sample` | `MCPX_PROMPT_SAMPLE` | whether a request with no matching recipe may ask the caller's model to write one | `TestPromptSampleAskLetsAnUnmatchedPromptSeekAModel` |
 | `prompt.sampleTimeout` | duration | `1m30s` | daemon | no | `--prompt-sample-timeout` | `MCPX_PROMPT_SAMPLE_TIMEOUT` | how long a generation request waits for a model | `TestPromptSampleTimeoutBoundsASamplingQuestion` |
@@ -1080,7 +1083,7 @@ No registry install or project link is performed unless prepare is requested.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `script.before` | source | *(empty)* | client | no | `--script-before` | `MCPX_SCRIPT_BEFORE` | runs first, ahead of the globals being installed | `TestScriptPhasesRunFromTheEnvironment` |
 | `script.captureConsole` | bool | `true` | client | no | `--script-capture-console` | `MCPX_SCRIPT_CAPTURE_CONSOLE` | route console calls into the log | `TestScriptCaptureConsoleOffDropsConsoleOutput` |
-| `script.check` | enum | `off` | client | no | `--script-check`, `--script-typecheck`, `--typecheck` | `MCPX_SCRIPT_CHECK`, `MCPX_SCRIPT_TYPECHECK` | check the generated program before running it; path alias: script.typecheck; one of off, types (also on), strict | `TestScriptTypecheckOnRefusesATypeError` |
+| `script.check` | enum | `off` | client | no | `--script-check`, `--script-typecheck`, `--typecheck` | `MCPX_SCRIPT_CHECK`, `MCPX_SCRIPT_TYPECHECK` | check the generated program before running it; path alias: script.typecheck; one of off, syntax, types (also on), strict | `TestScriptTypecheckOnRefusesATypeError` |
 | `script.checkJs` | bool | `true` | client | no | `--script-check-js` | `MCPX_SCRIPT_CHECK_JS` | validate JavaScript scripts with // @ts-check and their .d.ts declarations | `TestScriptCheckJsDecidesWhetherJavaScriptIsChecked` |
 | `script.checkOnError` | enum | `fail` | client | no | `--script-check-on-error` | `MCPX_SCRIPT_CHECK_ON_ERROR` | what to do when script checking finds an error | `TestScriptCheckOnErrorDecidesOnACheckError` |
 | `script.checkOnUnsupported` | enum | `warn` | client | no | `--script-check-on-unsupported` | `MCPX_SCRIPT_CHECK_ON_UNSUPPORTED` | what to do when the selected runtime cannot check the script | `TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes` |

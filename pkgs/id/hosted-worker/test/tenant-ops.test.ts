@@ -122,9 +122,14 @@ class FakeProvider implements TenantDatabaseProvider {
   }
 }
 
-function makeOps(db: DatabaseSync, env: Record<string, unknown> = {}, binding: string = BINDING) {
+function makeOps(
+  db: DatabaseSync,
+  env: Record<string, unknown> = {},
+  binding: string = BINDING,
+  jurisdiction?: string,
+) {
   const state = {
-    id: { name: binding },
+    id: jurisdiction === undefined ? { name: binding } : { name: binding, jurisdiction },
     storage: { sql: fakeSql(db) },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
@@ -681,4 +686,38 @@ test("no provider configured: provisioning fails closed, nothing is created", as
   assert.equal(res.status, 503);
   assert.equal(res.body.error, "provider_unavailable");
   assert.equal(tenantRow(db)?.state, "requested", "the row does not advance on a guess");
+});
+
+test("tenant request records the routed jurisdiction, never a different one from the body (#5523)", async () => {
+  // The object's runtime jurisdiction is the one the front door
+  // routed to; a body naming another is refused before any row.
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const ops = makeOps(db, { TENANT_DB_PROVIDER: new FakeProvider() }, BINDING, "us");
+  let res = await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "eu", at: T0 });
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error, "jurisdiction_mismatch");
+  assert.equal(tenantRow(db), undefined);
+
+  // No body jurisdiction: the routed one is recorded.
+  res = await post(ops, "/v1/tenant/request", OWNER, { at: T0 });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.jurisdiction, "us");
+
+  // A matching body is accepted as-is.
+  const db2 = freshTenancyDb();
+  seedBinding(db2);
+  const ops2 = makeOps(db2, { TENANT_DB_PROVIDER: new FakeProvider() }, BINDING, "eu");
+  res = await post(ops2, "/v1/tenant/request", OWNER, { jurisdiction: "eu", at: T0 });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.jurisdiction, "eu");
+
+  // A runtime jurisdiction outside the vocabulary fails closed
+  // even when the body names a supported one.
+  const db3 = freshTenancyDb();
+  seedBinding(db3);
+  const ops3 = makeOps(db3, { TENANT_DB_PROVIDER: new FakeProvider() }, BINDING, "apac");
+  res = await post(ops3, "/v1/tenant/request", OWNER, { jurisdiction: "us", at: T0 });
+  assert.equal(res.status, 403);
+  assert.equal(tenantRow(db3), undefined);
 });

@@ -142,9 +142,9 @@
       "state": "in service",
       "deploy": "actions",
       "workflow": "desktop-commander-auto-release.yml",
-      "address": "https://desktop-commander.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "45b22063b942ecfb5e00a58c23e3a48f39f3102f"
+      "address": "https://commander.security.cab",
+      "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "bb7c4c56e20768390d62f60410ae2dac3576e588"
     },
     {
       "name": "fleet-hosted",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "6511419322414be9a4221fec6b8cddd20fec1005"
+      "lastDeployedCommit": "a051888609db4f9a2c3ee309564e9612074addeb"
     },
     {
       "name": "fleet-conductor-hosted",

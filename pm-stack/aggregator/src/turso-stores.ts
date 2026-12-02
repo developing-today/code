@@ -2,7 +2,7 @@
 // deliberately bounded dialect bridge for remote-stores.ts and alerts.ts,
 // not an arbitrary PostgreSQL query translator. Literals become typed args
 // BEFORE rewriting syntax, so user text/JSON can never be rewritten as SQL.
-import { resolveBwsSecret } from "./secrets.ts";
+import { resolveBwsSecretLookup, type BwsSecretLookup } from "./secrets.ts";
 import type { SqlClient } from "./sql-client.ts";
 import type { TursoWriteContext, TursoWriteMetrics } from "./turso-write-metrics.ts";
 import { DECISION_EVENTS_TURSO_URL, DECISION_EVENTS_TURSO_TOKEN_NAME } from "./decision-events-sync.ts";
@@ -165,16 +165,39 @@ export function createTursoStoreClient(
   };
 }
 
+export type TursoStoreUnavailable = (secretName: string, status: Exclude<BwsSecretLookup["status"], "found">) => void;
+
+// #18583: the old getter collapsed every failure into a bare null, so
+// the journal could only ever say "store token missing" — it could not
+// distinguish "the secret is absent from the vault" (missing) from
+// "bws itself could not be reached/read" (unavailable: binary, token
+// file, or service failure), which have opposite fixes. The default
+// reporter names the secret and the lookup class (never a value) so
+// the failing leg is identifiable from the journal alone.
+const reportTursoStoreUnavailable: TursoStoreUnavailable = (secretName, status) => {
+  console.error(
+    `turso store client unavailable: bws lookup for ${secretName} returned ${status} ` +
+      (status === "missing"
+        ? "(secret absent or empty in the vault)"
+        : "(bws binary/token file unreachable or unreadable)"),
+  );
+};
+
 export function createTursoStoreGetter(
-  resolveSecret = resolveBwsSecret,
+  resolveLookup: (name: string) => Promise<BwsSecretLookup> = resolveBwsSecretLookup,
   writeMetrics?: TursoWriteMetrics,
+  onUnavailable: TursoStoreUnavailable = reportTursoStoreUnavailable,
 ): () => Promise<SqlClient | null> {
   let cached: Promise<SqlClient | null> | null = null;
   return () => {
     if (!cached) {
       const pending = (async () => {
-        const token = await resolveSecret(DECISION_EVENTS_TURSO_TOKEN_NAME);
-        return token ? createTursoStoreClient(DECISION_EVENTS_TURSO_URL, token, fetch, writeMetrics) : null;
+        const lookup = await resolveLookup(DECISION_EVENTS_TURSO_TOKEN_NAME);
+        if (lookup.status !== "found") {
+          onUnavailable(DECISION_EVENTS_TURSO_TOKEN_NAME, lookup.status);
+          return null;
+        }
+        return createTursoStoreClient(DECISION_EVENTS_TURSO_URL, lookup.value, fetch, writeMetrics);
       })();
       cached = pending;
       void pending.then(

@@ -279,20 +279,21 @@ program-only router (one listener pinned to one world) registers 10 more.
 
 ### Pages
 
-| Route                                     | Method | Description                                             |
-| ----------------------------------------- | ------ | ------------------------------------------------------- |
-| `/`                                       | GET    | Index / home: world list, tagged documents, global chat |
-| `/.well-known/id-transport-advertisement` | GET    | Transport advertisement document                        |
-| `/files`                                  | GET    | File browser page                                       |
-| `/world`                                  | GET    | World page (the hosted world's adapter surface)         |
-| `/settings`                               | GET    | Settings page                                           |
-| `/peers`                                  | GET    | Discovered peers (auto-refreshes)                       |
-| `/blocks`                                 | GET    | Operator block-list page                                |
-| `/groups`                                 | GET    | Groups page                                             |
-| `/edit/{*name}`                           | GET    | Editor/viewer for a file by name (wildcard)             |
-| `/hash/{hash}`                            | GET    | Redirect from a content hash to its named file          |
-| `/view/{*name}`                           | GET    | Read-only view of a file by name                        |
-| `/blob/{hash}`                            | GET    | Raw blob content with Content-Type                      |
+| Route                                     | Method    | Description                                             |
+| ----------------------------------------- | --------- | ------------------------------------------------------- |
+| `/`                                       | GET       | Index / home: world list, tagged documents, global chat |
+| `/.well-known/id-transport-advertisement` | GET       | Transport advertisement document                        |
+| `/files`                                  | GET       | File browser page                                       |
+| `/world`                                  | GET       | World page (the hosted world's adapter surface)         |
+| `/settings`                               | GET       | Settings page                                           |
+| `/peers`                                  | GET       | Discovered peers (auto-refreshes)                       |
+| `/blocks`                                 | GET       | Operator block-list page                                |
+| `/talk/threads`                           | GET, POST | A group's thread view page; sends a step (#7849)        |
+| `/groups`                                 | GET       | Groups page                                             |
+| `/edit/{*name}`                           | GET       | Editor/viewer for a file by name (wildcard)             |
+| `/hash/{hash}`                            | GET       | Redirect from a content hash to its named file          |
+| `/view/{*name}`                           | GET       | Read-only view of a file by name                        |
+| `/blob/{hash}`                            | GET       | Raw blob content with Content-Type                      |
 
 ### HTTP API and partials
 
@@ -303,6 +304,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/peers`             | GET       | Peers partial                                             |
 | `/api/blocks`            | GET, POST | List blocks / create a block                              |
 | `/api/blocks/remove`     | POST      | Remove a block                                            |
+| `/api/talk/threads`      | GET, POST | A group's thread lines / sign a step (#7849)              |
 | `/api/save`              | POST      | Save file content                                         |
 | `/api/new`               | POST      | Create new file                                           |
 | `/api/rename`            | POST      | Rename file (with optional archive)                       |

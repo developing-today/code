@@ -538,7 +538,7 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "mcp",
-        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>; --attach-id / --attach-mcpx <endpoint> add another stdio MCP server's tools as id_<tool> / mcpx_<tool>, re-read on its list_changed, fleet_mcp_refresh or SIGHUP. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
         capabilities: &[Capability::McpServe],
         primary: Capability::McpServe,
         aliases: &[],

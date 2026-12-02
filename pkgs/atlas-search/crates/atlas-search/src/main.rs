@@ -48,8 +48,9 @@ use atlas_core::{
     write_normalised, write_report,
 };
 use atlas_proto::{
-    FilterSpec, QueryVariant, SearchMode as ProtoSearchMode, SearchParametersV1, SearchRequest,
-    Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend,
+    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode,
+    SearchParametersV1, SearchRequest, Sensitivity as ProtoSensitivity,
+    VectorBackend as ProtoVectorBackend,
 };
 use clap::{
     Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -1080,7 +1081,12 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     // attempt and any backend/embedder work, so an out-of-range
     // count fails identically whether or not a service is running.
     let k = count("--k", args.k, 1, None)?;
-    let pool = count("--pool", args.pool, 1, Some(400))?;
+    let pool = count(
+        "--pool",
+        args.pool,
+        1,
+        Some(i64::try_from(MAX_POOL_ENTRIES).expect("pool cap fits in i64")),
+    )?;
     let expand = count(
         "--expand",
         args.expand,

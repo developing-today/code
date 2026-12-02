@@ -226,9 +226,9 @@ Bearer service token). It is selected only when explicitly configured —
 session-proxy transports keep priority where they answer (#17074). The
 door token is resolved by name from the secrets plane
 (`fleet.hosted-queue-token`); `REPO_QUEUE_HOSTED_TOKEN` is the env
-override. The door serves 25 verbs (the `HOSTED_QUEUE_VERBS` mirror of
+override. The door serves 57 verbs (the `HOSTED_QUEUE_VERBS` mirror of
 the Worker's queue routes); native-only routes — the `/claim-flow`
-composite, the sweep and merge-intent stacks — are refused by name
+composite and the sweep — are refused by name
 rather than sent to a door that would 404. The door answers every verb
 outcome at HTTP 200 with the broker envelope as the body, `{ok: false}`
 envelopes included; a 401 (a rejected token) or another ≥ 400 dies with

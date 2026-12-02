@@ -152,7 +152,7 @@ impl KdlDocument {
 
 /// Collects the extension tokens a set of nodes uses, in
 /// [`KNOWN_EXTENSIONS`] order.
-fn used_extensions(nodes: &[KdlNode]) -> Vec<&'static str> {
+pub(crate) fn used_extensions(nodes: &[KdlNode]) -> Vec<&'static str> {
     let mut multi = false;
     let mut prop_key = false;
     let mut children = false;
