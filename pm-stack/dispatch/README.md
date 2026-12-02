@@ -20,6 +20,21 @@ public tunnel hostname (see Public reachability).
 Unauthenticated. `{ ok: true, status: "ok", version: <build version> }`
 (the source commit of the deployed checkout).
 
+### `POST /v1/driver/cycle` — one laptop fallback probe
+
+Loopback/tailnet only. Requires the dedicated laptop driver token in
+`~/.config/fleet/pm-dispatch-laptop-driver-token` (or the path named by
+`PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE`) as the bearer token. This token is
+separate from `DISPATCH_API_TOKEN` and is scoped to the hosted door's
+`driver:read` and `driver:write` routes.
+
+The request body must be `{}`. The process reads the hosted lease, stands
+down with `409` while another driver holds it, then conditionally claims
+the `laptop` lease, records one zero-count control-plane cycle, and releases
+the lease. It does not read, evaluate, or launch jobs. The response is
+`201` after both the cycle write and release succeed; an uncertain write or
+release returns `502` with the cycle id and observed outcomes.
+
 ### `POST /v1/sessions` — launch now
 
 Launches an OpenCode session on the laptop's standing server
