@@ -272,21 +272,21 @@ proptest::proptest! {
         local_ts in 0u64..1_000_000,
         remote_ts in 0u64..1_000_000,
     ) {
-        let input = input(state(b), state(l), state(r));
+        let inp = input(state(b), state(l), state(r));
         // Clock readings are generated and present in the harness;
         // the decision must be a function of the typed states only.
         let _ = (local_ts, remote_ts);
-        let decision = decide_field(&spec(protected), &input);
+        let decision = decide_field(&spec(protected), &inp);
         proptest::prop_assert_eq!(
             decision,
-            reference_decision(protected, &input.base, &input.local, &input.remote)
+            reference_decision(protected, &inp.base, &inp.local, &inp.remote)
         );
         // Round trip: a selected state, re-planned with both peers
         // at that state, agrees — decisions are reversible.
-        if let Some(selected) = selected_state(&decision, &input) {
+        if let Some(selected) = selected_state(&decision, &inp) {
             let replanned = decide_field(
                 &spec(protected),
-                &input(input.base.clone(), selected.clone(), selected),
+                &input(inp.base.clone(), selected.clone(), selected),
             );
             proptest::prop_assert_eq!(replanned, FieldDecision::Agree);
         }
