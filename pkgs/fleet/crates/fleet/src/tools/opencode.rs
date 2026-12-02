@@ -1,22 +1,23 @@
-//! Typed OpenCode commands (design #10390 slices S4a and S4b).
+//! Typed OpenCode commands (design #10390 slice S4).
 //!
-//! `fleet opencode session …` and `fleet opencode model …` build the
-//! request for one route of OpenCode's HTTP API (the
-//! `packages/protocol` route groups) and send it through the same
-//! endpoint resolution, remote opt-in and credential handoff as
-//! `fleet opencode raw`. The response body is printed exactly as the
-//! server sent it. Routes without a typed command stay reachable
-//! through raw mode.
+//! `fleet opencode session|model|generate|media …` build the request
+//! for one route of OpenCode's HTTP API (the `packages/protocol` route
+//! groups) and send it through the same endpoint resolution, remote
+//! opt-in and credential handoff as `fleet opencode raw`. The response
+//! body is printed exactly as the server sent it. Routes without a
+//! typed command stay reachable through raw mode.
 //!
-//! `--via rest` is the only transport wired here. ACP is the same
-//! session family over another transport (design §4) and lands in a
-//! later slice; `--via acp` is refused before anything is read or sent.
+//! `--via acp` carries `session create` and `session prompt` over the
+//! Agent Client Protocol instead (design §4: ACP is a transport for the
+//! session family, not a fifth tool tree); see [`acp`].
 
 use super::{
     AuthOptions, EXIT_OK, auth_flag, build_raw_request, describe, home, process_env, read_file,
     resolve, resolve_credential, send, take_value,
 };
 use fleet_config::{Pass1Tool, ToolEndpointConfig};
+
+mod acp;
 
 /// The typed families `fleet opencode` accepts besides endpoint/raw.
 pub const FAMILIES: [&str; 4] = ["session", "model", "generate", "media"];
@@ -40,6 +41,10 @@ struct Common<'a> {
     allow_remote: bool,
     dry_run: bool,
     opts: AuthOptions,
+    /// `--via acp`: speak ACP to a local `opencode acp` child (S4c).
+    via_acp: bool,
+    /// `--acp-command PROGRAM`: the program started as `PROGRAM acp`.
+    acp_command: Option<&'a str>,
 }
 
 pub fn usage() -> &'static str {
@@ -64,7 +69,8 @@ pub fn usage() -> &'static str {
        fleet opencode generate decisions --request-file <file|->
        fleet opencode media get <sha256>
 
-Shared flags: [--via rest] [--endpoint <target>] [--allow-remote] [--no-auth] [--dry-run]
+Shared flags: [--via rest|acp] [--endpoint <target>] [--allow-remote] [--no-auth] [--dry-run]
+              [--acp-command PROGRAM]
 
 Each command sends one request to OpenCode's HTTP API (#10390 S4) with
 the endpoint, remote opt-in and credential rules of 'fleet opencode raw'.
@@ -73,7 +79,9 @@ letters, digits, '_' and '-'; query values are percent-encoded. Routes
 without a typed command stay reachable with 'fleet opencode raw'.
 generate and media use OpenCode's experimental routes; decisions sends
 the request file's JSON object as is, and media get writes the blob's
-bytes to stdout. --via acp is not wired yet."
+bytes to stdout. --via acp (session create and session prompt only) starts 'opencode acp'
+locally, or --acp-command PROGRAM / FLEET_OPENCODE_ACP_COMMAND, and speaks
+the Agent Client Protocol to it; permission requests are declined."
 }
 
 /// Percent-encode one query component (RFC 3986 unreserved kept).
@@ -146,14 +154,10 @@ fn common_flag<'a>(
         "--endpoint" => common.endpoint = Some(take_value(args, i, "--endpoint")?),
         "--allow-remote" => common.allow_remote = true,
         "--dry-run" => common.dry_run = true,
+        "--acp-command" => common.acp_command = Some(take_value(args, i, "--acp-command")?),
         "--via" => match take_value(args, i, "--via")? {
             "rest" => {}
-            "acp" => {
-                return Err(
-                    "--via acp is not wired yet (#10390 S4c); use --via rest or 'fleet opencode raw'"
-                        .to_string(),
-                );
-            }
+            "acp" => common.via_acp = true,
             other => return Err(format!("--via must be rest or acp, not '{other}'")),
         },
         other => return auth_flag(Pass1Tool::OpenCode, other, &mut common.opts),
@@ -161,16 +165,23 @@ fn common_flag<'a>(
     Ok(true)
 }
 
-/// Split `args` into shared flags and the command's own words, then
-/// plan the request. Pure: reads nothing and sends nothing.
 /// Reads a request file named on the command line (`-` for stdin).
 pub type ReadRequest<'r> = &'r dyn Fn(&str) -> Result<String, String>;
 
+/// Split `args` into shared flags and the command's own words, then
+/// plan the REST request. Reads only a named request file.
+#[cfg(test)]
 fn parse<'a>(
     family: &str,
     args: &'a [String],
     read: ReadRequest<'_>,
 ) -> Result<(Planned, Common<'a>), String> {
+    let (own, common) = split(args)?;
+    Ok((plan(family, &own, read)?, common))
+}
+
+/// Split `args` into shared flags and the command's own words.
+fn split<'a>(args: &'a [String]) -> Result<(Vec<&'a str>, Common<'a>), String> {
     let mut common = Common::default();
     let mut own: Vec<&'a str> = Vec::new();
     let mut i = 0;
@@ -189,7 +200,7 @@ fn parse<'a>(
         }
         i += 1;
     }
-    Ok((plan(family, &own, read)?, common))
+    Ok((own, common))
 }
 
 fn takes_value(flag: &str) -> bool {
@@ -607,7 +618,30 @@ pub fn cmd(
         println!("{}", usage());
         return Ok(EXIT_OK);
     }
-    let (planned, common) = parse(family, args, &read_request_file)?;
+    let (own, common) = split(args)?;
+    if common.via_acp {
+        if common.endpoint.is_some() || common.allow_remote {
+            return Err(
+                "--via acp starts a local 'opencode acp' child; --endpoint and --allow-remote apply to --via rest"
+                    .to_string(),
+            );
+        }
+        let plan = acp::plan(family, &own)?;
+        let program = common
+            .acp_command
+            .map(str::to_string)
+            .or_else(|| process_env(acp::ACP_COMMAND_ENV).filter(|v| !v.trim().is_empty()))
+            .unwrap_or_else(|| "opencode".to_string());
+        if common.dry_run {
+            println!("{}", acp::describe(&program, &plan));
+            return Ok(EXIT_OK);
+        }
+        return acp::run(&program, &plan);
+    }
+    if common.acp_command.is_some() {
+        return Err("--acp-command applies to --via acp only".to_string());
+    }
+    let planned = plan(family, &own, &read_request_file)?;
     let tool = Pass1Tool::OpenCode;
     let resolved = resolve(tool, common.endpoint, section.endpoint.as_deref(), env);
     // OpenCode always has a standard-local endpoint, so this is set.
@@ -802,11 +836,18 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let (own, common) = split(&args).unwrap();
+        assert_eq!(own, ["active"]);
+        assert!(common.via_acp);
+        let args: Vec<String> = ["active", "--via", "grpc"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert!(
-            parse("session", &args, &no_read)
+            split(&args)
                 .err()
                 .unwrap()
-                .contains("--via acp is not wired")
+                .contains("--via must be rest or acp")
         );
         let args: Vec<String> = ["create", "--title"]
             .iter()
