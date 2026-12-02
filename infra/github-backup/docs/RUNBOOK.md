@@ -326,8 +326,12 @@ $GB/systemd/run-rehost.sh
 # Publish one repo by hand (r2bak rclone remote must be configured):
 python3 $GB/bin/rehost_publish.py --repo developing-today/fleet
 
-# Deploy / redeploy the Worker (token fetched by vault name):
-$GB/rehost/worker/deploy.sh            # add --dry-run to validate only
+# Worker code releases automatically from main when
+# infra/github-backup/rehost/worker/ changes. To roll back, dispatch
+# cf-worker-versions-release.yml on main with worker=fleet-git-rehost,
+# operation=rollback, and the existing Worker version id.
+# Local configuration validation only (no production deploy):
+$GB/rehost/worker/deploy.sh --dry-run
 
 # Clone drill — HEAD must equal the source repo's head:
 git clone https://git.security.cab/developing-today/fleet /tmp/rehost-drill
