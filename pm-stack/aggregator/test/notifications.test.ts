@@ -35,7 +35,7 @@ function snapshot(overrides: Partial<NotificationSnapshot> = {}): NotificationSn
 
 describe("dashboard notification candidate derivation", () => {
   test("console trouble candidate enters the unified candidate pipeline", () => {
-    const consoleCandidate = {
+    const consoleCandidate: NotificationCandidate = {
       class: "trouble",
       objectRef: "console:trouble:unit-pm-aggregator.service",
       stateFingerprint: "failed:since:1733250000000",
@@ -45,7 +45,7 @@ describe("dashboard notification candidate derivation", () => {
       observedAt: new Date(TASK_NOW).toISOString(),
       breakthrough: true,
     };
-    const input = snapshot({ consoleCandidates: [consoleCandidate] } as unknown as Partial<NotificationSnapshot>);
+    const input = snapshot({ consoleCandidates: [consoleCandidate] });
 
     expect(buildNotificationCandidates(input, TASK_NOW)).toEqual([consoleCandidate]);
     expect(NOTIFICATION_CLASS_DEFAULTS.trouble).toBe(true);
