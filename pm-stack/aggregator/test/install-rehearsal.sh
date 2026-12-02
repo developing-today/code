@@ -42,6 +42,8 @@ ln -s "$PKG/../../pkgs" "$HOME_TEST/git/code/pkgs"
 ln -s "$STATE" "$HOME_TEST/pm-stack/aggregator"
 UNIT_DST="$HOME_TEST/.config/systemd/user/pm-aggregator.service"
 STORE_UNIT="$TMP/nix/store/home-manager-files/.config/systemd/user/pm-aggregator.service"
+TEST_CLOUDFLARE_ACCOUNT_ID="0123456789abcdef0123456789abcdef"
+export TEST_CLOUDFLARE_ACCOUNT_ID
 mkdir -p "$(dirname "$UNIT_DST")" "$(dirname "$STORE_UNIT")"
 cp "$PKG/../systemd/pm-aggregator.service" "$STORE_UNIT"
 printf '%s\n' '# preserved Home Manager unit' >>"$STORE_UNIT"
@@ -53,6 +55,10 @@ cat >"$BIN/systemctl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'systemctl %s\n' "$*" >>"$TEST_LOG"
+if [[ " $* " == *" show-environment "* ]]; then
+  printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$TEST_CLOUDFLARE_ACCOUNT_ID"
+  exit 0
+fi
 if [[ " $* " == *" is-active "* ]]; then
   if [[ " $* " == *" --quiet "* ]]; then exit 0; fi
   echo active
@@ -143,6 +149,7 @@ grep -Fx "PM_AGG_SNAPSHOTS_DIR=$STATE/snapshots" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_QUOTA_CURRENT_FILE=$STATE/quota-current.json" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_COVERAGE_SNAPSHOT_FILE=$STATE/coverage-snapshot.json" "$STATE/.env" >/dev/null
 grep -Fx "PM_AGG_ROADMAP_ANNOTATIONS_FILE=$STATE/roadmap-annotations.json" "$STATE/.env" >/dev/null
+grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev/null
 # CF-5e (#15561): the rendered env flips the push registry to the D1
 # fleet-platform copy; Turso stays the rollback (unset the variable).
 grep -Fx "PM_PUSH_REGISTRY_BACKEND=d1" "$STATE/.env" >/dev/null
