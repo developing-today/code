@@ -364,7 +364,7 @@ fn parse_base(bytes: &[u8]) -> Result<VerifiedItemBase, PortError> {
             .ok_or_else(|| PortError(format!("item-base artifact field order at {label}")))
     };
     let logical_id = LogicalId::new(unesc(&get("logical")?));
-    let binding = |label: &str| -> Result<NativeBinding, PortError> {
+    let mut binding = |label: &str| -> Result<NativeBinding, PortError> {
         let raw = get(label)?;
         let mut parts = raw.split(':');
         let native = parts
@@ -405,7 +405,7 @@ fn parse_base(bytes: &[u8]) -> Result<VerifiedItemBase, PortError> {
     }
     payload_ref.cipher = super::contract::ARTIFACT_CIPHER_NAME;
     let event_prefix_len = parse_u64(&get("prefix")?, "prefix")?;
-    let readback = |label: &str| -> Result<ReadbackProof, PortError> {
+    let mut readback = |label: &str| -> Result<ReadbackProof, PortError> {
         let raw = get(label)?;
         let mut parts = raw.split(':');
         let native = parts
