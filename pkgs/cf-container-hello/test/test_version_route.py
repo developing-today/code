@@ -73,7 +73,7 @@ class DeployPathsStampVersion(unittest.TestCase):
     def test_versions_release_workflow_stamps_cf_container_hello(self):
         m = re.search(
             r'if \[ "\$WORKER" = "fleet-git-rehost" \] \|\| \[ "\$WORKER" = "cf-container-hello" \]; then\s*'
-            r'upload_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
+            r'var_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
             WORKFLOW,
         )
         self.assertIsNotNone(
