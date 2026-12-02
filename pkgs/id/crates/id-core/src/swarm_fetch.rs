@@ -148,6 +148,13 @@ pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
 mod tests {
     use super::*;
     use crate::holders::HeldRanges;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
 
     fn two_complete(blob_size: u64) -> Scheduler {
         Scheduler::new(
@@ -157,6 +164,52 @@ mod tests {
                 ("b".to_string(), HeldRanges::Complete),
             ],
         )
+    }
+
+    #[tokio::test]
+    async fn assigned_holders_are_fetched_concurrently_within_source_cap() {
+        // Oracle: an independent per-holder counter must observe overlap
+        // between at least two sources, and never more than MAX_SOURCES.
+        // The barrier makes a sequential driver time out instead of passing
+        // from a lucky fast fetch.
+        let blob_size = 16 * crate::swarm::CHUNK_GROUP_BYTES;
+        let holders = (0..8)
+            .map(|i| (format!("holder-{i}"), HeldRanges::Complete))
+            .collect();
+        let mut sched = Scheduler::new(blob_size, holders);
+        let seen = Arc::new((0..8).map(|_| AtomicBool::new(false)).collect::<Vec<_>>());
+        let active_sources = Arc::new(AtomicUsize::new(0));
+        let peak_sources = Arc::new(AtomicUsize::new(0));
+        let start_gate = Arc::new(tokio::sync::Barrier::new(2));
+
+        let driven = tokio::time::timeout(
+            Duration::from_secs(2),
+            drive_with_accounting(&mut sched, blob_size, |holder, range| {
+                let first = !seen[holder].swap(true, Ordering::SeqCst);
+                let active_sources = active_sources.clone();
+                let peak_sources = peak_sources.clone();
+                let start_gate = start_gate.clone();
+                async move {
+                    if first {
+                        let active = active_sources.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak_sources.fetch_max(active, Ordering::SeqCst);
+                        start_gate.wait().await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    if first {
+                        active_sources.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    (FetchOutcome::Verified, range.end - range.start)
+                }
+            }),
+        )
+        .await
+        .expect("the scheduler must start multiple source fetches in one wave");
+
+        assert!(driven.0.complete);
+        let peak = peak_sources.load(Ordering::SeqCst);
+        assert!(peak >= 2, "only {peak} source was active at a time");
+        assert!(peak <= crate::swarm::MAX_SOURCES, "source cap exceeded: {peak}");
     }
 
     #[tokio::test]
