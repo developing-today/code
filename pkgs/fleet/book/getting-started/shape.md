@@ -67,13 +67,13 @@ build under the `serve` domain.
 ## Capabilities: the 24
 
 A _capability_ is an atom of function that a build can include or omit.
-There are 24, in registry order:
+There are 25, in registry order:
 
 ```
 proxy-connect, proxy-serve, proxy-raw-splice, queue, queue-broker,
 secrets-broker, search, search-serve, dispatch, dispatch-test,
 laptop-agent, secrets, gh, bridge, agent, commander, laptop-http,
-laptop-ssh, laptop, cert, actions, orgs, kv, id
+laptop-ssh, laptop, cert, actions, orgs, kv, id, tools
 ```
 
 Notes:
