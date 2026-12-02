@@ -250,6 +250,11 @@ query ($owner: String!, $name: String!, $endCursor: String) {
             state
             title
             closedAt
+            labels(first: 100) {
+              nodes {
+                name
+              }
+            }
           }
         }
         blocking(first: 100) {
@@ -263,6 +268,11 @@ query ($owner: String!, $name: String!, $endCursor: String) {
             state
             title
             closedAt
+            labels(first: 100) {
+              nodes {
+                name
+              }
+            }
           }
         }
         parent {
@@ -270,6 +280,11 @@ query ($owner: String!, $name: String!, $endCursor: String) {
           number
           state
           title
+          labels(first: 100) {
+            nodes {
+              name
+            }
+          }
         }
         subIssues(first: 100) {
           pageInfo {
@@ -282,6 +297,11 @@ query ($owner: String!, $name: String!, $endCursor: String) {
             state
             title
             closedAt
+            labels(first: 100) {
+              nodes {
+                name
+              }
+            }
           }
         }
         subIssuesSummary {
@@ -347,7 +367,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       blockedBy(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -359,7 +379,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       blocking(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -371,7 +391,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       subIssues(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -508,12 +528,14 @@ def _has_valid_number(raw: Any) -> bool:
 
 
 def _parse_issue_ref(raw: dict[str, Any]) -> IssueRef:
+    label_nodes = _safe_nodes(raw.get("labels"))
     return IssueRef(
         id=str(raw.get("id") or ""),
         number=int(raw["number"]),
         state=str(raw.get("state") or "OPEN").upper(),
         title=str(raw.get("title") or ""),
         closed_at=raw.get("closedAt") or raw.get("closed_at"),
+        labels=[str(n["name"]) for n in label_nodes if n.get("name")],
     )
 
 
@@ -868,10 +890,10 @@ class GitHubGraphQLClient:
                       id number title state stateReason updatedAt url body
                       assignees(first: 20) {{ nodes {{ login }} }}
                       labels(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id name }} }}
-                      blockedBy(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt }} }}
-                      blocking(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt }} }}
-                      parent {{ id number state title }}
-                      subIssues(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt }} }}
+                      blockedBy(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt labels(first: 100) {{ nodes {{ name }} }} }} }}
+                      blocking(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt labels(first: 100) {{ nodes {{ name }} }} }} }}
+                      parent {{ id number state title labels(first: 100) {{ nodes {{ name }} }} }}
+                      subIssues(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id number state title closedAt labels(first: 100) {{ nodes {{ name }} }} }} }}
                       subIssuesSummary {{ total completed percentCompleted }}
                       issueDependenciesSummary {{ blockedBy blocking totalBlockedBy totalBlocking }}
                       {comments_block}

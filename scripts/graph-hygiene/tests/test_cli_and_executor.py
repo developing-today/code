@@ -31,7 +31,7 @@ from graph_hygiene.graphql_client import (
     RateLimitError,
     classify_gh_error,
 )
-from graph_hygiene.models import GraphSnapshot, PlannedAction, SafetyDecision
+from graph_hygiene.models import GraphSnapshot, IssueRef, PlannedAction, SafetyDecision
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_graph.json"
 
@@ -853,6 +853,121 @@ class TestCLIAndExecutor(unittest.TestCase):
             now_utc=now,
         )
         self.assertEqual(rec_co.counts.get("skipped_safety"), 1)
+
+    def test_executor_rechecks_predecided_actions_against_protected_co_endpoints(
+        self,
+    ) -> None:
+        # Oracle: README guarantees 3+4 — PROPERTY: the executor never executes a
+        # mutation whose co-endpoint carries a protected label, even when the action
+        # arrives pre-decided (safety already set). Regression test for the #1184
+        # defect shape: a remove_sub_issue whose safety was decided on the PARENT
+        # only, targeting a CLOSED child carrying user/escalated (invisible to the
+        # old open-only, safety=None-only co-endpoint re-check).
+        now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
+        snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+        parent = snap.issues[1184]
+        parent.sub_issues = [
+            IssueRef(
+                id=r.id,
+                number=r.number,
+                state=r.state,
+                title=r.title,
+                labels=["user/escalated"],
+            )
+            if r.number == 2001
+            else r
+            for r in parent.sub_issues
+        ]
+
+        def detach(child_num: int, child_id: str) -> PlannedAction:
+            return PlannedAction(
+                playbook_id="P3.1",
+                action_type="remove_sub_issue",
+                issue_number=1184,
+                issue_id="I_1184",
+                summary=f"pre-decided detach of #{child_num}",
+                params={
+                    "parent_issue": 1184,
+                    "parent_issue_id": "I_1184",
+                    "sub_issue": child_num,
+                    "sub_issue_id": child_id,
+                },
+                mutates=True,
+                safety=SafetyDecision(allowed=True, reason="decided on parent only"),
+            )
+
+        rec_protected = run_plan(
+            command="p3-hierarchy",
+            snapshot=snap,
+            actions=[detach(2001, "I_2001")],
+            apply=False,
+            now_utc=now,
+        )
+        self.assertEqual(rec_protected.counts.get("skipped_safety"), 1)
+        self.assertEqual(rec_protected.counts.get("dry_run", 0), 0)
+
+        # Control: the unprotected sibling child still dry-runs clean.
+        rec_control = run_plan(
+            command="p3-hierarchy",
+            snapshot=snap,
+            actions=[detach(2002, "I_2002")],
+            apply=False,
+            now_utc=now,
+        )
+        self.assertEqual(rec_control.counts.get("dry_run"), 1)
+
+        # The ONE legitimate override: a P1.1 flip step (operator-confirmed via
+        # --confirm-inversion-flip) may act on user/escalated co-endpoints (#6073
+        # carries user/escalated in the fixture); the re-check honors that provenance.
+        p1_1_step = PlannedAction(
+            playbook_id="P1.1",
+            action_type="remove_blocked_by",
+            issue_number=6067,
+            issue_id="I_6067",
+            summary="P1.1 STEP 1 confirmed flip remove",
+            params={
+                "blocked_issue": 6067,
+                "blocking_issue": 6073,
+                "blocked_issue_id": "I_6067",
+                "blocking_issue_id": "I_6073",
+                "step": 1,
+            },
+            mutates=True,
+            safety=SafetyDecision(allowed=True, reason="confirmed inversion flip"),
+        )
+        rec_flip = run_plan(
+            command="p1-edges",
+            snapshot=snap,
+            actions=[p1_1_step],
+            apply=False,
+            now_utc=now,
+        )
+        self.assertEqual(rec_flip.counts.get("dry_run"), 1)
+
+        # ...but the same edge WITHOUT the P1.1 confirmed-step provenance is blocked.
+        unconfirmed = PlannedAction(
+            playbook_id="P1.3",
+            action_type="remove_blocked_by",
+            issue_number=6067,
+            issue_id="I_6067",
+            summary="unconfirmed remove against escalated endpoint",
+            params={
+                "blocked_issue": 6067,
+                "blocking_issue": 6073,
+                "blocked_issue_id": "I_6067",
+                "blocking_issue_id": "I_6073",
+            },
+            mutates=True,
+            safety=SafetyDecision(allowed=True, reason="decided elsewhere"),
+        )
+        rec_unconfirmed = run_plan(
+            command="p1-edges",
+            snapshot=snap,
+            actions=[unconfirmed],
+            apply=False,
+            now_utc=now,
+        )
+        self.assertEqual(rec_unconfirmed.counts.get("skipped_safety"), 1)
 
     def test_cli_returns_exit_5_on_non_403_failed_mutations(self) -> None:
         # FIX-8: non-403 RateLimitError during --apply must exit 5 (not 0)
