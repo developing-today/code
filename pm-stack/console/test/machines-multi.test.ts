@@ -11,6 +11,9 @@ import { clearJwksCache } from "../src/auth.ts";
 import type { EdgeConfig } from "../src/edge-proto.ts";
 import { keyId, newKeyPair, sign } from "../src/edge-proto.ts";
 import { asThePlatformFetch, signer } from "./support.ts";
+import { EdgeLink } from "../src/sync.ts";
+import { memoryStore } from "../src/store.ts";
+import { MAX_MACHINES } from "../src/edge-proto.ts";
 
 const HOST = "pm.example";
 const OWNER = "owner@example.com";
@@ -501,5 +504,120 @@ describe("enrolled machine on other code than the Worker's (#13833)", () => {
     // Kept across the edge's own restarts.
     s.restart();
     expect((await machines()).machines.find((m) => m.kid === secondKid)?.treeDivergedFor).toBe(s.now.t - began);
+  });
+});
+
+describe("a machine started with the owner's code (#13492 slice 3)", () => {
+  // Oracle: the console on the second machine, given the code the owner
+  // minted, enrolls its own key before its first report; the report is
+  // then taken and the Machines answer names it. A code that ran out is
+  // refused once and not offered again.
+  const linkFor = (s: Awaited<ReturnType<typeof setup>>, code: string | null, logs: string[]) => {
+    const calls: string[] = [];
+    const link = new EdgeLink({
+      url: `https://${HOST}`,
+      keys: memoryStore(),
+      done: memoryStore(),
+      enrollCode: code,
+      machine: () => ({ name: "desktop", actions: ["pr.merge"] }),
+      docs: {
+        snapshot: () => [],
+        names: () => [],
+        recentActs: () => [],
+        keepAlive: () => {},
+        current: async () => [],
+        watched: () => false,
+      } as never,
+      phones: { links: async () => ({}) as never, mergeLinks: async () => {} },
+      config: async () => s.edgeConfig,
+      run: async () => {},
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        calls.push(new URL(url).pathname);
+        return s.edge.fetch(new Request(url, init));
+      }) as never,
+      now: s.clock,
+      log: (line) => logs.push(line),
+    });
+    return { link, calls };
+  };
+
+  test("enrolls with the code, then reports under its own key", async () => {
+    const s = await setup();
+    const minted = await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} });
+    const { code } = (await minted.json()) as { code: string };
+    const logs: string[] = [];
+    const { link, calls } = linkFor(s, code.toLowerCase(), logs);
+    s.now.t += 1000;
+    expect(await link.once()).not.toBeNull();
+    expect(calls).toEqual(["/console/edge/enroll", "/console/edge/sync"]);
+    expect(logs.some((l) => l.startsWith("enrolled with the edge"))).toBe(true);
+    // Used once: the next report goes alone.
+    s.now.t += 1000;
+    expect(await link.once()).not.toBeNull();
+    expect(calls.slice(2)).toEqual(["/console/edge/sync"]);
+    const answer = (await (await s.ownerBrowse("/console/api/machines")).json()) as {
+      machines: { name: string; enrolled?: boolean }[];
+    };
+    expect(answer.machines.map((m) => [m.name, m.enrolled === true])).toEqual([["desktop", true]]);
+  });
+
+  test("a code that ran out is refused once, and the report is turned away", async () => {
+    const s = await setup();
+    const minted = await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} });
+    const { code } = (await minted.json()) as { code: string };
+    s.now.t += 16 * 60_000;
+    const logs: string[] = [];
+    const { link, calls } = linkFor(s, code, logs);
+    expect(await link.enroll()).toBe("refused");
+    expect(await link.enroll()).toBeNull();
+    expect(await link.once()).toBeNull();
+    expect(calls).toEqual(["/console/edge/enroll", "/console/edge/sync"]);
+    expect(logs.some((l) => l.includes("mint another on the Machines screen"))).toBe(true);
+  });
+
+  test("no code: nothing is enrolled", async () => {
+    const s = await setup();
+    const { link, calls } = linkFor(s, null, []);
+    expect(await link.enroll()).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("past the limit of machines a code is refused and kept for later", async () => {
+    const s = await setup();
+    const enrollOne = async (code: string) => {
+      const pair = await newKeyPair();
+      return s.edge.fetch(
+        new Request(`https://${HOST}/console/edge/enroll`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ key: pair.publicJwk, code }),
+        }),
+      );
+    };
+    const mint = async () =>
+      ((await (await s.ownerBrowse("/console/api/machines/enroll-code", { body: {} })).json()) as { code: string })
+        .code;
+    for (let i = 0; i < MAX_MACHINES; i++) expect((await enrollOne(await mint())).status).toBe(200);
+    const extra = await mint();
+    const refused = await enrollOne(extra);
+    expect(refused.status).toBe(409);
+    // Removing one makes room, and the same code still works.
+    const listed = (await (await s.ownerBrowse("/console/api/machines")).json()) as { machines: { kid: string }[] };
+    expect((await s.ownerBrowse(`/console/api/machines/${listed.machines[0].kid}`, { method: "DELETE" })).status).toBe(
+      200,
+    );
+    expect((await enrollOne(extra)).status).toBe(200);
+  });
+});
+
+describe("PM_CONSOLE_ENROLL_CODE (#13492)", () => {
+  test("is read as the screen shows it, and needs the edge it enrolls with", () => {
+    const base = { HOME: "/h", PM_CONSOLE_OWNER_EMAILS: OWNER, PM_CONSOLE_EDGE_URL: `https://${HOST}` };
+    expect(readConfig(base).edgeEnrollCode).toBeNull();
+    expect(readConfig({ ...base, PM_CONSOLE_ENROLL_CODE: "abcd-2345 " }).edgeEnrollCode).toBe("ABCD2345");
+    expect(() => readConfig({ ...base, PM_CONSOLE_ENROLL_CODE: "not a code!" })).toThrow(/PM_CONSOLE_ENROLL_CODE/);
+    expect(() =>
+      readConfig({ HOME: "/h", PM_CONSOLE_OWNER_EMAILS: OWNER, PM_CONSOLE_ENROLL_CODE: "ABCD2345" }),
+    ).toThrow(/PM_CONSOLE_EDGE_URL/);
   });
 });
