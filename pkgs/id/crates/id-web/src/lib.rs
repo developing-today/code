@@ -1090,6 +1090,12 @@ impl WebSurfaceFactory {
         self.state.publication_mounts.clone()
     }
 
+    /// Shared Default `id` Layout View state attached to this factory's [`AppState`].
+    #[must_use]
+    pub const fn default_home(&self) -> &Arc<default_home::DefaultHomeState> {
+        &self.state.default_home
+    }
+
     /// The program-only router for `world_name`, finished with
     /// `security` -- exactly the router a configured program
     /// listener for that world would serve (#2146 phase 2), built

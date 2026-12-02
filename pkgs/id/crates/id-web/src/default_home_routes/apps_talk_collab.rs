@@ -976,7 +976,13 @@ async fn api_collab_crosspost(Json(req): Json<CollabCrosspostReq>) -> Response {
     let digest = ContentId::of_bytes(HashProfile::RawBlake3_256, req.quote_text.as_bytes())
         .map_or_else(
             |_err| format!("raw-blake3-256.{}", blake3_hex(req.quote_text.as_bytes())),
-            |cid| cid.to_string(),
+            |cid| {
+                let rendered = cid.to_string();
+                rendered
+                    .strip_prefix("content/")
+                    .unwrap_or(&rendered)
+                    .to_owned()
+            },
         );
     json_nosniff(
         StatusCode::OK,

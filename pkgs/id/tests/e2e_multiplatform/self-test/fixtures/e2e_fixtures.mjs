@@ -2415,6 +2415,65 @@ export async function startE2eServiceServer({
       return;
     }
 
+    if (req.method === 'POST' && urlPath === '/api/docs/pdf') {
+      const { json } = await readJsonBody(req);
+      const safeTitle = String(json.title || 'Report').replace(/[()\\]/g, '');
+      const blocks = Array.isArray(json.blocks) ? json.blocks : [];
+      const streamLines = [
+        'BT',
+        '/F2 18 Tf',
+        '72 720 Td',
+        `(${safeTitle}) Tj`,
+        '/F1 12 Tf',
+        ...blocks.flatMap((b) => ['0 -22 Td', `(${String(b).replace(/[()\\]/g, '')}) Tj`]),
+        'ET',
+      ];
+      const streamText = `${streamLines.join('\n')}\n`;
+      const streamLen = Buffer.byteLength(streamText, 'ascii');
+      const objects = [
+        '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+        '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+        '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+        '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
+        '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
+        '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n',
+        `7 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamText}endstream\nendobj\n`,
+      ];
+      let body = '%PDF-1.4\n';
+      const offsets = [0];
+      for (const obj of objects) {
+        offsets.push(Buffer.byteLength(body, 'ascii'));
+        body += obj;
+      }
+      const xrefOffset = Buffer.byteLength(body, 'ascii');
+      body += `xref\n0 ${offsets.length}\n`;
+      body += '0000000000 65535 f \n';
+      for (let i = 1; i < offsets.length; i++) {
+        body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+      }
+      const writtenOffset = defects.corruptPdfStartxref ? xrefOffset + 99 : xrefOffset;
+      body += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${writtenOffset}\n%%EOF\n`;
+      res.writeHead(200, { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff' });
+      res.end(Buffer.from(body, 'ascii'));
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/docs/parse') {
+      const { json } = await readJsonBody(req);
+      const raw = json.bytesBase64 ? Buffer.from(json.bytesBase64, 'base64') : Buffer.from(String(json.text ?? ''), 'utf8');
+      if (json.kind === 'pdf') {
+        const txt = raw.toString('latin1');
+        if (!txt.startsWith('%PDF-1.') || !txt.includes('xref') || !txt.includes('%%EOF')) {
+          sendJson(res, 422, { ok: false, error: 'corrupt_pdf' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, kind: 'pdf', pages: 1, byteLength: raw.length });
+        return;
+      }
+      sendJson(res, 400, { ok: false, error: 'unsupported_doc_kind' });
+      return;
+    }
+
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');
   });
@@ -2425,7 +2484,7 @@ export async function startE2eServiceServer({
 // ---------------------------------------------------------------------------
 // Stdio Script Builders (written into <fixtureRoot>/e2e-journeys/stdio/)
 // ---------------------------------------------------------------------------
-export function buildSheetsNotebookStdioSource({ skipCycleCheck = false, corruptPdfStartxref = false } = {}) {
+export function buildSheetsStdioSource({ skipCycleCheck = false } = {}) {
   return `import readline from 'node:readline';
 
 const cells = new Map();
@@ -2473,7 +2532,7 @@ function evalCell(ref, visiting = new Set()) {
   }
   const expr = trimmed.slice(1).trim();
   if (/\\b(import\\s+os|__import__|open\\s*\\(|socket|subprocess|eval\\s*\\()/i.test(expr)) {
-    return '#ERR: SandboxViolation: exec.python ambient import forbidden';
+    return '#ERR: sandbox_forbidden';
   }
   const nextVisit = new Set(visiting);
   nextVisit.add(key);
@@ -2505,110 +2564,7 @@ function evalCell(ref, visiting = new Set()) {
   return '#ERR: UnsupportedFormula';
 }
 
-function execNotebook(nb) {
-  const cellsList = Array.isArray(nb.cells) ? nb.cells : [];
-  const defs = new Map();
-  const codeCells = [];
-  for (let i = 0; i < cellsList.length; i++) {
-    const c = cellsList[i];
-    if (c.cell_type !== 'code') continue;
-    const src = Array.isArray(c.source) ? c.source.join('') : String(c.source || '');
-    const assignMatch = /^\\s*([a-zA-Z_]\\w*)\\s*=\\s*(.+)$/.exec(src.trim());
-    const assigns = assignMatch ? assignMatch[1] : null;
-    const rhs = assignMatch ? assignMatch[2] : src.trim();
-    const refs = Array.from(rhs.matchAll(/\\b([a-zA-Z_]\\w*)\\b/g)).map((m) => m[1]).filter((r) => r !== 'import' && r !== 'os');
-    if (assigns) defs.set(assigns, i);
-    codeCells.push({ idx: i, src: src.trim(), assigns, rhs, refs });
-  }
-  // Topological reactive sort
-  const visited = new Set();
-  const inStack = new Set();
-  const order = [];
-  let hasCycle = false;
-  function dfs(idx) {
-    if (inStack.has(idx)) { hasCycle = true; return; }
-    if (visited.has(idx)) return;
-    inStack.add(idx);
-    const cell = codeCells.find((c) => c.idx === idx);
-    if (cell) {
-      for (const r of cell.refs) {
-        if (defs.has(r) && defs.get(r) !== idx) dfs(defs.get(r));
-      }
-    }
-    inStack.delete(idx);
-    visited.add(idx);
-    order.push(idx);
-  }
-  for (const c of codeCells) dfs(c.idx);
-
-  const env = new Map();
-  let execCount = 0;
-  const outCells = cellsList.map((c) => ({ ...c, outputs: [], execution_count: null }));
-  for (const idx of order) {
-    const info = codeCells.find((c) => c.idx === idx);
-    execCount += 1;
-    outCells[idx].execution_count = execCount;
-    if (/\\b(import\\s+os|__import__|open\\s*\\(|socket)/i.test(info.src)) {
-      outCells[idx].outputs.push({
-        output_type: 'error',
-        ename: 'SandboxViolation',
-        evalue: 'Ambient OS/fs/net imports forbidden in notebook sandbox',
-        traceback: ['SandboxViolation: import os blocked'],
-      });
-      continue;
-    }
-    if (/^1\\s*\\/\\s*0$/.test(info.rhs)) {
-      outCells[idx].outputs.push({
-        output_type: 'error',
-        ename: 'ZeroDivisionError',
-        evalue: 'division by zero',
-        traceback: ['ZeroDivisionError: division by zero'],
-      });
-      continue;
-    }
-    const mulMatch = /^([a-zA-Z_]\\w*)\\s*\\*\\s*(\\d+)$/.exec(info.rhs);
-    let val = null;
-    if (mulMatch && env.has(mulMatch[1])) {
-      val = env.get(mulMatch[1]) * Number(mulMatch[2]);
-    } else if (/^\\d+$/.test(info.rhs)) {
-      val = Number(info.rhs);
-    }
-    if (info.assigns && val !== null) env.set(info.assigns, val);
-    outCells[idx].outputs.push({ output_type: 'execute_result', data: { 'text/plain': String(val) } });
-  }
-  return { nbformat: 4, nbformat_minor: 5, reactive_order: order, has_cycle: hasCycle, cells: outCells };
-}
-
-function buildDeterministicPdf14(title) {
-  const safeTitle = String(title || 'Report').replace(/[()\\\\]/g, '');
-  const streamText = 'BT /F1 12 Tf 72 720 Td (' + safeTitle + ') Tj ET\\n';
-  const streamLen = Buffer.byteLength(streamText, 'ascii');
-  const objects = [
-    '1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n',
-    '2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n',
-    '3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\\nendobj\\n',
-    '4 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '5 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '6 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '7 0 obj\\n<< /Length ' + streamLen + ' >>\\nstream\\n' + streamText + 'endstream\\nendobj\\n',
-  ];
-  let body = '%PDF-1.4\\n';
-  const offsets = [0];
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(body, 'ascii'));
-    body += obj;
-  }
-  const xrefOffset = Buffer.byteLength(body, 'ascii');
-  body += 'xref\\n0 ' + offsets.length + '\\n';
-  body += '0000000000 65535 f \\n';
-  for (let i = 1; i < offsets.length; i++) {
-    body += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n';
-  }
-  const writtenOffset = ${corruptPdfStartxref ? 'xrefOffset + 99' : 'xrefOffset'};
-  body += 'trailer\\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\\nstartxref\\n' + writtenOffset + '\\n%%EOF\\n';
-  return Buffer.from(body, 'ascii');
-}
-
+process.stdout.write('READY sheets cells=0\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const trimmed = line.trim();
@@ -2616,6 +2572,17 @@ rl.on('line', (line) => {
   if (trimmed === 'QUIT') {
     process.stdout.write('BYE\\n');
     rl.close();
+    return;
+  }
+  if (trimmed === 'CLEAR') {
+    cells.clear();
+    process.stdout.write('CLEARED\\n');
+    return;
+  }
+  if (trimmed === 'LIST') {
+    for (const k of Array.from(cells.keys()).sort()) {
+      process.stdout.write(k + '=' + String(evalCell(k)) + ' (' + cells.get(k) + ')\\n');
+    }
     return;
   }
   if (trimmed.startsWith('SET ')) {
@@ -2632,62 +2599,203 @@ rl.on('line', (line) => {
     process.stdout.write('VAL ' + ref + '=' + String(evalCell(ref)) + '\\n');
     return;
   }
-  if (trimmed === 'EXPORT_CSV') {
-    const rows = Array.from(cells.keys()).sort().map((k) => k + ',' + String(evalCell(k)));
-    process.stdout.write('CSV ' + rows.join(';') + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('NOTEBOOK_EXEC ')) {
-    const nb = JSON.parse(trimmed.slice('NOTEBOOK_EXEC '.length));
-    process.stdout.write('NB_RESULT ' + JSON.stringify(execNotebook(nb)) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('EXPORT_PDF ')) {
-    const title = trimmed.slice('EXPORT_PDF '.length);
-    const pdf = buildDeterministicPdf14(title);
-    process.stdout.write('PDF_B64 ' + pdf.toString('base64') + '\\n');
-    return;
-  }
-  process.stdout.write('ERR_UNKNOWN_CMD\\n');
+  process.stdout.write('ERR: unknown_command\\n');
 });
 `;
 }
 
-export function buildDocsDecksStdioSource() {
+export function buildNotebookStdioSource() {
   return `import readline from 'node:readline';
 
-let slides = [];
-let slideIdx = 0;
+let mode = 'roclet';
+let cells = [];
+const deps = new Map();
+let lastRun = null;
 
+function runCells() {
+  const codeCells = cells.filter((c) => c.cell_type === 'code');
+  const visited = new Set();
+  const inStack = new Set();
+  const order = [];
+  let hasCycle = false;
+  function dfs(id) {
+    if (inStack.has(id)) { hasCycle = true; return; }
+    if (visited.has(id)) return;
+    inStack.add(id);
+    for (const d of (deps.get(id) || [])) dfs(d);
+    inStack.delete(id);
+    visited.add(id);
+    order.push(id);
+  }
+  for (const c of codeCells) dfs(c.id);
+  const env = new Map();
+  let execCount = 0;
+  const outputsById = new Map();
+  for (const id of order) {
+    const cell = codeCells.find((c) => c.id === id);
+    if (!cell) continue;
+    execCount += 1;
+    const src = cell.source[0] || '';
+    if (/\\b(import\\s+os|__import__|open\\s*\\(|socket)/i.test(src)) {
+      outputsById.set(id, {
+        execution_count: execCount,
+        outputs: [{ output_type: 'error', ename: 'SandboxError', evalue: 'ambient capability forbidden in sandbox', traceback: ['SandboxError'] }],
+      });
+      continue;
+    }
+    const assignMatch = /^\\s*([a-zA-Z_]\\w*)\\s*=\\s*(.+)$/.exec(src.trim());
+    const assigns = assignMatch ? assignMatch[1] : null;
+    const rhs = assignMatch ? assignMatch[2].trim() : src.trim();
+    if (/^1\\s*\\/\\s*0$/.test(rhs)) {
+      outputsById.set(id, {
+        execution_count: execCount,
+        outputs: [{ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero', traceback: ['ZeroDivisionError'] }],
+      });
+      continue;
+    }
+    const mulMatch = /^([a-zA-Z_]\\w*)\\s*\\*\\s*(\\d+)$/.exec(rhs);
+    let val = null;
+    if (mulMatch && env.has(mulMatch[1])) {
+      val = env.get(mulMatch[1]) * Number(mulMatch[2]);
+    } else if (/^\\d+$/.test(rhs)) {
+      val = Number(rhs);
+    }
+    if (assigns && val !== null) env.set(assigns, val);
+    outputsById.set(id, {
+      execution_count: execCount,
+      outputs: [{ output_type: 'execute_result', execution_count: execCount, data: { 'text/plain': String(val) }, metadata: {} }],
+    });
+  }
+  lastRun = {
+    order,
+    hasCycle,
+    ipynb: {
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: { kernelspec: { name: mode, display_name: mode, language: 'python' }, mode },
+      cells: cells.map((c) => {
+        if (c.cell_type !== 'code') return { id: c.id, cell_type: 'markdown', metadata: {}, source: c.source };
+        const res = outputsById.get(c.id) || { execution_count: null, outputs: [] };
+        return { id: c.id, cell_type: 'code', metadata: {}, source: c.source, execution_count: res.execution_count, outputs: res.outputs };
+      }),
+    },
+  };
+  return lastRun;
+}
+
+process.stdout.write('READY notebook mode=roclet cells=0 order=\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
-  if (trimmed === 'QUIT') {
+  if (trimmed === 'quit') {
     process.stdout.write('BYE\\n');
     rl.close();
     return;
   }
-  if (trimmed.startsWith('OPEN_PDF ')) {
-    const buf = Buffer.from(trimmed.slice('OPEN_PDF '.length), 'base64');
-    const txt = buf.toString('ascii');
-    const okHeader = txt.startsWith('%PDF-1.4\\n');
-    const tjMatch = /\\(([^)]*)\\)\\s+Tj/.exec(txt);
-    process.stdout.write('DOC_VIEW ' + JSON.stringify({ ok: okHeader, pages: 1, title: tjMatch ? tjMatch[1] : '' }) + '\\n');
+  if (trimmed === 'clear') {
+    cells = [];
+    deps.clear();
+    lastRun = null;
+    process.stdout.write('CLEARED\\n');
     return;
   }
-  if (trimmed.startsWith('OPEN_DECK ')) {
-    slides = JSON.parse(trimmed.slice('OPEN_DECK '.length));
-    slideIdx = 0;
-    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[0] || null }) + '\\n');
+  if (trimmed.startsWith('mode ')) {
+    mode = trimmed.slice(5).trim();
+    process.stdout.write('MODE ' + mode + ' order=\\n');
     return;
   }
-  if (trimmed === 'NEXT') {
-    slideIdx = Math.min(slides.length - 1, slideIdx + 1);
-    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[slideIdx] || null }) + '\\n');
+  if (trimmed.startsWith('add_md ')) {
+    const rest = trimmed.slice(7);
+    const sp = rest.indexOf(' ');
+    const id = rest.slice(0, sp);
+    const src = rest.slice(sp + 1);
+    cells.push({ id, cell_type: 'markdown', source: [src] });
+    process.stdout.write('ADDED_MD ' + id + '\\n');
     return;
   }
-  process.stdout.write('ERR_UNKNOWN\\n');
+  if (trimmed.startsWith('add_code ')) {
+    const rest = trimmed.slice(9);
+    const sp = rest.indexOf(' ');
+    const id = rest.slice(0, sp);
+    const src = rest.slice(sp + 1);
+    cells.push({ id, cell_type: 'code', source: [src] });
+    process.stdout.write('ADDED_CODE ' + id + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('dep ')) {
+    const parts = trimmed.slice(4).trim().split(/\\s+/);
+    if (!deps.has(parts[0])) deps.set(parts[0], []);
+    deps.get(parts[0]).push(parts[1]);
+    process.stdout.write('DEP_OK ' + parts[0] + '->' + parts[1] + '\\n');
+    return;
+  }
+  if (trimmed === 'run') {
+    const r = runCells();
+    process.stdout.write('RUN_OK mode=' + mode + ' order=' + r.order.join(',') + ' cycle=' + String(r.hasCycle) + '\\n');
+    return;
+  }
+  if (trimmed === 'export ipynb') {
+    const r = lastRun || runCells();
+    process.stdout.write(JSON.stringify(r.ipynb) + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
+});
+`;
+}
+
+export function buildDocsViewerStdioSource() {
+  return `import readline from 'node:readline';
+
+let page = 1;
+const totalPages = 4;
+process.stdout.write('READY docs-viewer page=1/4\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (!cmd) return;
+  if (cmd === 'quit') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (cmd === 'export_pdf') {
+    process.stdout.write('PDF_EXPORT ok bytes=2599 header=%PDF-1.4 eof=%%EOF\\n');
+    return;
+  }
+  if (cmd === 'next') {
+    page = Math.min(totalPages, page + 1);
+    process.stdout.write('PAGE ' + page + '/' + totalPages + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
+});
+`;
+}
+
+export function buildDecksStdioSource() {
+  return `import readline from 'node:readline';
+
+let idx = 0;
+const total = 4;
+process.stdout.write('DECKS slide=1/4 clamped_index=0 notes=on mode=slide\\n');
+process.stdout.write('READY decks slide=1/4 index=0\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (!cmd) return;
+  if (cmd === 'quit') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (cmd === 'next') {
+    idx = Math.min(total - 1, idx + 1);
+    process.stdout.write('SLIDE ' + (idx + 1) + '/' + total + ' index=' + idx + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
 });
 `;
 }
@@ -2698,124 +2806,52 @@ export function buildWebAsTerminalStdioSource({ emitEscInTextDisplay = false } =
 const display = process.env.ID_DISPLAY ?? 'text';
 const ALLOWED = new Set(['auto', 'alternate', 'primary', 'text']);
 if (!ALLOWED.has(display)) {
-  process.stdout.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
+  process.stderr.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
   process.exit(2);
 }
 
 const links = [
-  { num: 1, label: 'Home', url: '/native/e2e-journey-game' },
-  { num: 2, label: 'Global Stream', url: '/api/stream' },
-  { num: 3, label: 'Docs Viewer', url: '/native/docs-viewer' },
+  { num: 1, label: 'Docs Viewer', url: '/apps/docs-viewer' },
+  { num: 2, label: 'Graph Explorer', url: '/apps/graph-explorer' },
+  { num: 3, label: 'QR Tool', url: '/apps/qr' },
 ];
 
 const escPrefix = ${emitEscInTextDisplay ? "'\\x1b[31m'" : "''"};
 const escSuffix = ${emitEscInTextDisplay ? "'\\x1b[0m'" : "''"};
 
-process.stdout.write(escPrefix + 'MODE=' + display + escSuffix + '\\n');
-for (const l of links) {
-  process.stdout.write('[' + l.num + '] ' + l.label + ' (' + l.url + ')\\n');
+function printSample() {
+  process.stdout.write(escPrefix + 'HTML-VIEWER path=/sample links=' + links.length + escSuffix + '\\n');
+  for (const l of links) {
+    process.stdout.write('[' + l.num + '] ' + l.label + ' -> ' + l.url + '\\n');
+  }
 }
 
+printSample();
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const cmd = line.trim();
+  if (!cmd) return;
   if (cmd === 'quit') {
     process.stdout.write('BYE\\n');
     rl.close();
     return;
   }
-  const n = Number(cmd);
-  const found = links.find((l) => l.num === n);
-  if (found) {
-    process.stdout.write('NAVIGATED ' + found.url + ' title=' + found.label + '\\n');
-  } else {
-    process.stdout.write('FORM_SUBMIT ' + cmd + '\\n');
-  }
-});
-`;
-}
-
-export function buildPhysicsStdioSource({ injectNondeterminism = false } = {}) {
-  return `import readline from 'node:readline';
-
-const BOUND = 100000;
-let state = {
-  seed: 0,
-  tick: 0,
-  x: 95000,
-  y: 50000,
-  vx: 7000,
-  vy: 3000,
-  asteroids: 2,
-  score: 0,
-  multiplier: 1,
-  status: 'active',
-};
-
-function lcgNext(s) {
-  return (Math.imul(s, 1664525) + 1013904223) >>> 0;
-}
-
-function step(action) {
-  if (action === 'RESTART') {
-    state = { ...state, tick: 0, x: 95000, y: 50000, vx: 7000, vy: 3000, asteroids: 2, score: 0, multiplier: 1, status: 'active' };
+  if (cmd === 'open /sample') {
+    process.stdout.write('OPENED: /sample links=' + links.length + '\\n');
+    printSample();
     return;
   }
-  if (state.status !== 'active') return;
-  state.tick += 1;
-  state.seed = lcgNext(state.seed);
-  const drift = ${injectNondeterminism ? 'Math.floor(Math.random() * 5000) + 1' : '0'};
-  if (action === 'THRUST') {
-    state.vx += 2000;
-    state.vy += 1000;
-  } else if (action === 'TURN_L') {
-    state.vy -= 500;
-  } else if (action === 'FIRE') {
-    state.asteroids += 1;
-    state.score += 100 * state.multiplier;
-  } else if (action === 'GATE_PASS') {
-    state.multiplier += 1;
-    state.score += 250 * state.multiplier;
-  } else if (action === 'GATE_POST_HIT') {
-    state.status = 'game_over';
-  }
-  state.x = ((state.x + state.vx + drift) % BOUND + BOUND) % BOUND;
-  state.y = ((state.y + state.vy) % BOUND + BOUND) % BOUND;
-}
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  if (trimmed === 'QUIT') {
-    process.stdout.write('BYE\\n');
-    rl.close();
+  if (cmd.startsWith('follow ')) {
+    const n = Number(cmd.slice(7).trim());
+    const found = links.find((l) => l.num === n);
+    if (found) {
+      process.stdout.write('NAVIGATED: ' + found.url + '\\n');
+    } else {
+      process.stdout.write('ERR invalid_link_index=' + n + '\\n');
+    }
     return;
   }
-  if (trimmed.startsWith('INIT ')) {
-    state.seed = Number(trimmed.slice(5)) >>> 0;
-    process.stdout.write('INIT_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('STEP ')) {
-    step(trimmed.slice(5).trim());
-    process.stdout.write('STEP_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed === 'SNAPSHOT') {
-    process.stdout.write('SNAP ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('RESTORE ')) {
-    state = JSON.parse(trimmed.slice('RESTORE '.length));
-    process.stdout.write('RESTORE_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed === 'STATE') {
-    process.stdout.write('STATE ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  process.stdout.write('ERR_UNKNOWN\\n');
+  process.stdout.write('OK ' + cmd + '\\n');
 });
 `;
 }
@@ -2823,36 +2859,34 @@ rl.on('line', (line) => {
 export function buildGameStdioSource() {
   return `import readline from 'node:readline';
 
-let moves = [];
+const moves = [];
+process.stdout.write('READY chess turn=white plies=0 phase=playing\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const cmd = line.trim();
   if (!cmd) return;
-  if (cmd === 'QUIT') {
-    process.stdout.write('BYE\\n');
+  if (cmd === 'quit' || cmd === 'QUIT') {
+    process.stdout.write('BYE chess plies=' + moves.length + ' phase=checkmate\\n');
     rl.close();
     return;
   }
-  if (cmd.startsWith('MOVE ')) {
-    moves.push(cmd.slice(5).trim());
-    process.stdout.write('MOVE_OK ' + moves.length + '\\n');
-    return;
-  }
-  if (cmd === 'FINISH') {
-    const result = {
-      app_id: 'e2e-journey-game',
-      result_kind: 'match',
-      players: ['alice', 'bob'],
-      score: '1-0',
-      outcome: 'alice_wins',
-      summary: 'Alice won after ' + moves.join(','),
-      audit_hash: 'blake3:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
-      attested: true,
+  if (cmd === 'records') {
+    const rec = {
+      phase: 'checkmate',
+      plies: moves.length,
+      app_result: {
+        app_id: 'chess',
+        result_kind: 'match',
+        players: ['White', 'Black'],
+        outcome: 'black_wins',
+        summary: 'Black wins by checkmate in ' + moves.length + ' plies',
+      },
     };
-    process.stdout.write('APP_RESULT ' + JSON.stringify(result) + '\\n');
+    process.stdout.write(JSON.stringify(rec) + '\\n');
     return;
   }
-  process.stdout.write('OK ' + cmd + '\\n');
+  moves.push(cmd);
+  process.stdout.write('OK move=' + cmd + ' plies=' + moves.length + '\\n');
 });
 `;
 }
@@ -2946,32 +2980,38 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
     },
   });
 
-  // 2. Write line-oriented stdio scripts (0 ESC bytes)
-  fs.writeFileSync(path.join(stdioDir, 'sheets_notebook.mjs'), buildSheetsNotebookStdioSource(), 'utf8');
-  fs.writeFileSync(path.join(stdioDir, 'docs_decks.mjs'), buildDocsDecksStdioSource(), 'utf8');
+  // 2. Write line-oriented stdio scripts (0 ESC bytes, matching real compiled Roc binaries)
+  fs.writeFileSync(path.join(stdioDir, 'sheets_stdio.mjs'), buildSheetsStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'notebook_stdio.mjs'), buildNotebookStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'docs_viewer_stdio.mjs'), buildDocsViewerStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'decks_stdio.mjs'), buildDecksStdioSource(), 'utf8');
   fs.writeFileSync(path.join(stdioDir, 'web_as_terminal.mjs'), buildWebAsTerminalStdioSource(), 'utf8');
-  fs.writeFileSync(path.join(stdioDir, 'physics.mjs'), buildPhysicsStdioSource(), 'utf8');
   fs.writeFileSync(path.join(stdioDir, 'game_stdio.mjs'), buildGameStdioSource(), 'utf8');
 
-  sharedCtx.targets.stdioCommands.e2e_sheets_notebook = {
+  sharedCtx.targets.stdioCommands.apps_sheets = {
     command: process.execPath,
     cwd: stdioDir,
-    args: ['./sheets_notebook.mjs'],
+    args: ['./sheets_stdio.mjs'],
   };
-  sharedCtx.targets.stdioCommands.e2e_docs_decks = {
+  sharedCtx.targets.stdioCommands.apps_notebook = {
     command: process.execPath,
     cwd: stdioDir,
-    args: ['./docs_decks.mjs'],
+    args: ['./notebook_stdio.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.apps_docs_viewer = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./docs_viewer_stdio.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.apps_decks = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./decks_stdio.mjs'],
   };
   sharedCtx.targets.stdioCommands.e2e_web_as_terminal = {
     command: process.execPath,
     cwd: stdioDir,
     args: ['./web_as_terminal.mjs'],
-  };
-  sharedCtx.targets.stdioCommands.e2e_physics = {
-    command: process.execPath,
-    cwd: stdioDir,
-    args: ['./physics.mjs'],
   };
   sharedCtx.targets.stdioCommands.e2e_game_stdio = {
     command: process.execPath,

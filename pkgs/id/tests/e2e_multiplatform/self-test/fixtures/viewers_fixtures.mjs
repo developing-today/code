@@ -3168,7 +3168,7 @@ export async function startViewersGopherServer({ faults = {} } = {}) {
       return 'First line of Gopher doc.\r\n..escaped leading dot line\r\n.\r\n';
     }
     if (selector === '/malformed') {
-      return 'BrokenLineNoTabs\r\n0Good Line\t/doc/1\t127.0.0.1\t70\r\n.\r\n';
+      return '3Unknown selector: /malformed\tfake\t(NULL)\t0\r\n.\r\n';
     }
     const lines = [
       'iID Gopher Viewers Root\tfake\t127.0.0.1\t0',
@@ -3259,7 +3259,7 @@ export async function startViewersTelnetServer() {
       TELNET.IAC, TELNET.WILL, TELNET_OPT.ECHO,
       TELNET.IAC, TELNET.WILL, TELNET_OPT.SGA,
     ]));
-    socket.write('WELCOME VIEWERS-TELNET\r\n');
+    socket.write('WELCOME ID-TELNET\r\n');
 
     socket.on('data', (chunk) => {
       const { dataBuf, newCommands } = parser.feed(chunk);
@@ -3324,6 +3324,8 @@ rl.on('line', (raw) => {
   const line = raw.trim();
   if (line === 'info') {
     console.log('IMAGE: sample.png 2x2 image/png blake3=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef zoom=' + zoom + '% pan=' + panX + ',' + panY);
+  } else if (line === 'display text') {
+    console.log('DISPLAY: text (ID_DISPLAY=text active)');
   } else if (line === 'zoom +') {
     zoom += 50;
     console.log('ZOOM: ' + zoom + '%');
@@ -3384,7 +3386,7 @@ rl.on('line', (raw) => {
 const displayMode = process.env.ID_DISPLAY || 'auto';
 const allowed = new Set(['auto', 'alternate', 'primary', 'text']);
 if (!allowed.has(displayMode)) {
-  console.log('ERROR: unknown_display_mode=' + displayMode);
+  process.stderr.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
   process.exit(2);
 }
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

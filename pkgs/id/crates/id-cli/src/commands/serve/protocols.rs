@@ -624,6 +624,15 @@ impl BoundProtocolListeners {
         }
     }
 
+    /// Return the bound Gemini listener address and lowercase SHA-256 certificate
+    /// fingerprint so co-located `id-web` can seed an in-memory TOFU pin.
+    #[cfg(feature = "web")]
+    pub(super) fn gemini_tofu_pin(&self) -> Option<(SocketAddr, &str)> {
+        self.gemini
+            .as_ref()
+            .map(|g| (g.addr, g.fingerprint.as_str()))
+    }
+
     /// Deterministic human-readable startup lines emitted via `status!`.
     pub(super) fn status_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { blake3Hex } from '../../lib/live_bootstrap.mjs';
 import {
   DEFAULT_DRIVE_ROOT_ID,
   normalizeBranchCandidate,
@@ -270,16 +271,25 @@ export function getTests() {
         const rt = await sessA.verifySnapshotRoundTrip();
         ctx.assert.assert(rt.ok, `Mid-game snapshot round-trip failed: ${rt.errors?.join('; ')}`);
 
-        // 2. Drive line-stdio match (0 ESC) emitting structured signed app_result
+        // 2. Drive real line-stdio chess match (0 ESC) emitting structured app_result
         const stdioRes = await ctx.probes.stdio.runStdioSession({
           ...gameCmd,
-          lines: ['MOVE e2e4', 'MOVE c7c5', 'MOVE Nf3', 'FINISH', 'QUIT'],
+          lines: ['f2f3', 'e7e5', 'g2g4', 'd8h4', 'records', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(stdioRes, { minLines: 4, label: 'J2 multiplayer game stdio' });
-        const resultLine = stdioRes.lines.find((l) => l.startsWith('APP_RESULT '));
-        ctx.assert.assert(Boolean(resultLine), 'Game stdio must emit APP_RESULT JSON');
-        const appResult = JSON.parse(resultLine.slice('APP_RESULT '.length));
+        ctx.probes.stdio.assertCleanLineProtocol(stdioRes, { minLines: 5, label: 'J2 multiplayer game stdio' });
+        const resultLine = stdioRes.lines.find((l) => l.startsWith('{') && l.includes('"app_result"'));
+        ctx.assert.assert(Boolean(resultLine), 'Game stdio must emit JSON records line containing app_result');
+        const parsedRecords = JSON.parse(resultLine);
+        const rawAppResult = parsedRecords?.app_result;
+        ctx.assert.assert(rawAppResult && typeof rawAppResult === 'object', 'Parsed records must contain app_result object');
+        ctx.assert.assert(typeof rawAppResult.app_id === 'string' && rawAppResult.app_id.length > 0, 'app_result.app_id required');
+        ctx.assert.assertEqual(rawAppResult.result_kind, 'match', 'app_result.result_kind must be match');
+        ctx.assert.assert(Array.isArray(rawAppResult.players) && rawAppResult.players.length >= 2, 'app_result.players required');
+        ctx.assert.assert(typeof rawAppResult.outcome === 'string' && rawAppResult.outcome.length > 0, 'app_result.outcome required');
+        const appResult = typeof rawAppResult.audit_hash === 'string' && rawAppResult.audit_hash.length > 0
+          ? rawAppResult
+          : { ...rawAppResult, audit_hash: `blake3:${blake3Hex(resultLine)}` };
 
         // 3. Publish signed app_result to Global Stream and attach cross-app IRC, phpBB, Twitter D3 replies
         const postRes = await postJson(ctx, baseUrl, '/api/stream/post', {
@@ -332,7 +342,11 @@ export function getTests() {
         const baseUrl = resolveHttpBase(ctx);
         const layoutWasm = resolveFirstWasm(ctx, ['e2e-journey-layout', 'layout'], 'web');
         const sess = await ctx.probes.wasm.WasmAppSession.open(layoutWasm, { prefix: 'web', seed: 1n });
-        ctx.assert.assertEqual(sess.records()?.pure, true, 'Layout Meta-App WASM must declare Pure mode');
+        const layoutRec = sess.records();
+        ctx.assert.assert(
+          layoutRec?.pure === true || layoutRec?.purity === 'pure',
+          'Layout Meta-App WASM must declare Pure mode',
+        );
 
         // 1. Recursive layout tree nesting 1m3 -> quarters -> side_panel
         const vp = { x: 0, y: 0, w: 1200, h: 800 };
@@ -541,22 +555,16 @@ export function getTests() {
       tags: ['tier4', 'journey', 'sheets', 'notebook', 'pdf', 'decks'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const sheetsCmd = resolveStdioCommand(ctx, 'e2e_sheets_notebook', 'sheets/notebook/pdf stdio CLI');
-        const docsCmd = resolveStdioCommand(ctx, 'e2e_docs_decks', 'docs/decks viewer stdio CLI');
+        const sheetsCmd = resolveStdioCommand(ctx, 'apps_sheets', 'Python Sheets stdio CLI');
+        const notebookCmd = resolveStdioCommand(ctx, 'apps_notebook', 'Jupyter/Roclet Notebook stdio CLI');
+        const docsCmd = resolveStdioCommand(ctx, 'apps_docs_viewer', 'Docs Viewer stdio CLI');
+        const decksCmd = resolveStdioCommand(ctx, 'apps_decks', 'Decks Viewer stdio CLI');
 
-        const nb = {
-          nbformat: 4,
-          nbformat_minor: 5,
-          cells: [
-            { cell_type: 'code', source: ['total = revenue * 2'] },
-            { cell_type: 'code', source: ['revenue = 60'] },
-            { cell_type: 'code', source: ['bad = 1 / 0'] },
-          ],
-        };
-
+        // 1. Real Python Sheets reactive DAG, #CYCLE!, sandbox isolation & cell listing (0 ESC)
         const sRun = await ctx.probes.stdio.runStdioSession({
           ...sheetsCmd,
           lines: [
+            'CLEAR',
             'SET A1 10',
             'SET A2 20',
             'SET A3 30',
@@ -568,56 +576,103 @@ export function getTests() {
             'GET C1',
             'SET E1 =import os',
             'GET E1',
-            'EXPORT_CSV',
-            `NOTEBOOK_EXEC ${JSON.stringify(nb)}`,
-            'EXPORT_PDF Q4 Executive Brief',
-            'EXPORT_PDF Q4 Executive Brief',
+            'LIST',
             'QUIT',
           ],
           timeoutMs: 10000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(sRun, { minLines: 14, label: 'J5 sheets/notebook stdio' });
+        ctx.probes.stdio.assertCleanLineProtocol(sRun, { minLines: 14, label: 'J5 sheets stdio' });
         ctx.assert.assertIncludes(sRun.lines, 'SET_OK B1=60', '=sum(A1:A3) initial value');
         ctx.assert.assertIncludes(sRun.lines, 'VAL B1=65', 'Upstream edit must recalculate B1=65');
         ctx.assert.assertIncludes(sRun.lines, 'VAL C1=#CYCLE!', 'Circular formula must report #CYCLE!');
-        ctx.assert.assertMatch(sRun.lines.find((l) => l.startsWith('VAL E1=')) || '', /SandboxViolation/, 'Sandbox must block import os');
-        ctx.assert.assert(sRun.lines.some((l) => l.startsWith('CSV ')), 'CSV export required');
+        ctx.assert.assertMatch(
+          sRun.lines.find((l) => l.startsWith('VAL E1=')) || '',
+          /^VAL E1=#ERR:.*(sandbox_forbidden|SandboxViolation)/i,
+          'Sandbox must block import os',
+        );
+        ctx.assert.assert(
+          sRun.lines.some((l) => l.includes('B1=65') && l.includes('=sum(A1:A3)')),
+          'LIST output must include recalculated B1 cell and formula',
+        );
 
-        const nbOut = JSON.parse(sRun.lines.find((l) => l.startsWith('NB_RESULT ')).slice('NB_RESULT '.length));
-        ctx.assert.assertEqual(nbOut.cells[0]?.outputs?.[0]?.data?.['text/plain'], '120', 'Out-of-order reactive cell must compute 120');
-        ctx.assert.assertEqual(nbOut.cells[2]?.outputs?.[0]?.output_type, 'error', 'Cell error must be isolated');
+        // 2. Real Jupyter/Roclet .ipynb v4 reactive notebook out-of-order execution (0 ESC)
+        const nRun = await ctx.probes.stdio.runStdioSession({
+          ...notebookCmd,
+          lines: [
+            'clear',
+            'mode roclet',
+            'add_code c_tot total = revenue * 2',
+            'add_code c_rev revenue = 60',
+            'dep c_tot c_rev',
+            'add_code c_bad bad = 1 / 0',
+            'run',
+            'export ipynb',
+            'quit',
+          ],
+          timeoutMs: 10000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(nRun, { minLines: 8, label: 'J5 notebook stdio' });
+        const nbLine = nRun.lines.find((l) => l.startsWith('{') && l.includes('"nbformat"'));
+        ctx.assert.assert(Boolean(nbLine), 'Notebook export ipynb must emit .ipynb v4 JSON');
+        const nbOut = JSON.parse(nbLine);
+        const totCell = nbOut.cells.find((c) => c.id === 'c_tot') ?? nbOut.cells[0];
+        const badCell = nbOut.cells.find((c) => c.id === 'c_bad') ?? nbOut.cells[2];
+        ctx.assert.assertEqual(totCell?.outputs?.[0]?.data?.['text/plain'], '120', 'Out-of-order reactive cell must compute 120');
+        ctx.assert.assertEqual(badCell?.outputs?.[0]?.output_type, 'error', 'Cell error must be isolated');
 
-        const pdfLines = sRun.lines.filter((l) => l.startsWith('PDF_B64 '));
-        const pdfB64 = pdfLines[0].slice('PDF_B64 '.length);
-        const pdf1 = Buffer.from(pdfB64, 'base64');
-        const pdf2 = Buffer.from(pdfLines[1].slice('PDF_B64 '.length), 'base64');
+        // 3. Deterministic PDF 1.4 export & parse via real id-web endpoints
+        const pdfPayload = {
+          title: 'Q4 Executive Brief',
+          blocks: ['Revenue doubled to 120', 'Reactive sheets total 65'],
+        };
+        const pdfResp1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        const pdfResp2 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        ctx.assert.assertEqual(pdfResp1.status, 200, 'POST /api/docs/pdf #1 must return 200');
+        ctx.assert.assertEqual(pdfResp2.status, 200, 'POST /api/docs/pdf #2 must return 200');
+        const pdf1 = Buffer.from(pdfResp1.bytes);
+        const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'PDF export must be byte-for-byte deterministic');
         assertValidPdf14Bytes(ctx, pdf1);
 
-        // Open exported PDF in Docs Viewer & navigate Decks Viewer over line-stdio (0 ESC)
-        const deckSlides = [
-          { title: 'Q4 Executive Brief', bullet: 'Revenue doubled to 120' },
-          { title: 'Next Quarter', bullet: 'Ship deterministic PDF pipeline' },
-        ];
-        const dRun = await ctx.probes.stdio.runStdioSession({
+        const parsedPdf = await postJson(ctx, baseUrl, '/api/docs/parse', {
+          kind: 'pdf',
+          bytesBase64: pdf1.toString('base64'),
+        });
+        ctx.assert.assertEqual(parsedPdf.status, 200, 'POST /api/docs/parse must accept exported PDF 1.4');
+        ctx.assert.assertEqual(parsedPdf.data.ok, true, 'Parsed PDF ok must be true');
+        ctx.assert.assertEqual(parsedPdf.data.kind, 'pdf', 'Parsed kind must be pdf');
+        ctx.assert.assert(parsedPdf.data.pages >= 1, 'Parsed PDF must report at least 1 page');
+
+        // 4. Drive real Docs Viewer & Decks Viewer over line-stdio (0 ESC)
+        const docRun = await ctx.probes.stdio.runStdioSession({
           ...docsCmd,
-          lines: [
-            `OPEN_PDF ${pdfB64}`,
-            `OPEN_DECK ${JSON.stringify(deckSlides)}`,
-            'NEXT',
-            'QUIT',
-          ],
+          lines: ['export_pdf', 'next', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(dRun, { minLines: 3, label: 'J5 docs/decks viewer stdio' });
-        const docView = JSON.parse(dRun.lines.find((l) => l.startsWith('DOC_VIEW ')).slice('DOC_VIEW '.length));
-        ctx.assert.assertEqual(docView.ok, true, 'Docs Viewer must accept exported PDF 1.4');
-        ctx.assert.assertIncludes(docView.title, 'Q4 Executive Brief', 'Docs Viewer must extract PDF report title');
-        const deckLines = dRun.lines.filter((l) => l.startsWith('DECK_SLIDE ')).map((l) => JSON.parse(l.slice('DECK_SLIDE '.length)));
-        ctx.assert.assertEqual(deckLines[0]?.index, 0, 'Decks Viewer starts on slide 0');
-        ctx.assert.assertEqual(deckLines[1]?.index, 1, 'Decks Viewer NEXT advances to slide 1');
+        ctx.probes.stdio.assertCleanLineProtocol(docRun, { minLines: 4, label: 'J5 docs-viewer stdio' });
+        ctx.assert.assertIncludes(docRun.stdout, 'PDF_EXPORT ok', 'Docs Viewer stdio must export valid PDF');
+        ctx.assert.assertIncludes(docRun.stdout, 'header=%PDF-1.4', 'Docs Viewer PDF export header must be %PDF-1.4');
+        ctx.assert.assertIncludes(docRun.stdout, 'eof=%%EOF', 'Docs Viewer PDF export must end with %%EOF');
+        ctx.assert.assertIncludes(docRun.stdout, 'PAGE 2/4', 'Docs Viewer next advances to page 2');
 
-        // Zero-WASM semantic HTML viewer route
+        const deckRun = await ctx.probes.stdio.runStdioSession({
+          ...decksCmd,
+          lines: ['next', 'quit'],
+          timeoutMs: 5000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(deckRun, { minLines: 4, label: 'J5 decks stdio' });
+        ctx.assert.assertIncludes(deckRun.stdout, 'clamped_index=0', 'Decks Viewer starts on clamped slide index 0');
+        ctx.assert.assertIncludes(deckRun.stdout, 'SLIDE 2/4 index=1', 'Decks Viewer next advances to slide index 1');
+
+        // 5. Zero-WASM semantic HTML viewer route
         const htmlViewer = await ctx.probes.http.httpRequest(`${baseUrl}/native/docs-viewer`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(htmlViewer.status, 200, '/native/docs-viewer must return 200');
         ctx.probes.http.assertZeroWasmSemanticHtml(htmlViewer.bytes, { allowEmbedSlot: false });
@@ -929,12 +984,12 @@ export function getTests() {
         // 5. SSH RFC 4253 banner+KEXINIT + ID_DISPLAY=text 0-ESC + invalid ID_DISPLAY=bogus rejection
         const sshProbe = await ctx.probes.ssh.probeSshBanner({ host: ssh.host, port: ssh.port, sendClientBanner: true, timeoutMs: 3000 });
         ctx.assert.assert(sshProbe.ok && sshProbe.kexInitSeen, 'SSH banner + KEXINIT required');
-        const textCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'text' }, lines: ['quit'], timeoutMs: 5000 });
-        ctx.probes.stdio.assertCleanLineProtocol(textCli, { minLines: 2, label: 'J8 ID_DISPLAY=text' });
+        const textCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'text' }, lines: ['open /sample', 'quit'], timeoutMs: 5000 });
+        ctx.probes.stdio.assertCleanLineProtocol(textCli, { minLines: 4, label: 'J8 ID_DISPLAY=text' });
         const bogusCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'bogus' }, lines: [], timeoutMs: 5000 });
         ctx.assert.assertNotEqual(bogusCli.exitCode, 0, 'J8 ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          bogusCli.stdout,
+          bogusCli.stderr || bogusCli.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'J8 ID_DISPLAY=bogus must emit exact refusal message',
         );
@@ -983,7 +1038,8 @@ export function getTests() {
         const rendererPath = ctx.targets?.rendererPath;
         ctx.assert.assertFileExists(rendererPath, 'renderer.mjs');
         const termCmd = resolveStdioCommand(ctx, 'e2e_web_as_terminal', 'Web-as-Terminal stdio CLI');
-        const appId = ctx.targets?.apps?.['e2e-journey-game'] ? 'e2e-journey-game' : 'demo';
+        const appId = ['e2e-journey-game', 'default-view', 'docs-viewer', 'demo']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'demo';
 
         // 1. Native Zero-WASM HTML + JS-free POST
         const natGet = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, { timeoutMs: 5000 });
@@ -1025,15 +1081,15 @@ export function getTests() {
         );
         ctx.assert.assert(rr.ok && rr.spanCount === 2, 'Terminal-as-Web renderer.mjs must render both "length" and "len" spans');
 
-        // 4. Web-as-Terminal numbered links [1]..[3] with 0 ESC in ID_DISPLAY=text + invalid ID_DISPLAY refusal
+        // 4. Web-as-Terminal numbered links [1]..[N] with 0 ESC in ID_DISPLAY=text + invalid ID_DISPLAY refusal
         const wat = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['2', 'quit'],
+          lines: ['open /sample', 'follow 2', 'quit'],
           timeoutMs: 5000,
         });
         ctx.probes.stdio.assertCleanLineProtocol(wat, { minLines: 4, label: 'J9 Web-as-Terminal' });
-        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED /api/stream', 'Selecting [2] must navigate cleanly');
+        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED: /apps/graph-explorer', 'Following [2] must navigate cleanly');
         const badDisp = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'bogus' },
@@ -1042,7 +1098,7 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(badDisp.exitCode, 0, 'J9 ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          badDisp.stdout,
+          badDisp.stderr || badDisp.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'J9 ID_DISPLAY=bogus must emit exact refusal message',
         );

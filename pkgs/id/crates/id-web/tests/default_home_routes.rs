@@ -2669,3 +2669,149 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
     assert!(j["slots"][0].get("via").is_none());
 }
 
+#[tokio::test]
+async fn c4b2_crosspost_digest_live_fingerprints_and_loopback_hardening() {
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let store: iroh_blobs::api::Store = MemStore::new().into();
+    let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+    let docs = iroh_docs::protocol::Docs::memory()
+        .spawn(endpoint, store.clone(), gossip)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tag_store = Arc::new(
+        id_store::tags::TagStore::init_in(&docs, "c4b2-regressions", dir.path().join("meta"))
+            .await
+            .unwrap(),
+    );
+    let state = AppState::new(
+        store,
+        None,
+        "test-node".to_owned(),
+        tag_store,
+        [9u8; 32],
+        dir.path().join("identities.redb"),
+    )
+    .await
+    .unwrap();
+    let live_gemini_fp = "a".repeat(64);
+    let rotated_gemini_fp = "b".repeat(64);
+    let live_ssh_fp = "SHA256:LiveE2eSshHostKeyFingerprint0123456789abcde";
+
+    // Seed in-memory TOFU pin without mutating durable journal or overwriting an existing pin.
+    let seq_before = state.default_home.store().unwrap().verify_journal().unwrap();
+    state
+        .default_home
+        .seed_tofu_pin_if_absent("127.0.0.1", 19650, &live_gemini_fp);
+    state
+        .default_home
+        .seed_tofu_pin_if_absent("127.0.0.1", 19650, &rotated_gemini_fp);
+    let seq_after = state.default_home.store().unwrap().verify_journal().unwrap();
+    assert_eq!(
+        seq_before, seq_after,
+        "seed_tofu_pin_if_absent must never write to durable journal"
+    );
+
+    // Seed default SSH expected fingerprint (ignoring empty input).
+    state.default_home.set_default_ssh_expected_fp(live_ssh_fp);
+    state.default_home.set_default_ssh_expected_fp("   ");
+
+    let router = create_router(state, WebSecurity::default());
+
+    // 1. Crosspost digest matches canonical `raw-blake3-256.<64-hex>` without `content/` prefix.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/collab/crosspost",
+        json!({ "target_app": "twitter", "quote_text": "hello crosspost digest" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let digest = j["snapshot"]["digest"].as_str().unwrap();
+    assert!(
+        digest.starts_with("raw-blake3-256.") && !digest.starts_with("content/"),
+        "expected raw-blake3-256.<64-hex>, got {digest}"
+    );
+    let hex_part = digest.strip_prefix("raw-blake3-256.").unwrap();
+    assert_eq!(hex_part.len(), 64);
+    assert!(hex_part.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+
+    // 2. Seeded Gemini TOFU pin matches original cert and rejects rotated cert with 403 tofu_mismatch.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/gemini-viewer/check",
+        json!({
+            "action": "verify_tofu",
+            "host": "127.0.0.1",
+            "port": 19650,
+            "actualFingerprint": live_gemini_fp
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["ok"], true);
+    let (s, j, _) = post_json(
+        &router,
+        "/api/gemini-viewer/check",
+        json!({
+            "action": "verify_tofu",
+            "host": "127.0.0.1",
+            "port": 19650,
+            "actualFingerprint": rotated_gemini_fp
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "tofu_mismatch");
+    assert_eq!(j["halted"], true);
+
+    // 3. Seeded SSH expected fingerprint accepts matching key and rejects mismatch.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/ssh-viewer/connect",
+        json!({ "presentedFingerprint": live_ssh_fp }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["hostKeyVerified"], true);
+    let (s, j, _) = post_json(
+        &router,
+        "/api/ssh-viewer/connect",
+        json!({ "presentedFingerprint": "SHA256:wrong" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "host_key_mismatch");
+
+    // 4. Hardened is_loopback_host rejects spoofed 127.* hostnames while permitting valid loopbacks.
+    for allowed_host in ["localhost", "127.0.0.1", "127.1.2.3", "::1", "[::1]"] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/telnet-viewer/connect",
+            json!({ "host": allowed_host }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "expected loopback allowed for {allowed_host}");
+        assert_eq!(j["gate"]["loopback"], true);
+    }
+    for spoofed_host in ["127.evil.com", "127.0.0.1.evil.com", "[::1", "example.com"] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/telnet-viewer/connect",
+            json!({ "host": spoofed_host }),
+        )
+        .await;
+        assert_eq!(
+            s,
+            StatusCode::FORBIDDEN,
+            "expected plaintext_gate_refused for {spoofed_host}"
+        );
+        assert_eq!(j["error"], "plaintext_gate_refused");
+        assert_eq!(j["gate"]["loopback"], false);
+    }
+}
+
+

@@ -2633,6 +2633,26 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 Some(run_apps),
             )
             .await?;
+            if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
+                surface.default_home().seed_tofu_pin_if_absent(
+                    &gemini_addr.ip().to_string(),
+                    gemini_addr.port(),
+                    gemini_fp,
+                );
+                if gemini_addr.ip().is_loopback() {
+                    surface.default_home().seed_tofu_pin_if_absent(
+                        "localhost",
+                        gemini_addr.port(),
+                        gemini_fp,
+                    );
+                }
+            }
+            #[cfg(feature = "ssh")]
+            if let Some((_, _, _, ref host_key, _)) = ssh {
+                surface.default_home().set_default_ssh_expected_fp(
+                    &id_worlds::world_ssh::host_key_fingerprint(host_key),
+                );
+            }
             publication_surface = Some(surface);
             for ((listener_addr, listener, target), web_router) in
                 web_listeners.into_iter().zip(web_routers)

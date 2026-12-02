@@ -96,7 +96,8 @@ pub struct DefaultHomeState {
     carrier_signing_key: SigningKey,
     tofu_pins: RwLock<BTreeMap<String, String>>,
     revoked_caps: RwLock<BTreeSet<String>>,
-    ssh_expected_fp: String,
+    ssh_expected_fp: RwLock<String>,
+    ssh_expected_fp_explicit: bool,
     scoped_fs_root: Option<PathBuf>,
     persistence: Option<Arc<DefaultHomeStore>>,
     write_lock: tokio::sync::Mutex<()>,
@@ -241,8 +242,12 @@ impl DefaultHomeState {
     ) -> Self {
         let (stream_tx, _) = broadcast::channel(STREAM_BROADCAST_CAPACITY);
         let scoped_fs_root = std::env::var_os("ID_SCOPED_FS_ROOT").map(PathBuf::from);
-        let ssh_expected_fp =
-            std::env::var("ID_SSH_EXPECTED_FP").unwrap_or_else(|_| DEFAULT_SSH_FP.to_owned());
+        let env_ssh_fp = std::env::var("ID_SSH_EXPECTED_FP")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let ssh_expected_fp_explicit = env_ssh_fp.is_some();
+        let ssh_expected_fp = env_ssh_fp.unwrap_or_else(|| DEFAULT_SSH_FP.to_owned());
         if let Ok(raw_pins) = std::env::var("ID_GEMINI_TOFU_PINS") {
             for entry in raw_pins.split([',', ';']) {
                 let trimmed = entry.trim();
@@ -268,7 +273,8 @@ impl DefaultHomeState {
             carrier_signing_key,
             tofu_pins: RwLock::new(snapshot.tofu_pins),
             revoked_caps: RwLock::new(snapshot.revoked_caps),
-            ssh_expected_fp,
+            ssh_expected_fp: RwLock::new(ssh_expected_fp),
+            ssh_expected_fp_explicit,
             scoped_fs_root,
             persistence,
             write_lock: tokio::sync::Mutex::new(()),
@@ -346,6 +352,47 @@ impl DefaultHomeState {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         pins.insert(key, fingerprint);
+    }
+
+    /// Seed an in-memory Gemini TOFU fingerprint for `host:port` when no pin
+    /// already exists (for example, from a co-located `id serve --gemini-port`
+    /// listener).
+    ///
+    /// Unlike [`Self::pin_tofu`], this intentionally does **not** append to the
+    /// durable `.default-home.redb` journal so ephemeral self-signed listener
+    /// certificates never pollute persisted state across restarts, and any
+    /// previously persisted or `ID_GEMINI_TOFU_PINS`-configured pin takes
+    /// precedence.
+    pub fn seed_tofu_pin_if_absent(&self, host: &str, port: u16, fingerprint: &str) {
+        let host = host.trim();
+        let fp = fingerprint.trim();
+        if host.is_empty() || fp.is_empty() {
+            return;
+        }
+        let key = format!("{host}:{port}");
+        let mut pins = self
+            .tofu_pins
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.entry(key).or_insert_with(|| fp.to_owned());
+    }
+
+    /// Set the default expected SSH host-key fingerprint (for example, from a
+    /// co-located `id serve --world-ssh-port` listener) unless an explicit
+    /// `ID_SSH_EXPECTED_FP` environment override was configured at startup.
+    pub fn set_default_ssh_expected_fp(&self, fingerprint: &str) {
+        if self.ssh_expected_fp_explicit {
+            return;
+        }
+        let fp = fingerprint.trim();
+        if fp.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .ssh_expected_fp
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        fp.clone_into(&mut guard);
     }
 
     /// Durably revoke a capability reference checked during transport dispatch.
@@ -5765,8 +5812,15 @@ struct TelnetConnectRequest {
 
 fn is_loopback_host(host: &str) -> bool {
     let h = host.trim().to_ascii_lowercase();
-    matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
-        || h.starts_with("127.")
+    if h == "localhost" {
+        return true;
+    }
+    let bare = h
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&h);
+    bare.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn api_telnet_viewer_connect(Json(req): Json<TelnetConnectRequest>) -> impl IntoResponse {
@@ -5816,7 +5870,12 @@ async fn api_ssh_viewer_connect(
     State(state): State<AppState>,
     Json(req): Json<SshConnectRequest>,
 ) -> impl IntoResponse {
-    let expected = &state.default_home.ssh_expected_fp;
+    let expected = state
+        .default_home
+        .ssh_expected_fp
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let Some(presented) = req
         .presented_fingerprint
         .as_deref()

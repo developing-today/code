@@ -287,13 +287,15 @@ export function discoverTargets(repoRoot, fleetRoot = null, overrides = {}) {
     }
   }
 
-  // Explicit 1:1 viewers/protocols/default-view stdio aliases (only when executable exists inside resolvedRepo)
+  // Explicit 1:1 viewers/protocols/default-view & Tier 3-4 stdio aliases (only when executable exists inside resolvedRepo)
   const VIEWER_STDIO_ALIASES = [
     ['viewers_default_view_tui', 'default-view'],
     ['viewers_graph_tui', 'graph-explorer'],
     ['viewers_html_tui', 'html-viewer'],
     ['viewers_image_tui', 'image-viewer'],
     ['viewers_ssh_tui', 'ssh-viewer'],
+    ['e2e_web_as_terminal', 'html-viewer'],
+    ['e2e_game_stdio', 'chess'],
   ];
   for (const [cmdKey, appId] of VIEWER_STDIO_ALIASES) {
     const info = discoveredApps[appId];
@@ -311,7 +313,7 @@ export function discoverTargets(repoRoot, fleetRoot = null, overrides = {}) {
 
 function mergeTargets(base, overrides = {}) {
   if (!overrides || typeof overrides !== 'object') return base;
-  return {
+  const merged = {
     ...base,
     ...overrides,
     apps: { ...(base.apps ?? {}), ...(overrides.apps ?? {}) },
@@ -319,6 +321,13 @@ function mergeTargets(base, overrides = {}) {
     wasmModules: { ...(base.wasmModules ?? {}), ...(overrides.wasmModules ?? {}) },
     stdioCommands: { ...(base.stdioCommands ?? {}), ...(overrides.stdioCommands ?? {}) },
   };
+  if (base.viewersSuite || overrides.viewersSuite) {
+    merged.viewersSuite = { ...(base.viewersSuite ?? {}), ...(overrides.viewersSuite ?? {}) };
+  }
+  if (base.e2eSuite || overrides.e2eSuite) {
+    merged.e2eSuite = { ...(base.e2eSuite ?? {}), ...(overrides.e2eSuite ?? {}) };
+  }
+  return merged;
 }
 
 export function requireAppTarget(ctx, appId) {

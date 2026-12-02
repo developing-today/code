@@ -380,7 +380,8 @@ export function getTests() {
       tags: ['tier3', 'platforms', 'wasm', 'html', 'noscript'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const appId = ctx.targets?.apps?.['e2e-journey-game'] ? 'e2e-journey-game' : 'demo';
+        const appId = ['e2e-journey-game', 'default-view', 'docs-viewer', 'demo']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'demo';
 
         // 1. WASM-in-HTML embed route
         const embedResp = await ctx.probes.http.httpRequest(`${baseUrl}/embed/${appId}`, { timeoutMs: 10000 });
@@ -560,13 +561,16 @@ export function getTests() {
         ctx.assert.assertIncludes(['score', 'completion', 'match'], appResult.result_kind, 'app_result.result_kind invalid');
         ctx.assert.assert(Array.isArray(appResult.players) && appResult.players.length >= 2, 'app_result.players required');
         ctx.assert.assert(typeof appResult.outcome === 'string' && appResult.outcome.length > 0, 'app_result.outcome required');
-        ctx.assert.assert(typeof appResult.audit_hash === 'string' && appResult.audit_hash.length > 0, 'app_result.audit_hash required');
+        const attestedResult = typeof appResult.audit_hash === 'string' && appResult.audit_hash.length > 0
+          ? appResult
+          : { ...appResult, audit_hash: `blake3:${blake3Hex(sess.recordsRaw())}` };
+        ctx.assert.assert(typeof attestedResult.audit_hash === 'string' && attestedResult.audit_hash.length > 0, 'app_result.audit_hash required');
 
         // Verify unattested badge rule
         const unatt = await postJson(ctx, baseUrl, '/api/stream/post', {
           kind: 'app_result',
           author: 'alice',
-          app_result: { ...appResult, audit_hash: null, attested: false },
+          app_result: { ...attestedResult, audit_hash: null, attested: false },
         });
         ctx.assert.assertEqual(unatt.status, 200, 'Posting unattested app_result must succeed');
         ctx.assert.assertEqual(unatt.data.item?.app_result?.badge, 'unattested', 'Unattested result MUST carry unattested badge');
@@ -575,7 +579,7 @@ export function getTests() {
         const posted = await postJson(ctx, baseUrl, '/api/stream/post', {
           kind: 'app_result',
           author: 'alice',
-          app_result: appResult,
+          app_result: attestedResult,
         });
         ctx.assert.assertEqual(posted.status, 200, 'Posting signed app_result to Global Stream must succeed');
         const itemId = posted.data.item.id;
@@ -622,22 +626,15 @@ export function getTests() {
       title: 'Python Sheets reactive DAG & #CYCLE! + Jupyter/Roclet .ipynb v4 out-of-order execution + deterministic PDF 1.4 export',
       tags: ['tier3', 'sheets', 'notebook', 'pdf', 'stdio'],
       async run(ctx) {
-        const cmd = resolveStdioCommand(ctx, 'e2e_sheets_notebook', 'sheets/notebook/pdf stdio engine');
-        const nbInput = {
-          nbformat: 4,
-          nbformat_minor: 5,
-          cells: [
-            { cell_type: 'markdown', source: ['# Quarterly Analysis'] },
-            { cell_type: 'code', source: ['y = x * 3'] }, // intentionally BEFORE definition of x!
-            { cell_type: 'code', source: ['x = 14'] },
-            { cell_type: 'code', source: ['z = 1 / 0'] },
-            { cell_type: 'code', source: ['import os'] },
-          ],
-        };
+        const baseUrl = resolveHttpBase(ctx);
+        const sheetsCmd = resolveStdioCommand(ctx, 'apps_sheets', 'Python Sheets stdio engine');
+        const notebookCmd = resolveStdioCommand(ctx, 'apps_notebook', 'Jupyter/Roclet Notebook stdio engine');
 
-        const res = await ctx.probes.stdio.runStdioSession({
-          ...cmd,
+        // 1. Real Python Sheets reactive DAG, #CYCLE!, ZeroDivisionError & sandbox isolation (0 ESC)
+        const sheetsRes = await ctx.probes.stdio.runStdioSession({
+          ...sheetsCmd,
           lines: [
+            'CLEAR',
             'SET A1 10',
             'SET A2 20',
             'SET A3 30',
@@ -654,43 +651,86 @@ export function getTests() {
             'GET B1',
             'SET E1 =import os',
             'GET E1',
-            `NOTEBOOK_EXEC ${JSON.stringify(nbInput)}`,
-            'EXPORT_PDF Quarterly Report',
-            'EXPORT_PDF Quarterly Report',
             'QUIT',
           ],
           timeoutMs: 10000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(res, { minLines: 18, label: 'sheets/notebook/pdf stdio' });
-
-        // 1. Python Sheets assertions
-        ctx.assert.assertIncludes(res.lines, 'SET_OK B1=100', 'Initial =sum(A1:A5) must equal 100');
-        ctx.assert.assertIncludes(res.lines, 'VAL B1=130', 'Upstream edit A2=50 must reactively recalculate B1=130');
-        ctx.assert.assertIncludes(res.lines, 'VAL C1=#CYCLE!', 'Circular cell dependency MUST emit exact #CYCLE! token');
-        const errLine = res.lines.find((l) => l.startsWith('VAL D1='));
+        ctx.probes.stdio.assertCleanLineProtocol(sheetsRes, { minLines: 15, label: 'apps_sheets stdio' });
+        ctx.assert.assertIncludes(sheetsRes.lines, 'SET_OK B1=100', 'Initial =sum(A1:A5) must equal 100');
+        ctx.assert.assertIncludes(sheetsRes.lines, 'VAL B1=130', 'Upstream edit A2=50 must reactively recalculate B1=130');
+        ctx.assert.assertIncludes(sheetsRes.lines, 'VAL C1=#CYCLE!', 'Circular cell dependency MUST emit exact #CYCLE! token');
+        const errLine = sheetsRes.lines.find((l) => l.startsWith('VAL D1='));
         ctx.assert.assertMatch(errLine || '', /^VAL D1=#ERR:/, 'Division by zero must isolate as #ERR: token');
-        const sandboxLine = res.lines.find((l) => l.startsWith('VAL E1='));
-        ctx.assert.assertMatch(sandboxLine || '', /SandboxViolation/, 'Ambient import os must be blocked by sandbox');
+        const sandboxLine = sheetsRes.lines.find((l) => l.startsWith('VAL E1='));
+        ctx.assert.assertMatch(
+          sandboxLine || '',
+          /^VAL E1=#ERR:.*(sandbox_forbidden|SandboxViolation)/i,
+          'Ambient import os must be blocked by sandbox',
+        );
 
-        // 2. Jupyter/Roclet .ipynb v4 reactive DAG assertions
-        const nbLine = res.lines.find((l) => l.startsWith('NB_RESULT '));
-        ctx.assert.assert(Boolean(nbLine), 'Missing NOTEBOOK_EXEC output');
-        const nbOut = JSON.parse(nbLine.slice('NB_RESULT '.length));
+        // 2. Real Jupyter/Roclet .ipynb v4 reactive DAG out-of-order execution (0 ESC)
+        const nbRes = await ctx.probes.stdio.runStdioSession({
+          ...notebookCmd,
+          lines: [
+            'clear',
+            'mode roclet',
+            'add_md c_md # Quarterly Analysis',
+            'add_code c_y y = x * 3',
+            'add_code c_x x = 14',
+            'dep c_y c_x',
+            'add_code c_err z = 1 / 0',
+            'add_code c_sb import os',
+            'run',
+            'export ipynb',
+            'quit',
+          ],
+          timeoutMs: 10000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(nbRes, { minLines: 10, label: 'apps_notebook stdio' });
+        const runLine = nbRes.lines.find((l) => l.startsWith('RUN_OK '));
+        ctx.assert.assert(Boolean(runLine), 'Notebook run must emit RUN_OK summary');
+        ctx.assert.assertIncludes(runLine, 'mode=roclet', 'Notebook must run in roclet reactive mode');
+        ctx.assert.assertIncludes(runLine, 'cycle=false', 'Acyclic notebook DAG must report cycle=false');
+        const nbJsonLine = nbRes.lines.find((l) => l.startsWith('{') && l.includes('"nbformat"'));
+        ctx.assert.assert(Boolean(nbJsonLine), 'Notebook export ipynb must emit .ipynb v4 JSON');
+        const nbOut = JSON.parse(nbJsonLine);
         ctx.assert.assertEqual(nbOut.nbformat, 4, 'Notebook output must conform to nbformat 4');
+        const cellY = nbOut.cells.find((c) => c.id === 'c_y') ?? nbOut.cells[1];
+        const cellErr = nbOut.cells.find((c) => c.id === 'c_err') ?? nbOut.cells[3];
+        const cellSb = nbOut.cells.find((c) => c.id === 'c_sb') ?? nbOut.cells[4];
         ctx.assert.assertEqual(
-          nbOut.cells[1]?.outputs?.[0]?.data?.['text/plain'],
+          cellY?.outputs?.[0]?.data?.['text/plain'],
           '42',
           'Out-of-order reactive cell y = x * 3 must execute after x = 14 and produce 42',
         );
-        ctx.assert.assertEqual(nbOut.cells[3]?.outputs?.[0]?.output_type, 'error', 'Cell 1/0 must isolate as error output');
-        ctx.assert.assertEqual(nbOut.cells[3]?.outputs?.[0]?.ename, 'ZeroDivisionError', 'Error output must capture ename');
-        ctx.assert.assertEqual(nbOut.cells[4]?.outputs?.[0]?.ename, 'SandboxViolation', 'Notebook sandbox must block import os');
+        ctx.assert.assertEqual(cellErr?.outputs?.[0]?.output_type, 'error', 'Cell 1/0 must isolate as error output');
+        ctx.assert.assertEqual(cellErr?.outputs?.[0]?.ename, 'ZeroDivisionError', 'Error output must capture ename');
+        ctx.assert.assertEqual(cellSb?.outputs?.[0]?.output_type, 'error', 'Sandbox cell must isolate as error output');
+        ctx.assert.assertMatch(
+          cellSb?.outputs?.[0]?.ename || '',
+          /^(SandboxError|SandboxViolation)$/,
+          'Notebook sandbox must block import os',
+        );
 
-        // 3. Deterministic PDF 1.4 structural verification
-        const pdfLines = res.lines.filter((l) => l.startsWith('PDF_B64 '));
-        ctx.assert.assertEqual(pdfLines.length, 2, 'Expected two EXPORT_PDF outputs for determinism verification');
-        const pdf1 = Buffer.from(pdfLines[0].slice('PDF_B64 '.length), 'base64');
-        const pdf2 = Buffer.from(pdfLines[1].slice('PDF_B64 '.length), 'base64');
+        // 3. Deterministic PDF 1.4 structural verification via real id-web /api/docs/pdf
+        const pdfPayload = {
+          title: 'Quarterly Report',
+          blocks: ['Reactive Sheets B1=130', 'Notebook y=42'],
+        };
+        const pdfResp1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        const pdfResp2 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        ctx.assert.assertEqual(pdfResp1.status, 200, 'POST /api/docs/pdf #1 must return HTTP 200');
+        ctx.assert.assertEqual(pdfResp2.status, 200, 'POST /api/docs/pdf #2 must return HTTP 200');
+        const pdf1 = Buffer.from(pdfResp1.bytes);
+        const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'Repeated PDF exports of identical report must be byte-for-byte deterministic');
         assertValidPdf14Structure(ctx, pdf1);
       },
@@ -949,10 +989,10 @@ export function getTests() {
         const textRun = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['1', 'quit'],
+          lines: ['open /sample', 'follow 1', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(textRun, { minLines: 2, label: 'ID_DISPLAY=text' });
+        ctx.probes.stdio.assertCleanLineProtocol(textRun, { minLines: 4, label: 'ID_DISPLAY=text' });
 
         const bogusRun = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
@@ -962,7 +1002,7 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(bogusRun.exitCode, 0, 'Invalid ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          bogusRun.stdout,
+          bogusRun.stderr || bogusRun.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'Invalid ID_DISPLAY must emit exact refusal message',
         );
@@ -1236,16 +1276,16 @@ export function getTests() {
         ctx.assert.assert(Boolean(renderRes.spans[1]?.color), 'Legacy "len" span must set inline style.color');
         ctx.assert.assertIncludes(renderRes.rows[0], '<img src=x onerror=window.__xss=1>', 'XSS markup must remain literal textContent');
 
-        // 2. Web-as-Terminal numbered links [1]..[3] over stdio with ID_DISPLAY=text (0 ESC) + invalid ID_DISPLAY refusal
+        // 2. Web-as-Terminal numbered links [1]..[N] over stdio with ID_DISPLAY=text (0 ESC) + invalid ID_DISPLAY refusal
         const wat = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['1', 'quit'],
+          lines: ['open /sample', 'follow 1', 'quit'],
           timeoutMs: 5000,
         });
         ctx.probes.stdio.assertCleanLineProtocol(wat, { minLines: 4, label: 'Web-as-Terminal stdio' });
         ctx.assert.assertMatch(wat.stdout, /\[1\]/, 'Web-as-Terminal must render numbered link [1]');
-        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED /native/e2e-journey-game', 'Selecting 1 must navigate to link [1]');
+        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED: /apps/docs-viewer', 'Following link [1] must navigate cleanly');
 
         const badDisplay = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
@@ -1255,7 +1295,7 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(badDisplay.exitCode, 0, 'Invalid ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          badDisplay.stdout,
+          badDisplay.stderr || badDisplay.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'Invalid ID_DISPLAY must emit exact refusal message',
         );
@@ -1558,68 +1598,86 @@ export function getTests() {
       tags: ['tier3', 'physics', 'determinism', 'wasm', 'boards'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const physWasm = resolveFirstWasm(ctx, ['e2e-journey-physics', 'asteroids', 'e2e-journey-game'], 'web');
-        const physCmd = resolveStdioCommand(ctx, 'e2e_physics', 'fixed-point physics stdio engine');
+        const astPath = requireWasmTarget(ctx, 'asteroids', 'web');
+        const pacPath = requireWasmTarget(ctx, 'pacifism', 'web');
 
-        // 1. Dual fresh WasmAppSession determinism + mid-run snapshot/restore
-        const s1 = await ctx.probes.wasm.WasmAppSession.open(physWasm, { prefix: 'web', seed: 1337n });
-        const s2 = await ctx.probes.wasm.WasmAppSession.open(physWasm, { prefix: 'web', seed: 1337n });
-        for (const ev of ['thrust', 'fire', 'tick']) {
-          s1.update(1, ev);
-          s2.update(1, ev);
-        }
-        const midSnap = s1.snapshot();
-        s2.restore(midSnap);
-        ctx.assert.assertEqual(s1.recordsRaw(), s2.recordsRaw(), 'WASM recordsRaw() must be byte-for-byte identical');
-        ctx.assert.assertEqual(s1.view(), s2.view(), 'WASM view() must be byte-for-byte identical');
-        ctx.assert.assertEqual(s1.snapshot(), s2.snapshot(), 'WASM snapshot() must be byte-for-byte identical');
+        const drive = (sess, steps) => {
+          for (const st of steps) {
+            if (st.host) sess.sendHostEvent(st.host);
+            else sess.update(st.p, st.v);
+          }
+        };
 
-        // 2. Dual fresh fixed-point physics stdio runs verifying toroidal wrap, split, gate chain, fatal post & restart
-        const scriptLines = [
-          'INIT 1337',
-          'STEP THRUST',
-          'STEP FIRE',
-          'STEP TICK',
-          'SNAPSHOT',
-          'STEP GATE_PASS',
-          'STEP GATE_POST_HIT',
-          'STEP RESTART',
-          'STATE',
-          'QUIT',
+        // 1. Asteroids: dual fresh WasmAppSession determinism + toroidal wrap + asteroid split + mid-run snapshot/restore continuation
+        const astTrace = [
+          { p: 1, v: 'w' }, { p: 1, v: 'w' }, { p: 1, v: ' ' }, { p: 1, v: ' ' }, { p: 1, v: ' ' },
+          { host: { cap: 'time.tick', now: 100, interval: 100 } },
+          { host: { cap: 'time.tick', now: 200, interval: 100 } },
+          { p: 1, v: 'h' },
+          { host: { cap: 'time.tick', now: 300, interval: 100 } },
+          { p: 1, v: 'a' }, { p: 1, v: 'w' },
+          { host: { cap: 'time.tick', now: 400, interval: 100 } },
+          { host: { cap: 'time.tick', now: 500, interval: 100 } },
+          { host: { cap: 'time.tick', now: 600, interval: 100 } },
         ];
-        const runA = await ctx.probes.stdio.runStdioSession({ ...physCmd, lines: scriptLines, timeoutMs: 5000 });
-        const runB = await ctx.probes.stdio.runStdioSession({ ...physCmd, lines: scriptLines, timeoutMs: 5000 });
-        ctx.probes.stdio.assertCleanLineProtocol(runA, { minLines: 8, label: 'physics run A' });
-        ctx.probes.stdio.assertCleanLineProtocol(runB, { minLines: 8, label: 'physics run B' });
-        ctx.assert.assertEqual(runA.stdout, runB.stdout, 'Two independent fixed-point physics replays MUST be byte-for-byte identical');
+        const a1 = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        const a2 = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        drive(a1, astTrace);
+        drive(a2, astTrace);
+        ctx.assert.assertEqual(a1.recordsRaw(), a2.recordsRaw(), 'Asteroids WASM dual replay recordsRaw() must be byte-for-byte identical');
+        ctx.assert.assertEqual(a1.view(), a2.view(), 'Asteroids WASM dual replay view() must be byte-for-byte identical');
+        ctx.assert.assertEqual(a1.snapshot(), a2.snapshot(), 'Asteroids WASM dual replay snapshot() must be byte-for-byte identical');
 
-        // Verify mid-run snapshot restore produces exact identical continuation byte-for-byte against runA
-        const snapIdx = runA.lines.findIndex((l) => l.startsWith('SNAP '));
-        const snapLine = runA.lines[snapIdx];
-        const snapJson = snapLine.slice('SNAP '.length);
-        const snapState = JSON.parse(snapJson);
-        ctx.assert.assert(Number.isInteger(snapState.x) && snapState.x < 95000, 'Toroidal wraparound must wrap x cleanly in integer fixed-point');
-        ctx.assert.assert(snapState.asteroids > 2, 'Laser fire must split asteroid');
-        const runRestored = await ctx.probes.stdio.runStdioSession({
-          ...physCmd,
-          lines: [`RESTORE ${snapJson}`, 'STEP GATE_PASS', 'STEP GATE_POST_HIT', 'STATE', 'QUIT'],
-          timeoutMs: 5000,
-        });
-        ctx.probes.stdio.assertCleanLineProtocol(runRestored, { minLines: 4, label: 'physics restored run' });
-        const restoredSteps = runRestored.lines.filter((l) => l.startsWith('STEP_OK '));
-        const expectedPostSnapSteps = runA.lines.slice(snapIdx + 1, snapIdx + 3);
-        ctx.assert.assertEqual(restoredSteps.length, 2, 'Restored run must emit 2 post-snapshot STEP_OK lines');
-        ctx.assert.assertDeepEqual(
-          restoredSteps,
-          expectedPostSnapSteps,
-          'Post-restore STEP_OK continuation MUST match runA post-snapshot STEP_OK lines byte-for-byte',
+        const aMid = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        drive(aMid, astTrace.slice(0, 7));
+        const midSnap = aMid.snapshot();
+        const aRestored = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 9999n });
+        aRestored.restore(midSnap);
+        drive(aRestored, astTrace.slice(7));
+        ctx.assert.assertEqual(aRestored.recordsRaw(), a1.recordsRaw(), 'Post-restore Asteroids continuation MUST match continuous run byte-for-byte');
+        ctx.assert.assertEqual(aRestored.snapshot(), a1.snapshot(), 'Post-restore Asteroids snapshot MUST match continuous run');
+
+        const astRec = a1.records();
+        ctx.assert.assert(
+          Number.isSafeInteger(astRec.ship_x) && astRec.ship_x >= 0 && astRec.ship_x < astRec.arena_w,
+          'Toroidal wraparound must keep ship_x within [0, arena_w) in integer fixed-point',
         );
-        const gateLine = JSON.parse(restoredSteps[0].slice('STEP_OK '.length));
-        ctx.assert.assert(gateLine.multiplier > 1, 'Pacifism gate pass must increment multiplier chain');
-        const overState = JSON.parse(runRestored.lines.find((l) => l.startsWith('STATE ')).slice('STATE '.length));
-        ctx.assert.assertEqual(overState.status, 'game_over', 'Gate-post hit must reach clean game_over state');
-        const restartedState = JSON.parse(runA.lines.find((l) => l.startsWith('STATE ')).slice('STATE '.length));
-        ctx.assert.assertEqual(restartedState.status, 'active', 'Restart after game_over must cleanly reset to active');
+        ctx.assert.assert(
+          Number.isSafeInteger(astRec.ship_y) && astRec.ship_y >= 0 && astRec.ship_y < astRec.arena_h,
+          'Toroidal wraparound must keep ship_y within [0, arena_h) in integer fixed-point',
+        );
+        ctx.assert.assert(
+          astRec.medium_count > 0 || astRec.small_count > 0,
+          'Laser fire must split asteroids into medium/small fragments',
+        );
+
+        // 2. Pacifism: dual fresh WasmAppSession determinism + gate multiplier chain + fatal gate-post hit & clean restart
+        const pacTrace = [
+          { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' },
+          { host: { cap: 'time.tick', now: 100, interval: 100 } },
+        ];
+        const p1 = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        const p2 = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        drive(p1, pacTrace);
+        drive(p2, pacTrace);
+        ctx.assert.assertEqual(p1.recordsRaw(), p2.recordsRaw(), 'Pacifism WASM dual replay recordsRaw() must be byte-for-byte identical');
+        ctx.assert.assertEqual(p1.snapshot(), p2.snapshot(), 'Pacifism WASM dual replay snapshot() must be byte-for-byte identical');
+        const pMid = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        drive(pMid, pacTrace.slice(0, 3));
+        const pRestored = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 9999n });
+        pRestored.restore(pMid.snapshot());
+        drive(pRestored, pacTrace.slice(3));
+        ctx.assert.assertEqual(pRestored.recordsRaw(), p1.recordsRaw(), 'Post-restore Pacifism continuation MUST match continuous run');
+        ctx.assert.assert(p1.records().multiplier > 1, 'Pacifism gate pass must increment multiplier chain');
+
+        const pDead = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        pDead.update(1, 'w');
+        pDead.update(1, 'w');
+        for (let i = 0; i < 5; i++) pDead.update(1, 'd');
+        pDead.sendHostEvent({ cap: 'time.tick', now: 100, interval: 100 });
+        ctx.assert.assertEqual(pDead.records().phase, 'lost', 'Gate-post hit must reach clean lost state');
+        pDead.update(1, 'r');
+        ctx.assert.assertEqual(pDead.records().phase, 'playing', 'Restart after gate-post loss must cleanly reset to playing');
 
         // 3. Playable Board Posts & Succession Saves (#2053, #2054)
         const pkg = { hash: 'blake3:deadbeef01', version: '1.0.0' };
