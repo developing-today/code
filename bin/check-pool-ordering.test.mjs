@@ -233,6 +233,34 @@ test('planWindowEnds keeps the earliest end per provider and skips what cannot b
   assert.equal(planWindowEnds({ plans: 'nope' }, NOW).size, 0);
 });
 
+test('planWindowEnds prefers a future observed resetAt and rejects a stale one', () => {
+  const rows = planWindowEnds(
+    storeWith([
+      { id: 'claude-max', providerID: 'claude', status: 'active', quotas: [
+        { windowHours: 168, resetRule: 'calendar', resetAt: '2026-12-15T00:00:00Z' },
+      ] },
+      { id: 'openai', providerID: 'openai', status: 'active', quotas: [
+        { windowHours: 168, resetRule: 'calendar', resetAt: '2026-11-24T00:00:00Z' },
+      ] },
+    ]),
+    NOW,
+  );
+  assert.deepEqual(rows.get('claude'), {
+    plan: 'claude-max',
+    provider: 'claude',
+    windowEndMs: Date.parse('2026-12-15T00:00:00Z'),
+    observed: true,
+    complete: true,
+  });
+  assert.deepEqual(rows.get('openai'), {
+    plan: 'openai',
+    provider: 'openai',
+    windowEndMs: null,
+    observed: false,
+    complete: false,
+  });
+});
+
 test('poolWindowEnd takes the earliest covering plan and names uncovered providers', () => {
   const rows = planWindowEnds(
     storeWith([
@@ -298,6 +326,7 @@ test('--plans reports the expiry order and notes a burn-before-expiry inversion'
   });
   assert.deepEqual(summit.expiryOrder, ['fable-plan', 'cc-plan']);
   assert.deepEqual(summit.unknown, []);
+  assert.deepEqual(summit.expiryBasis, { 'cc-plan': 'derived', 'fable-plan': 'derived' });
   assert.equal(result.issues.length, 0);
   const inversions = result.notes.filter((note) => note.includes('burn-by-expiry order differs'));
   assert.equal(inversions.length, 1);
@@ -305,6 +334,39 @@ test('--plans reports the expiry order and notes a burn-before-expiry inversion'
   assert.match(inversions[0], /2026-11-30T00:00:00\.000Z/);
   assert.match(inversions[0], /cc-plan/);
   assert.match(inversions[0], /2026-12-01T00:00:00\.000Z/);
+});
+
+test('--plans reports observed resetAt inversions as findings, not estimates', () => {
+  const config = configWithCommandCode();
+  const plans = plansFixture();
+  plans.plans.find((plan) => plan.providerID === 'claude').quotas[0].resetAt = '2026-12-15T00:00:00Z';
+  plans.plans.find((plan) => plan.providerID === 'command-code').quotas[0].resetAt = '2026-11-26T00:00:00Z';
+  const result = inspectPoolOrdering(config, { plans, now: NOW });
+  const summit = result.expiry.summit.passes[0];
+  assert.deepEqual(summit.expiryOrder, ['cc-plan', 'fable-plan']);
+  assert.deepEqual(summit.expiryBasis, { 'fable-plan': 'observed', 'cc-plan': 'observed' });
+  assert.equal(result.issues.length, 1);
+  assert.match(result.issues[0], /observed burn-by-expiry order differs/);
+  assert.match(result.issues[0], /fable-plan/);
+  assert.match(result.issues[0], /cc-plan/);
+  assert.equal(result.notes.filter((note) => note.includes('burn-by-expiry order differs')).length, 0);
+});
+
+test('--plans keeps mixed observed and derived expiry inversions as notes', () => {
+  const config = configWithCommandCode();
+  config.experimental.model_routes.summit.targets = [
+    'opencode-route/cc-plan',
+    'opencode-route/fable-plan',
+  ];
+  const plans = plansFixture();
+  plans.plans.find((plan) => plan.providerID === 'command-code').quotas[0].resetAt = '2026-12-01T00:00:00Z';
+  const result = inspectPoolOrdering(config, { plans, now: NOW });
+  assert.deepEqual(result.issues, []);
+  assert.equal(
+    result.notes.filter((note) => note.includes('burn-by-expiry order differs')).length,
+    1,
+  );
+  assert.match(result.notes.find((note) => note.includes('burn-by-expiry order differs')), /basis: observed\/derived/);
 });
 
 test('--plans with the config order already matching expiry reports no inversion note', () => {
