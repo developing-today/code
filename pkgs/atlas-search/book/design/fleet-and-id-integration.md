@@ -50,7 +50,7 @@ One decision the format must state explicitly, per object kind, is which side is
 
 ### The projectors #11182–#11186, built and running
 
-Publication is performed by projectors — processes that read Atlas state and emit the corresponding ID-graph objects and relations. The projector set is filed as five issues, all open and unstarted at the time of writing:
+Publication is performed by projectors — processes that read Atlas state and emit the corresponding ID-graph objects and relations. The projector set is filed as five issues, since implemented and closed:
 
 - [#11182](https://github.com/developing-today/code/issues/11182) — the projector for versions, files, and relations emission.
 - [#11183](https://github.com/developing-today/code/issues/11183) — the projector for attestations and ingest runs.
