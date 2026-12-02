@@ -22,13 +22,16 @@
 // (opendesign/gpt-6.1-sol) is that provider's door, not the OpenAI
 // plan's, and does not count as OpenAI here.
 //
-// Burn-by-expiry derivation (decided 2026-11-23, xaltha; #1173/#1149):
+// Burn-by-expiry order (decided 2026-11-23, xaltha; #1173/#1149):
 // a plan quota with resetRule "calendar" and windowHours W is the
 // calendar period of length W containing now, so its window ends at the
 // start of the next such period, in UTC: 24h ends at the next midnight,
 // 168h at the next Monday 00:00 (ISO week), 720h at the 1st of the next
 // month. Any other window length, a missing window, or a non-"calendar"
 // resetRule has no derivable end and is reported unknown, never guessed.
+// When a quota carries a future resetAt, that observed instant wins over
+// the calendar estimate. Only inversions backed by observed resetAt values
+// are findings; any estimate-based inversion remains a note.
 // A pool's expiry is the earliest window end among the plans covering
 // any of its leaf providers; a plan with status present and not "active"
 // does not bind. Pool-to-plan matching normalises provider ids (drop a
@@ -183,7 +186,7 @@ function selectionOf(modelRoutes, route) {
 // The decided source is the #1270 plan store (plans.json): the same
 // shape ~/tools/provider-usage/reconcile.py reads — plans[].id,
 // plans[].providerID, plans[].fee{amount,period},
-// plans[].quotas[]{windowHours,limit,resetRule}, plans[].status.
+// plans[].quotas[]{windowHours,limit,resetRule,resetAt}, plans[].status.
 
 // The end of the calendar period of length windowHours containing now,
 // in UTC ms; null when no end is derivable (see the header comment).
@@ -210,6 +213,25 @@ export function windowEndForQuota(quota, now = Date.now()) {
     return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
   }
   return null;
+}
+
+// An explicit resetAt from the plan store is observed evidence. When it is
+// absent or null, retain the calendar-derived estimate above; malformed or
+// stale explicit values are unknown rather than silently replaced by an
+// estimate. The producer's resetAt is an ISO timestamp or epoch milliseconds.
+function quotaWindowEvidence(quota, now) {
+  if (!isObject(quota)) return { windowEndMs: null, observed: false, known: false };
+  if (quota.resetAt !== undefined && quota.resetAt !== null) {
+    const value = quota.resetAt;
+    const parsed = typeof value === 'number'
+      ? (value < 1e12 ? value * 1000 : value)
+      : typeof value === 'string' ? Date.parse(value) : NaN;
+    return Number.isFinite(parsed) && parsed > now
+      ? { windowEndMs: parsed, observed: true, known: true }
+      : { windowEndMs: null, observed: false, known: false };
+  }
+  const windowEndMs = windowEndForQuota(quota, now);
+  return { windowEndMs, observed: false, known: windowEndMs !== null };
 }
 
 // Normalise a provider id for pool-to-plan matching: the store writes
@@ -240,15 +262,34 @@ export function planWindowEnds(store, now = Date.now()) {
     const provider = normaliseProviderId(plan.providerID);
     if (!provider) continue;
     const quotas = Array.isArray(plan.quotas) ? plan.quotas : [];
+    if (quotas.length === 0) continue;
     let end = null;
+    let allObserved = quotas.length > 0;
+    let allKnown = quotas.length > 0;
     for (const quota of quotas) {
-      const candidate = windowEndForQuota(quota, now);
-      if (candidate !== null && (end === null || candidate < end)) end = candidate;
+      const evidence = quotaWindowEvidence(quota, now);
+      allObserved = allObserved && evidence.observed;
+      allKnown = allKnown && evidence.known;
+      if (evidence.windowEndMs !== null && (end === null || evidence.windowEndMs < end)) {
+        end = evidence.windowEndMs;
+      }
     }
-    if (end === null) continue;
     const key = provider;
-    if (!byProvider.has(key) || end < byProvider.get(key).windowEndMs) {
-      byProvider.set(key, { plan: plan.id ?? plan.plan ?? null, provider: plan.providerID, windowEndMs: end });
+    const existing = byProvider.get(key);
+    if (!existing || (end !== null && (existing.windowEndMs === null || end < existing.windowEndMs))) {
+      byProvider.set(key, {
+        plan: plan.id ?? plan.plan ?? null,
+        provider: plan.providerID,
+        windowEndMs: end,
+        observed: allObserved && end !== null && (!existing || existing.observed),
+        complete: allKnown && (!existing || existing.complete),
+      });
+    } else if (existing) {
+      // Multiple active plan rows may cover one provider. An unknown or
+      // estimated row can contain the true earliest reset, so the provider
+      // is observed only when every active row is observed.
+      existing.observed = existing.observed && allObserved && end !== null;
+      existing.complete = existing.complete && allKnown;
     }
   }
   return byProvider;
@@ -259,16 +300,25 @@ export function planWindowEnds(store, now = Date.now()) {
 // providers not covered are returned so the report can name them.
 export function poolWindowEnd(providers, plansByProvider) {
   let end = null;
+  let observed = true;
+  let complete = true;
   const unknown = [];
   for (const provider of providers) {
     const row = plansByProvider.get(normaliseProviderId(provider));
-    if (!row) {
+    if (!row || row.windowEndMs === null) {
       unknown.push(provider);
       continue;
     }
+    observed = observed && row.observed === true;
+    complete = complete && row.complete === true;
     if (end === null || row.windowEndMs < end) end = row.windowEndMs;
   }
-  return { windowEndMs: end, unknownProviders: unknown };
+  return {
+    windowEndMs: end,
+    unknownProviders: unknown,
+    observed: observed && unknown.length === 0 && end !== null,
+    complete: complete && unknown.length === 0 && end !== null,
+  };
 }
 
 export function inspectPoolOrdering(config, options = {}) {
@@ -424,42 +474,54 @@ export function inspectPoolOrdering(config, options = {}) {
       // order burns a later-expiring ordered pool before an
       // earlier-expiring one. Unordered pools have no burn order and
       // never contribute; unknown pools sort last in config order.
-      // Notes, not findings, until the derivation is validated against
-      // the live store's actual reset instants (#1173 follow-up).
+      // Estimated inversions are notes. Observed resetAt inversions are
+      // findings; derived calendar boundaries are not live measurements.
       if (plansByProvider !== null) {
         const expiry = {};
+        const expiryBasis = {};
         const unknown = [];
         const uncovered = new Set();
         for (const pool of pools) {
           const providers = [...(providersByPool.get(pool) ?? [])];
-          const { windowEndMs, unknownProviders } = poolWindowEnd(providers, plansByProvider);
+          const { windowEndMs, unknownProviders, observed, complete } = poolWindowEnd(providers, plansByProvider);
           expiry[pool] = windowEndMs === null ? null : new Date(windowEndMs).toISOString();
+          expiryBasis[pool] = windowEndMs === null
+            ? 'unknown'
+            : observed ? 'observed' : complete ? 'derived' : 'incomplete';
           if (windowEndMs === null) unknown.push(pool);
           for (const provider of unknownProviders) uncovered.add(provider);
         }
-        const known = pools.filter((pool) => expiry[pool] !== null);
         const expiryOrder = [...pools].sort((a, b) => {
           if (expiry[a] === null && expiry[b] === null) return pools.indexOf(a) - pools.indexOf(b);
           if (expiry[a] === null) return 1;
           if (expiry[b] === null) return -1;
           return expiry[a] < expiry[b] ? -1 : expiry[a] > expiry[b] ? 1 : pools.indexOf(a) - pools.indexOf(b);
         });
-        expiryPasses.push({ label, pools, expiry, expiryOrder, unknown });
+        expiryPasses.push({ label, pools, expiry, expiryBasis, expiryOrder, unknown });
         const orderedKnown = orderedSeq.filter((pool) => expiry[pool] !== null);
-        let inversion = null;
-        for (let i = 0; i < orderedKnown.length && !inversion; i += 1) {
+        let estimatedInversion = null;
+        for (let i = 0; i < orderedKnown.length; i += 1) {
           for (let j = i + 1; j < orderedKnown.length; j += 1) {
             if (expiry[orderedKnown[i]] > expiry[orderedKnown[j]]) {
-              inversion = { later: orderedKnown[i], earlier: orderedKnown[j] };
-              break;
+              const inversion = { later: orderedKnown[i], earlier: orderedKnown[j] };
+              if (expiryBasis[inversion.later] === 'observed' && expiryBasis[inversion.earlier] === 'observed') {
+                issues.push(
+                  `${tier} ${label}: observed burn-by-expiry order differs from config order — ` +
+                    `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
+                    `"${inversion.later}" (pool order: [${orderedKnown.join(', ')}])`,
+                );
+              } else if (!estimatedInversion) {
+                estimatedInversion = inversion;
+              }
             }
           }
         }
-        if (inversion) {
+        if (estimatedInversion) {
           addNote(
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
-              `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
-              `"${inversion.later}" (expires ${expiry[inversion.later]})`,
+              `"${estimatedInversion.earlier}" expires ${expiry[estimatedInversion.earlier]} but is tried after ` +
+              `"${estimatedInversion.later}" (expires ${expiry[estimatedInversion.later]}; ` +
+              `basis: ${expiryBasis[estimatedInversion.later]}/${expiryBasis[estimatedInversion.earlier]})`,
           );
         }
         if (uncovered.size > 0) {

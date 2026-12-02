@@ -17,6 +17,9 @@ import {
 // OpenAI at all", .opencode/opencode.jsonc). In weighted/round-robin
 // routes list position is not burn order, so mixing there is a note
 // (unknown), never a finding.
+// Expiry oracle: exact future resetAt values in plan fixtures determine the
+// observed order; calendar-derived boundaries remain estimates and cannot
+// create a finding.
 
 function configWith({ tiers = {}, pools = {}, providerRoutes = {} } = {}) {
   const basePools = {
