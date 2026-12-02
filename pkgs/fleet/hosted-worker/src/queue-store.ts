@@ -387,6 +387,33 @@ export interface OutboxSnapshot {
   circuitLastErrorClass: string | null;
 }
 
+/** One merge-intent stack row (#18276): the native merge_intents
+ *  columns (merge_intent.rs MERGE_INTENT_COLS) verbatim — a
+ *  recorded PR-stack entry the door now models so the stack
+ *  family (stack-record / stack-list / stack-transition /
+ *  stack-restack) can serve the same shapes the native verbs
+ *  serve. state stays the stored text; the pure core
+ *  (merge-intent.ts) parses it. */
+export interface StackRow {
+  id: number;
+  stack_id: string;
+  position: number;
+  repo: string;
+  branch: string;
+  base_branch: string;
+  head_sha: string | null;
+  base_head_sha: string | null;
+  issue_number: number | null;
+  pr_number: number | null;
+  owner_lane: string;
+  owner_worker: string;
+  owner_session: string | null;
+  state: string;
+  conflict_detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface QueueStore {
   /** Insert a task row; returns the stored row (id assigned). */
   insertTask(row: Omit<TaskRow, "id">): Promise<TaskRow>;
@@ -524,6 +551,36 @@ export interface QueueStore {
   listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]>;
   /** Conditional soft remove by row id; false when already removed. */
   removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean>;
+  // --- merge-intent stacks (#18276, the native merge_intents
+  // table ported to the door; same rows, same shapes) ---
+
+  /** One stack's intent rows, position ASC (merge order). */
+  stackIntents(stackId: string): Promise<StackRow[]>;
+  /** Insert one intent row; returns the stored row (id assigned).
+   *  Throws the store's UNIQUE-constraint error on a duplicate
+   *  (stack_id, position) or (repo, branch) — the record verb's
+   *  retry loop keys on the message, exactly like the native
+   *  broker's INSERT. */
+  insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow>;
+  /** Conditional lifecycle move: apply the set only while the
+   *  row's state still equals expectedState (the transition
+   *  verb's CAS); false when a concurrent write moved it. */
+  transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean>;
+  /** Conditional base refresh: apply the set only while the
+   *  row's base_branch and state still equal the validated pair
+   *  (the restack verb's CAS); false on a concurrent change. */
+  restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean>;
 
   /** Record one reprioritize label-sync intent (#18274); the
    *  broker's sync worker fulfills it, the door never writes GitHub. */
@@ -549,6 +606,8 @@ export class FixtureQueueStore implements QueueStore {
   private outboxCircuit: OutboxCircuitRow | null = null;
   private notes = new Map<number, NoteRow>();
   private links = new Map<number, LinkRow>();
+  private stackRows: StackRow[] = [];
+  private nextStackId = 1;
   private nextNoteId = 1;
   private nextLinkId = 1;
   private reprioritizeSync: ReprioritizeSyncRow[] = [];
@@ -1115,6 +1174,59 @@ export class FixtureQueueStore implements QueueStore {
     const stored: ReprioritizeSyncRow = { ...clone(row), id: this.nextReprioritizeSyncId++ };
     this.reprioritizeSync.push(stored);
     return clone(stored);
+  }
+
+  async stackIntents(stackId: string): Promise<StackRow[]> {
+    return this.stackRows
+      .filter((r) => r.stack_id === stackId)
+      .sort((a, b) => a.position - b.position)
+      .map((r) => clone(r));
+  }
+
+  async insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow> {
+    // The fixture spells the native table's UNIQUE constraints
+    // as thrown errors with SQLite's message shape, so the
+    // record verb's retry loop behaves identically here.
+    if (this.stackRows.some((r) => r.stack_id === row.stack_id && r.position === row.position)) {
+      throw new Error("UNIQUE constraint failed: merge_intents.stack_id, merge_intents.position");
+    }
+    if (this.stackRows.some((r) => r.repo === row.repo && r.branch === row.branch)) {
+      throw new Error("UNIQUE constraint failed: merge_intents.repo, merge_intents.branch");
+    }
+    const stored: StackRow = { ...clone(row), id: this.nextStackId++ };
+    this.stackRows.push(stored);
+    return clone(stored);
+  }
+
+  async transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const r = this.stackRows.find((x) => x.stack_id === stackId && x.position === position);
+    if (!r || r.state !== expectedState) return false;
+    r.state = set.state;
+    r.pr_number = set.pr_number;
+    r.conflict_detail = set.conflict_detail;
+    r.updated_at = set.updated_at;
+    return true;
+  }
+
+  async restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const r = this.stackRows.find((x) => x.stack_id === stackId && x.position === position);
+    if (!r || r.base_branch !== expectedBase || r.state !== expectedState) return false;
+    r.base_branch = set.base_branch;
+    r.head_sha = set.head_sha;
+    r.base_head_sha = set.base_head_sha;
+    r.updated_at = set.updated_at;
+    return true;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {
