@@ -32,6 +32,7 @@
 //     hosted-worker posture: internal context is never
 //     client-controlled).
 
+import type { ActionsExecStore } from "./actions-exec-store.ts";
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
@@ -105,6 +106,25 @@ export interface AuthDeps {
    * GitHub deps report unprobeable and stay blocked until their
    * TTL; task deps resolve from the store either way. */
   queueDepProbe?: QueueDepProbe;
+  /** The actions-exec family's session store (#18230,
+   * src/actions-exec-store.ts): the D1 session tables beside the
+   * queue's. Absent → the agent door fails closed with 503 and
+   * the queue door's actions-exec seat verbs refuse with a named
+   * exit-4 envelope. */
+  actionsExecStore?: ActionsExecStore;
+  /** GitHub OIDC JWKS endpoint override for actions-exec agent
+   * auth (#18230). Absent → GitHub's production JWKS. */
+  actionsExecJwksUri?: string;
+  /** The signed-decide apply key for actions-exec (#14043 S1;
+   * by-name secret pm-aggregator.actions-exec-apply-key,
+   * installed as a Worker secret). Absent → signed decides
+   * refuse as unavailable; seat decides are unaffected. */
+  actionsExecApplyKey?: string;
+  /** The PM alerts intake for actions-exec extension alerts
+   * (#18230): endpoint + bearer (by-name secret
+   * pm-aggregator.alerts-intake-token). Absent → no raise; the
+   * verb outcome never depends on the raise. */
+  actionsExecAlerts?: { url: string; token: string };
   /** GitHub comment surface (#12589, src/github.ts): the fallback
    * claim protocol's transport. Absent → the fallback verbs fail
    * closed with 503; the broker verbs do not need it. */

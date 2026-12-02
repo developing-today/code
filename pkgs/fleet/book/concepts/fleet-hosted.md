@@ -7,14 +7,16 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts ten front doors over one shared auth/tenancy plumbing
+Worker puts twelve front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
-set — **stamping, query, queue, ingestion, sync** — and five added
+set — **stamping, query, queue, ingestion, sync** — and seven added
 since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
 the kv reference chapter), **secrets** (#17180, covered by its own
-section in this chapter below), and **decisions** (#18224, covered by
-its own section in this chapter below). The door inventory of record is `HOSTED_DOORS` in
+section in this chapter below), **decisions** (#18224, covered by
+its own section in this chapter below), **feed** (#18229), and
+**actions-exec** (#18230, covered by its own section in this chapter
+below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
 protocol over (backends intended to be) the same stores.
@@ -262,6 +264,45 @@ local aggregator → this door → laptop. Wiring the pending-questions
 job's submit step through the client, and publishing door-set
 definitions to the decision-events pipeline, are follow-ups recorded
 on #18224.
+
+## The actions-exec door
+
+The actions-exec door (#18230, `src/actions-exec.ts`,
+`src/actions-exec-store.ts`, `src/d1-actions-exec-store.ts`,
+`src/routes/actions-exec.ts`) is the hosted peer of the native
+broker's Actions exec engine (#13774): live, short-lived exec
+sessions inside GitHub Actions runners, served without the native
+broker — the last native-only verb family of the #18230 queue-door
+audit. The seat half rides the queue door: `POST
+/v1/queue/actions-exec-<verb>` for open, bind, command, stream,
+renew, extend-request, extend-decide and close, behind the same
+tenancy pipeline as every queue verb (the client mirror
+`HOSTED_QUEUE_VERBS` carries the eight names, so a door-first seat
+reaches them without the native leg). The agent half is a public
+door at the Worker root — `POST /actions-exec-register`, `-poll`,
+`-io`, `-result`, `-close` — because that is where the seat's
+`broker_url` points the runner: the handler takes the job's GitHub
+OIDC JWT from the `X-Agent-Token` header only (a body `_oidc_jwt`
+is discarded, never honored), and each verb verifies it against
+GitHub's JWKS and binds its repository / workflow / run claims to
+the session row before acting, the native broker's contract kept
+exactly. Session state lives in the engine's own three tables
+(`actions_exec_sessions` / `actions_exec_commands` /
+`actions_exec_io`) in the `QUEUE_D1` binding's database — no new
+binding — created lazily by the D1 store; absent the binding the
+in-memory fixture stands in (local/dev semantics). The tiered
+extension policy is the native ladder unchanged (tier 1 auto,
+tier 2 deny-window with silence approving at settle, tier 3
+manual), and the extension alert body is a verbatim port of the
+native builder, raised by the queue route when the deployment
+configures the PM alerts intake (URL + the by-name intake token);
+unconfigured, no raise — the intake endpoint itself is still
+laptop-hosted, and wiring a hosted intake is the recorded
+follow-up on #18230. The signed decide form (#14043 S1) verifies
+against the apply key installed as a Worker secret (by-name
+`pm-aggregator.actions-exec-apply-key`); until it is installed the
+signed form refuses as unavailable and seat decides carry the
+flow, as they do at the native broker when its resolver is down.
 
 ## The bridge and kv-upload doors
 

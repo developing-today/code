@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 45] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
     "validate",
     "enqueue",
     "claim",
@@ -476,6 +476,20 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 45] = [
     "reprioritize",
     "quarantine-recheck",
     "time-recheck",
+    // #18230: the actions-exec seat family; the door serves the
+    // session verbs over its D1 session store (the engine port in
+    // pkgs/fleet/hosted-worker/src/actions-exec.ts). The agent
+    // verbs (register/poll/io/result) are not queue verbs: the
+    // runner reaches them at the broker_url root, and a seat
+    // dispatching through the door names the Worker as broker_url.
+    "actions-exec-open",
+    "actions-exec-bind",
+    "actions-exec-command",
+    "actions-exec-stream",
+    "actions-exec-renew",
+    "actions-exec-extend-request",
+    "actions-exec-extend-decide",
+    "actions-exec-close",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
