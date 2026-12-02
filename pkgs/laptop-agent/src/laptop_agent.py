@@ -37,6 +37,13 @@ API (JSON):
                                       and X-File-Off echo the range.
                                       Auth is the token header only,
                                       exactly like every other route.
+  POST /files/delegation/mint      -> {capability, expires_at}; a
+                                      destination-token-authenticated,
+                                      one-transfer capability scoped to
+                                      path/hash/size/mode (code#14219)
+  POST /files/delegated/{begin,write,commit}
+                                      -> existing atomic transfer steps
+                                      authorized by that scoped capability
 
 Job stdout/stderr spool to ~/.local/state/laptop-agent/jobs/<id>/ so a
 daemon restart does not lose results: job metadata is persisted next to
@@ -229,6 +236,7 @@ FILE_CHUNK_MAX = 1 << 20  # max bytes served per GET /file request
 FILES_CHUNK_SIZE = 2 << 20  # 2 MiB, matches fleet-proxy CHUNK_SIZE
 FILES_BODY_MAX = (FILES_CHUNK_SIZE * 4) // 3 + (1 << 16)
 FILES_TEMP_MARK = ".fleet-part-"  # ".{name}.fleet-part-{sha256[..12]}"
+FILES_DELEGATION_MAX_TTL_S = 300
 # Spool cap per stream for POST /jobs (#15420, design #10356 §3.3).
 SPOOL_CAP = _parse_startup_int(
     "LAPTOP_AGENT_SPOOL_CAP",
@@ -293,6 +301,8 @@ EXEC_PROCS_LOCK = threading.Lock()
 # the temp immediately before the atomic rename publishes it.
 FILES_PENDING_MODES = {}
 FILES_PENDING_MODES_LOCK = threading.Lock()
+FILES_DELEGATION_USED_LOCK = threading.Lock()
+FILES_DELEGATION_USED_PATH = STATE_DIR / "files-delegation-used.json"
 
 
 def read_token(path: Path) -> str:
@@ -401,6 +411,141 @@ def _files_mode_ok(mode):
     if not isinstance(mode, int) or isinstance(mode, bool):
         return False
     return 0 <= mode <= 0o7777
+
+
+def _files_mint_delegation(body):
+    """Mint a short-lived capability for one exact destination write."""
+    path = body.get("path")
+    err = _files_validate(path)
+    if err:
+        return {"error": err}
+    sha256 = body.get("sha256")
+    if (
+        not isinstance(sha256, str)
+        or len(sha256) != 64
+        or any(ch not in "0123456789abcdef" for ch in sha256)
+    ):
+        return {"error": "sha256 must be 64 lowercase hexadecimal characters"}
+    size = body.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        return {"error": "size must be a non-negative integer"}
+    mode = body.get("mode")
+    if not _files_mode_ok(mode):
+        return {"error": "mode must be an integer in 0..0o7777"}
+    ttl_s = body.get("ttl_s", FILES_DELEGATION_MAX_TTL_S)
+    if (
+        not isinstance(ttl_s, int)
+        or isinstance(ttl_s, bool)
+        or not 1 <= ttl_s <= FILES_DELEGATION_MAX_TTL_S
+    ):
+        return {"error": f"ttl_s must be an integer in 1..{FILES_DELEGATION_MAX_TTL_S}"}
+
+    expires_at = int(time.time()) + ttl_s
+    claims = {
+        "v": 1,
+        "path": path,
+        "sha256": sha256,
+        "size": size,
+        "mode": mode,
+        "expires_at": expires_at,
+        "nonce": secrets.token_urlsafe(18),
+    }
+    payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
+    signature = hmac.new(
+        TOKEN.encode(), b"fleet-files-delegation-v1\0" + payload, hashlib.sha256
+    ).digest()
+    capability = ".".join(
+        part.decode("ascii").rstrip("=")
+        for part in (base64.urlsafe_b64encode(payload), base64.urlsafe_b64encode(signature))
+    )
+    return {"capability": capability, "expires_at": expires_at}
+
+
+def _files_delegation_claims(capability):
+    """Verify a destination-signed capability without accepting broad auth."""
+    if not isinstance(capability, str):
+        return None, "capability required"
+    parts = capability.split(".")
+    if len(parts) != 2 or not all(parts):
+        return None, "invalid capability"
+    try:
+        payload = base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4))
+        signature = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        claims = json.loads(payload)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None, "invalid capability"
+    expected = hmac.new(
+        TOKEN.encode(), b"fleet-files-delegation-v1\0" + payload, hashlib.sha256
+    ).digest()
+    if not hmac.compare_digest(signature, expected):
+        return None, "invalid capability signature"
+    if not isinstance(claims, dict) or set(claims) != {
+        "v",
+        "path",
+        "sha256",
+        "size",
+        "mode",
+        "expires_at",
+        "nonce",
+    }:
+        return None, "invalid capability claims"
+    if claims["v"] != 1:
+        return None, "unsupported capability version"
+    if not isinstance(claims["expires_at"], int) or isinstance(claims["expires_at"], bool):
+        return None, "invalid capability expiry"
+    if claims["expires_at"] <= int(time.time()):
+        return None, "capability expired"
+    if not isinstance(claims["nonce"], str) or not claims["nonce"]:
+        return None, "invalid capability nonce"
+    with FILES_DELEGATION_USED_LOCK:
+        now = int(time.time())
+        try:
+            used = _files_delegation_used_read(now)
+        except (OSError, ValueError, TypeError):
+            return None, "delegation replay state unavailable"
+        if claims["nonce"] in used:
+            return None, "capability already used"
+    return claims, None
+
+
+def _files_delegation_used_read(now):
+    """Read the small durable replay set, pruning expired capabilities."""
+    try:
+        raw = FILES_DELEGATION_USED_PATH.read_text()
+    except FileNotFoundError:
+        return {}
+    used = json.loads(raw)
+    if not isinstance(used, dict) or any(
+        not isinstance(nonce, str)
+        or not isinstance(expiry, int)
+        or isinstance(expiry, bool)
+        for nonce, expiry in used.items()
+    ):
+        raise ValueError("invalid capability replay state")
+    return {nonce: expiry for nonce, expiry in used.items() if expiry > now}
+
+
+def _files_delegation_used_write(used):
+    """Persist replay state before a capability-authorized rename."""
+    FILES_DELEGATION_USED_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp = FILES_DELEGATION_USED_PATH.with_name(
+        f".{FILES_DELEGATION_USED_PATH.name}.{secrets.token_hex(8)}.tmp"
+    )
+    raw = json.dumps(used, sort_keys=True, separators=(",", ":")).encode()
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, FILES_DELEGATION_USED_PATH)
+        _fsync_dir(FILES_DELEGATION_USED_PATH.parent)
+    except BaseException:
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def _files_sha_file(path: Path) -> str:
@@ -1809,9 +1954,17 @@ class Handler(BaseHTTPRequestHandler):
         # value is echoed to the client as the internal _t_received
         # response field (stripped client-side) and logged daemon-side.
         t_received_ms = int(time.time() * 1000)
-        if not self._authed():
-            return self._send(401, {"error": "bad token"})
         path = urlparse(self.path).path
+        # Only the three delegated transaction routes may replace the
+        # reusable agent token with a destination-minted capability.
+        # Minting and every other operation remain token-authenticated.
+        delegated_routes = {
+            "/files/delegated/begin",
+            "/files/delegated/write",
+            "/files/delegated/commit",
+        }
+        if not self._authed() and path not in delegated_routes:
+            return self._send(401, {"error": "bad token"})
         if path == "/exec":
             body = self._body()
             trip = self.headers.get("X-Trip-Id") or body.get("trip")
@@ -2027,6 +2180,10 @@ class Handler(BaseHTTPRequestHandler):
         except FramingError as e:
             return self._send(400, {"error": str(e) or "bad request"}, close=True)
         handler = {
+            "/files/delegation/mint": self._files_delegation_mint,
+            "/files/delegated/begin": self._files_delegated_begin,
+            "/files/delegated/write": self._files_delegated_write,
+            "/files/delegated/commit": self._files_delegated_commit,
             "/files/stat": self._files_stat,
             "/files/begin": self._files_begin,
             "/files/write": self._files_write,
@@ -2041,6 +2198,98 @@ class Handler(BaseHTTPRequestHandler):
         if "_t_received" not in reply:
             reply["_t_received"] = t_received_ms
         return self._send(200, reply)
+
+    def _files_delegation_mint(self, body):
+        return _files_mint_delegation(body)
+
+    def _files_delegated_scope(self, body):
+        claims, err = _files_delegation_claims(body.get("capability"))
+        if err:
+            return None, err
+        if _files_validate(body.get("path")):
+            return None, "path required"
+        if not isinstance(body.get("sha256"), str):
+            return None, "sha256 required"
+        size = body.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            return None, "size must be a non-negative integer"
+        if not _files_mode_ok(body.get("mode")):
+            return None, "mode must be an integer in 0..0o7777"
+        if any(
+            body.get(key) != claims[key]
+            for key in ("path", "sha256", "size", "mode")
+        ):
+            return None, "capability scope mismatch"
+        return claims, None
+
+    def _files_delegated_begin(self, body):
+        claims, err = self._files_delegated_scope(body)
+        if err:
+            return {"error": err}
+        return self._files_begin(
+            {
+                "path": claims["path"],
+                "sha256": claims["sha256"],
+                "size": claims["size"],
+                "mode": claims["mode"],
+            }
+        )
+
+    def _files_delegated_write(self, body):
+        claims, err = self._files_delegated_scope(body)
+        if err:
+            return {"error": err}
+        try:
+            offset = body.get("offset")
+            if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+                return {"error": "offset must be an integer >= 0"}
+            data_b64 = body.get("data_b64")
+            if not isinstance(data_b64, str):
+                return {"error": "data_b64 required"}
+            data = base64.b64decode(data_b64, validate=True)
+        except (binascii.Error, ValueError):
+            return {"error": "data_b64 is not valid base64"}
+        if len(data) > FILES_CHUNK_SIZE:
+            return {"error": f"chunk exceeds {FILES_CHUNK_SIZE} bytes"}
+        if offset + len(data) > claims["size"]:
+            return {"error": "write exceeds capability size"}
+        return self._files_write(
+            {
+                "path": claims["path"],
+                "sha256": claims["sha256"],
+                "offset": offset,
+                "data_b64": data_b64,
+            }
+        )
+
+    def _files_delegated_commit(self, body):
+        claims, err = self._files_delegated_scope(body)
+        if err:
+            return {"error": err}
+        temp = Path(files_temp_path(claims["path"], claims["sha256"]))
+        try:
+            if not temp.is_file() or temp.stat().st_size != claims["size"]:
+                return {"error": "transfer temp size does not match capability"}
+        except OSError as e:
+            return {"error": f"stat {temp}: {e}"}
+        # Persist the one-use marker before the rename. A restart after
+        # commit must not make the still-short-lived capability reusable.
+        with FILES_DELEGATION_USED_LOCK:
+            try:
+                used = _files_delegation_used_read(int(time.time()))
+                if claims["nonce"] in used:
+                    return {"error": "capability already used"}
+                used[claims["nonce"]] = claims["expires_at"]
+                _files_delegation_used_write(used)
+            except (OSError, ValueError, TypeError):
+                return {"error": "delegation replay state unavailable"}
+        reply = self._files_commit(
+            {
+                "path": claims["path"],
+                "sha256": claims["sha256"],
+            }
+        )
+        return reply
 
     def _files_stat(self, body):
         path = body.get("path")
