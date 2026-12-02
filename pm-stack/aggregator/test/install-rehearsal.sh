@@ -4,6 +4,10 @@
 # isolated HOME and assert the checkout/state layout.
 set -euo pipefail
 unset CLOUDFLARE_ACCOUNT_ID
+# The temporary checkout and installer must not inherit a caller-selected
+# repository, index, or config file; otherwise Git commands can escape the
+# rehearsal tree or run caller hooks.
+while IFS= read -r git_var; do unset "$git_var"; done < <(compgen -e | sed -n '/^GIT_/p')
 
 PKG="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="${TMPDIR:-${XDG_RUNTIME_DIR:-/tmp}}"
