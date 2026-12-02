@@ -342,6 +342,13 @@ impl McpAttachRegistry {
     pub fn has_staged(&self) -> bool {
         !self.staged.is_empty()
     }
+
+    /// Whether entries from `origin` may be detached at runtime under
+    /// this registry's policy.
+    #[must_use]
+    pub const fn removable(&self, origin: AttachOrigin) -> bool {
+        self.policy.removable(origin)
+    }
 }
 
 #[cfg(test)]
