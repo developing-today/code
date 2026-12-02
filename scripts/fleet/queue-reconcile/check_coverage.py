@@ -71,8 +71,8 @@ uncovered (the pre-#12280 fixture semantics).
 Verdict coverage (#12233 F2b, decision record on the issue): an open
 `effort/l` or `effort/m` issue whose newest agent note records a
 triage verdict with a valid resume condition
-(`resume=<slice_landed|dependency_closed>:<number>`) is parked by
-that verdict — the note is the park record for the triage
+(`resume=<slice_landed|dependency_closed|owner_decision>:<number>`)
+is parked by that verdict — the note is the park record for the triage
 disposition — so the broker calling it uncovered does not get it
 re-enqueued for triage. The lane-guard `coverage` check
 (`pm-stack/lane-guard/lane_guard.py`) applies the same rules to a
@@ -85,7 +85,11 @@ The coverage is released when the verdict stops parking the issue:
 the resume condition is evaluated against live state (a closed
 dependency, a merged slice), and a label, commit or body change
 after the verdict ends it — the same freshness rule the lane
-guard applies. A verdict that cannot be read (a failed comments
+guard applies. An owner-gated issue (#18499: its only remaining
+step is the owner's ratification, pick or park) parks on
+`resume=owner_decision:<its own number>`. Nothing outside the issue
+fulfils that condition, so only the freshness rules release it: a
+human comment, or a label, commit or body change after the verdict. A verdict that cannot be read (a failed comments
 fetch) is never treated as absent: the issue is skipped from the
 import, reported as an error, and the run exits 3.
 
@@ -259,7 +263,12 @@ def build_pr_coverage(prs: list[dict]) -> dict[int, list[dict]]:
 # or effort/m issue whose newest agent note is a triage verdict with
 # a recorded verdict token and a valid resume condition is covered.
 VERDICT_EFFORT_LABELS = frozenset({"effort/l", "effort/m"})
-RESUME_KINDS = frozenset({"slice_landed", "dependency_closed"})
+RESUME_KINDS = frozenset({"slice_landed", "dependency_closed", "owner_decision"})
+# #18499: the owner's decision on the issue itself. Its target must be
+# the parked issue, and no live state fulfils it: the owner acts on
+# the issue (comments, relabels, edits), which the freshness rules
+# already treat as the end of the verdict.
+OWNER_DECISION = "owner_decision"
 NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 
 _RESUME_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z_ -]*?)\s*(?::|#|\s)\s*#?(\d+)\b")
@@ -323,6 +332,10 @@ def verdict_coverage(issue: dict) -> dict | None:
         issue.get("resume_condition") or issue.get("resume")
     )
     if not resume:
+        return None
+    kind, _, target = resume.partition(":")
+    if kind == OWNER_DECISION and str(issue.get("number") or target) != target:
+        # An owner decision parks only the issue that waits on it.
         return None
     return {"verdict": verdict, "resume": resume}
 
@@ -537,8 +550,12 @@ def fetch_issue_verdict(repo: str, number: int, gh: str = "gh") -> dict:
 
 def resume_fulfilled(resume: str, state: str | None) -> bool | None:
     """True/False when `state` settles the resume condition, None
-    when the state is unknown or unrecognised."""
+    when the state is unknown or unrecognised. An owner decision is
+    never fulfilled by live state: only the freshness rules (a human
+    comment, a label, commit or body change) release it."""
     kind, _, _ = resume.partition(":")
+    if kind == OWNER_DECISION:
+        return False
     if kind == "dependency_closed":
         if state == "closed":
             return True
@@ -608,7 +625,10 @@ def resolve_resume(
     to target state (`"closed"` / `"open"` for a dependency,
     `"merged"` / `"open"` / `"closed"` for a slice); with no map the
     target is read live. A resume condition absent from the map is
-    unknown, never assumed fulfilled."""
+    unknown, never assumed fulfilled. An owner decision needs no
+    lookup: it is never fulfilled by live state."""
+    if resume.partition(":")[0] == OWNER_DECISION:
+        return False
     if states is not None:
         if resume not in states:
             return None
