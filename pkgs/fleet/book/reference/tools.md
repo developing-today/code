@@ -25,19 +25,22 @@ decides.
 ## fleet &lt;tool&gt; endpoint
 
 ```
-fleet opencode endpoint [--endpoint <target>] [--no-auth] [--json]
+fleet opencode endpoint [--endpoint <target>] [--subprogram <name> [--subprogram-field <field>]]
+                        [--no-auth] [--json]
 ```
 
 Prints `endpoint:` and `source:` (`flag`, `setting`, `env`,
 `standard` or `delegate`), `remote:` for an http(s) target, and
 `credential:` with the credential source and whether it is present.
-`--json` prints one object with `tool`, `endpoint`, `source`, `remote`
-and `credential`.
+`--json` prints one object with `tool`, `endpoint`, `source`, `remote`,
+`subprogram` and `credential`. With `--subprogram` it also shows the
+path that subprogram names.
 
 ## fleet &lt;tool&gt; raw
 
 ```
-fleet opencode raw --raw-path <path> [--raw-body <text> | --raw-body-file <file|->]
+fleet opencode raw (--raw-path <path> | --subprogram <name> [--subprogram-field <field>])
+                   [--raw-body <text> | --raw-body-file <file|->]
                    [--endpoint <target>] [--method <METHOD>] [--allow-remote]
                    [--no-auth] [--admin (id only)] [--dry-run]
 ```
@@ -59,6 +62,31 @@ Safety rules:
   target's own authorisation still applies.
 
 Usage errors and refusals exit 2 before anything is sent.
+
+## Subprograms
+
+A tool section can name paths under its base endpoint:
+
+```toml
+[opencode]
+endpoint = "http://127.0.0.1:4096"
+
+[opencode.subprograms.sessions]
+path = "/session"
+homepage = "/"
+unique-id-path = "/session/{id}"
+```
+
+`fleet opencode raw --subprogram sessions` sends to the base followed
+by that subprogram's `path`. `--subprogram-field homepage` or
+`unique-id-path` picks the other field instead. The value is used
+exactly as written; a placeholder such as `{id}` is not filled in.
+
+A subprogram never changes the base endpoint, which is resolved as
+above. `--raw-path` wins when both are given, but the subprogram name
+is still checked. An unknown name, an unset field or an unknown field
+name is refused with the configured names listed. Each tool has its
+own `[<tool>.subprograms]` table.
 
 ## Credentials
 

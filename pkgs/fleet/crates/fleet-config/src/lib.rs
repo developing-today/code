@@ -232,6 +232,91 @@ pub struct ToolEndpointConfig {
     /// Explicit endpoint (`host[:port]`, socket path or base URL);
     /// overrides the standard local endpoint for this tool.
     pub endpoint: Option<String>,
+    /// `[<tool>.subprograms.<name>]` — named paths under the tool's
+    /// base endpoint (design #10390 §4 "Raw mode and per-subprogram
+    /// customization", slice S3). A subprogram adds a path; it never
+    /// changes the base endpoint. Names are looked up exactly; nothing
+    /// is inferred from a display name.
+    pub subprograms: BTreeMap<String, SubprogramConfig>,
+}
+
+/// One named subprogram of a pass-1 tool (#10390 S3). Each field is an
+/// opaque string from config, used raw: no joining, trimming or
+/// normalisation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubprogramConfig {
+    /// The subprogram's API path, e.g. `/api/session`.
+    pub path: Option<String>,
+    /// The subprogram's home page path, e.g. `/`.
+    pub homepage: Option<String>,
+    /// A path carrying a service-issued id, e.g. `/api/<id>`.
+    pub unique_id_path: Option<String>,
+}
+
+/// Which field of a [`SubprogramConfig`] a caller wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubprogramField {
+    Path,
+    Homepage,
+    UniqueIdPath,
+}
+
+impl SubprogramField {
+    /// Parse the command-line spelling (`path`, `homepage`,
+    /// `unique-id-path`).
+    pub fn parse(value: &str) -> Option<SubprogramField> {
+        match value {
+            "path" => Some(SubprogramField::Path),
+            "homepage" => Some(SubprogramField::Homepage),
+            "unique-id-path" => Some(SubprogramField::UniqueIdPath),
+            _ => None,
+        }
+    }
+
+    /// The config key spelling.
+    pub fn key(self) -> &'static str {
+        match self {
+            SubprogramField::Path => "path",
+            SubprogramField::Homepage => "homepage",
+            SubprogramField::UniqueIdPath => "unique_id_path",
+        }
+    }
+}
+
+impl ToolEndpointConfig {
+    /// The configured value of one subprogram field, exactly as written.
+    /// Errors name the tool section and, for an unknown name, the
+    /// configured names, so a typo fails clearly.
+    pub fn subprogram_path(
+        &self,
+        section: &str,
+        name: &str,
+        field: SubprogramField,
+    ) -> Result<&str, String> {
+        let Some(sub) = self.subprograms.get(name) else {
+            let known: Vec<&str> = self.subprograms.keys().map(String::as_str).collect();
+            return Err(if known.is_empty() {
+                format!("no subprogram '{name}': [{section}.subprograms] is empty")
+            } else {
+                format!(
+                    "no subprogram '{name}' under [{section}.subprograms]; configured: {}",
+                    known.join(", ")
+                )
+            });
+        };
+        let value = match field {
+            SubprogramField::Path => sub.path.as_deref(),
+            SubprogramField::Homepage => sub.homepage.as_deref(),
+            SubprogramField::UniqueIdPath => sub.unique_id_path.as_deref(),
+        };
+        value.ok_or_else(|| {
+            format!(
+                "subprogram '{name}' under [{section}.subprograms] sets no {}",
+                field.key()
+            )
+        })
+    }
 }
 
 /// Env var holding an explicit OpenCode endpoint (between the
@@ -2370,6 +2455,81 @@ mod tests {
             Some("http://127.0.0.1:4096")
         );
         assert!(cfg.mcpx.endpoint.is_none());
+    }
+
+    #[test]
+    fn subprograms_parse_raw_and_leave_the_base_alone() {
+        let (_dir, path) = write_temp(
+            "[opencode]\nendpoint = \"http://127.0.0.1:13420\"\n\
+             [opencode.subprograms.sessions]\npath = \"/api/session\"\n\
+             [openchamber.subprograms.home]\nhomepage = \"/\"\n\
+             [openchamber.subprograms.custom]\nunique_id_path = \" /api/<service-issued-id>//\"\n",
+        );
+        let cfg = Config::load_from(path.as_path()).unwrap();
+        assert_eq!(
+            cfg.opencode.endpoint.as_deref(),
+            Some("http://127.0.0.1:13420")
+        );
+        assert_eq!(
+            cfg.opencode
+                .subprogram_path("opencode", "sessions", SubprogramField::Path)
+                .unwrap(),
+            "/api/session"
+        );
+        assert_eq!(
+            cfg.openchamber
+                .subprogram_path("openchamber", "home", SubprogramField::Homepage)
+                .unwrap(),
+            "/"
+        );
+        // Read exactly as configured: no trimming or normalisation.
+        assert_eq!(
+            cfg.openchamber
+                .subprogram_path("openchamber", "custom", SubprogramField::UniqueIdPath)
+                .unwrap(),
+            " /api/<service-issued-id>//"
+        );
+        // The base endpoint is unchanged by any subprogram.
+        assert!(cfg.openchamber.endpoint.is_none());
+        // Unknown names list what is configured; an unset field is named.
+        let err = cfg
+            .openchamber
+            .subprogram_path("openchamber", "Home", SubprogramField::Homepage)
+            .unwrap_err();
+        assert!(
+            err.contains("'Home'") && err.contains("custom, home"),
+            "{err}"
+        );
+        let err = cfg
+            .opencode
+            .subprogram_path("opencode", "sessions", SubprogramField::Homepage)
+            .unwrap_err();
+        assert!(err.contains("sets no homepage"), "{err}");
+        let err = cfg
+            .mcpx
+            .subprogram_path("mcpx", "x", SubprogramField::Path)
+            .unwrap_err();
+        assert!(err.contains("[mcpx.subprograms] is empty"), "{err}");
+    }
+
+    #[test]
+    fn subprogram_unknown_keys_are_rejected() {
+        let (_dir, path) = write_temp("[opencode.subprograms.sessions]\nurl = \"/x\"\n");
+        assert!(Config::load_from(path.as_path()).is_err());
+    }
+
+    #[test]
+    fn subprogram_field_spellings() {
+        assert_eq!(SubprogramField::parse("path"), Some(SubprogramField::Path));
+        assert_eq!(
+            SubprogramField::parse("homepage"),
+            Some(SubprogramField::Homepage)
+        );
+        assert_eq!(
+            SubprogramField::parse("unique-id-path"),
+            Some(SubprogramField::UniqueIdPath)
+        );
+        assert_eq!(SubprogramField::parse("unique_id_path"), None);
     }
 
     #[test]
