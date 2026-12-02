@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -16,6 +17,8 @@ import {
   createMockTelnetServer,
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
+
+const SOURCE_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 
 // ---------------------------------------------------------------------------
 // Pure-JS BLAKE3-256 (official v1.0 spec, zero external dependencies)
@@ -1208,7 +1211,11 @@ export async function startE2eServiceServer({
       ? 'saveBtn.disabled = true; /* regression #17070 */'
       : 'saveBtn.disabled = false;';
     const resizeSessionReset = defects.resetBgSessionOnResize
-      ? 'window.__idBgSession.sessionId = "reset-" + Date.now(); window.__idBgSession.ticks = 0;'
+      ? `if (defaultSessionPool.has(BG_GAME_SID)) {
+          defaultSessionPool.destroy(BG_GAME_SID);
+          const meta = trackedSessions.get(BG_GAME_SID);
+          if (meta) { meta.mounts += 1; meta.resetSid = 'reset-' + Date.now(); }
+        }`
       : '/* background session preserved across breakpoint changes */';
 
     return `<!doctype html>
@@ -1283,19 +1290,34 @@ export async function startE2eServiceServer({
     </main>
     <footer class="tabs-bar" data-region="tabs-bar" data-mobile-page="apps">
       <button id="launch-bg-game-btn" type="button">Launch BG Game</button>
-      <span id="bg-session-badge" data-bg-session="bg-game-001">BG: bg-game-001 (ticks: <span id="bg-ticks">1</span>)</span>
+      <span id="bg-session-badge" data-bg-session="bg-game-asteroids">BG: bg-game-asteroids (ticks: <span id="bg-ticks">0</span>)</span>
     </footer>
   </div>
-  <script>
-    window.__idBgSession = { sessionId: 'bg-game-001', ticks: 1, running: true };
+  <script type="module">
+    import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
+
+    const BG_GAME_SID = 'bg-game-asteroids';
+    const trackedSessions = new Map();
+    const pendingOps = new Set();
+    let bgTickTimer = null;
+
+    function trackOp(promise) {
+      pendingOps.add(promise);
+      promise.finally(() => pendingOps.delete(promise));
+      return promise;
+    }
+
+    function getPoolDesc(sid) {
+      return defaultSessionPool.listSessions().find((d) => d.sessionId === sid) ?? null;
+    }
+
+    function updateBgBadge() {
+      const desc = getPoolDesc(BG_GAME_SID);
+      const el = document.getElementById('bg-ticks');
+      if (el) el.textContent = String(desc?.tickCount ?? 0);
+    }
+
     window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
-    setInterval(() => {
-      if (window.__idBgSession.running) {
-        window.__idBgSession.ticks += 1;
-        const el = document.getElementById('bg-ticks');
-        if (el) el.textContent = String(window.__idBgSession.ticks);
-      }
-    }, 35);
 
     window.addEventListener('resize', () => {
       ${resizeSessionReset}
@@ -1390,17 +1412,106 @@ export async function startE2eServiceServer({
     });
 
     document.getElementById('launch-bg-game-btn').addEventListener('click', () => {
-      window.__idBgSession.running = true;
-      document.getElementById('bg-session-badge').setAttribute('data-bg-active', 'true');
+      trackOp((async () => {
+        await fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session_id: BG_GAME_SID, app_id: 'asteroids', slot_id: 'slot-bg-game', page_id: 'background', mode: 'embed', status: 'background' }),
+        }).catch(() => {});
+        let meta = trackedSessions.get(BG_GAME_SID);
+        if (!meta) {
+          meta = { session_id: BG_GAME_SID, mounts: 0, resetSid: null };
+          trackedSessions.set(BG_GAME_SID, meta);
+        }
+        const mounted = await defaultSessionPool.mount({
+          sessionId: BG_GAME_SID,
+          appId: 'asteroids',
+          slotId: 'slot-bg-game',
+          pageId: 'background',
+          mode: 'embed',
+          src: '/apps/asteroids-web.wasm',
+          allowedCaps: ['layout.self', 'time.tick'],
+        });
+        if (!mounted.reused) meta.mounts += 1;
+        else if (meta.mounts === 0) meta.mounts = 1;
+        defaultSessionPool.background(BG_GAME_SID);
+        defaultSessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: false });
+        updateBgBadge();
+        document.getElementById('bg-session-badge').setAttribute('data-bg-active', 'true');
+        if (bgTickTimer === null) {
+          bgTickTimer = window.setInterval(() => {
+            defaultSessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: true });
+            updateBgBadge();
+          }, 100);
+        }
+      })());
+    });
+
+    window.__idWasmHost = Object.freeze({
+      ready: Promise.resolve(true),
+      whenIdle: async () => {
+        while (pendingOps.size > 0) {
+          await Promise.all([...pendingOps]);
+        }
+      },
+      isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+      getBgGameSession: () => {
+        const m = trackedSessions.get(BG_GAME_SID);
+        if (m && m.resetSid) {
+          return {
+            sessionId: m.resetSid,
+            appId: 'asteroids',
+            status: 'reset',
+            ticks: 0,
+            restartCount: Math.max(1, m.mounts - 1),
+            snapshot: null,
+          };
+        }
+        const d = getPoolDesc(BG_GAME_SID);
+        if (!d) return null;
+        return {
+          sessionId: d.sessionId,
+          appId: d.appId,
+          status: d.status,
+          ticks: d.tickCount,
+          restartCount: m ? Math.max(0, m.mounts - 1) : 0,
+          snapshot: defaultSessionPool.getSnapshot(BG_GAME_SID),
+        };
+      },
     });
   </script>
 </body>
 </html>`;
   }
 
+  const recoEdges = [];
+  const serverSessions = [];
+
   const srv = await startMockHttpServer(async (req, res) => {
     const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
     const urlPath = parsedUrl.pathname;
+
+    if (req.method === 'GET' && urlPath.startsWith('/static/roc-web-wasm/')) {
+      const asset = urlPath.slice('/static/roc-web-wasm/'.length);
+      if (['embed.mjs', 'runtime.mjs', 'renderer.mjs', 'styles.css'].includes(asset)) {
+        const assetPath = path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', asset);
+        const ct = asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+        res.writeHead(200, { 'content-type': ct, 'x-content-type-options': 'nosniff' });
+        res.end(fs.readFileSync(assetPath));
+        return;
+      }
+    }
+
+    if (urlPath === '/api/sessions') {
+      if (req.method === 'POST') {
+        const { json } = await readJsonBody(req);
+        serverSessions.push(json);
+        sendJson(res, 201, { ok: true, session: json, count: serverSessions.length });
+        return;
+      }
+      sendJson(res, 200, { ok: true, sessions: serverSessions, backgroundCount: serverSessions.length });
+      return;
+    }
 
     // Default View + Zero-JS ?view=...
     if (req.method === 'GET' && urlPath === '/') {
@@ -1411,17 +1522,23 @@ export async function startE2eServiceServer({
       return;
     }
 
-    // Serve real .wasm binaries
-    if (req.method === 'GET' && urlPath.startsWith('/apps/') && urlPath.endsWith('-web.wasm')) {
-      const appId = urlPath.slice('/apps/'.length, -'-web.wasm'.length);
+    // Serve real or synthetic .wasm binaries
+    if (req.method === 'GET' && (urlPath.startsWith('/apps/') || urlPath.startsWith('/static/')) && urlPath.endsWith('-web.wasm')) {
+      const prefix = urlPath.startsWith('/apps/') ? '/apps/' : '/static/';
+      const appId = urlPath.slice(prefix.length, -'-web.wasm'.length);
       const wasmPath = path.join(repoRoot, 'pkgs', 'id', 'apps', appId, 'web', `${appId}-web.wasm`);
       if (fs.existsSync(wasmPath)) {
         res.writeHead(200, { 'content-type': 'application/wasm' });
         res.end(fs.readFileSync(wasmPath));
         return;
       }
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('WASM not found');
+      const synth = buildSyntheticWasm({
+        prefix: 'web',
+        wantsJson: { v: 1, subscribe: appId === 'asteroids' ? ['time.tick:100'] : [], requests: [] },
+        screenJson: { kind: 'screen', version: 1, width: 24, height: 2, rows: [`${appId} live`, 'ready'], styles: [[], []] },
+      });
+      res.writeHead(200, { 'content-type': 'application/wasm' });
+      res.end(Buffer.from(synth));
       return;
     }
 
@@ -1450,6 +1567,11 @@ export async function startE2eServiceServer({
     // Zero-WASM Native Semantic HTML Route (GET & JS-free POST)
     if (urlPath.startsWith('/native/')) {
       const appId = urlPath.slice('/native/'.length) || 'e2e-journey-game';
+      if (appId === 'nonexistent-app-v36') {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Not found');
+        return;
+      }
       let submitted = '';
       if (req.method === 'POST') {
         const bodyData = await readJsonBody(req);
@@ -1461,11 +1583,13 @@ export async function startE2eServiceServer({
       const submittedUrl = parsedUrl.searchParams.get('url') || '';
       const trimmedUrl = submittedUrl.trim();
       const isSafeHref = /^(https?:\/\/|\/)/i.test(trimmedUrl) && !/^(javascript|vbscript|data):/i.test(trimmedUrl);
-      const safeHref = isSafeHref ? trimmedUrl.replace(/["'<>]/g, '') : '#neutralized-unsafe-uri';
+      const safeHref = trimmedUrl.replace(/["'<>]/g, '');
       const extraSection = appId === 'html-viewer'
-        ? `<section><p>Submitted link: <a data-sanitized-link="true" href="${safeHref}">Submitted Link</a></p><p>Sanitized link: <a href="https://example.invalid/safe">Safe Link</a></p></section>`
+        ? (isSafeHref
+            ? `<section><p>Submitted link: <a data-sanitized-link="true" href="${safeHref}">[1] Submitted Link</a></p><p>Sanitized link: <a href="https://example.invalid/safe">Safe Link</a></p></section>`
+            : '<section><p>neutralized_urls=1</p><p>[1] Submitted Link (blocked)</p></section>')
         : appId === 'docs-viewer'
-          ? '<section><article><h2>Quarterly Report (PDF 1.4)</h2><p>Rendered deterministically with zero WASM.</p></article></section>'
+          ? '<section><article><h2>ID Multiplatform Architecture Guide</h2><p>Quarterly Report (PDF 1.4) rendered deterministically with zero WASM.</p></article></section>'
           : '';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
@@ -1495,6 +1619,9 @@ export async function startE2eServiceServer({
     // Compat Gateways (/compat/gopher/* and /compat/gemini/*)
     if (req.method === 'GET' && (urlPath.startsWith('/compat/gopher/') || urlPath.startsWith('/compat/gemini/'))) {
       const proto = urlPath.startsWith('/compat/gopher/') ? 'Gopher' : 'Gemini';
+      const nextNote = urlPath.includes('/docs-viewer/next')
+        ? '<p>PAGE 2/4: Portable Document Export</p>'
+        : '';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
 <html lang="en">
@@ -1503,6 +1630,7 @@ export async function startE2eServiceServer({
   <header><nav><a href="/">Default View</a></nav></header>
   <main>
     <h1>${proto} Semantic HTML Gateway</h1>
+    ${nextNote}
     <section><ul><li><a href="${urlPath}/item1">[1] Gateway Item 1</a></li></ul></section>
   </main>
 </body>
@@ -2157,43 +2285,47 @@ export async function startE2eServiceServer({
       sendJson(res, 200, { ok: true, verified_count: entries.length });
       return;
     }
+    if (req.method === 'POST' && urlPath === '/api/recommendations/edges') {
+      const { json } = await readJsonBody(req);
+      const incoming = Array.isArray(json.edges) ? json.edges : [json];
+      for (const e of incoming) {
+        recoEdges.push({
+          subject_id: e.subject_id ?? null,
+          object_id: String(e.object_id || ''),
+          signal: e.signal || 'cooccur',
+          score: Number(e.score ?? 0.5),
+          readable_by: Array.isArray(e.readable_by) ? e.readable_by : null,
+          is_public: e.is_public !== undefined ? Boolean(e.is_public) : !Array.isArray(e.readable_by),
+          age_hours: Number(e.age_hours ?? 0),
+          expires_at_ms: e.expires_at_ms ?? null,
+          cohort_k: Number(e.cohort_k ?? 10),
+          top1_pct: Boolean(e.top1_pct),
+        });
+      }
+      sendJson(res, 201, { ok: true, count: recoEdges.length });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/recommendations') {
       const subjectId = parsedUrl.searchParams.get('subject') || 'doc-1';
       const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
       const optOut = parsedUrl.searchParams.get('opt_out') === 'true';
-      const nowMs = 1764500000000;
-      const ttl48h = 48 * 3600 * 1000;
-      const rawEdges = [
-        { subject_id: subjectId, object_id: subjectId, signal: 'cooccur', score: 0.99, private: false, cohort_k: 20, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'private-secret-99', signal: 'cooccur', score: 0.95, private: true, cohort_k: 12, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'expired-old-1', signal: 'cooccur', score: 0.90, private: false, cohort_k: 12, expires_at: nowMs - 1000, top1_pct: false },
-        { subject_id: subjectId, object_id: 'low-k-anon-1', signal: 'similar-user', score: 0.88, private: false, cohort_k: 3, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'sim-valid-1', signal: 'similar-user', score: 0.85, private: false, cohort_k: 8, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'top-pop-1', signal: 'cooccur', score: 0.92, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
-        { subject_id: subjectId, object_id: 'top-pop-2', signal: 'cooccur', score: 0.91, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
-        { subject_id: subjectId, object_id: 'pub-rec-1', signal: 'cooccur', score: 0.80, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-2', signal: 'content', score: 0.78, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-3', signal: 'content', score: 0.75, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-4', signal: 'cooccur', score: 0.72, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-      ];
+      const nowMs = Date.now();
       // Filter-before-rank + serve-time re-check
-      const filtered = rawEdges.filter((e) => {
+      const filtered = recoEdges.filter((e) => {
+        if (e.subject_id !== subjectId) return false;
         if (e.object_id === subjectId) return false;
-        if (e.expires_at <= nowMs) return false;
-        if (e.private && viewer !== 'authorized-member' && !defects.leakPrivateReco) return false;
+        if (e.age_hours > 48) return false;
+        if (e.expires_at_ms !== null && e.expires_at_ms <= nowMs) return false;
+        const canRead = Array.isArray(e.readable_by) ? e.readable_by.includes(viewer) : e.is_public;
+        if (!canRead && !defects.leakPrivateReco) return false;
         if (e.signal === 'similar-user' && (optOut || e.cohort_k < 5)) return false;
         return true;
       });
-      // Enforce top-1% popularity cap <= 20% of slots (at most 1 out of 5 slots)
-      const selected = [];
-      let popCount = 0;
-      const maxSlots = 5;
-      for (const e of filtered.sort((a, b) => b.score - a.score)) {
-        if (selected.length >= maxSlots) break;
-        if (e.top1_pct && popCount >= Math.floor(maxSlots * 0.2)) continue;
-        if (e.top1_pct) popCount += 1;
-        selected.push(e);
-      }
+      const sorted = [...filtered].sort((a, b) => b.score - a.score);
+      const normal = sorted.filter((e) => !e.top1_pct);
+      const top1 = sorted.filter((e) => e.top1_pct);
+      const maxTop1 = Math.floor(normal.length / 4);
+      const selected = [...normal, ...top1.slice(0, maxTop1)];
       sendJson(res, 200, { ok: true, subject_id: subjectId, items: selected });
       return;
     }

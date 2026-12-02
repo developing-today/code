@@ -347,14 +347,25 @@ async fn idbundle_v1_verify_before_merge_and_transport_revocation_work() {
 async fn layout_caps_d1_qr_and_drafts_routes_work() {
     let (router, _dir) = make_router().await;
 
-    // 1. Layout responsive & workspace pages
+    // 1. Layout responsive, workspace, and default-home pages (real <roc-wasm-app> + defaultSessionPool)
     let (s, _, b) = get_req(&router, "/layout/workspace").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(
-        String::from_utf8(b)
-            .unwrap()
-            .contains("window.__layoutPool")
-    );
+    let ws_html = String::from_utf8(b).unwrap();
+    assert!(ws_html.contains("/static/roc-web-wasm/embed.mjs"));
+    assert!(ws_html.contains("<roc-wasm-app"));
+    assert!(ws_html.contains("defaultSessionPool"));
+    assert!(ws_html.contains("window.__idWorkspace"));
+    assert!(!ws_html.contains("window.__layoutPool"));
+
+    let (s, _, b) = get_req(&router, "/").await;
+    assert_eq!(s, StatusCode::OK);
+    let home_html = String::from_utf8(b).unwrap();
+    assert!(home_html.contains("/static/roc-web-wasm/embed.mjs"));
+    assert!(home_html.contains("defaultSessionPool"));
+    assert!(home_html.contains("window.__idWasmHost"));
+    assert!(!home_html.contains("window.__idSessionPool"));
+    assert!(!home_html.contains("window.__idBgSession"));
+    assert!(!home_html.contains("window.__tickSessions"));
 
     // 2. Layout solve depth > 16 rejection
     let mut deep = json!({ "kind": "Leaf", "slot_id": "d", "app_id": "obsidian" });
@@ -451,19 +462,45 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     assert_eq!(j["code"], "import_requirement_unmet");
     assert_eq!(j["excess"].as_array().unwrap().len(), 3);
 
-    // 5. QR encode/decode with 10-bit corruption -> ReedSolomonError
+    // 5. Genuine ISO/IEC 18004 QR encode/decode + format decoders + 48-module RS corruption
     let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", "a".repeat(64));
     let (s, enc, _) = post_json(&router, "/api/qr/encode", json!({ "uri": uri })).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(enc["qrForm"], uri.to_ascii_uppercase());
+    let expected_upper = uri.to_ascii_uppercase();
+    assert_eq!(enc["qrForm"], expected_upper);
+    assert_eq!(enc["version"], 5);
+    assert_eq!(enc["size"], 37);
     assert!(enc["svg"].as_str().unwrap().contains("<path"));
+    assert_eq!(
+        id_core::qr::decode_svg(enc["svg"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
+    assert_eq!(
+        id_core::qr::decode_halfblock(enc["halfblock"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
+    assert_eq!(
+        id_core::qr::decode_ascii(enc["ascii"].as_str().unwrap()).unwrap(),
+        expected_upper
+    );
 
     let mut mat = enc["matrix"].as_array().unwrap().clone();
-    let mut row15 = mat[15].as_array().unwrap().clone();
-    for cell in row15.iter_mut().take(20).skip(10) {
-        *cell = json!(i32::from(!cell.as_bool().unwrap()));
+    // Verify genuine ISO/IEC 18004 timing pattern on row 6 (cols 8..29) and dark module (8, 4*5+9=29)
+    let timing_row = mat[6].as_array().unwrap();
+    for (col, val) in timing_row.iter().enumerate().take(29).skip(8) {
+        let cell = val.as_bool().unwrap();
+        assert_eq!(cell, col % 2 == 0, "timing pattern mismatch at (6, {col})");
     }
-    mat[15] = Value::Array(row15);
+    assert!(mat[29][8].as_bool().unwrap(), "ISO 18004 dark module (8, 29) must be dark");
+
+    // Flip 3 rows x 16 cols (48 pure data/EC modules, exceeding GF(256) t=12 per block)
+    for r in [15usize, 19, 23] {
+        let mut row = mat[r].as_array().unwrap().clone();
+        for cell in row.iter_mut().take(26).skip(10) {
+            *cell = json!(i32::from(!cell.as_bool().unwrap()));
+        }
+        mat[r] = Value::Array(row);
+    }
     let (s, bad_dec, _) = post_json(&router, "/api/qr/decode", json!({ "matrix": mat })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(bad_dec["error"], "ReedSolomonError");

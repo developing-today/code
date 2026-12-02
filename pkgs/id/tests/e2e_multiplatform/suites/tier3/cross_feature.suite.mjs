@@ -380,8 +380,8 @@ export function getTests() {
       tags: ['tier3', 'platforms', 'wasm', 'html', 'noscript'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const appId = ['e2e-journey-game', 'default-view', 'docs-viewer', 'demo']
-          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'demo';
+        const appId = ['e2e-journey-game', 'sheets', 'phpbb', 'docs-viewer']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'e2e-journey-game';
 
         // 1. WASM-in-HTML embed route
         const embedResp = await ctx.probes.http.httpRequest(`${baseUrl}/embed/${appId}`, { timeoutMs: 10000 });
@@ -415,15 +415,32 @@ export function getTests() {
         ctx.assert.assert(inspected.hasForm && inspected.hasTable, 'Native route must provide semantic form and table');
         ctx.assert.assertNotMatch(nativeResp.text, /javascript:|vbscript:|data:text\/html|!important/i, 'Native HTML must forbid unsafe URIs and !important');
 
-        const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: 'move=e2e4',
-          timeoutMs: 10000,
-        });
-        ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
-        ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
-        ctx.assert.assertIncludes(postResp.text, 'move=e2e4', 'JS-free POST response must reflect submitted form data');
+        if (appId === 'sheets') {
+          ctx.assert.assertIncludes(nativeResp.text, '60', 'Initial sheets view must show B1=60');
+          ctx.assert.assertIncludes(nativeResp.text, '90', 'Initial sheets view must show B2=90');
+          ctx.assert.assertNotIncludes(nativeResp.text, 'SET_OK A1=42', 'Initial sheets view must not pre-bake SET A1 42');
+          const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'input=SET+A1+42',
+            timeoutMs: 10000,
+          });
+          ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(postResp.text, 'SET_OK A1=42', 'Wasmtime sheets must apply SET A1 42');
+          ctx.assert.assertIncludes(postResp.text, '<td>92</td>', 'Wasmtime sheets must recompute B1=92');
+          ctx.assert.assertIncludes(postResp.text, '<td>138</td>', 'Wasmtime sheets must recompute B2=138');
+        } else {
+          const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'move=e2e4',
+            timeoutMs: 10000,
+          });
+          ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(postResp.text, 'move=e2e4', 'JS-free POST response must reflect submitted form data');
+        }
       },
     },
 
@@ -851,9 +868,11 @@ export function getTests() {
         ctx.assert.assertEqual(qrDec.status, 200, 'QR matrix decode must succeed');
         ctx.assert.assertEqual(qrDec.data.canonical, uri, 'QR decode must round-trip back to canonical lowercase D1 URI');
 
-        // Corrupt matrix cells -> ReedSolomonError
+        // Corrupt 3 rows x 16 cols (48 pure data/EC modules, exceeding GF(256) t=12/block) -> ReedSolomonError
         const corruptedMatrix = qrEnc.data.matrix.map((row) => [...row]);
-        for (let i = 10; i < 20; i++) corruptedMatrix[15][i] ^= 1;
+        for (const r of [15, 19, 23]) {
+          for (let c = 10; c < 26; c++) corruptedMatrix[r][c] ^= 1;
+        }
         const badQr = await postJson(ctx, baseUrl, '/api/qr/decode', { matrix: corruptedMatrix });
         ctx.assert.assertEqual(badQr.status, 400, 'Corrupted QR matrix must fail decode');
         ctx.assert.assertEqual(badQr.data.error, 'ReedSolomonError', 'Corrupted QR matrix must emit ReedSolomonError');
@@ -1095,10 +1114,20 @@ export function getTests() {
             timeoutMs: 12000,
           });
 
-          // 1. Start/capture live background game session
+          // 1. Start/capture live background WASM game session via WasmSessionPool
+          await page.evaluate('window.__idWasmHost.whenIdle()');
           await page.click('#launch-bg-game-btn');
-          const initialBg = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assert(typeof initialBg?.sessionId === 'string', 'Live background game session must exist');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          ctx.assert.assertEqual(
+            await page.evaluate('window.__idWasmHost.isRealSessionPool()'),
+            true,
+            'Default view must use real WasmSessionPool',
+          );
+          const initialBg = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(initialBg?.sessionId, 'bg-game-asteroids', 'Live background WASM asteroids session must exist');
+          ctx.assert.assertEqual(initialBg?.status, 'background', 'Background game session must run in background status');
+          ctx.assert.assert(initialBg?.ticks >= 1, 'Background game session must have ticked at least once');
+          ctx.assert.assertEqual(initialBg?.restartCount, 0, 'Background game session initial restartCount must be 0');
 
           // 2. Verify #editor-container & #17070 offline draft reopen enables #save-btn
           const editorInfo = await page.queryInfo('#editor-container');
@@ -1138,8 +1167,8 @@ export function getTests() {
             {
               tolerancePx: 1,
               probeExpr: `({
-                bgSessionId: window.__idBgSession?.sessionId,
-                bgTicks: window.__idBgSession?.ticks,
+                bgSessionId: window.__idWasmHost?.getBgGameSession()?.sessionId ?? null,
+                bgTicks: window.__idWasmHost?.getBgGameSession()?.ticks ?? 0,
                 mobileNavDisplay: getComputedStyle(document.querySelector('[data-mobile-nav]')).display,
                 mobileNavCount: document.querySelectorAll('[data-page-btn]').length
               })`,
@@ -1149,9 +1178,20 @@ export function getTests() {
           const smSnap = bpRes.snapshots.find((s) => s.name === 'SM');
           ctx.assert.assertEqual(smSnap.probe.mobileNavCount, 5, 'SM mobile view must expose all 5 page buttons');
           ctx.assert.assertNotEqual(smSnap.probe.mobileNavDisplay, 'none', 'SM 5-page mobile nav must be visible at 360x740');
-          const endSnap = bpRes.snapshots[bpRes.snapshots.length - 1];
-          ctx.assert.assertEqual(endSnap.probe.bgSessionId, initialBg.sessionId, 'Background game session ID must never reset during resize');
-          ctx.assert.assert(endSnap.probe.bgTicks > initialBg.ticks, 'Background game session tick counter must continue advancing');
+
+          await page.evaluate(`new Promise((resolve) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const s = window.__idWasmHost?.getBgGameSession();
+              if ((s && s.ticks > ${initialBg.ticks}) || performance.now() - t0 > 300) return resolve(true);
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          const endBg = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(endBg?.sessionId, initialBg.sessionId, 'Background game session ID must never reset during resize');
+          ctx.assert.assertEqual(endBg?.restartCount, 0, 'Background game session must never restart during resize');
+          ctx.assert.assert(endBg?.ticks > initialBg.ticks, 'Background game session WasmSessionPool tickCount must continue advancing');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page JS errors permitted');
         } finally {
           if (browser) await browser.close();
@@ -1317,10 +1357,14 @@ export function getTests() {
         );
 
         // 3. /compat/gopher/* and /compat/gemini/* zero-WASM semantic HTML gateways
-        for (const route of ['/compat/gopher/demo/menu', '/compat/gemini/demo/home']) {
+        const compatApp = ctx.targets?.apps?.['docs-viewer'] ? 'docs-viewer' : 'demo';
+        for (const route of [`/compat/gopher/${compatApp}/next`, `/compat/gemini/${compatApp}/next`]) {
           const resp = await ctx.probes.http.httpRequest(`${baseUrl}${route}`, { timeoutMs: 5000 });
           ctx.assert.assertEqual(resp.status, 200, `${route} must return HTTP 200`);
           ctx.probes.http.assertZeroWasmSemanticHtml(resp.bytes, { allowEmbedSlot: false });
+          if (compatApp === 'docs-viewer') {
+            ctx.assert.assertIncludes(resp.text, 'Portable Document Export', `${route} must execute docs-viewer.wasm "next" transition`);
+          }
         }
       },
     },
@@ -1580,7 +1624,30 @@ export function getTests() {
         ctx.assert.assertEqual(chainBad.data.ok, false, '1-byte tamper in changelog entry MUST fail verify_chain');
         ctx.assert.assertEqual(chainBad.data.error, 'chain_tamper_detected', 'Tampered genesis entry must fail cryptographic signature verification');
 
-        // 2. Recommendations read-authority filtering, no self-reco, 48h TTL, k=5 floor, opt-out & <=20% popularity cap
+        // 2. Dynamically ingest 11 subject-scoped recommendation edges, then verify read-authority filtering,
+        //    no self-reco, 48h TTL, k=5 floor, opt-out & <=20% popularity cap
+        const ingestRes = await postJson(ctx, baseUrl, '/api/recommendations/edges', {
+          edges: [
+            { subject_id: docId, object_id: docId, title: 'Self', signal: 'cooccur', score: 0.99, is_public: true, cohort_k: 20, age_hours: 1 },
+            { subject_id: docId, object_id: 'private-secret-99', title: 'Private Secret', signal: 'cooccur', score: 0.95, readable_by: ['authorized-member'], is_public: false, cohort_k: 12, age_hours: 2 },
+            { subject_id: docId, object_id: 'expired-old-1', title: 'Expired Edge', signal: 'cooccur', score: 0.90, is_public: true, cohort_k: 12, age_hours: 72, expires_at_ms: Date.now() - 1000 },
+            { subject_id: docId, object_id: 'low-k-anon-1', title: 'Low K Anon', signal: 'similar-user', score: 0.88, is_public: true, cohort_k: 3, age_hours: 3 },
+            { subject_id: docId, object_id: 'sim-valid-1', title: 'Sim Valid', signal: 'similar-user', score: 0.85, is_public: true, cohort_k: 8, age_hours: 4 },
+            { subject_id: docId, object_id: 'co-valid-1', title: 'Co Valid 1', signal: 'cooccur', score: 0.80, is_public: true, cohort_k: 15, age_hours: 5 },
+            { subject_id: docId, object_id: 'co-valid-2', title: 'Co Valid 2', signal: 'content', score: 0.78, is_public: true, cohort_k: 15, age_hours: 6 },
+            { subject_id: docId, object_id: 'co-valid-3', title: 'Co Valid 3', signal: 'content', score: 0.75, is_public: true, cohort_k: 15, age_hours: 7 },
+            { subject_id: docId, object_id: 'co-valid-4', title: 'Co Valid 4', signal: 'cooccur', score: 0.72, is_public: true, cohort_k: 15, age_hours: 8 },
+            { subject_id: docId, object_id: 'pop-top1-a', title: 'Pop Top1 A', signal: 'cooccur', score: 0.92, is_public: true, cohort_k: 50, age_hours: 2, top1_pct: true },
+            { subject_id: docId, object_id: 'pop-top1-b', title: 'Pop Top1 B', signal: 'cooccur', score: 0.91, is_public: true, cohort_k: 45, age_hours: 2, top1_pct: true },
+          ],
+        });
+        ctx.assert.assertEqual(ingestRes.status, 201, 'POST /api/recommendations/edges must ingest candidate edges');
+
+        // Positive control: authorized-member DOES see private-secret-99
+        const recAuth = await getJson(ctx, baseUrl, `/api/recommendations?subject=${encodeURIComponent(docId)}&viewer=authorized-member&opt_out=false`);
+        const idsAuth = recAuth.data.items.map((x) => x.object_id);
+        ctx.assert.assertIncludes(idsAuth, 'private-secret-99', 'Authorized viewer MUST see readable private object');
+
         const recOut = await getJson(ctx, baseUrl, `/api/recommendations?subject=${encodeURIComponent(docId)}&viewer=outsider&opt_out=false`);
         const idsOut = recOut.data.items.map((x) => x.object_id);
         ctx.assert.assertNotIncludes(idsOut, 'private-secret-99', 'Private unreadable object MUST NEVER appear in outsider recommendations');

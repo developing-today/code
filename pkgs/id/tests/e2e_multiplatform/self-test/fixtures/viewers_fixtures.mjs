@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -17,6 +18,8 @@ import {
   createMockTelnetServer,
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
+
+const SOURCE_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 
 // ---------------------------------------------------------------------------
 // 1. Pure-JS BLAKE3-256 (RFC / official spec compliant, zero external deps)
@@ -1843,101 +1846,209 @@ function renderDefaultViewHtml({
 
   const embedPaneHtml = zeroJsOnly
     ? '<div id="child-pane-static" data-containment="embed">Embedded child pane (pure semantic fallback)</div>'
-    : `<roc-wasm-app id="child-embed-pane" app="default-view" src="/static/default-view-web.wasm" mode="embed" data-containment="embed"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>`;
+    : `<roc-wasm-app id="child-embed-pane" app="default-view" session-id="sess-embed-default-view" caps="layout.self" src="/static/default-view-web.wasm" mode="embed" data-containment="embed"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>`;
 
-  const scriptBlock = zeroJsOnly ? '' : `<script>
-(function () {
-  var pool = {
-    nextId: 2,
-    sessions: [
-      { session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', counter: 1, restartCount: 0 }
-    ]
-  };
-  window.__idSessionPool = pool;
+  const scriptBlock = zeroJsOnly ? '' : `<script type="module">
+import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
 
-  function renderTabs() {
-    var list = document.getElementById('open-tabs-list');
-    var bgBtn = document.getElementById('bg-count');
-    if (list) {
-      list.innerHTML = '';
-      for (var i = 0; i < pool.sessions.length; i++) {
-        var s = pool.sessions[i];
-        var li = document.createElement('li');
-        li.className = 'app-tab';
-        li.setAttribute('data-session-id', s.session_id);
-        li.setAttribute('data-slot-id', s.slot_id);
-        li.textContent = s.app_id + ' (' + s.session_id + ' #' + s.counter + ')';
-        list.appendChild(li);
+const trackedSessions = new Map();
+const pendingOps = new Set();
+let pageUnloading = false;
+window.addEventListener('beforeunload', () => { pageUnloading = true; });
+window.addEventListener('pagehide', () => { pageUnloading = true; });
+const streamForm = document.getElementById('stream-compose-form');
+if (streamForm) {
+  streamForm.addEventListener('submit', () => { pageUnloading = true; });
+}
+
+function trackOp(promise) {
+  pendingOps.add(promise);
+  promise.finally(() => pendingOps.delete(promise));
+  return promise;
+}
+
+function renderTabs() {
+  const list = document.getElementById('open-tabs-list');
+  const bgBtn = document.getElementById('bg-count');
+  const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+  if (list) {
+    list.innerHTML = '';
+    for (const meta of trackedSessions.values()) {
+      const desc = poolById.get(meta.session_id);
+      const count = (desc?.tickCount ?? 0) + meta.inputSteps;
+      const li = document.createElement('li');
+      li.className = 'app-tab';
+      li.setAttribute('data-session-id', meta.session_id);
+      li.setAttribute('data-slot-id', meta.slot_id);
+      li.textContent = meta.app_id + ' (' + meta.session_id + ' #' + count + ')';
+      list.appendChild(li);
+    }
+  }
+  if (bgBtn) {
+    bgBtn.textContent = 'Background (' + trackedSessions.size + ')';
+    bgBtn.setAttribute('data-bg-count', String(trackedSessions.size));
+  }
+}
+
+async function mountRealSession({ session_id, slot_id, app_id, wasm_src, status = 'foreground' }) {
+  let meta = trackedSessions.get(session_id);
+  if (!meta) {
+    meta = { session_id, slot_id, app_id, wasm_src, mounts: 0, inputSteps: 0 };
+    trackedSessions.set(session_id, meta);
+  }
+  const mounted = await defaultSessionPool.mount({
+    sessionId: session_id,
+    appId: app_id,
+    slotId: slot_id,
+    pageId: 'workspace',
+    mode: 'embed',
+    src: wasm_src,
+    allowedCaps: ['layout.self', 'time.tick'],
+  });
+  if (!mounted.reused) meta.mounts += 1;
+  else if (meta.mounts === 0) meta.mounts = 1;
+  if (status === 'background') defaultSessionPool.background(session_id);
+  renderTabs();
+  return meta;
+}
+
+function waitForChildEmbedReady() {
+  const childEl = document.getElementById('child-embed-pane');
+  if (!childEl || childEl.sessionState === 'ready') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    childEl.addEventListener('roc-wasm-ready', () => resolve(true), { once: true });
+    childEl.addEventListener('roc-wasm-error', () => resolve(false), { once: true });
+  });
+}
+
+const readyPromise = (async () => {
+  try {
+    await waitForChildEmbedReady();
+    if (pageUnloading) return false;
+    const resp = await fetch('/api/sessions');
+    const data = resp.ok ? await resp.json() : { sessions: [] };
+    const seeds = Array.isArray(data.sessions) && data.sessions.length > 0
+      ? data.sessions
+      : [{ session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', status: 'foreground' }];
+    for (const s of seeds) {
+      if (pageUnloading) return false;
+      await mountRealSession({
+        session_id: s.session_id,
+        slot_id: s.slot_id || 'slot-1',
+        app_id: s.app_id || 'docs-viewer',
+        wasm_src: s.app_id === 'asteroids' ? '/apps/asteroids-web.wasm' : '/static/default-view-web.wasm',
+        status: s.status || 'foreground',
+      });
+    }
+    if (!pageUnloading) renderTabs();
+    return true;
+  } catch (err) {
+    if (pageUnloading) return false;
+    throw err;
+  }
+})();
+
+function setMobilePage(pageName) {
+  document.body.setAttribute('data-active-page', pageName);
+  const btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+  for (let i = 0; i < btns.length; i++) {
+    const active = btns[i].getAttribute('data-target-page') === pageName;
+    btns[i].setAttribute('aria-current', active ? 'page' : 'false');
+  }
+}
+
+const launchBtn = document.getElementById('btn-launch-app');
+if (launchBtn) {
+  launchBtn.addEventListener('click', () => {
+    trackOp((async () => {
+      await readyPromise;
+      const resp = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ app_id: 'asteroids', mode: 'embed', status: 'background' }),
+      });
+      const data = resp.ok ? await resp.json() : null;
+      const desc = data?.session;
+      await mountRealSession({
+        session_id: desc?.session_id || ('sess-live-' + (trackedSessions.size + 1)),
+        slot_id: desc?.slot_id || ('slot-' + (trackedSessions.size + 1)),
+        app_id: desc?.app_id || 'asteroids',
+        wasm_src: '/apps/asteroids-web.wasm',
+        status: 'background',
+      });
+    })());
+  });
+}
+
+const navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+for (let i = 0; i < navBtns.length; i++) {
+  navBtns[i].addEventListener('click', (ev) => {
+    setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
+  });
+}
+
+const drawerBtn = document.getElementById('btn-toggle-drawer');
+if (drawerBtn) {
+  drawerBtn.addEventListener('click', () => {
+    const open = document.body.getAttribute('data-drawer-open') === 'true';
+    document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
+  });
+}
+
+${faults.defaultViewLosesSessionOnResize ? `
+window.addEventListener('resize', () => {
+  for (const [sid, meta] of [...trackedSessions.entries()]) {
+    defaultSessionPool.destroy(sid);
+    trackedSessions.delete(sid);
+    const nextSid = 'sess-restarted-' + Math.random().toString(36).slice(2, 8);
+    trackedSessions.set(nextSid, { ...meta, session_id: nextSid, mounts: meta.mounts + 1, inputSteps: 0 });
+  }
+  renderTabs();
+});
+` : ''}
+
+window.__idWasmHost = Object.freeze({
+  ready: readyPromise,
+  whenIdle: async () => {
+    await readyPromise;
+    while (pendingOps.size > 0) {
+      await Promise.all([...pendingOps]);
+    }
+  },
+  isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+  tickSessions: () => {
+    defaultSessionPool.tickBackground(Date.now(), { onlyBackground: false, respectInterval: false });
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    for (const [sid, meta] of trackedSessions.entries()) {
+      if (defaultSessionPool.has(sid)) {
+        const desc = poolById.get(sid);
+        if ((desc?.tickCount ?? 0) === 0) {
+          defaultSessionPool.sendInput(sid, 1, 'j');
+          meta.inputSteps += 1;
+        }
       }
     }
-    if (bgBtn) {
-      bgBtn.textContent = 'Background (' + pool.sessions.length + ')';
-      bgBtn.setAttribute('data-bg-count', String(pool.sessions.length));
-    }
-  }
-
-  window.__tickSessions = function () {
-    for (var i = 0; i < pool.sessions.length; i++) {
-      pool.sessions[i].counter += 1;
-    }
     renderTabs();
-    return pool.sessions.map(function (s) {
-      return { session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount };
+    return window.__idWasmHost.listTrackedSessions();
+  },
+  listTrackedSessions: () => {
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    return Array.from(trackedSessions.values()).map((m) => {
+      const d = poolById.get(m.session_id);
+      return {
+        session_id: m.session_id,
+        slot_id: m.slot_id,
+        app_id: m.app_id,
+        inPool: defaultSessionPool.has(m.session_id),
+        status: d?.status ?? 'missing',
+        tickCount: d?.tickCount ?? 0,
+        counter: (d?.tickCount ?? 0) + m.inputSteps,
+        restartCount: Math.max(0, m.mounts - 1),
+        snapshot: defaultSessionPool.has(m.session_id) ? defaultSessionPool.getSnapshot(m.session_id) : null,
+      };
     });
-  };
-
-  function setMobilePage(pageName) {
-    document.body.setAttribute('data-active-page', pageName);
-    var btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-    for (var i = 0; i < btns.length; i++) {
-      var active = btns[i].getAttribute('data-target-page') === pageName;
-      btns[i].setAttribute('aria-current', active ? 'page' : 'false');
-    }
-  }
-
-  var launchBtn = document.getElementById('btn-launch-app');
-  if (launchBtn) {
-    launchBtn.addEventListener('click', function () {
-      var idNum = pool.nextId++;
-      pool.sessions.push({
-        session_id: 'sess-live-' + idNum,
-        slot_id: 'slot-' + idNum,
-        app_id: 'decks',
-        counter: 1,
-        restartCount: 0
-      });
-      renderTabs();
-    });
-  }
-
-  var navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-  for (var i = 0; i < navBtns.length; i++) {
-    navBtns[i].addEventListener('click', function (ev) {
-      setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
-    });
-  }
-
-  var drawerBtn = document.getElementById('btn-toggle-drawer');
-  if (drawerBtn) {
-    drawerBtn.addEventListener('click', function () {
-      var open = document.body.getAttribute('data-drawer-open') === 'true';
-      document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
-    });
-  }
-
-  ${faults.defaultViewLosesSessionOnResize ? `
-  window.addEventListener('resize', function () {
-    for (var j = 0; j < pool.sessions.length; j++) {
-      pool.sessions[j].session_id = 'sess-restarted-' + Math.random().toString(36).slice(2, 8);
-      pool.sessions[j].restartCount += 1;
-      pool.sessions[j].counter = 0;
-    }
-    renderTabs();
-  });
-  ` : ''}
-
-  renderTabs();
-})();
+  },
+});
 </script>`;
 
   return `<!doctype html>
@@ -1958,6 +2069,7 @@ function renderDefaultViewHtml({
     .workspace-grid { display: grid; grid-template-columns: ${xlGridCols}; gap: 12px; padding: 12px; flex: 1; width: 100%; }
     #region-stream, #region-center, #region-discover { border: 1px solid #cbd5e1; padding: 10px; background: #fff; }
     #region-apps { border-top: 1px solid #cbd5e1; padding: 8px 12px; background: #f8fafc; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    roc-wasm-app { display: block; max-width: 100%; max-height: 180px; overflow: auto; }
     #open-tabs-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
     .app-tab { padding: 4px 8px; border: 1px solid #64748b; background: #fff; font-size: 13px; }
     .stream-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
@@ -2238,16 +2350,62 @@ export async function startViewersHttpServer({
   const LEVEL_ORDER = { read: 1, bidirectional: 2, 'write-capable': 3, 'sync-equivalent': 4 };
 
   const sampleWebWasmBytes = buildSyntheticWasm({ prefix: 'web' });
+  const asteroidsWebWasmBytes = buildSyntheticWasm({
+    prefix: 'web',
+    wantsJson: { v: 1, subscribe: ['time.tick:100'], requests: [] },
+    screenJson: { kind: 'screen', version: 1, width: 24, height: 2, rows: ['asteroids live', 'ready'], styles: [[], []] },
+  });
+  const serverSessions = [
+    { session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', page_id: 'workspace', status: 'foreground', mode: 'embed' },
+  ];
+  let nextSessionNum = 2;
+  const recoEdges = [];
+  let nextRecoVersion = 1;
 
   const srv = await startMockHttpServer(async (req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     const pathname = u.pathname;
     const method = req.method || 'GET';
 
-    // Static synthetic WASM bytes for embed tests
-    if (method === 'GET' && (pathname === '/static/html-viewer-web.wasm' || pathname === '/static/default-view-web.wasm')) {
-      res.writeHead(200, { 'content-type': 'application/wasm' });
-      res.end(Buffer.from(sampleWebWasmBytes));
+    if (method === 'GET' && pathname.startsWith('/static/roc-web-wasm/')) {
+      const asset = pathname.slice('/static/roc-web-wasm/'.length);
+      if (['embed.mjs', 'runtime.mjs', 'renderer.mjs', 'styles.css'].includes(asset)) {
+        const assetPath = path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', asset);
+        const ct = asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+        res.writeHead(200, { 'content-type': ct, 'x-content-type-options': 'nosniff' });
+        res.end(fs.readFileSync(assetPath));
+        return;
+      }
+    }
+
+    // Static synthetic WASM bytes for embed & session pool tests
+    if (method === 'GET' && (pathname.startsWith('/static/') || pathname.startsWith('/apps/')) && pathname.endsWith('-web.wasm')) {
+      const bytes = pathname.includes('asteroids-web.wasm') ? asteroidsWebWasmBytes : sampleWebWasmBytes;
+      res.writeHead(200, { 'content-type': 'application/wasm', 'x-content-type-options': 'nosniff' });
+      res.end(Buffer.from(bytes));
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/sessions') {
+      sendJson(res, 200, { ok: true, sessions: serverSessions, backgroundCount: serverSessions.length });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/sessions') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8') || '{}');
+      const num = nextSessionNum++;
+      const desc = {
+        session_id: body.session_id || `sess-live-${num}`,
+        slot_id: body.slot_id || `slot-${num}`,
+        app_id: body.app_id || 'asteroids',
+        page_id: body.page_id || 'workspace',
+        status: body.status || 'background',
+        mode: body.mode || 'embed',
+      };
+      const existingIdx = serverSessions.findIndex((s) => s.session_id === desc.session_id);
+      if (existingIdx >= 0) serverSessions[existingIdx] = desc;
+      else serverSessions.push(desc);
+      sendJson(res, 201, { ok: true, session: desc, count: serverSessions.length });
       return;
     }
 
@@ -2791,10 +2949,21 @@ export async function startViewersHttpServer({
       ];
       const localFiles = [];
       if (grant === 'client.file.read' && scopedFsRoot && fs.existsSync(scopedFsRoot)) {
+        const rootReal = fs.realpathSync(scopedFsRoot);
         for (const name of fs.readdirSync(scopedFsRoot).sort()) {
-          if (name === 'escape-link') continue;
           const full = path.join(scopedFsRoot, name);
-          const content = fs.readFileSync(full);
+          let candReal;
+          try {
+            candReal = fs.realpathSync(full);
+          } catch {
+            continue;
+          }
+          const rel = path.relative(rootReal, candReal);
+          if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+            continue;
+          }
+          if (!fs.statSync(candReal).isFile()) continue;
+          const content = fs.readFileSync(candReal);
           localFiles.push({
             name,
             source: 'local-granted',
@@ -2823,7 +2992,7 @@ export async function startViewersHttpServer({
         return;
       }
       if (!scopedFsRoot) {
-        sendJson(res, 500, { ok: false, error: 'scoped_fs_unconfigured' });
+        sendJson(res, 403, { ok: false, error: 'scoped_fs_unconfigured' });
         return;
       }
       if (!faults.fileExplorerAllowsPathTraversal) {
@@ -2839,11 +3008,20 @@ export async function startViewersHttpServer({
         }
         const candidate = path.resolve(scopedFsRoot, decoded);
         const rootReal = fs.realpathSync(scopedFsRoot);
-        if (!fs.existsSync(candidate)) {
+        let lst;
+        try {
+          lst = fs.lstatSync(candidate);
+        } catch {
           sendJson(res, 404, { ok: false, error: 'not_found' });
           return;
         }
-        const candReal = fs.realpathSync(candidate);
+        let candReal;
+        try {
+          candReal = fs.realpathSync(candidate);
+        } catch {
+          sendJson(res, 403, { ok: false, error: lst.isSymbolicLink() ? 'path_traversal_refused' : 'not_found' });
+          return;
+        }
         const rel = path.relative(rootReal, candReal);
         if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
           sendJson(res, 403, { ok: false, error: 'path_traversal_refused' });
@@ -2978,45 +3156,41 @@ export async function startViewersHttpServer({
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/recommendations/edges') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8') || '{}');
+      const incoming = Array.isArray(body.edges) ? body.edges : [body];
+      const created = [];
+      for (const raw of incoming) {
+        const version = nextRecoVersion++;
+        const edge = {
+          object_id: String(raw.object_id || ''),
+          family: 'recommendation',
+          class: 'recommendation',
+          captured_at: raw.captured_at || new Date().toISOString(),
+          version,
+          inputs_ref: raw.inputs_ref || `inputs:v${version}`,
+          readable_by: Array.isArray(raw.readable_by) ? raw.readable_by : null,
+          is_public: raw.is_public !== undefined ? Boolean(raw.is_public) : !Array.isArray(raw.readable_by),
+          payload: {
+            title: raw.title || raw.object_id || '',
+            reason: raw.reason || 'related',
+            rule_id: raw.rule_id || 'graph-neighbor',
+          },
+        };
+        recoEdges.push(edge);
+        created.push(edge);
+      }
+      sendJson(res, 201, { ok: true, edges: created, count: recoEdges.length });
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/recommendations') {
       const viewer = u.searchParams.get('viewer') || 'bob';
-      const allRecs = [
-        {
-          object_id: 'obj-quote-1',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:00:00Z',
-          version: 1,
-          inputs_ref: 'inputs:seed-v1',
-          readable_by: ['alice', 'bob'],
-          payload: { title: 'Spec Excerpt', reason: 'Quoted by Root Design Note', rule_id: 'graph-neighbor' },
-        },
-        {
-          object_id: 'obj-reply-1',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:05:00Z',
-          version: 2,
-          inputs_ref: 'inputs:seed-v2',
-          readable_by: ['alice', 'bob'],
-          payload: { title: 'Peer Review Comment', reason: 'Recent reply in workspace', rule_id: 'recent-reply' },
-        },
-        {
-          object_id: 'obj-private-secret',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:10:00Z',
-          version: 3,
-          inputs_ref: 'inputs:seed-v3',
-          readable_by: ['alice'],
-          payload: { title: 'Confidential Private Memo', reason: 'Private doc', rule_id: 'private' },
-        },
-      ];
       const filtered = faults.recsLeaksUnreadablePrivateObject
-        ? allRecs
-        : allRecs.filter((r) => r.readable_by.includes(viewer));
+        ? recoEdges
+        : recoEdges.filter((r) => (Array.isArray(r.readable_by) ? r.readable_by.includes(viewer) : r.is_public));
 
-      const envelopes = filtered.map(({ readable_by: _rb, ...env }) => env);
+      const envelopes = filtered.map(({ readable_by: _rb, is_public: _ip, ...env }) => env);
       sendJson(res, 200, {
         ok: true,
         viewer,
@@ -3028,9 +3202,9 @@ export async function startViewersHttpServer({
           'snapshot-audit': { window_days: 365, floor_count: 50 },
         },
         sidebar: {
-          recent: [{ id: 'obj-root', title: 'Root Design Note' }],
+          recent: serverSessions.map((s) => ({ id: s.session_id, title: `${s.app_id} (${s.page_id})` })),
           recommendations: envelopes,
-          activity: [{ id: 'act-1', summary: 'bob replied to Root Design Note' }],
+          activity: streamEntries.slice(-10).reverse().map((e) => ({ id: e.id, summary: `${e.author}: ${e.body}` })),
         },
       });
       return;
@@ -3065,7 +3239,7 @@ export async function startViewersHttpServer({
     if (method === 'GET' && pathname === '/apps/html-viewer/embed') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>HTML Viewer WASM Embed</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>HTML Viewer WASM Embed</title><script type="module" src="/static/roc-web-wasm/embed.mjs"></script></head>
 <body>
   <main>
     <h1>Contained WASM Widget</h1>
@@ -3706,6 +3880,16 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   const escapeLink = path.join(scopedFsRoot, 'escape-link');
   if (!fs.existsSync(escapeLink)) {
     fs.symlinkSync(outsideSecret, escapeLink);
+  }
+  const arbitraryEscape = path.join(scopedFsRoot, 'arbitrary-escape-symlink');
+  if (!fs.existsSync(arbitraryEscape)) {
+    fs.symlinkSync(outsideSecret, arbitraryEscape);
+  }
+  const danglingEscape = path.join(scopedFsRoot, 'dangling-escape-symlink');
+  try {
+    fs.lstatSync(danglingEscape);
+  } catch {
+    fs.symlinkSync(path.join(stateDir, 'nonexistent-outside-target.txt'), danglingEscape);
   }
 
   // Untracked repo artifacts (strictly under E2E-2C allowed dirs)

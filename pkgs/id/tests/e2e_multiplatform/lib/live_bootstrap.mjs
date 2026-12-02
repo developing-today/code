@@ -541,6 +541,11 @@ export async function bootstrapLiveIdServers({
   fs.writeFileSync(path.join(scopedFsDir, 'notes.md'), '# Scoped Local Note\nSafe inside granted root.\n', 'utf8');
   fs.writeFileSync(path.join(scopedFsDir, 'hello.txt'), 'hello scoped fs\n', 'utf8');
   fs.symlinkSync(outsideSecret, path.join(scopedFsDir, 'escape-link'));
+  fs.symlinkSync(outsideSecret, path.join(scopedFsDir, 'arbitrary-escape-symlink'));
+  fs.symlinkSync(
+    path.join(workRoot, 'nonexistent-outside-target.txt'),
+    path.join(scopedFsDir, 'dangling-escape-symlink'),
+  );
 
   const absAppsDir = targets.appsDir ? path.resolve(targets.appsDir) : null;
   const handles = [];

@@ -1824,6 +1824,7 @@ async fn html_viewer_embed_page() -> Response {
   <meta charset=\"utf-8\">\n\
   <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
   <title>ID HTML Viewer — Embedded WASM</title>\n\
+  <script type=\"module\" src=\"/static/roc-web-wasm/embed.mjs\"></script>\n\
 </head>\n\
 <body>\n\
   <header><h1>ID HTML Viewer (Embedded WASM)</h1></header>\n\
@@ -2000,7 +2001,7 @@ async fn api_transport_receive(
 // Real Disk-Compiled Web ABI v1 `.wasm` Asset Delivery
 // =============================================================================
 
-fn is_valid_wasm_app_slug(slug: &str) -> bool {
+pub(crate) fn is_valid_wasm_app_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 64
         && !slug.contains("..")
@@ -2016,7 +2017,7 @@ fn read_valid_wasm_file(path: &std::path::Path) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
-fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
+pub(crate) fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
     // If `ID_APPS_DIR` is explicitly set (non-empty), search ONLY inside it
     // (canonicalized confinement) and fail closed with 404 when missing.
     if let Some(dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {

@@ -351,69 +351,223 @@ async fn layout_responsive_page() -> Response {
 }
 
 async fn layout_workspace_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-  <title>Core Layout Workspace Session Pool</title>\n\
-  <style>\n\
-    .hidden { display: none; }\n\
-  </style>\n\
-</head>\n\
-<body>\n\
-  <header>\n\
-    <button id=\"preset-home\" type=\"button\">Home Preset</button>\n\
-    <button id=\"preset-single\" type=\"button\">Single Preset</button>\n\
-    <button id=\"tick-bg\" type=\"button\">Tick Background</button>\n\
-  </header>\n\
-  <main>\n\
-    <section id=\"pane-a\">\n\
-      <h2>Pane A</h2>\n\
-      <span id=\"pane-a-count\">0</span>\n\
-      <button id=\"pane-a-inc\" type=\"button\">Increment A</button>\n\
-    </section>\n\
-    <section id=\"pane-b\">\n\
-      <h2>Pane B</h2>\n\
-      <span id=\"pane-b-status\">foreground</span>\n\
-    </section>\n\
-  </main>\n\
-  <script>\n\
-    window.__layoutPool = {\n\
-      preset: 'id_default_home',\n\
-      paneA: { sessionId: 'sess-pane-a-001', restartCount: 0, counter: 0, background: false },\n\
-    };\n\
-    var countEl = document.getElementById('pane-a-count');\n\
-    var paneAEl = document.getElementById('pane-a');\n\
-    function render() {\n\
-      countEl.textContent = String(window.__layoutPool.paneA.counter);\n\
-      paneAEl.classList.toggle('hidden', window.__layoutPool.paneA.background);\n\
-    }\n\
-    document.getElementById('pane-a-inc').addEventListener('click', function () {\n\
-      window.__layoutPool.paneA.counter += 1;\n\
-      render();\n\
-    });\n\
-    document.getElementById('preset-single').addEventListener('click', function () {\n\
-      window.__layoutPool.preset = 'single';\n\
-      window.__layoutPool.paneA.background = true;\n\
-      render();\n\
-    });\n\
-    document.getElementById('preset-home').addEventListener('click', function () {\n\
-      window.__layoutPool.preset = 'id_default_home';\n\
-      window.__layoutPool.paneA.background = false;\n\
-      render();\n\
-    });\n\
-    document.getElementById('tick-bg').addEventListener('click', function () {\n\
-      if (window.__layoutPool.paneA.background) {\n\
-        window.__layoutPool.paneA.counter += 1;\n\
-        render();\n\
-      }\n\
-    });\n\
-    render();\n\
-  </script>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
+    let html = r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Core Layout Workspace Session Pool</title>
+  <style>
+    .hidden { display: none; }
+    roc-wasm-app { display: block; max-width: 100%; overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="preset-home" type="button">Home Preset</button>
+    <button id="preset-single" type="button">Single Preset</button>
+    <button id="tick-bg" type="button">Tick Background</button>
+  </header>
+  <main>
+    <section id="pane-a">
+      <h2>Pane A</h2>
+      <span id="pane-a-count">0</span>
+      <button id="pane-a-inc" type="button">Increment A</button>
+      <roc-wasm-app id="pane-a-wasm" app="asteroids" slot="pane-a" page-id="workspace" session-id="sess-pane-a-001" mode="embed" caps="layout.self time.tick" src="/apps/asteroids-web.wasm"><noscript>Semantic fallback for Pane A (asteroids).</noscript></roc-wasm-app>
+    </section>
+    <section id="pane-b">
+      <h2>Pane B</h2>
+      <span id="pane-b-status">foreground</span>
+      <roc-wasm-app id="pane-b-wasm" app="default-view" slot="pane-b" page-id="workspace" session-id="sess-pane-b-001" mode="embed" caps="layout.self" src="/apps/default-view-web.wasm"><noscript>Semantic fallback for Pane B (default-view).</noscript></roc-wasm-app>
+    </section>
+  </main>
+  <script type="module">
+    import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
+
+    const paneASid = 'sess-pane-a-001';
+    const paneBSid = 'sess-pane-b-001';
+    const paneAEl = document.getElementById('pane-a');
+    const paneAWasm = document.getElementById('pane-a-wasm');
+    const paneBWasm = document.getElementById('pane-b-wasm');
+    const countEl = document.getElementById('pane-a-count');
+    const paneBStatusEl = document.getElementById('pane-b-status');
+
+    let currentPreset = 'id_default_home';
+    let lastSolvedRects = [];
+    let paneAInputs = 0;
+    const freshMountCounts = new Map();
+    const pendingOps = new Set();
+
+    function trackOp(promise) {
+      pendingOps.add(promise);
+      promise.finally(() => pendingOps.delete(promise));
+      return promise;
+    }
+
+    function persistSession(sessionId, appId, slotId, status) {
+      return trackOp(
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            app_id: appId,
+            slot_id: slotId,
+            page_id: 'workspace',
+            mode: 'embed',
+            status,
+          }),
+        }).catch(() => {}),
+      );
+    }
+
+    function solvePreset(preset) {
+      return trackOp(
+        fetch('/api/layout/solve', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            preset,
+            width: window.innerWidth || 1280,
+            height: window.innerHeight || 800,
+          }),
+        })
+          .then((resp) => (resp.ok ? resp.json() : null))
+          .then((data) => {
+            if (data && Array.isArray(data.rects)) {
+              lastSolvedRects = data.rects;
+            }
+          })
+          .catch(() => {}),
+      );
+    }
+
+    function trackElement(el, sid) {
+      const alreadyReady = el.sessionState === 'ready' && defaultSessionPool.has(sid);
+      if (alreadyReady) {
+        freshMountCounts.set(sid, Math.max(freshMountCounts.get(sid) ?? 0, 1));
+      }
+      let resolveReady = null;
+      let rejectReady = null;
+      const promise = alreadyReady
+        ? Promise.resolve(el)
+        : new Promise((resolve, reject) => {
+            resolveReady = resolve;
+            rejectReady = reject;
+          });
+      el.addEventListener('roc-wasm-ready', (ev) => {
+        const reused = Boolean(ev.detail && ev.detail.reused);
+        if (!reused) {
+          freshMountCounts.set(sid, (freshMountCounts.get(sid) ?? 0) + 1);
+        } else if (!freshMountCounts.has(sid)) {
+          freshMountCounts.set(sid, 1);
+        }
+        if (resolveReady) {
+          const fn = resolveReady;
+          resolveReady = null;
+          fn(el);
+        }
+      });
+      el.addEventListener('roc-wasm-error', (ev) => {
+        if (rejectReady) {
+          const fn = rejectReady;
+          rejectReady = null;
+          fn(new Error(ev.detail?.error || `Failed to mount ${sid}`));
+        }
+      });
+      return promise;
+    }
+
+    function getDescriptor(sid) {
+      return defaultSessionPool.listSessions().find((s) => s.sessionId === sid) ?? null;
+    }
+
+    function renderCounters() {
+      const desc = getDescriptor(paneASid);
+      const ticks = desc?.tickCount ?? 0;
+      if (countEl) {
+        countEl.textContent = String(paneAInputs + ticks);
+      }
+      const isBg = desc?.status === 'background';
+      if (paneAEl) {
+        paneAEl.classList.toggle('hidden', isBg);
+      }
+      if (paneBStatusEl) {
+        paneBStatusEl.textContent = isBg ? 'foreground (pane-a background)' : 'foreground';
+      }
+    }
+
+    const readyPromise = Promise.all([
+      trackElement(paneAWasm, paneASid),
+      trackElement(paneBWasm, paneBSid),
+    ]).then(() => {
+      renderCounters();
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+      persistSession(paneBSid, 'default-view', 'pane-b', 'foreground');
+      solvePreset(currentPreset);
+      return true;
+    });
+
+    document.getElementById('pane-a-inc')?.addEventListener('click', () => {
+      paneAWasm.sendInput(' ', 1);
+      paneAInputs += 1;
+      renderCounters();
+    });
+
+    document.getElementById('preset-single')?.addEventListener('click', () => {
+      currentPreset = 'single';
+      paneAWasm.background();
+      renderCounters();
+      solvePreset('single');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'background');
+    });
+
+    document.getElementById('tick-bg')?.addEventListener('click', () => {
+      defaultSessionPool.tickBackground(Date.now(), {
+        onlyBackground: true,
+        respectInterval: false,
+      });
+      renderCounters();
+    });
+
+    document.getElementById('preset-home')?.addEventListener('click', () => {
+      currentPreset = 'id_default_home';
+      paneAWasm.foreground();
+      renderCounters();
+      solvePreset('id_default_home');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+    });
+
+    window.__idWorkspace = Object.freeze({
+      ready: readyPromise,
+      whenIdle: async () => {
+        await readyPromise;
+        await Promise.all([...pendingOps]);
+      },
+      isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+      getPreset: () => currentPreset,
+      getSolvedSlots: () => lastSolvedRects,
+      getPaneState: (sid = paneASid) => {
+        const desc = getDescriptor(sid);
+        return {
+          inPool: defaultSessionPool.has(sid),
+          sessionId: desc?.sessionId ?? null,
+          appId: desc?.appId ?? null,
+          status: desc?.status ?? null,
+          background: desc?.status === 'background',
+          tickCount: desc?.tickCount ?? 0,
+          inputCount: sid === paneASid ? paneAInputs : 0,
+          restartCount: Math.max(0, (freshMountCounts.get(sid) ?? 0) - 1),
+          snapshot: defaultSessionPool.has(sid) ? defaultSessionPool.getSnapshot(sid) : null,
+          viewLen: defaultSessionPool.has(sid) ? defaultSessionPool.getView(sid).length : 0,
+        };
+      },
+    });
+  </script>
+</body>
+</html>
+"#
+    .to_owned();
     html_nosniff(StatusCode::OK, html)
 }
 

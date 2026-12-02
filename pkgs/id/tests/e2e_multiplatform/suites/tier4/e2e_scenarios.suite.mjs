@@ -190,9 +190,18 @@ export function getTests() {
             poll();
           })`);
 
+          await page.evaluate('window.__idWasmHost.whenIdle()');
           await page.click('#launch-bg-game-btn');
-          const bgStart = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assert(typeof bgStart.sessionId === 'string', 'BG session must start');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          ctx.assert.assertEqual(
+            await page.evaluate('window.__idWasmHost.isRealSessionPool()'),
+            true,
+            'J1 default view must use real WasmSessionPool',
+          );
+          const bgStart = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(bgStart?.sessionId, 'bg-game-asteroids', 'BG WASM asteroids session must start');
+          ctx.assert.assert(bgStart?.ticks >= 1, 'BG WASM session must tick');
+          ctx.assert.assertEqual(bgStart?.restartCount, 0, 'BG WASM session initial restartCount must be 0');
 
           // Smooth resize without reload XL -> LG -> MD -> SM
           const bp = await page.verifyResponsiveBreakpoints(
@@ -204,7 +213,7 @@ export function getTests() {
             ],
             {
               tolerancePx: 1,
-              probeExpr: '({ bgSessionId: window.__idBgSession?.sessionId, bgTicks: window.__idBgSession?.ticks })',
+              probeExpr: '({ bgSessionId: window.__idWasmHost?.getBgGameSession()?.sessionId ?? null, bgTicks: window.__idWasmHost?.getBgGameSession()?.ticks ?? 0 })',
             },
           );
           ctx.assert.assert(bp.ok, `J1 responsive reflow failed: ${JSON.stringify(bp.snapshots.map((s) => ({ n: s.name, ov: s.overflow })))}`);
@@ -224,9 +233,19 @@ export function getTests() {
             ctx.assert.assert(ov.ok, `SM mobile page "${btnKey}" overflowed by ${ov.overflowPx}px`);
           }
 
-          const bgEnd = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assertEqual(bgEnd.sessionId, bgStart.sessionId, 'BG session ID must survive XL->SM resize & 5-page switching');
-          ctx.assert.assert(bgEnd.ticks > bgStart.ticks, 'BG session ticks must keep advancing across resize');
+          await page.evaluate(`new Promise((resolve) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const s = window.__idWasmHost?.getBgGameSession();
+              if ((s && s.ticks > ${bgStart.ticks}) || performance.now() - t0 > 300) return resolve(true);
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          const bgEnd = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(bgEnd?.sessionId, bgStart.sessionId, 'BG session ID must survive XL->SM resize & 5-page switching');
+          ctx.assert.assertEqual(bgEnd?.restartCount, 0, 'BG session must never restart across resize');
+          ctx.assert.assert(bgEnd?.ticks > bgStart.ticks, 'BG session ticks must keep advancing across resize');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page JS errors permitted');
         } finally {
           if (browser) await browser.close();
@@ -682,6 +701,9 @@ export function getTests() {
         const htmlViewer = await ctx.probes.http.httpRequest(`${baseUrl}/native/docs-viewer`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(htmlViewer.status, 200, '/native/docs-viewer must return 200');
         ctx.probes.http.assertZeroWasmSemanticHtml(htmlViewer.bytes, { allowEmbedSlot: false });
+        if (ctx.targets?.apps?.['docs-viewer']) {
+          ctx.assert.assertIncludes(htmlViewer.text, 'ID Multiplatform Architecture Guide', 'Live /native/docs-viewer must execute docs-viewer.wasm');
+        }
       },
     },
 
@@ -937,7 +959,8 @@ export function getTests() {
         ctx.probes.http.assertZeroWasmSemanticHtml(htmlViewer.bytes, { allowEmbedSlot: false });
         ctx.assert.assertNotMatch(htmlViewer.text, /href\s*=\s*["']?\s*javascript:/i, 'HTML viewer MUST neutralize javascript: hrefs');
         ctx.assert.assertNotMatch(htmlViewer.text, /javascript:/i, 'HTML viewer MUST strip raw javascript: URI scheme');
-        ctx.assert.assertIncludes(htmlViewer.text, 'href="#neutralized-unsafe-uri"', 'Submitted javascript: URL must be neutralized');
+        ctx.assert.assertIncludes(htmlViewer.text, 'neutralized_urls=1', 'HTML viewer guest must report neutralized_urls=1');
+        ctx.assert.assertIncludes(htmlViewer.text, '(blocked)', 'Submitted javascript: URL must be neutralized as (blocked)');
 
         const htmlSafe = await ctx.probes.http.httpRequest(
           `${baseUrl}/native/html-viewer?url=${encodeURIComponent('https://example.invalid/doc')}`,
@@ -1044,20 +1067,34 @@ export function getTests() {
         const rendererPath = ctx.targets?.rendererPath;
         ctx.assert.assertFileExists(rendererPath, 'renderer.mjs');
         const termCmd = resolveStdioCommand(ctx, 'e2e_web_as_terminal', 'Web-as-Terminal stdio CLI');
-        const appId = ['e2e-journey-game', 'default-view', 'docs-viewer', 'demo']
-          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'demo';
+        const appId = ['e2e-journey-game', 'sheets', 'phpbb', 'docs-viewer']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'e2e-journey-game';
 
         // 1. Native Zero-WASM HTML + JS-free POST
         const natGet = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(natGet.status, 200, 'Native GET must return 200');
         ctx.probes.http.assertZeroWasmSemanticHtml(natGet.bytes, { allowEmbedSlot: false });
-        const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: 'move=d2d4',
-          timeoutMs: 5000,
-        });
-        ctx.assert.assertIncludes(natPost.text, 'move=d2d4', 'JS-free POST must work');
+        if (appId === 'sheets') {
+          const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'input=SET+A1+25',
+            timeoutMs: 5000,
+          });
+          ctx.assert.assertEqual(natPost.status, 200, 'Native sheets POST must return 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(natPost.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(natPost.text, 'SET_OK A1=25', 'Wasmtime sheets must apply SET A1 25');
+          ctx.assert.assertIncludes(natPost.text, '<td>75</td>', 'Wasmtime sheets must recompute B1=75');
+          ctx.assert.assertIncludes(natPost.text, '<td>112.5</td>', 'Wasmtime sheets must recompute B2=112.5');
+        } else {
+          const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'move=d2d4',
+            timeoutMs: 5000,
+          });
+          ctx.assert.assertIncludes(natPost.text, 'move=d2d4', 'JS-free POST must work');
+        }
 
         // 2. WASM-in-HTML <roc-wasm-app> + <noscript> + zero-import WASM binary check
         const emb = await ctx.probes.http.httpRequest(`${baseUrl}/embed/${appId}`, { timeoutMs: 5000 });
@@ -1109,11 +1146,18 @@ export function getTests() {
           'J9 ID_DISPLAY=bogus must emit exact refusal message',
         );
 
-        // 5. /compat/gopher/* and /compat/gemini/* gateways
-        for (const r of ['/compat/gopher/demo/menu', '/compat/gemini/demo/home']) {
+        // 5. /compat/gopher/* and /compat/gemini/* gateways + 404 fail-closed on unknown apps
+        const compatApp = ctx.targets?.apps?.['docs-viewer'] ? 'docs-viewer' : 'demo';
+        for (const r of [`/compat/gopher/${compatApp}/next`, `/compat/gemini/${compatApp}/next`]) {
           const gw = await ctx.probes.http.httpRequest(`${baseUrl}${r}`, { timeoutMs: 5000 });
+          ctx.assert.assertEqual(gw.status, 200, `${r} must return 200`);
           ctx.probes.http.assertZeroWasmSemanticHtml(gw.bytes, { allowEmbedSlot: false });
+          if (compatApp === 'docs-viewer') {
+            ctx.assert.assertIncludes(gw.text, 'Portable Document Export', `${r} must execute docs-viewer.wasm "next" transition`);
+          }
         }
+        const missingNative = await ctx.probes.http.httpRequest(`${baseUrl}/native/nonexistent-app-v36`, { timeoutMs: 5000 });
+        ctx.assert.assertEqual(missingNative.status, 404, 'Unknown app on /native/* must fail closed with 404');
       },
     },
 
