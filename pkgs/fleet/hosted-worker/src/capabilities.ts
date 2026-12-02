@@ -104,12 +104,37 @@ export const HOSTED_DOORS: HostedDoor[] = [
       "POST /v1/queue/reprioritize",
       "POST /v1/queue/quarantine-recheck",
       "POST /v1/queue/time-recheck",
+      "POST /v1/queue/actions-exec-open",
+      "POST /v1/queue/actions-exec-bind",
+      "POST /v1/queue/actions-exec-command",
+      "POST /v1/queue/actions-exec-stream",
+      "POST /v1/queue/actions-exec-renew",
+      "POST /v1/queue/actions-exec-extend-request",
+      "POST /v1/queue/actions-exec-extend-decide",
+      "POST /v1/queue/actions-exec-close",
       "POST /v1/queue/fallback/status",
       "POST /v1/queue/fallback/claim",
       "POST /v1/queue/fallback/heartbeat",
       "POST /v1/queue/fallback/release",
     ],
     fillingIssue: "#12589",
+    state: "live",
+  },
+  {
+    // The actions-exec agent door (#18230): the public runner
+    // surface of the fleet Actions exec engine (#13774). The seat
+    // half of the family rides the queue door above; these routes
+    // sit at the Worker root, where the seat's broker_url points,
+    // and authenticate per request with the job's GitHub OIDC JWT.
+    id: "actions-exec",
+    routes: [
+      "POST /actions-exec-register",
+      "POST /actions-exec-poll",
+      "POST /actions-exec-io",
+      "POST /actions-exec-result",
+      "POST /actions-exec-close",
+    ],
+    fillingIssue: "#18230",
     state: "live",
   },
   {

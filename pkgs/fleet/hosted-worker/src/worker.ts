@@ -28,6 +28,8 @@ import { FixtureQueueStore, type QueueStore } from "./queue-store.ts";
 import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
+import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
+import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
@@ -91,6 +93,15 @@ const decisionsStore = new FixtureDecisionsStore();
 // Worker holds this one fixture instance at module scope, with
 // the isolate-lifetime semantics of the other seams.
 const feedStore = new FixtureFeedStore();
+
+// Actions-exec store seam (#18230), behind the ActionsExecStore
+// interface in src/actions-exec-store.ts. With the QUEUE_D1
+// binding present, buildDeps resolves D1ActionsExecStore over
+// that database (the actions_exec_* tables beside the queue's —
+// no new binding); without it, the Worker holds this one
+// in-memory fixture instance at module scope, with the
+// isolate-lifetime semantics of the other seams.
+const actionsExecStore = new MemoryActionsExecStore();
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -184,6 +195,12 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // Cloudflare-side store; absent the binding, the module
   // fixture stands in.
   const resolvedFeedStore: FeedStore = env.FEED_KV ? new KvFeedStore(env.FEED_KV) : feedStore;
+  // Actions-exec store selection (#18230): the bound D1 database
+  // holds the actions_exec_* tables; absent the binding, the
+  // module fixture stands in.
+  const resolvedActionsExecStore: ActionsExecStore = env.QUEUE_D1
+    ? openD1ActionsExecStore(env.QUEUE_D1)
+    : actionsExecStore;
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -206,6 +223,12 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    actionsExecStore: resolvedActionsExecStore,
+    ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
+    ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),
+    ...(env.ACTIONS_EXEC_ALERTS_URL && env.ACTIONS_EXEC_ALERTS_TOKEN
+      ? { actionsExecAlerts: { url: env.ACTIONS_EXEC_ALERTS_URL, token: env.ACTIONS_EXEC_ALERTS_TOKEN } }
+      : {}),
     // Decision-events publishing (#18231 item 2): wired only when
     // both the decision-events Worker webhook URL (a plain var) and
     // its shared secret (a Worker secret, resolved by name
