@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "ac17a307d77ca7e3df0802e12c241a357ff9669e"
+      "lastDeployedCommit": "d07a5137857ff3acd90f51af3ea355b59d9ca960"
     },
     {
       "name": "decision-events",
