@@ -6,10 +6,10 @@ from doc/agents/label-taxonomy.md and doc/agents/priority-model.md.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import sys
 import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
@@ -121,7 +121,7 @@ class TestTarjanAndInversionGuard(unittest.TestCase):
 
 class TestSafetyGuards(unittest.TestCase):
     def setUp(self) -> None:
-        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
     def _make_issue(
         self, labels: list[str], updated_at: str = "2026-11-29T12:00:00Z"

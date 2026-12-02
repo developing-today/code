@@ -5,10 +5,10 @@ Test oracle: sample_graph.json fixture, P0-P3 manifest schema, and Class [C] led
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from pathlib import Path
 import sys
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
@@ -35,7 +35,7 @@ class TestP1AndP3Modules(unittest.TestCase):
     def setUp(self) -> None:
         self.snapshot = GraphSnapshot.load_fixture(FIXTURE_PATH)
         self.manifest = load_p0_p3_manifests()
-        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
     def test_p1_1_requires_confirm_and_orders_removes_before_adds(self) -> None:
         # Without --confirm-inversion-flip -> audit_only
@@ -301,6 +301,25 @@ class TestP1AndP3Modules(unittest.TestCase):
             r10155 = next(a for a in cp_acts if a.issue_number == 10155)
             self.assertFalse(r10155.safety.allowed)  # type: ignore[union-attr]
             self.assertIn(stop_label, r10155.safety.stop_labels)  # type: ignore[union-attr]
+
+    def test_live_census_baseline_manifest_consistency(self) -> None:
+        baseline = self.manifest["live_census_baseline"]
+        self.assertEqual(baseline["post_pr"], 18154)
+        self.assertEqual(baseline["open_issues"], 713)
+        self.assertEqual(baseline["tarjan_scc_cycles"], 0)
+        self.assertEqual(baseline["open_closed_parents"], 0)
+        self.assertEqual(baseline["issue_1184_sub_issues_total"], 100)
+        self.assertEqual(baseline["issue_1184_sub_issues_closed"], 95)
+        self.assertEqual(baseline["issue_1184_blocks_issue"], 9060)
+        self.assertEqual(
+            baseline["remaining_class_b_mutations"],
+            sum(baseline["remaining_class_b_breakdown"].values()),
+        )
+        self.assertEqual(
+            baseline["safety_stop_issues_total"],
+            sum(baseline["safety_stop_breakdown"].values()),
+        )
+        self.assertEqual(baseline["class_c_audit_only_entries"], 91)
 
 
 if __name__ == "__main__":

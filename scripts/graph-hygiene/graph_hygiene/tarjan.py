@@ -133,14 +133,12 @@ def find_sccs(adjacency: Mapping[int, Iterable[int]]) -> list[list[int]]:
                     on_stack.add(w)
                     call_stack.append((w, 0))
                 elif w in on_stack:
-                    if indices[w] < lowlink[v]:
-                        lowlink[v] = indices[w]
+                    lowlink[v] = min(lowlink[v], indices[w])
             else:
                 call_stack.pop()
                 if call_stack:
                     parent = call_stack[-1][0]
-                    if lowlink[v] < lowlink[parent]:
-                        lowlink[parent] = lowlink[v]
+                    lowlink[parent] = min(lowlink[parent], lowlink[v])
                 if lowlink[v] == indices[v]:
                     component: list[int] = []
                     while True:

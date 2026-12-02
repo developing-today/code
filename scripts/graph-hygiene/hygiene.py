@@ -19,10 +19,10 @@ Operator Script Argument Contract (`doc/agents/operator-script-argument-contract
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 # Ensure co-located `graph_hygiene` package imports cleanly regardless of CWD
@@ -513,8 +513,10 @@ def _compute_graph_metrics(snapshot: GraphSnapshot) -> dict[str, Any]:
 def _format_human_summary(record: AuditRecord) -> str:
     lines = [
         f"=== graph-hygiene [{record.command}] mode={record.mode} repo={record.repo} ===",
-        f"Batch cap: {record.batch_size} | Cooldown: {record.cooldown_minutes}m | "
-        f"Tarjan SCC cycles: pre={len(record.pre_tarjan_cycles)}, post={len(record.post_tarjan_cycles)}",
+        (
+            f"Batch cap: {record.batch_size} | Cooldown: {record.cooldown_minutes}m | "
+            f"Tarjan SCC cycles: pre={len(record.pre_tarjan_cycles)}, post={len(record.post_tarjan_cycles)}"
+        ),
         f"Counts: {json.dumps(record.counts, sort_keys=True)}",
     ]
     if record.metadata:
@@ -572,7 +574,7 @@ def main(
             f"subcommand {args.command!r} is strictly read-only and does not accept --apply."
         )
 
-    now_utc = args.now_utc or datetime.now(timezone.utc)
+    now_utc = args.now_utc or datetime.now(UTC)
     manifests = load_p0_p3_manifests()
     needs_prs = args.command in {"p0-audit", "p3-hierarchy", "class-c"}
 
