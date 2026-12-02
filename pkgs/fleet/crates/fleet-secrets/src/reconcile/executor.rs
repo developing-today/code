@@ -193,7 +193,7 @@ pub enum ItemRejection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemResult {
     /// Verified and checkpointed in this run.
-    Committed(VerifiedItemBase),
+    Committed(Box<VerifiedItemBase>),
     /// Committed by an earlier run for this exact plan; no provider
     /// call was made.
     AlreadyCommitted,
@@ -541,7 +541,7 @@ where
             .committed
             .insert(item.as_str().to_string(), plan_digest.to_string());
         state.outbox_pending.push(event);
-        ItemResult::Committed(base)
+        ItemResult::Committed(Box::new(base))
     }
 }
 
