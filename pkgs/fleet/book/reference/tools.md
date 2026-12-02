@@ -130,10 +130,28 @@ a query; query values are percent-encoded. `session prompt` returns
 once the message is queued, not when the agent replies; read the reply
 with `session messages`.
 
-`--via rest` is the default and only wired transport. ACP carries the
-same session family over another transport and comes in a later
-slice; `--via acp` is refused before anything is read or sent. Routes
-without a typed command stay reachable through `fleet opencode raw`.
+`--via rest` is the default. `--via acp` carries `session create` and
+`session prompt` over the Agent Client Protocol instead: fleet starts
+`opencode acp` locally (or `--acp-command PROGRAM`, or
+`FLEET_OPENCODE_ACP_COMMAND`, started as `PROGRAM acp`) and speaks
+JSON-RPC to it on stdin and stdout.
+
+- `session create --via acp [--directory DIR]` sends `initialize` and
+  `session/new` and prints the result, which holds the new session id.
+- `session prompt ID --text T --via acp` sends `initialize`,
+  `session/load` and `session/prompt`. Each `session/update` of the
+  turn is printed as one JSON line, then the result with its
+  `stopReason`. History replayed by the load is not printed.
+- Fleet offers the agent no file-system or terminal capability. It
+  answers a permission request with `cancelled` and any other agent
+  request with "method not found", noting each on stderr.
+- Every other command, `--endpoint`, `--allow-remote` and
+  `--no-resume` stay on `--via rest`, and are refused with `--via acp`.
+  `--dry-run` shows the child and the method sequence, never the
+  prompt text.
+
+Routes without a typed command stay reachable through
+`fleet opencode raw`.
 
 ## Credentials
 
