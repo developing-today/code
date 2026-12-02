@@ -63,63 +63,117 @@ def check_merge():
     return cases
 
 
+def deletion_decision(bound, authority, reviewed, moved, access_ok, **display_evidence):
+    if not bound or moved or not access_ok:
+        return "hold"
+    if authority:
+        return "confirmed"
+    return "confirmed" if reviewed else "hold"
+
+
 def check_deletion():
     cases = 0
     for bound, authority, reviewed, moved, access_ok in itertools.product((False, True), repeat=5):
-        confirmed = bound and not moved and access_ok and (authority or reviewed)
-        # Complete-looking enumeration, same token, 404 and repeated scans are
-        # intentionally absent from the authority predicate.
+        expected = bound and access_ok and not moved and (authority or reviewed)
         for visible_complete, same_token, two_scans in itertools.product((False, True), repeat=3):
-            decision = "confirmed" if confirmed else "hold"
-            if not authority and not reviewed:
-                assert decision == "hold"
-            if moved or not access_ok or not bound:
-                assert decision == "hold"
+            actual = deletion_decision(bound, authority, reviewed, moved, access_ok,
+                                      complete=visible_complete, token=same_token, scans=two_scans)
+            assert (actual == "confirmed") == expected
             cases += 1
     return cases
 
 
+# Small executable reducer, independent of the manually enumerated allow/block
+# expectations below. Every accepted action appends a fact, never rewrites history.
+NEEDS = {
+    "intent": set(), "left_history": {"intent"}, "right_history": {"intent"},
+    "history_verified": {"left_history", "right_history"},
+    "write_intent": {"history_verified"}, "write_accepted": {"write_intent"},
+    "readback": {"write_accepted"}, "event_durable": {"readback"},
+    "checkpoint": {"event_durable"},
+}
+
+
+def reduce_action(events, action):
+    if action not in NEEDS or action in events or not NEEDS[action].issubset(events):
+        return events, False
+    return events + (action,), True
+
+
+def retry_unknown(dedup, found, final, authoritative_absence):
+    if found:
+        return "verify"
+    if dedup:
+        return "retry_same_key"
+    if final and authoritative_absence:
+        return "retry_same_key"
+    return "hold"
+
+
 def check_prefixes():
-    stages = ("intent", "left_history", "right_history", "history_verified",
-              "write_intent", "write_accepted", "readback", "event_durable", "checkpoint")
+    stages = tuple(NEEDS)
     checked = 0
     for crash_at in range(len(stages) + 1):
-        prefix = stages[:crash_at]
-        if "write_accepted" in prefix:
-            assert "history_verified" in prefix and "write_intent" in prefix
-        committed = "checkpoint" in prefix
-        assert not committed or {"readback", "event_durable"}.issubset(prefix)
-        # Unknown accepted create with no provider lookup is held, not resent.
-        for lookup in (False, True):
-            recovery = "reconcile" if lookup else "hold"
-            assert recovery != "blind_retry"
-            checked += 1
-    # One-sided verified history backfill creates only the absent replica.
-    for existing in ({"left"}, {"right"}):
-        creates = {"left", "right"} - existing
-        assert len(creates) == 1 and not creates.intersection(existing)
-        assert existing | creates == {"left", "right"}
+        actual = ()
+        for action in stages[:crash_at]:
+            actual, accepted = reduce_action(actual, action)
+            assert accepted
+        assert actual == stages[:crash_at]  # independent expected durable prefix
+        resumed = actual
+        for action in stages[crash_at:]:
+            resumed, accepted = reduce_action(resumed, action)
+            assert accepted
+        assert resumed == stages
+        checked += 1
+    # Deliberately invalid attempts: missing replica/intent/readback/durability.
+    for prefix, action in (((), "write_intent"), (("intent", "left_history"), "history_verified"),
+                           (("intent",), "write_accepted"), (stages[:6], "checkpoint"),
+                           (stages[:7], "checkpoint"), (stages, "checkpoint")):
+        after, accepted = reduce_action(prefix, action)
+        assert not accepted and after == prefix
+        checked += 1
+    cases = ((False, False, False, False, "hold"),
+             (False, False, False, True, "hold"),  # lagged negative lookup, late acceptance possible
+             (False, False, True, False, "hold"),
+             (False, False, True, True, "retry_same_key"),
+             (True, False, False, False, "retry_same_key"),
+             (False, True, False, False, "verify"))
+    for dedup, found, final, authoritative_absence, expected in cases:
+        assert retry_unknown(dedup, found, final, authoritative_absence) == expected
+        checked += 1
+    for existing, expected in (({"left"}, {"right"}), ({"right"}, {"left"})):
+        assert {"left", "right"} - existing == expected
+        checked += 1
     return checked
 
 
 def check_checkpoint_projection():
-    bases = ["verified"] * 99 + ["old"]
-    pending_outbox = list(range(99))
-    provider_replays = [i for i, base in enumerate(bases) if base != "verified"]
-    assert provider_replays == [99]
-    assert bases[:99] == ["verified"] * 99 and bases[99] == "old"
-    complete_scope = False  # item100 remains unresolved
-    assert not complete_scope
+    bases = ["old"] * 100
+    ledger = []
+    for item in range(99):
+        events = ()
+        for action in NEEDS:
+            events, accepted = reduce_action(events, action)
+            assert accepted
+        if "checkpoint" in events:
+            bases[item] = "verified"
+            ledger.append(item)
+    blocked, accepted = reduce_action((), "checkpoint")
+    assert not accepted and blocked == ()
+    assert bases == ["verified"] * 99 + ["old"]
+    restart_pending = [i for i, base in enumerate(bases) if base != "verified"]
+    assert restart_pending == [99]
+    assert not all(base == "verified" for base in bases)  # global watermark held
     projected = set()
-    for event_id in pending_outbox + pending_outbox:
+    for event_id in ledger + ledger:
         projected.add(event_id)
-    assert len(projected) == 99 and bases == ["verified"] * 99 + ["old"]
-    return 198
+    assert projected == set(range(99)) and restart_pending == [99]
+    return len(ledger) * 2
 
 
 def check_artifacts(root):
     text = (root / "designs/reconciliation-acceptance-2026-12-02.md").read_text()
-    for prefix, size in (("T", 26), ("FI", 22), ("P", 12), ("M", 13)):
+    for prefix, size in (("T", 38), ("FI", 22), ("P", 12), ("M", 13)):
         actual = set(re.findall(r"\| (" + prefix + r"\d{2})(?:[ /|])", text))
         expected = {f"{prefix}{i:02d}" for i in range(1, size + 1)}
         assert actual == expected, (prefix, sorted(expected - actual), sorted(actual - expected))
@@ -130,7 +184,7 @@ def check_artifacts(root):
         assert forbidden not in schema["properties"]
     assert schema["$defs"]["digest"]["pattern"] == "^[0-9a-f]{64}$"
     assert "comparison_refs" in schema["allOf"][0]["then"]["not"]["required"]
-    return 26 + 22 + 12 + 13
+    return 38 + 22 + 12 + 13
 
 
 def main():

@@ -113,7 +113,7 @@ checkpoint. Terminal run records are immutable: replay gets a new run ID and
 | T14 | write_intent → write_accepted | exact original native ID, guarded conditional update or named weaker mode; no replace/delete | lost reply → unknown_outcome | FI12–13 / P04,P05 |
 | T15 | write_accepted → readback_verified | exact ID + projected fields + unrelated native/autofill data + revision verified | unreadable/contradictory → unknown_outcome/hold | FI13 / P06 |
 | T16 | confirmed_deleted → zz_delete_verified → retirement_verified | dated history mirrored/read back in both required stores before guarded in-place retirement; reason deletion differs from rotation | missing old value → unrecoverable hold, no fabricated payload; required replica down → partial | FI10,14 / P02,P06 |
-| T17 | external intent → unknown_outcome → reconciled/hold | exact ID/key/marker lookup; classify not-attempted/accepted/verified/ambiguous | no lookup/idempotency → hold; never blind retry | FI09,12–13 / P05 |
+| T17 | external intent → unknown_outcome → reconciled/hold | exact ID/key/marker lookup; classify not-attempted/accepted/verified/ambiguous; retry create only with atomic provider dedup/uniqueness or proven finality excluding late acceptance plus authoritative lookup | negative eventual lookup is NOT finality; no adequate primitive → hold, never blind retry | FI09,12–13 / P05 |
 | T18 | readback_verified → event_durable | append verification + receipts fsync; required events present | journal outage → item not checkpointable; reconcile actual effect later | FI01,15 / P01,P07 |
 | T19 | event_durable → item_checkpointed | encrypted artifact fsync→rename→directory fsync; local atomic checkpoint transaction refs durable event prefix | orphan artifact not authoritative; reverify before retry commit | FI15 / P07 |
 | T20 | item_checkpointed → outbox_pending/delivered | local baseline stays committed; sink dedups event_id, receipt new event | SQL outage → pending only, no provider replay | FI16 / P08 |
@@ -123,6 +123,18 @@ checkpoint. Terminal run records are immutable: replay gets a new run ID and
 | T24 | restore_planned → restore_tested | isolated synthetic copy; backup manifest/schema/keys/anchor verified independently; no live mutation | key unavailable/corrupt/rollback → fail closed | FI18–20 / P10,P11 |
 | T25 | restored → correction_planned | new reviewed plan based on fresh provider observations, never old approval | mismatch/revocation → hold; correction is forward/additive | FI19 / P11 |
 | T26 | summary_pending → summary_verified | one deterministic mirrored run-summary per policy; ledger counts; recursive-event exemption, size/sidecar proof | either mirror fails → summary partial, no false dual receipt | FI21 / P12 |
+| T27 | guard_checked → guarded_ready | proven atomic-precondition or globally serialized-by-contract for the exact operation | unguarded → needs_review T09; mismatched revision → conflict | FI08 / P04 |
+| T28 | run planned → awaiting_approval/plan_only | immutable plan persisted; no provider mutation | absent authority → plan_only terminal | FI07 / P04 |
+| T29 | run awaiting_approval → applying | T07 approval predicates and initial verified backup gate; exclusive ownership | invalid approval → blocked/needs_review, no calls | FI07 / P04 |
+| T30 | run applying → verifying → checkpointing | each attempted operation classified; verifying aggregates peer evidence, checkpointing attempts eligible item commits | incomplete/unknown/conflict → partial/incomplete; T21 alone advances full-scope watermark | FI15–17 / P07,P09 |
+| T31 | approved new/unpaired addition → create_intent | explicitly reviewed new identity, authorized empty target binding, no title pairing; source full projection and deterministic key; durable intent | target ambiguity → conflict; incomplete projection → hold | FI05,07,09 / P01,P03,P05 |
+| T32 | create_intent → created → readback_verified | accepted or recovered exact native-ID create; target full fidelity and source observation still valid | unknown response → T17; missing field → hold; no needless history for brand-new value | FI09,13 / P05,P06 |
+| T33 | unchanged/converged → readback_verified | fresh complete observations on both bound peers; identical mapped values; no provider write | changed revision/mapping → replan/conflict; old base retained | FI06,13 / P03,P07 |
+| T34 | conflict/hold → resolution_recorded → planned | explicit actor/reason/choice, refreshed observations, immutable new affected-item plan; append conflict_resolved | changed scope → whole plan invalid; terminal run requires T22 new run | FI06–08 / P03,P04 |
+| T35 | approved history_backfill → history_intent | existing copy authenticated independently; only missing required destination selected, same logical identity/key | suspect source → integrity_incident; no active write implied | FI10–11,14 / P05,P06 |
+| T36 | history_verified backfill → event_durable | T35 copies all verified; append receipt and verification; no active item operation | journal failure → hold; new base only if all item peer predicates hold | FI01,10 / P01,P06,P07 |
+| T37 | retirement_verified → event_durable | exact-ID retirement/readback plus mirrored protected history proof; append verified event | no verified retirement receipt → hold, no item commit | FI13–15 / P06,P07 |
+| T38 | unpaired → planned | full source projection, no established peer binding, explicit reviewed new-addition disposition/scope; preserve ambiguous existing same-title records rather than overwrite | unresolved pairing → hold; plan T07 approval before T31; complete-visible omission is not deletion proof | FI05,07,09,13 / P02–05 |
 
 The initial first-run gate is full inventory → authenticated protected backup → isolated
 restore verification → reviewed immutable plan → separate apply approval. An offline
@@ -146,7 +158,7 @@ fixtures are synthetic; never query an actual vault, broker or signer.
 | FI06 | exhaustive typed B/L/R; arbitrary clocks; equal concurrent/divergent/disjoint edits | independent field truth table; timestamp permutations identical; null/absent/empty distinct | REC-02 |
 | FI07 | expired/hash-drifted approval, mapping/policy change, bound exceeded, partial initial backup | exact authorization predicate rejects before calls; no force bypass | REC-07a |
 | FI08 | preflight→external edit→apply under each guard and explicit weaker mode | CAS rejects stale; Fleet-only lock not serialization; default unguarded no overwrite; weaker mode risk-labeled, no impossible recovery assertion | REC-03 |
-| FI09 | crash after intent/before request; create accepted/reply lost; same key replay; unsupported lookup | one logical effect or honest hold; never duplicate create from ambiguous outcome | REC-03,05a |
+| FI09 | crash after intent/before request; create accepted/reply lost; late acceptance after negative eventually consistent lookup; same key replay; unsupported lookup | one logical effect or honest hold; negative lookup alone cannot license retry without dedup/uniqueness or proven finality + authoritative lookup | REC-03,05a |
 | FI10 | first history replica succeeds, second unavailable; then restart | retain first, resume second key; no active update until all required refs verify; no delete compensation | REC-05a |
 | FI11 | native history edited/deleted; retained snapshot good/bad | integrity_incident + evidence; reviewed additive history repair only; never edit suspect or claim hosted WORM | REC-05a |
 | FI12 | active update accepted/reply lost; second provider fails | first side retained; item base uncommitted; re-read/reconcile remaining side only; no distributed-ACID claim | REC-05b,07a |
@@ -177,6 +189,12 @@ passthrough, arbitrary `metadata`, raw `error`, native paths, titles or field va
 | restricted comparison repository | versioned eligible-field HMAC tokens | separate key; equality leakage acknowledged; no root/recovery/transient comparison tokens |
 | metadata index/outbox | allowlist: event_id, run_id, operation_id, scope_epoch_id, sequence, occurred_at, action, outcome, policy_version, mapping_version, schema_version, sensitivity | unique event_id; no comparison tokens, native IDs/paths, credentials, payload values, raw errors or unrestricted JSONB |
 | public metrics | provider/type aggregates and counters only | no item/scope/path/field labels; no restricted refs |
+
+Before an exact plan exists, `plan_digest` is explicitly null and only the schema's
+pre-plan observational action allowlist applies (`sync_started`, inventory/permission/
+backup/error observations). A later immutable planned event binds its real digest;
+never use zeros or a placeholder digest as approval evidence. Every effect/intent/
+receipt requires a non-null plan digest plus semantic approval checks.
 
 Envelope semantic validation additionally requires operation/key for intents and
 receipts; source/target binding refs + guard evidence for writes; all mandatory

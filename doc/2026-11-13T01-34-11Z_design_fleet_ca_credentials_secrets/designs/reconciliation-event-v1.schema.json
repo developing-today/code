@@ -21,7 +21,7 @@
     "observed_at": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] },
     "actor_ref": { "$ref": "#/$defs/ref" },
     "scope_epoch_id": { "$ref": "#/$defs/ref" },
-    "plan_digest": { "$ref": "#/$defs/digest" },
+    "plan_digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }], "description": "Null only for pre-plan observational events; never an approved effect." },
     "policy_version": { "$ref": "#/$defs/ref" },
     "mapping_version": { "$ref": "#/$defs/ref" },
     "item_ref": { "$ref": "#/$defs/ref" },
@@ -50,7 +50,9 @@
   "allOf": [
     { "if": { "properties": { "data_class": { "enum": ["ca-root", "recovery", "transient"] } } }, "then": { "not": { "required": ["comparison_refs"] } } },
     { "if": { "required": ["weaker_policy_ref"] }, "then": { "required": ["risk_code", "guard_level"], "properties": { "guard_level": { "const": "unguarded" } } } },
-    { "if": { "required": ["risk_code"] }, "then": { "required": ["weaker_policy_ref"] } }
+    { "if": { "required": ["risk_code"] }, "then": { "required": ["weaker_policy_ref"] } },
+    { "if": { "properties": { "action": { "enum": ["history_intent", "history_receipt", "write_intent", "write_receipt", "created", "copied", "metadata_backfilled", "attachment_copied", "resurrected", "field_changed", "password_rotated", "key_rotated", "retired", "tombstone_created"] } } }, "then": { "required": ["operation_id", "idempotency_key", "item_ref", "target_binding_ref", "direction"], "properties": { "plan_digest": { "$ref": "#/$defs/digest" } } } },
+    { "if": { "properties": { "plan_digest": { "type": "null" } } }, "then": { "properties": { "action": { "enum": ["discovered", "permission_changed", "store_unavailable", "sync_started", "sync_partial", "validation_failed", "policy_changed", "provider_mapping_changed", "backup_verified", "restore_tested", "integrity_incident"] } } } }
   ],
   "$defs": {
     "ref": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_-]{1,96}$", "description": "Opaque locally allocated reference; never a provider path/name, credential, raw error or value-derived unkeyed hash. Pattern alone cannot prove this provenance." },

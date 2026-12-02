@@ -18,7 +18,7 @@
 ## Additive deliverables
 
 - `designs/reconciliation-acceptance-2026-12-02.md`: 13 source-condition rows,
-  26 lifecycle edges, 22 failure-injection requirements, 12 replay proof obligations,
+  38 lifecycle edges, 22 failure-injection requirements, 12 replay proof obligations,
   encrypted-journal/schema/partition contract, isolated restore and chosen defaults.
 - `designs/reconciliation-event-v1.schema.json`: proposed closed decrypted-event
   schema, not deployed storage or a secrecy/provenance proof by itself.
@@ -45,15 +45,26 @@ and refuses implicit reuse of dual_put/value_anchor as protected reconciliation.
   No duplicate granular REC implementation issue found; #17143 is shipped prior art,
   #17142 owns runner/init/cadence. `feature_slice` is supported by current queue;
   stale local four-kind schema is not used as authority.
-- Fresh acceptance/plan reviewer: running; publication bodies get separate read.
+- `ses_e5dc993141affetXp4HrbjWZ9Z` (Summit, independent read-only reviewer):
+  first pass found graph reachability, unsafe negative-lookup retry assumptions,
+  missing dependency-file ownership, pre-plan digest ambiguity and tautological
+  experiment sections. All fixed; fresh final read returned **no concrete must-fixes**
+  and independently ran 864/256/24/198/85 model checks plus 11-step/6-wave checker.
+- `ses_e5dc98d0053ffeEixZbazRAmyT` (Summit, cold handoff reader): all eleven
+  issue drafts content-ready, no blocking questions. Advisories incorporated:
+  step-1 public event types, withheld history-authorization token on partial mirror,
+  injected initial-backup proof (no reverse edge to recovery), anchored-mode wording,
+  and red→green receipts in each worker's own PR.
 
 ## Executed local verification (not implementation proof)
 
 - `python3 -I .agents/skills/feature-plan/scripts/plan_check.py planning/plans/fleet-reconciliation-9159.md`
   → `ok: 11 steps in 6 waves`.
 - `python3 -I doc/2026-11-13T01-34-11Z_design_fleet_ca_credentials_secrets/experiments/reconciliation_contract.py --check`
-  → 864 merge/clock cases, 256 visibility cases, 20 abstract crash-prefix cases,
-  198 duplicate projection deliveries, 73 artifact IDs; all assertions pass.
+  → 864 merge/clock cases, 256 visibility cases, 24 finite reducer/retry/history
+  cases, 198 duplicate projection deliveries, 85 artifact IDs; all assertions pass.
+- Strict parser negative checks: unknown flag, stray positional, `--check=yes`,
+  and missing required `--check` each exit 2 before artifact reads/work.
 - These are a finite model, allowlist shape checks and artifact-ID checks only;
   **not** full JSON Schema validation, Rust execution, authenticated encryption,
   real crash/fsync recovery, adapter guard tests, backup restoration or production
