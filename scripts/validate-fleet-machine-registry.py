@@ -59,6 +59,18 @@ optional per record:
   `enrollment` without `transports` is an error.
 - liveness is not part of an offer (that is the watchdog's health block).
 
+Host iroh NodeId custody (#14719; pkgs/deploy/iroh-nodeid.md): the
+private key is a machine-local host key and never appears here; only the
+public NodeId does, bound to the record that carries it.
+
+- an iroh `endpoint.node_id` is a public NodeId in display form: 64
+  lowercase hex, or the 52-character z-base-32 form pkarr uses;
+- an iroh endpoint carries only `node_id` and an optional `relay`, and an
+  iroh offer names no credentials (the key is never a broker credential);
+- a record has at most one iroh offer, a NodeId appears in at most one
+  record, and a `retired` record carries no iroh offer (decommission
+  retires the identity and its offer together).
+
 Exit 0 and one `ok:` line per record on success; exit 1 with one
 `error:` line per violation otherwise. Requires PyYAML.
 """
@@ -93,6 +105,8 @@ ENDPOINT_REQUIRED = {
     "tsnet": {"address", "port"},
     "iroh": {"node_id"},
 }
+IROH_ENDPOINT_KEYS = {"node_id", "relay"}
+NODE_ID = re.compile(r"^(?:[0-9a-f]{64}|[ybndrfg8ejkmcpqxot1uwisza345h769]{52})$")
 CREDENTIAL_NAME = re.compile(r"^[a-z0-9]+([.-][a-z0-9]+)*$")
 # A name segment this long that also carries a digit reads as a token,
 # not a name; any segment past the hard cap is value-shaped outright.
@@ -122,6 +136,7 @@ def validate(doc):
     if not machines:
         errors.append("`machines` list is empty")
     seen_ids = set()
+    node_ids = {}
     for i, rec in enumerate(machines):
         where = f"machines[{i}]"
         if not isinstance(rec, dict):
@@ -198,7 +213,31 @@ def validate(doc):
         if isinstance(health, dict):
             errors.extend(_health_earned_errors(where, health))
         errors.extend(_transport_errors(where, rec))
+        for node_id in _iroh_node_ids(rec):
+            if node_id in node_ids:
+                errors.append(
+                    f"{where}: iroh node_id already bound to {node_ids[node_id]} "
+                    "(a NodeId belongs to one registry identity)"
+                )
+            else:
+                node_ids[node_id] = where
     return errors
+
+
+def _iroh_offers(rec):
+    transports = rec.get("transports")
+    if not isinstance(transports, list):
+        return []
+    return [o for o in transports if isinstance(o, dict) and o.get("kind") == "iroh"]
+
+
+def _iroh_node_ids(rec):
+    ids = []
+    for offer in _iroh_offers(rec):
+        endpoint = offer.get("endpoint")
+        if isinstance(endpoint, dict) and isinstance(endpoint.get("node_id"), str):
+            ids.append(endpoint["node_id"])
+    return ids
 
 
 def _is_credential_name(value):
@@ -256,6 +295,8 @@ def _offer_errors(at, offer):
                 need = ENDPOINT_REQUIRED[kind] - set(endpoint)
                 if need:
                     errors.append(f"{at}: {kind} endpoint must name {sorted(need)}")
+            if kind == "iroh":
+                errors.extend(_iroh_endpoint_errors(at, endpoint))
     credentials = offer.get("credentials")
     if "credentials" in offer:
         if not isinstance(credentials, list):
@@ -269,6 +310,30 @@ def _offer_errors(at, offer):
                     )
             if not credentials and kind != "iroh":
                 errors.append(f"{at}: a {kind} offer must name its credential")
+            if credentials and kind == "iroh":
+                errors.append(
+                    f"{at}: an iroh offer names no credentials (the NodeId key "
+                    "is a machine-local host key, never a broker credential)"
+                )
+    return errors
+
+
+def _iroh_endpoint_errors(at, endpoint):
+    errors = []
+    extra = set(endpoint) - IROH_ENDPOINT_KEYS
+    if extra:
+        errors.append(
+            f"{at}: iroh endpoint keys {sorted(extra)} not in "
+            f"{sorted(IROH_ENDPOINT_KEYS)}"
+        )
+    node_id = endpoint.get("node_id")
+    if "node_id" in endpoint and not (
+        isinstance(node_id, str) and NODE_ID.match(node_id)
+    ):
+        errors.append(
+            f"{at}: endpoint.node_id must be a public NodeId (64 lowercase "
+            "hex or 52-character z-base-32), never key material"
+        )
     return errors
 
 
@@ -291,6 +356,16 @@ def _transport_errors(where, rec):
                 errors.append(f"{at}: duplicate offer name {name!r}")
             else:
                 names.add(name)
+        iroh = _iroh_offers(rec)
+        if len(iroh) > 1:
+            errors.append(
+                f"{where}: {len(iroh)} iroh offers; a host identity has one NodeId"
+            )
+        if iroh and rec.get("state") == "retired":
+            errors.append(
+                f"{where}: a retired record carries no iroh offer "
+                "(decommission retires the identity and its NodeId together)"
+            )
     if enrollment is not None:
         if transports is None:
             errors.append(f"{where}: enrollment without transports enrolls nothing")

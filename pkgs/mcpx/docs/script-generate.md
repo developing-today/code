@@ -13,8 +13,9 @@ global in the generated client, the daemon's `POST /v1/generate` route
 model layer with no sampling or plugin answerer installed, per
 section 3. The Python client binding followed (lane 1222-F slice 2):
 `generate()` in the generated Python client and the `mcpx_globals.pyi`
-stub, synchronous like the rest of that client. The Roc client does
-not advertise `generate` yet (section 2). The existing `model.*` settings are reused; no new setting
+stub, synchronous like the rest of that client. The Roc binding
+followed (lane 8, #1925): `generate!` in the generated Roc client
+(section 2). The existing `model.*` settings are reused; no new setting
 is proposed. This replaces the competing drafts in #14459 and #14472,
 not the existing model layer.
 
@@ -93,7 +94,17 @@ supported generation binding.
 Status of this section: the Python binding has since landed (lane
 1222-F slice 2) -- synchronous, like the rest of the Python client,
 which is the language-appropriate shape of the same contract there.
-The Roc binding remains deferred on the same terms.
+The Roc binding has landed too (lane 8): `generate!` in the generated
+`Mcpx.roc`, effectful like `call!`, posting to `/v1/generate` with the
+same headers `call!` sends. Its argument is the options record in Roc
+spelling, `{ prompt : Str, system ?: Str, model ?: Str, max_tokens ?: I64,
+stop ?: List(Str), timeout ?: Str }`; `max_tokens` keeps its wire name
+`maxTokens`. `schema` has no Roc field, because the client has no JSON
+value type to carry an arbitrary schema object. It returns the daemon's
+result as JSON text (`Str`), unparsed, the way the Python binding passes
+the dict through; a transport, status or encoding failure becomes the
+section 6 `{"ok":false,...,"errorKind":"provider"}` text, never a `Try`
+error.
 
 ## 3. Provider and model selection, and how a model profile is chosen
 

@@ -62,6 +62,17 @@ Behaviour notes:
 - The search backends only read this store. The Turso backend issues `SELECT`
   statements over the pipeline API and resolves a read-only token; it holds no
   write credential for the canonical DB.
+- The publish pass writes `classification_manifest` and `generic_labels`
+  together with `session_labels`, as one snapshot. Locally it calls
+  `atlas_core::manifest::publish_manifest_local` inside the same SQLite
+  transaction that writes the labels. Against Turso it sends
+  `manifest_publish_stmts` wrapped by `atlas_core::turso::write_batch_request`,
+  a single hrana batch that commits only if every statement succeeded. The
+  writer refuses, before writing anything, a manifest the loader would
+  reject and any generic label whose dimension the manifest does not declare
+  as `generic_list`. So a new `generic_list` dimension ships as data: declare
+  it in the manifest, publish its labels, and the filter surface follows with
+  no binary change.
 - The ceiling and the filters are applied inside the branch SQL, before any
   ranking. A chunk whose sensitivity is `NULL` never passes the ceiling
   clause.

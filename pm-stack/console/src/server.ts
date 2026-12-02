@@ -35,7 +35,7 @@ import {
   sameEntity,
   sameSiteWrite,
 } from "./http.ts";
-import { Notifier } from "./notify.ts";
+import { dashboardTroubleSink, Notifier } from "./notify.ts";
 import { OpError, Ops } from "./ops.ts";
 import { Plan } from "./plan.ts";
 import { ownerSettingsAdopted } from "./settings.ts";
@@ -776,6 +776,15 @@ if (import.meta.main) {
       const set = await ops.workerChecks();
       return set ? set.checks.map((c) => ({ name: c.name, answering: c.answering })) : null;
     },
+    // #14084 S3: trouble goes to the dashboard's one sender where this
+    // host fronts one; a console with no dashboard pushes it itself.
+    cfg.dashboardUrl
+      ? dashboardTroubleSink({
+          url: cfg.dashboardUrl,
+          token: () => ops.alertsIntakeToken(),
+          forget: () => ops.forgetAlertsIntakeToken(),
+        })
+      : undefined,
   );
   const devices = new Devices(fileStore(cfg.devicesFile));
   const deps: Deps = {
@@ -813,6 +822,7 @@ if (import.meta.main) {
         machine: () => ({ name: self.name, actions: Object.keys(deps.actions ?? {}).sort() }),
         apk: androidBuild(cfg.androidApk),
         keys: fileStore(cfg.edgeKeyFile),
+        enrollCode: cfg.edgeEnrollCode,
         done: fileStore(cfg.edgeDoneFile),
         named,
         docs,

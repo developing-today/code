@@ -78,6 +78,10 @@ export interface Config {
    *  sync-ws channel closes with a typed timeout outcome after it.
    *  120s default, configured by PM_AGG_PROMPT_SYNC_TIMEOUT_MS. */
   promptSyncTimeoutMs: number;
+  /** #10032 S1: fleet queue that prompt submissions are enqueued to
+   *  (PM_AGG_PROMPT_QUEUE). Unset or blank means submissions are only
+   *  stored and nothing is enqueued. */
+  promptQueue: string | null;
   /** Append-only roadmap annotation store (#1284), separate from comments. */
   roadmapAnnotationsFile: string;
   /** Checkout of developing-today/code on the aggregator host; the
@@ -277,6 +281,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       "PM_AGG_PROMPT_SYNC_TIMEOUT_MS",
       "120000",
     ),
+    promptQueue: env.PM_AGG_PROMPT_QUEUE?.trim() || null,
     roadmapAnnotationsFile: s(env.PM_AGG_ROADMAP_ANNOTATIONS_FILE, join(process.cwd(), "roadmap-annotations.json")),
     codeCheckout: s(env.PM_AGG_CODE_CHECKOUT, fromHome("PM_AGG_CODE_CHECKOUT", "git", "code")),
     nixCheckout: s(env.PM_AGG_NIX_CHECKOUT, fromHome("PM_AGG_NIX_CHECKOUT", "code", "dezren39-nix")),

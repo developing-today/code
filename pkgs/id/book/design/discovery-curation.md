@@ -5,7 +5,8 @@ This chapter carries the v4 open-discovery design (issue #6290, core topic
 central index. The design record is
 `doc/2026-11-28T06-10-00Z_design_id6290_open_discovery_v4/` (merged in PR
 #16496); this chapter is its book coverage, beside the v1/v2 registry and
-endpoint coverage elsewhere in this book. It is a design record only — no
+endpoint coverage elsewhere in this book (the public window itself is
+described in [the public registry endpoint](registry-endpoint.md)). It is a design record only — no
 protocol or client behaviour changes are described as shipped.
 
 The governing floor is unchanged from v1–v3: curation adds signal, never a

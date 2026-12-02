@@ -168,7 +168,7 @@ Job statuses are `queued`, `running`, `done`, `failed` and `expired`. The status
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `job_id`, `status`                                                     | The job and its lifecycle state.                                                           |
 | `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                       |
-| `effective_ceiling`                                                    | The clamped ceiling the job runs under.                                                    |
+| `effective_ceiling`                                                    | The clamped ceiling the job runs under (legacy spelling until the canonical output cutover below is switched on). |
 | `pool`                                                                 | The per-branch candidate depth in force.                                                   |
 | `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                    |
 | `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations). |

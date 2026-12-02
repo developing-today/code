@@ -136,7 +136,9 @@ The scratch world is never adopted into the host file and is removed afterwards.
 
 Every attempt, pass or fail, is appended as one JSON line to `<ROOT>/.drills.jsonl`, oldest first, and that file is never rewritten. A line holds the time, the world, the outcome, the stage that decided it (`compare` for a finished round trip, otherwise `open-source`, `export`, `restore` or `reopen`), both replay fingerprints, whether the journals were identical, the fields that disagreed, the export's entry count, and the error when there was one. A failed drill exits non-zero after recording, so a script or timer can act on it. `--json` prints the record instead of the one-line summary.
 
-Drills run when the operator runs them. A schedule and an alarm when no recent drill has passed are not built yet (#13744); until then, run `id host drill` from your own timer and watch its exit status.
+Drills run when the operator runs them; a built-in schedule is not built yet (#13744), so run `id host drill` from your own timer.
+
+`id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill.
 
 ## The hosted edition
 

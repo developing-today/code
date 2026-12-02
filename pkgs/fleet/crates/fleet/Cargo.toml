@@ -150,6 +150,8 @@ full = [
   "orgs",
   "kv",
   "id",
+  "tools",
+  "mcp-serve",
   "opencode-probe",
 ]
 # The serve variant's set, as one feature for the nix build.
@@ -237,6 +239,10 @@ agent = ["dep:fleet-agent"]
 cert = ["dep:fleet-cert"]
 orgs = ["dep:fleet-orgs"]
 kv = ["dep:fleet-kv"]
+# The mcp domain (design #10405 D1, slice S1): fleet itself as a stdio
+# MCP server. Full only, never in connect (2 MiB gate). serde_json is
+# already an unconditional dependency, so the feature adds no crates.
+mcp-serve = []
 # The id domain (code#15430): iroh session key lifecycle + stamping
 # (design #10391 §4.1). A working-seat client surface, so full only;
 # later slices add the proxy/initiator verbs to this domain.
@@ -254,6 +260,10 @@ id = [
   "dep:sha1",
   "dep:base64",
 ]
+# The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
+# `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
+# A working-seat client surface, so full only.
+tools = ["dep:ureq", "dep:base64"]
 
 [dev-dependencies]
 # Property tests for the gh read classifier (AGENTS.md testing

@@ -160,6 +160,7 @@ var implementedEffectProbes = map[string]string{
 	"model.apiKeyEnv":                    "TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment",
 	"model.budget":                       "TestModelBudgetCapsAHooksTokensFromTheEnvironment",
 	"prompt.maxTokens":                   "TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment",
+	"prompt.model":                       "TestPromptModelNamesAHooksModelFromTheEnvironment",
 	"model.providers":                    "TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment",
 	"model.profiles":                     "TestModelProfilesResolvesANamedChainFromTheEnvironment",
 	"model.timeout":                      "TestModelTimeoutBoundsAGenerationFromTheEnvironment",
@@ -408,6 +409,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment":                        TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment,
 	"TestModelBudgetCapsAHooksTokensFromTheEnvironment":                              TestModelBudgetCapsAHooksTokensFromTheEnvironment,
 	"TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment":                        TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment,
+	"TestPromptModelNamesAHooksModelFromTheEnvironment":                              TestPromptModelNamesAHooksModelFromTheEnvironment,
 	"TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment":               TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment,
 	"TestModelProfilesResolvesANamedChainFromTheEnvironment":                         TestModelProfilesResolvesANamedChainFromTheEnvironment,
 	"TestModelTimeoutBoundsAGenerationFromTheEnvironment":                            TestModelTimeoutBoundsAGenerationFromTheEnvironment,
@@ -4869,6 +4871,20 @@ func TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment(t *testing.T) {
 	}
 	if promptHookFrame(t, append(modelAt(a), "MCPX_PROMPT_MAX_TOKENS=11")...); a.last().MaxTokens != 11 {
 		t.Fatalf("with prompt.maxTokens=11 the request should ask for 11 tokens: %+v", a.last())
+	}
+}
+
+// TestPromptModelNamesAHooksModelFromTheEnvironment is the effect probe
+// for prompt.model (#1925's per-operation override): a hook that names no
+// model asks for model.default's fake-model, and for prompt-model when
+// prompt.model=openai/prompt-model is set, model.default unchanged.
+func TestPromptModelNamesAHooksModelFromTheEnvironment(t *testing.T) {
+	a := newFakeModel(t, "A", 0)
+	if promptHookFrame(t, modelAt(a)...); a.last().Model != "fake-model" {
+		t.Fatalf("oracle: without prompt.model the request should name model.default's fake-model: %+v", a.last())
+	}
+	if promptHookFrame(t, append(modelAt(a), "MCPX_PROMPT_MODEL=openai/prompt-model")...); a.last().Model != "prompt-model" {
+		t.Fatalf("with prompt.model=openai/prompt-model the request should name prompt-model: %+v", a.last())
 	}
 }
 

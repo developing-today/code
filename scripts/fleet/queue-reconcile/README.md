@@ -72,11 +72,18 @@ so `check_coverage.py` also reads the recorded verdict on an
 `effort/l` or `effort/m` issue it would otherwise call uncovered.
 When the issue's newest agent note is a triage verdict with a
 recorded verdict token and a valid resume condition
-(`resume=<slice_landed|dependency_closed>:<number>`), the verdict
-note is the park record for the triage disposition: the issue is
-covered and gets no new triage packet. The decision record with the
-full rules is on #12233; `pm-stack/lane-guard/lane_guard.py
+(`resume=<slice_landed|dependency_closed|owner_decision>:<number>`),
+the verdict note is the park record for the triage disposition: the
+issue is covered and gets no new triage packet. The decision record
+with the full rules is on #12233; `pm-stack/lane-guard/lane_guard.py
 coverage` applies the same rules to a single issue.
+
+An issue whose only remaining step is the owner's (a ratification, a
+per-item pick, a shipped design kept open as a tracking home) parks on
+`resume=owner_decision:<its own number>` (#18499). Nothing outside the
+issue fulfils that condition, so it is released only by the freshness
+rules: a human comment, or a label, commit or body change after the
+verdict.
 
 ## Running it
 

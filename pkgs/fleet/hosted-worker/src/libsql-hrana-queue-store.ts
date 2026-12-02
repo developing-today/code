@@ -48,6 +48,7 @@ import type {
   OutboxSnapshot,
   LinkRow,
   NoteRow,
+  StackRow,
   ReprioritizeSyncRow,
   QueueStore,
   TaskPageFilter,
@@ -68,6 +69,9 @@ import {
   TASK_COLS,
   TASK_INSERT_COLS,
   encodeNoteLinkValue,
+  STACK_COLS,
+  STACK_INSERT_COLS,
+  encodeStackValue,
   encodeTaskValue,
   LANE_SHARE_ROWS_SQL,
   eventCountSql,
@@ -92,6 +96,7 @@ import {
   readLedger,
   readLink,
   readNote,
+  readStack,
   readTask,
   textOrNull,
   toStoredJson,
@@ -836,6 +841,58 @@ export class HranaQueueStore implements QueueStore {
     const { rows } = await this.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = ?`, id);
     if (rows.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
     return readReprioritizeSync(rows[0] as Record<string, unknown>);
+  }
+
+
+  async stackIntents(stackId: string): Promise<StackRow[]> {
+    const { rows } = await this.exec(
+      `SELECT ${STACK_COLS} FROM merge_intents WHERE stack_id = ? ORDER BY position ASC`,
+      stackId,
+    );
+    return rows.map((r) => readStack(r as Record<string, unknown>));
+  }
+
+  async insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = STACK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    const res = await this.exec(
+      `INSERT INTO merge_intents (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeStackValue(c, rec[c])),
+    );
+    const id = res.lastInsertRowId ?? failWhere("insertStackIntent lost the inserted row id");
+    const { rows } = await this.exec(`SELECT ${STACK_COLS} FROM merge_intents WHERE id = ?`, id);
+    if (rows.length === 0) failWhere("insertStackIntent lost the inserted row");
+    return readStack(rows[0] as Record<string, unknown>);
+  }
+
+  async transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND state = ?",
+      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
+      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
+    );
+    return res.affectedRowCount === 1;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

@@ -43,7 +43,8 @@ offline, plus a thin `gh` CLI wrapper for lanes to call:
             `effort/m` issue whose newest agent note is a triage
             verdict with a recorded verdict token and a valid resume
             condition (`resume=<kind>:<target>` — a slice landed, a
-            dependency closed) is covered: the verdict note is the
+            dependency closed, or the owner's decision on the issue
+            itself, `owner_decision:<this issue>`, #18499) is covered: the verdict note is the
             park record for the triage disposition, so coverage must
             not enqueue it for triage again. The verdict covers only
             while it is the newest signal, under the same freshness
@@ -98,8 +99,13 @@ NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 
 # Resume-condition kinds a verdict park may wait on (F2b decision
 # record, rule 3): an event a later pass can check, never a date or a
-# person. Recorded as `resume=<kind>:<target>`.
-RESUME_KINDS = frozenset({"slice_landed", "dependency_closed"})
+# person. Recorded as `resume=<kind>:<target>`. `owner_decision`
+# (#18499) parks an owner-gated issue on the owner's act on that same
+# issue: its target is the issue itself, no live state fulfils it, and
+# the freshness rules (a human comment, a label, commit or body change
+# after the verdict) are what release it.
+RESUME_KINDS = frozenset({"slice_landed", "dependency_closed", "owner_decision"})
+OWNER_DECISION = "owner_decision"
 
 DEDUPE_WINDOW = timedelta(hours=24)
 
@@ -612,8 +618,17 @@ def coverage_verdict(
                 "covered": False,
                 "verdict": verdict,
                 "reason": "the verdict note carries no valid resume "
-                "condition (resume=<slice_landed|dependency_closed>:"
-                "<issue-or-pr-number>)",
+                "condition (resume=<slice_landed|dependency_closed|"
+                "owner_decision>:<issue-or-pr-number>)",
+            }
+        kind, _, target = note["resume"].partition(":")
+        if kind == OWNER_DECISION and str(item.get("number") or target) != target:
+            return {
+                "covered": False,
+                "verdict": verdict,
+                "resume": note["resume"],
+                "reason": f"resume condition {note['resume']} names another "
+                "issue: an owner decision parks only the issue that waits on it",
             }
         if resume_fulfilled is not None:
             try:
@@ -692,7 +707,8 @@ def main(argv=None, gh=_gh_json, now=None) -> int:
         "--resume",
         default=None,
         help="the resume condition this verdict parks on (state "
-        "triaged): slice_landed:<pr> or dependency_closed:<issue>; "
+        "triaged): slice_landed:<pr>, dependency_closed:<issue>, or "
+        "owner_decision:<this issue> for an owner-gated issue; "
         "a verdict note with a valid condition covers the issue "
         "for coverage (F2b)",
     )
@@ -722,6 +738,10 @@ def main(argv=None, gh=_gh_json, now=None) -> int:
             def _resume_fulfilled(resume):
                 try:
                     kind, _, target = resume.partition(":")
+                    if kind == OWNER_DECISION:
+                        # Only the owner's act on the issue releases
+                        # it, and the freshness rules see that act.
+                        return False
                     if kind == "dependency_closed":
                         target_item = gh(f"repos/{args.repo}/issues/{target}")
                         return (target_item or {}).get("state") == "closed"
