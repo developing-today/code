@@ -294,10 +294,11 @@ the Cloudflare worker surface (pkgs/atlas-search/worker) forwards to it.
 
 ## `orgs` — GitHub organization registry
 
-| Command           | Purpose                                                                                                                          |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet orgs list` | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
-| `fleet orgs sync` | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| Command                   | Purpose                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet orgs list`         | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
+| `fleet orgs sync`         | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| `fleet orgs list --drift` | Re-read GitHub and name every installation whose granted permissions differ from its App's declared set; exits 1 on any drift.   |
 
 The registry only makes coverage claims from `GET /app/installations` authenticated
 with that App's JWT and follows every Link page. OAuth-token
