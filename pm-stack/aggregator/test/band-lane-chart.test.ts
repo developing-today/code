@@ -174,7 +174,7 @@ const nearestBandPickKey = loadNearestBandPickKey();
 
 /** Point centres from the chart's own emitted SVG, in paint order. */
 function hitCentres(svg: string): Centre[] {
-  const re = /data-pick="([^"]+)"><circle class="xpt-hit" cx="([\d.]+)" cy="([\d.]+)" r="40"\/><circle class="xpt" cx="([\d.]+)" cy="([\d.]+)"/g;
+  const re = /data-pick="([^"]+)"[^>]*><circle class="xpt-hit" cx="([\d.]+)" cy="([\d.]+)" r="40"\/><circle class="xpt" cx="([\d.]+)" cy="([\d.]+)"/g;
   return [...svg.matchAll(re)].map((m) => ({ key: m[1], cx: Number(m[4]), cy: Number(m[5]) }));
 }
 
