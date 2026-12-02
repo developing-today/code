@@ -248,12 +248,14 @@ export function buildWeeklyReview(args: {
   }
 
   const reweight = args.reweight ?? null;
-  const prByKey = new Map((args.proposalPrs ?? []).map((p) => [p.key, p]));
-  const proposals = (reweight?.proposals ?? []).map((p) => ({
+  const prByKey = new Map<string, { url: string; disposition: ProposalPrDisposition }>(
+    (args.proposalPrs ?? []).map((p) => [p.key, p]),
+  );
+  const proposals: WeeklyReview["proposals"] = (reweight?.proposals ?? []).map((p) => ({
     key: p.key,
     title: p.title,
     prUrl: prByKey.get(p.key)?.url ?? null,
-    prDisposition: prByKey.get(p.key)?.disposition ?? "not_attempted",
+    prDisposition: prByKey.get(p.key)?.disposition ?? ("not_attempted" as const),
   }));
 
   let noChangeFinding: string | null = null;
