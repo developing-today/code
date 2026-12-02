@@ -60,6 +60,7 @@
 pub mod account;
 pub mod audit;
 pub mod doors;
+pub mod factors;
 pub mod flow;
 pub mod identities;
 pub mod passkeys;
@@ -424,6 +425,14 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/passkeys/login/finish",
             axum::routing::post(account::passkeys_login_finish),
+        )
+        .route(
+            "/factor/passkey/begin",
+            axum::routing::post(factors::passkey_step_begin),
+        )
+        .route(
+            "/factor/passkey/finish",
+            axum::routing::post(factors::passkey_step_finish),
         )
         .with_state(state)
 }

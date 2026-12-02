@@ -525,7 +525,11 @@ export function getTests() {
           const w1 = s.wants();
           ctx.assert.assertEqual(w1.requests.length, 1, `lounge:${label} emits chat.say request`);
           ctx.assert.assertEqual(w1.requests[0].cap, 'chat.say', `lounge:${label} request cap chat.say`);
-          ctx.assert.assertIncludes(w1.requests[0].text, utf8Name, `lounge:${label} preserves full UTF-8 player name`);
+          ctx.assert.assertIncludes(
+            w1.requests[0].args?.text ?? w1.requests[0].text,
+            utf8Name,
+            `lounge:${label} preserves full UTF-8 player name`,
+          );
           s.sendHostEvent({ cap: 'result', id: w1.requests[0].id, ok: true });
 
           s.sendHostEvent({ cap: 'time.tick', now: 5000, interval: 5000 });

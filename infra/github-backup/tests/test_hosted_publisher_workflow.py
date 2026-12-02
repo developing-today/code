@@ -130,7 +130,11 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         # disables Actions before pushing refs to a mirror.
         workflow = WORKFLOW.read_text()
         token_step = re.split(r"(?m)^      - name: ", workflow)
-        token_step = next(step for step in token_step if step.startswith("Create least-privilege backup App token\n"))
+        token_step = next(
+            step
+            for step in token_step
+            if step.startswith("Create least-privilege backup App token\n")
+        )
         self.assertIn("permission-administration: write", token_step)
 
 

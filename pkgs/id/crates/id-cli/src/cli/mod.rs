@@ -686,6 +686,43 @@ pub struct ServeArgs {
     /// For demos and trusted networks only.
     #[arg(long)]
     pub open_writes: bool,
+    /// Directory containing unpacked multi-platform Roc apps (`app.toml` folders).
+    ///
+    /// Defaults to `$ID_APPS_DIR` or `./apps`.
+    #[arg(long, env = "ID_APPS_DIR")]
+    pub apps_dir: Option<PathBuf>,
+    /// Serve standalone zero-WASM semantic HTML apps (`roc-html`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_HTML_PORT")]
+    pub html_port: Option<u16>,
+    /// Serve standalone RFC 1436 Gopher apps (`roc-gopher`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_GOPHER_PORT")]
+    pub gopher_port: Option<u16>,
+    /// Serve standalone TLS Gemini apps (`roc-gemini`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_GEMINI_PORT")]
+    pub gemini_port: Option<u16>,
+    /// Serve standalone RFC 854/1073/1091 Telnet apps (`roc-telnet`) on this port
+    /// (`0` = OS-assigned ephemeral port).
+    #[arg(long, env = "ID_TELNET_PORT")]
+    pub telnet_port: Option<u16>,
+    /// Bind address override for the standalone Telnet listener (defaults to `--bind`).
+    ///
+    /// Non-loopback binds are refused under `#13929 Q4` unless
+    /// `--telnet-allow-encrypted-overlay` is explicitly set.
+    #[arg(long, env = "ID_TELNET_BIND")]
+    pub telnet_bind: Option<std::net::IpAddr>,
+    /// Explicitly permit non-loopback plaintext Telnet binds/peers when running
+    /// inside an encrypted overlay tunnel (`#13929 Q4` opt-in override).
+    #[arg(long, env = "ID_TELNET_ALLOW_ENCRYPTED_OVERLAY")]
+    pub telnet_allow_encrypted_overlay: bool,
+    /// Run the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes).
+    #[arg(long, env = "ID_TELNET_LINE_MODE")]
+    pub telnet_line_mode: bool,
+    /// Initial `roc-telnet` app ID selected for newly connected Telnet sessions.
+    #[arg(long, env = "ID_TELNET_APP")]
+    pub telnet_app: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]

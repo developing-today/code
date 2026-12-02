@@ -222,25 +222,57 @@ the value), and a `suffix` hook frame follows the outcome, before `end`. A
 replaced error produces no `error` frame at all.
 
 A hook entry declares exactly one action. `script` is the deterministic
-action above. `prompt` is the model-backed one (#1929 Approach C, first
-slice): the entry's `prompt` text is sent to the configured model provider
+action above. `prompt` is the model-backed one (#1929 Approach C): the
+entry's `prompt` text is sent to the configured model provider
 (`model.provider` and friends, resolved per request on the daemon, from
-the same settings for a local CLI run), with `effect` defaulting to
-`advise` — the only effect this slice implements; `ask`, `propose`,
-`apply` and `run` are refused at validation rather than silently
-downgraded. `@placeholders` in the prompt text — the built-ins `@result`,
-`@error`, `@diagnostic`, `@calls`, `@artifacts`, `@source`, plus the
-call's own placeholder values — are substituted JSON-encoded, as data,
-never as raw text. The provider's answer rides the hook frame as
-`advice`, with `model` and `provider` naming what answered; advice never
-transforms the result or the error, in any phase. When no provider is
-configured, or the provider errors, the frame instead carries
-`error: "advice unavailable: …"` and the run continues deterministically
-— a prompt hook can slow a run down by its timeout, but it cannot change
-or fail it. A per-hook `model` names the model to ask, in the
-provider/model namespace. Prompt hooks are declared in the same lists as
-script hooks — the config `hooks` entries and a call's `options.hooks` —
-and run in declaration order among them.
+the same settings for a local CLI run). `@placeholders` in the prompt
+text — the built-ins `@result`, `@error`, `@diagnostic`, `@calls`,
+`@artifacts`, `@source`, plus the call's own placeholder values — are
+substituted JSON-encoded, as data, never as raw text. A per-hook `model`
+names the model to ask, in the provider/model namespace. Prompt hooks are
+declared in the same lists as script hooks — the config `hooks` entries
+and a call's `options.hooks` — and run in declaration order among them,
+so a later hook sees what an earlier one applied.
+
+A prompt hook's `effect` says what its answer may do. Four effects are
+implemented, each only at the phases where it makes sense; any other
+effect, or an effect at a phase it is not allowed at, is refused at
+validation rather than silently downgraded:
+
+- **`advise`** (the default, any phase): the answer rides the hook frame
+  as `advice`, with `model` and `provider` naming what answered. Advice
+  never transforms the result or the error.
+- **`propose`** (`onSuccess` and `onError` only): the answer is a
+  proposed replacement for the outcome, carried in the frame as
+  `propose` beside the original and never applied. A JSON object reply
+  gives the proposal under its `propose` key; any other reply is the
+  proposal itself, a plain-text plan when it is not JSON.
+- **`ask`** (`before` only): a gate on a run that has not started. The
+  reply must be a JSON object with exactly one of `ask` (a question for
+  an operator, raised through the elicitation broker; an empty question
+  lets the run start) or `refuse` (a reason the run must not start). An
+  unanswered or declined question refuses the run, and the frame carries
+  the question as `ask` or the reason as `refuse`. Ask can stop a run but
+  never change its value.
+- **`apply`** (`onSuccess` and `onError` only): the reply must be a JSON
+  object `{"apply": <value>}`, and the value replaces what the caller
+  receives through the same path a script hook's apply takes — on
+  `onError` it replaces the error with a result — so the frame carries
+  `original` beside the change. A reply that is not that object applies
+  nothing and the frame records why.
+
+A key in a reply that its effect may not use (`apply` or `run` in a
+proposal, say) is dropped and named in the frame's `dropped`, never
+honoured. The `run` level of the autonomy dial is not built.
+
+No provider, a provider error, or an empty answer is a normal state for
+`advise`, `propose` and `apply`: the frame carries
+`error: "… unavailable: …"` and the run continues deterministically, so
+those hooks can slow a run down by their timeout but cannot fail it.
+`ask` is the deliberate exception: it is fail-closed, so a gate that
+cannot check (no provider, a provider error, an unparseable reply, no
+broker to put the question to) refuses the run, with the reason in the
+frame.
 
 Artifact **metadata** comes before `end`; artifact **bodies** come strictly
 after it. That is the whole point of the design, and it is step 5 of the

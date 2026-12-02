@@ -18,12 +18,12 @@ Its 311 parsed query records match the checked-in
 `pkgs/atlas-search/eval/fixtures/golden-311.json` field-for-field; the byte
 hashes differ due to serialization.
 
-| Arm | Dimension | Recall@10 | MRR | Evaluator seconds | Embedding/index evidence |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Qwen3-Embedding-0.6B, full | 1,024 | 156/311 | 0.2833 | 78.1 | Historical vector DB is no longer present; build duration, size and model revision were not retained. |
-| Qwen3-Embedding-0.6B, MRL | 384 | 139/311 | 0.2597 | 5.8 | Same historical run and vector table. |
-| Qwen3-Embedding-0.6B, MRL | 256 | 117/311 | 0.2267 | 4.2 | Same historical run and vector table. |
-| Snowflake Arctic Embed m-v2.0 control | 768 | 176/311 | 0.3618 | 164.9 | `vec-snowflake.db` is 416,645,120 bytes; historical embed log reports 36,010.8 seconds to embed 101,471 chunks. |
+| Arm                                   | Dimension | Recall@10 |    MRR | Evaluator seconds | Embedding/index evidence                                                                                        |
+| ------------------------------------- | --------: | --------: | -----: | ----------------: | --------------------------------------------------------------------------------------------------------------- |
+| Qwen3-Embedding-0.6B, full            |     1,024 |   156/311 | 0.2833 |              78.1 | Historical vector DB is no longer present; build duration, size and model revision were not retained.           |
+| Qwen3-Embedding-0.6B, MRL             |       384 |   139/311 | 0.2597 |               5.8 | Same historical run and vector table.                                                                           |
+| Qwen3-Embedding-0.6B, MRL             |       256 |   117/311 | 0.2267 |               4.2 | Same historical run and vector table.                                                                           |
+| Snowflake Arctic Embed m-v2.0 control |       768 |   176/311 | 0.3618 |             164.9 | `vec-snowflake.db` is 416,645,120 bytes; historical embed log reports 36,010.8 seconds to embed 101,471 chunks. |
 
 The historical raw summaries and provenance hashes are in
 [`supplements/historical-results.json`](supplements/historical-results.json).
@@ -66,4 +66,3 @@ recommendation still need their own measured rows.
   results are not a round-2 run.
 - Dated results table: partially documented here; new arm rows remain.
 - Recommendation: not made; no new same-pass data supports a decision.
-

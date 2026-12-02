@@ -281,7 +281,9 @@ class ConductorSilenceTests(unittest.TestCase):
         self.assertIn("IncompleteRead", result["evaluation"]["reason"])
         self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
 
-    def run_door_cmd(self, extra_args: list[str], env: dict) -> subprocess.CompletedProcess:
+    def run_door_cmd(
+        self, extra_args: list[str], env: dict
+    ) -> subprocess.CompletedProcess:
         cmd = [sys.executable, str(SCRIPT), "--now", NOW] + extra_args
         return subprocess.run(cmd, capture_output=True, text=True, env=env)
 

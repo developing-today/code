@@ -163,6 +163,10 @@ pub struct WorldRecord {
     /// snapshots off for this world alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshots: Option<SnapshotPolicy>,
+    /// Most bytes the world's directory may hold for it to wake
+    /// (#13748). `None`: no limit. See [`check_disk_limit`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_limit_bytes: Option<u64>,
 }
 
 /// The result of replaying a world the host file recorded live, when a
@@ -485,6 +489,17 @@ impl HostFile {
         Ok(())
     }
 
+    /// Set the most bytes `name`'s directory may hold for it to wake, or
+    /// lift the limit with `None` (#13748).
+    ///
+    /// # Errors
+    ///
+    /// Fails for a world this file does not record.
+    pub fn set_disk_limit(&mut self, name: &str, limit: Option<u64>) -> Result<()> {
+        self.record_mut(name)?.disk_limit_bytes = limit;
+        Ok(())
+    }
+
     /// Record the journal-bearing directory `root/name` as an asleep
     /// world adopted by `actor`.
     ///
@@ -676,6 +691,46 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     }
     census.worlds.sort_by(|a, b| a.name.cmp(&b.name));
     census
+}
+
+/// The bytes `root/name` holds on disk, counted as the census counts
+/// them (journal, modules and every other file), or `None` when the
+/// directory cannot be read.
+pub fn world_disk_bytes(root: &Path, name: &str) -> Option<u64> {
+    let inv = inventory(&root.join(name), WalkLimits::default()).ok()?;
+    Some(
+        inv.journal
+            .bytes
+            .saturating_add(inv.modules.bytes)
+            .saturating_add(inv.other.bytes),
+    )
+}
+
+/// Refuse to wake `name` while its directory holds more than its disk
+/// limit (#13748).
+///
+/// The host file's limit, against the bytes the census counts, is the
+/// one authority on a world's disk: no second counter can disagree with
+/// it. Over the limit a world may not wake, by a client or an operator
+/// start; a live world is never paused for it, since automation only
+/// sleeps an idle world, and it is refused at its next wake instead.
+///
+/// # Errors
+///
+/// Fails when the world has a limit and holds more than it, or holds an
+/// unreadable directory under one.
+pub fn check_disk_limit(root: &Path, name: &str, record: &WorldRecord) -> Result<()> {
+    let Some(limit) = record.disk_limit_bytes else {
+        return Ok(());
+    };
+    match world_disk_bytes(root, name) {
+        Some(bytes) if bytes <= limit => Ok(()),
+        Some(bytes) => bail!(
+            "world {name:?} holds {bytes} bytes on disk, over its limit of {limit}: \
+             raise or lift the limit (id host disk-limit) before it wakes"
+        ),
+        None => bail!("world {name:?} has a disk limit but its directory cannot be read"),
+    }
 }
 
 /// Actor recorded when a client's connection wakes an asleep world.
@@ -934,6 +989,20 @@ impl HostLifecycle {
         Ok(())
     }
 
+    /// Set or lift `name`'s disk limit, and save (#13748).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostLifecycle::set_pinned`].
+    pub fn set_disk_limit(&self, name: &str, limit: Option<u64>) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.set_disk_limit(name, limit)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
     /// The data root this host file describes.
     pub fn root(&self) -> &Path {
         &self.root
@@ -1012,6 +1081,9 @@ impl HostLifecycle {
                 bail!("world {name:?} wakes only when an operator starts it")
             }
             Some(LifecycleState::Asleep) => {
+                if let Some(record) = file.worlds.get(name) {
+                    check_disk_limit(&self.root, name, record)?;
+                }
                 self.record(file, name, LifecycleState::Live, WAKE_ON_CONNECT)?;
                 Ok(Admission::Woken)
             }
@@ -1089,7 +1161,14 @@ impl HostLifecycle {
                 check_transition(name, state, to)?;
                 bail!("world {name:?} is {state}, not {from}")
             }
-            Some(_) => self.record(&mut file, name, to, actor),
+            Some(_) => {
+                if to == LifecycleState::Live
+                    && let Some(record) = file.worlds.get(name)
+                {
+                    check_disk_limit(&self.root, name, record)?;
+                }
+                self.record(&mut file, name, to, actor)
+            }
         }
     }
 
@@ -1226,6 +1305,75 @@ pub struct WorldInspection {
     pub last_recovery: Option<RecoveryRecord>,
     /// The ceilings `id host run` replays and serves the world under.
     pub ceilings: HostCeilings,
+    /// The world's disk limit, when an operator set one (#13748).
+    pub disk_limit_bytes: Option<u64>,
+    /// The world holds more than its disk limit, so it may not wake.
+    pub over_disk_limit: bool,
+    /// The CPU and memory bounds the world runs under (#13748). `None`
+    /// when its journal does not parse or its requested profile cannot
+    /// be resolved, which the open would refuse too.
+    pub run_limits: Option<WorldRunLimits>,
+}
+
+/// The CPU and memory bounds one world runs under (#13748).
+///
+/// One authority sets them: the world's own requested execution profile,
+/// read from its journal, resolved beneath the host's runtime ceilings by
+/// the same [`WorldExecutionProfile::resolve`] the opener runs. The host
+/// keeps no second counter for CPU or memory, so the two cannot disagree.
+/// A request can only lower a bound, never raise it past the host's.
+///
+/// CPU is metered as Wasm fuel per guest call (and a CPU-seconds cap for
+/// a native worker), shared fairly between worlds by the guest burn
+/// scheduler; a world over a bound has that call refused, and the world
+/// stays live. Memory is the world's whole logical memory budget, whose
+/// over-limit charges are refused the same way.
+///
+/// [`WorldExecutionProfile::resolve`]: crate::world_limits::WorldExecutionProfile::resolve
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WorldRunLimits {
+    /// Wasm fuel per guest call; `None` in a build without the sandbox.
+    pub wasm_fuel: Option<u64>,
+    /// Wasm linear memory per instance, in bytes; `None` without the sandbox.
+    pub wasm_memory_bytes: Option<u64>,
+    /// CPU seconds per native worker.
+    pub native_cpu_seconds: u64,
+    /// Address space per native worker, in bytes.
+    pub native_memory_bytes: u64,
+    /// The world's whole logical memory budget, in bytes.
+    pub total_memory_bytes: u64,
+}
+
+impl WorldRunLimits {
+    /// The bounds `profile` resolves to beneath `hard`; `None` means the
+    /// world never asked, so every bound is the host's.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a requested bound that [`WorldExecutionProfile::validate`]
+    /// refuses.
+    ///
+    /// [`WorldExecutionProfile::validate`]: crate::world_limits::WorldExecutionProfile::validate
+    pub fn resolve(
+        profile: Option<crate::world_limits::WorldExecutionProfile>,
+        hard: RuntimeLimits,
+    ) -> Result<Self> {
+        let resolved = profile.unwrap_or_default().resolve(hard)?;
+        #[cfg(feature = "sandbox")]
+        let (wasm_fuel, wasm_memory_bytes) = (
+            Some(resolved.sandbox.fuel),
+            Some(u64::try_from(resolved.sandbox.memory_bytes)?),
+        );
+        #[cfg(not(feature = "sandbox"))]
+        let (wasm_fuel, wasm_memory_bytes) = (None, None);
+        Ok(Self {
+            wasm_fuel,
+            wasm_memory_bytes,
+            native_cpu_seconds: resolved.native.cpu_seconds,
+            native_memory_bytes: resolved.native.memory_bytes,
+            total_memory_bytes: resolved.total_memory_bytes,
+        })
+    }
 }
 
 /// The ceilings a [`Supervisor`] replays and serves every world under:
@@ -1328,6 +1476,9 @@ pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldIn
         .into_iter()
         .find(|row| row.name == name)
         .unwrap_or_default();
+    let run_limits = journal
+        .as_ref()
+        .and_then(|facts| WorldRunLimits::resolve(facts.execution_profile, host_limits().1).ok());
     Ok(WorldInspection {
         name: name.to_owned(),
         data_root: file.data_root.clone(),
@@ -1342,6 +1493,9 @@ pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldIn
         storage,
         last_recovery: record.last_recovery.clone(),
         ceilings: HostCeilings::host(),
+        disk_limit_bytes: record.disk_limit_bytes,
+        over_disk_limit: check_disk_limit(root, name, record).is_err(),
+        run_limits,
     })
 }
 
@@ -1361,6 +1515,7 @@ pub fn settings_body(file: &HostFile, world: &str) -> Result<serde_json::Value> 
         "state": record.state,
         "pinned": record.pinned,
         "wake": record.wake,
+        "disk_limit_bytes": record.disk_limit_bytes,
     }))
 }
 
@@ -1848,6 +2003,11 @@ impl Supervisor {
     /// names, and replay failures (the world stays asleep).
     pub async fn start(&mut self, name: &str, actor: &str) -> Result<OpenReport> {
         check_operator_actor(actor)?;
+        if let Some(record) = self.file.worlds.get(name)
+            && record.state == LifecycleState::Asleep
+        {
+            check_disk_limit(&self.root, name, record)?;
+        }
         let at_secs = now_secs();
         self.file
             .transition(name, LifecycleState::Live, actor, at_secs)?;
@@ -1918,6 +2078,19 @@ impl Supervisor {
     pub fn set_pinned(&mut self, name: &str, pinned: bool) -> Result<()> {
         let mut next = self.file.clone();
         next.set_pinned(name, pinned)?;
+        next.save(&self.root)?;
+        self.file = next;
+        Ok(())
+    }
+
+    /// Set or lift `name`'s disk limit, and save (#13748).
+    ///
+    /// # Errors
+    ///
+    /// As [`Supervisor::set_pinned`].
+    pub fn set_disk_limit(&mut self, name: &str, limit: Option<u64>) -> Result<()> {
+        let mut next = self.file.clone();
+        next.set_disk_limit(name, limit)?;
         next.save(&self.root)?;
         self.file = next;
         Ok(())
@@ -2781,6 +2954,74 @@ mod tests {
     }
 
     #[test]
+    fn a_world_over_its_disk_limit_does_not_wake() {
+        // Oracle (#13748): over its disk limit a world wakes neither for a
+        // client nor for an operator start; a live world that grows past
+        // it is never paused, only refused at its next wake; raising or
+        // lifting the limit lets it wake again.
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 100]).unwrap();
+        let host = HostLifecycle::open(root.path()).unwrap();
+        let bytes = world_disk_bytes(root.path(), "w").unwrap();
+        assert!(bytes >= 100, "{bytes}");
+        assert_eq!(world_disk_bytes(root.path(), "nobody"), None);
+
+        host.set_disk_limit("w", Some(bytes - 1)).unwrap();
+        let refused = host.admit_wake("w").unwrap_err().to_string();
+        assert!(refused.contains("over its limit"), "{refused}");
+        let refused = host
+            .operator_transition("w", LifecycleState::Asleep, LifecycleState::Live, actor())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("over its limit"), "{refused}");
+        assert_eq!(host.state("w"), Some(LifecycleState::Asleep));
+        let seen = inspect_world(root.path(), &host.snapshot(), "w").unwrap();
+        assert!(seen.over_disk_limit);
+        assert_eq!(seen.disk_limit_bytes, Some(bytes - 1));
+        assert_eq!(
+            settings_body(&host.snapshot(), "w").unwrap()["disk_limit_bytes"],
+            bytes - 1
+        );
+
+        host.set_disk_limit("w", Some(bytes)).unwrap();
+        assert!(
+            !inspect_world(root.path(), &host.snapshot(), "w")
+                .unwrap()
+                .over_disk_limit
+        );
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::Woken);
+        std::fs::write(root.path().join("w").join("more.bin"), [7u8; 10]).unwrap();
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::AlreadyLive);
+        assert_eq!(host.state("w"), Some(LifecycleState::Live));
+        host.record_closed("w").unwrap();
+        assert!(host.admit_wake("w").is_err());
+
+        host.set_disk_limit("w", None).unwrap();
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::Woken);
+        let text = std::fs::read_to_string(HostFile::path_for(root.path())).unwrap();
+        assert!(!text.contains("disk_limit"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_operator_start_is_refused_over_the_disk_limit() {
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 10]).unwrap();
+        let mut sup = Supervisor::open(root.path()).await.unwrap();
+        sup.set_disk_limit("w", Some(9)).unwrap();
+        let refused = format!("{:#}", sup.start("w", actor()).await.unwrap_err());
+        assert!(refused.contains("over its limit"), "{refused}");
+        assert_eq!(sup.file().worlds["w"].state, LifecycleState::Asleep);
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().worlds["w"].disk_limit_bytes,
+            Some(9)
+        );
+        sup.set_disk_limit("w", None).unwrap();
+        sup.start("w", actor()).await.unwrap();
+        assert_eq!(sup.file().worlds["w"].state, LifecycleState::Live);
+        sup.shutdown().await.unwrap();
+    }
+
+    #[test]
     fn idle_close_never_sleeps_a_pinned_world() {
         // Oracle (#13748): auto-sleep honours operator pins. A pinned
         // world the hub closes stays recorded live, so a restart reopens
@@ -2881,6 +3122,73 @@ mod tests {
 
         assert!(inspect_world(root.path(), &file, "nobody").is_err());
         assert!(!HostFile::path_for(root.path()).exists());
+    }
+
+    #[test]
+    fn inspect_reads_cpu_and_memory_limits_from_the_worlds_own_request() {
+        // #13748: CPU and memory have one authority, the world's journaled
+        // execution profile resolved under the host's ceilings, so inspect
+        // reads it rather than keep a counter of its own.
+        use crate::world::JournalEntry;
+        use crate::world_limits::WorldExecutionProfile;
+        let root = data_root_with(&["plain", "asked", "invalid"]);
+        let line = |entry: &JournalEntry| serde_json::to_string(entry).unwrap();
+        let journal = |name: &str, profiles: &[WorldExecutionProfile]| {
+            let mut text = line(&JournalEntry::Created {
+                world_id: name.to_owned(),
+                version: crate::world::JOURNAL_VERSION,
+            });
+            text.push('\n');
+            for profile in profiles {
+                text.push_str(&line(&JournalEntry::ExecutionProfile { profile: *profile }));
+                text.push('\n');
+            }
+            std::fs::write(root.path().join(name).join(JOURNAL_FILE), text).unwrap();
+        };
+        let hard = RuntimeLimits::default();
+        let earlier = WorldExecutionProfile {
+            total_memory_bytes: Some(1 << 30),
+            ..WorldExecutionProfile::default()
+        };
+        let latest = WorldExecutionProfile {
+            total_memory_bytes: Some(1 << 20),
+            native_cpu_seconds: Some(1),
+            ..WorldExecutionProfile::default()
+        };
+        journal("plain", &[]);
+        journal("asked", &[earlier, latest]);
+        journal(
+            "invalid",
+            &[WorldExecutionProfile {
+                native_cpu_seconds: Some(0),
+                ..WorldExecutionProfile::default()
+            }],
+        );
+        let file = HostFile::rebuild(root.path()).unwrap();
+
+        let plain = inspect_world(root.path(), &file, "plain").unwrap();
+        assert_eq!(plain.journal.unwrap().execution_profile, None);
+        let limits = plain.run_limits.unwrap();
+        assert_eq!(limits.total_memory_bytes, hard.total_memory_bytes);
+        assert_eq!(limits.native_cpu_seconds, hard.native.cpu_seconds);
+
+        let asked = inspect_world(root.path(), &file, "asked").unwrap();
+        assert_eq!(asked.journal.unwrap().execution_profile, Some(latest));
+        let limits = asked.run_limits.unwrap();
+        assert_eq!(limits.total_memory_bytes, 1 << 20);
+        assert_eq!(limits.native_cpu_seconds, 1);
+        assert_eq!(limits.native_memory_bytes, hard.native.memory_bytes);
+        assert_eq!(
+            limits,
+            WorldRunLimits::resolve(Some(latest), hard).unwrap(),
+            "inspect resolves exactly as the opener does"
+        );
+
+        // A request the opener would refuse resolves to nothing, not to
+        // the host's ceilings.
+        let invalid = inspect_world(root.path(), &file, "invalid").unwrap();
+        assert!(invalid.journal.unwrap().execution_profile.is_some());
+        assert_eq!(invalid.run_limits, None);
     }
 
     /// Leave `name` as a killed host would: recorded live, nothing held.
@@ -3255,6 +3563,7 @@ mod tests {
                     error: (entries % 2 == 1).then(|| "replay failed".to_owned()),
                 }),
                 snapshots: None,
+                disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),

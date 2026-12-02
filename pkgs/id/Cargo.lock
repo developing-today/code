@@ -5267,6 +5267,9 @@ dependencies = [
  "id-directory",
  "id-events",
  "id-groups",
+ "id-platform-gemini",
+ "id-platform-gopher",
+ "id-platform-html",
  "id-store",
  "id-sync",
  "id-web",
@@ -5657,6 +5660,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "id",
+ "id-caps",
+ "id-core",
  "id-worlds",
  "iroh",
  "iroh-blobs",

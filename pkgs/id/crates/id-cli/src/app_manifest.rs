@@ -115,6 +115,7 @@ pub struct AppManifest {
     pub capabilities: Option<Capabilities>,
     #[serde(default)]
     pub resources: Option<Resources>,
+    /// Optional multi-platform support and purity declarations (`[platforms]`).
     #[serde(default)]
     pub platforms: Option<Platforms>,
 }

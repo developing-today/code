@@ -11,8 +11,8 @@ name: cf-worker versions release
 # their U6 slices add scoped triggers.
 #
 # Other workers already have bespoke release workflows (message-bridge,
-# voice-line, muse-agent-handoff, desktop-commander,
-# developing-today-backup, pm-console-edge, decision-events). U6 moves
+# voice-line, muse-agent-handoff, desktop-commander, pm-console-edge,
+# decision-events). U6 moves
 # non-PM Workers onto an automatic, fail-closed main-push path one at a
 # time; this manual workflow remains the controlled rollback surface.
 #
@@ -71,6 +71,7 @@ on:
           - fleet-git-rehost
           - lab-ops-hub
           - cf-container-hello
+          - developing-today-backup
           - pm-dispatch-hosted
           - fleet-conductor-hosted
       operation:
@@ -111,6 +112,10 @@ on:
       CLOUDFLARE_API_TOKEN:
         required: false
       CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      BACKUP_WORKER_BEARER:
+        required: false
+      BACKUP_WEBHOOK_SECRET:
         required: false
 
 permissions:
@@ -233,6 +238,11 @@ jobs:
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker=""
               version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
+            developing-today-backup)
+              dir="infra/github-backup/worker"; build="npm test"
+              health_url="https://developing-today-backup.developing-today.workers.dev/health"
+              health_marker="ok"
+              version_url="https://developing-today-backup.developing-today.workers.dev/version" ;;
             pm-dispatch-hosted)
               dir="pm-stack/dispatch-hosted"; build=""
               health_url="https://pm-dispatch-hosted.developing-today.workers.dev/health"
@@ -298,6 +308,7 @@ jobs:
           python3 scripts/tests/test_cold_store_auto_release.py
           python3 scripts/tests/test_fleet_git_rehost_auto_release.py
           python3 scripts/tests/test_cf_container_hello_auto_release.py
+          python3 scripts/tests/test_developing_today_backup_auto_release.py
       - name: Upload, deploy, and health-gate the version
         id: deploy
         if: steps.secrets.outputs.ready == 'true'
@@ -311,19 +322,38 @@ jobs:
           HEALTH_URL: ${{ steps.row.outputs.health_url }}
           HEALTH_MARKER: ${{ steps.row.outputs.health_marker }}
           VERSION_URL: ${{ steps.row.outputs.version_url }}
+          BACKUP_WORKER_BEARER: ${{ secrets.BACKUP_WORKER_BEARER }}
+          BACKUP_WEBHOOK_SECRET: ${{ secrets.BACKUP_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
           previous="$("$WRANGLER_BIN" deployments list 2>/dev/null \
             | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' \
             | head -n 1 || true)"
           if [ "$OPERATION" = "deploy" ] && [ "$WORKER" != "pm-dispatch-hosted" ] && [ -n "$previous" ]; then
-            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+            release_args=(
               --worker "$WORKER" \
               --commit "$GITHUB_SHA" \
               --health-url "$VERSION_URL" \
               --wrangler-bin "$WRANGLER_BIN" \
               --curl-bin "$(command -v curl)" \
               --github-output "$GITHUB_OUTPUT"
+            )
+            if [ "$WORKER" = "developing-today-backup" ]; then
+              test -n "$BACKUP_WORKER_BEARER"
+              test -n "$BACKUP_WEBHOOK_SECRET"
+              secret_file="$RUNNER_TEMP/developing-today-backup-secrets.json"
+              trap 'rm -f "$secret_file"' EXIT
+              node --input-type=module -e '
+                import { writeFileSync } from "node:fs";
+                writeFileSync(process.argv[1], JSON.stringify({
+                  DRAIN_BEARER: process.env.BACKUP_WORKER_BEARER,
+                  GITHUB_WEBHOOK_SECRET: process.env.BACKUP_WEBHOOK_SECRET,
+                }), { mode: 0o600 });
+              ' "$secret_file"
+              release_args+=(--secrets-file "$secret_file")
+              release_args+=(--version-checker "$GITHUB_WORKSPACE/infra/github-backup/worker/release-version.mjs")
+            fi
+            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" "${release_args[@]}"
             exit 0
           fi
           if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -n "$previous" ]; then
@@ -392,7 +422,22 @@ jobs:
             # previous version to preserve and versions upload cannot create it.
             # Bootstrap directly, then require the exact SHA on /version.
             deploy_log="$RUNNER_TEMP/deploy.log"
-            "$WRANGLER_BIN" deploy --var "VERSION:${GITHUB_SHA}" | tee "$deploy_log"
+            deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")
+            if [ "$WORKER" = "developing-today-backup" ]; then
+              test -n "$BACKUP_WORKER_BEARER"
+              test -n "$BACKUP_WEBHOOK_SECRET"
+              secret_file="$RUNNER_TEMP/developing-today-backup-secrets.json"
+              trap 'rm -f "$secret_file" "$deploy_log"' EXIT
+              node --input-type=module -e '
+                import { writeFileSync } from "node:fs";
+                writeFileSync(process.argv[1], JSON.stringify({
+                  DRAIN_BEARER: process.env.BACKUP_WORKER_BEARER,
+                  GITHUB_WEBHOOK_SECRET: process.env.BACKUP_WEBHOOK_SECRET,
+                }), { mode: 0o600 });
+              ' "$secret_file"
+              deploy_args+=(--secrets-file "$secret_file")
+            fi
+            "$WRANGLER_BIN" "${deploy_args[@]}" | tee "$deploy_log"
             version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deploy_log" | tail -n 1 || true)"
             if [ -z "$version_id" ]; then
               echo "wrangler deploy printed no version id" >&2

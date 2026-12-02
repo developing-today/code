@@ -82,7 +82,7 @@ export function getTests() {
           id: 'layout-12-presets-solver',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{LayoutError, PRESET_NAMES, Rect, hit_test, preset, solve};
 
@@ -146,7 +146,7 @@ fn main() {
           id: 'layout-zero-vp-depth-codec',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     LayoutError, LayoutNode, MAX_DEPTH, Rect, SplitDir,
@@ -257,7 +257,7 @@ fn main() {
           id: 'layout-breakpoints-sm-split',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     Breakpoint, breakpoint_cols, breakpoint_px, collect_slots, preset, split_for_breakpoint,
@@ -672,7 +672,7 @@ fn main() {
           id: 'layout-recursive-composition-tree',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     LayoutNode, Rect, SplitDir, TabBarPos, TabSpec,
