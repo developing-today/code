@@ -6,6 +6,7 @@ import { ActionsStore, type NewAction } from "./actions.ts";
 import { effectiveStandingAuto } from "./tier-items.ts";
 import { CommentsStore } from "./comments.ts";
 import { PromptsStore } from "./prompts.ts";
+import { fleetPromptEnqueuer } from "./prompt-queue.ts";
 import { ViewsStore } from "./views.ts";
 import { EventsStore, emitEvent } from "./events.ts";
 import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
@@ -81,6 +82,10 @@ export const cfg = loadConfig();
 export const dashboardResponseWithinDeadline = createDashboardResponseDeadline({ persistDir: cfg.lastGoodDir });
 export const promptsStore = new PromptsStore(cfg.promptsFile);
 export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttachmentsDir);
+/** #10032 S1: null leaves submissions stored only (PM_AGG_PROMPT_QUEUE unset). */
+export const promptEnqueuer = cfg.promptQueue
+  ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
+  : null;
 export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);

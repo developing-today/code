@@ -32,6 +32,10 @@ fn fleet(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
         "FLEET_OPENCHAMBER_ENDPOINT",
         "FLEET_ID_ENDPOINT",
         "FLEET_MCPX_ENDPOINT",
+        "OPENCODE_AUTH_FILE",
+        "ID_WORLD_ADMIN_TOKEN",
+        "ID_WORLD_CAPABILITY",
+        "MCPX_TRANSPORT_BEARER_TOKEN",
     ] {
         command.env_remove(var);
     }
@@ -179,6 +183,7 @@ fn raw_refuses_remote_without_opt_in_and_never_prints_the_body() {
             "--method",
             "put",
             "--dry-run",
+            "--no-auth",
         ],
         &[],
     );
@@ -189,5 +194,146 @@ fn raw_refuses_remote_without_opt_in_and_never_prints_the_body() {
         "{text}"
     );
     assert!(text.contains("body: 11 bytes"), "{text}");
+    assert!(text.contains("auth: none"), "{text}");
     assert!(!text.contains("secret-body"));
+}
+
+const CANARY: &str = "canary-41d9-not-a-real-secret";
+
+#[test]
+fn credentials_are_per_tool_and_never_printed() {
+    let dir = scratch("creds");
+    let auth_file = dir.join("oc.json");
+    fs::write(&auth_file, format!("{{\"password\":\"{CANARY}\"}}")).unwrap();
+    let auth_path = auth_file.to_str().unwrap();
+    let envs = [
+        ("OPENCODE_AUTH_FILE", auth_path),
+        ("ID_WORLD_ADMIN_TOKEN", CANARY),
+        ("MCPX_TRANSPORT_BEARER_TOKEN", CANARY),
+    ];
+    let mut outputs = Vec::new();
+
+    // OpenCode: basic from its own file, shown by source only.
+    let out = fleet(
+        &dir,
+        &["opencode", "raw", "--raw-path", "/x", "--dry-run"],
+        &envs,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains(&format!("auth: authorization (basic from {auth_path})")),
+        "{}",
+        stdout(&out)
+    );
+    outputs.push(out);
+    let out = fleet(&dir, &["opencode", "endpoint"], &envs);
+    assert!(
+        stdout(&out).contains("credential: basic from"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(stdout(&out).contains("(present)"), "{}", stdout(&out));
+    outputs.push(out);
+
+    // OpenChamber: nothing, whatever else is set.
+    let ep = ["--endpoint", "http://127.0.0.1:1"];
+    let out = fleet(
+        &dir,
+        &[
+            "openchamber",
+            "raw",
+            ep[0],
+            ep[1],
+            "--raw-path",
+            "/x",
+            "--dry-run",
+        ],
+        &envs,
+    );
+    assert!(stdout(&out).contains("auth: none"), "{}", stdout(&out));
+    outputs.push(out);
+
+    // ID: no admin authority unless --admin asks for it.
+    let out = fleet(
+        &dir,
+        &["id", "raw", ep[0], ep[1], "--raw-path", "/x", "--dry-run"],
+        &envs,
+    );
+    assert!(stdout(&out).contains("auth: none"), "{}", stdout(&out));
+    outputs.push(out);
+    let out = fleet(
+        &dir,
+        &[
+            "id",
+            "raw",
+            ep[0],
+            ep[1],
+            "--raw-path",
+            "/x",
+            "--admin",
+            "--dry-run",
+        ],
+        &envs,
+    );
+    assert!(
+        stdout(&out).contains("auth: x-world-admin-token (admin token from ID_WORLD_ADMIN_TOKEN)"),
+        "{}",
+        stdout(&out)
+    );
+    outputs.push(out);
+    let out = fleet(
+        &dir,
+        &["id", "raw", ep[0], ep[1], "--raw-path", "/x", "--admin"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("ID_WORLD_ADMIN_TOKEN"),
+        "{}",
+        stderr(&out)
+    );
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "raw",
+            "--raw-path",
+            "/x",
+            "--admin",
+            "--dry-run",
+        ],
+        &envs,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    outputs.push(out);
+
+    // mcpx: bearer from its own env var.
+    let out = fleet(
+        &dir,
+        &["mcpx", "raw", ep[0], ep[1], "--raw-path", "/x", "--dry-run"],
+        &envs,
+    );
+    assert!(
+        stdout(&out).contains("auth: authorization (bearer from MCPX_TRANSPORT_BEARER_TOKEN)"),
+        "{}",
+        stdout(&out)
+    );
+    outputs.push(out);
+
+    // A missing OpenCode source is a named refusal before anything is sent.
+    let missing = dir.join("absent.json");
+    let out = fleet(
+        &dir,
+        &["opencode", "raw", "--raw-path", "/x"],
+        &[("OPENCODE_AUTH_FILE", missing.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("absent.json"), "{}", stderr(&out));
+
+    for out in &outputs {
+        assert!(
+            !stdout(out).contains(CANARY) && !stderr(out).contains(CANARY),
+            "canary leaked"
+        );
+    }
 }
