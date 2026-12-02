@@ -99,12 +99,15 @@ id host list    /var/lib/id-primary/.id-worlds
 id host stop    /var/lib/id-primary/.id-worlds lobby --actor alice
 id host start   /var/lib/id-primary/.id-worlds lobby --actor alice
 id host pin     /var/lib/id-primary/.id-worlds lobby
+id host disk-limit /var/lib/id-primary/.id-worlds lobby 10737418240
 id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.idworld
 ```
 
 - **Start:** opens an asleep world whatever its wake mode is.
 - **Stop:** records the world asleep and drains it. Sessions still attached see the world close.
 - **Archive and restore:** follow the lifecycle. A live world is stopped before it is archived, and an archived world is restored before it starts.
+- **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
+- **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
 - **Export:** the node writes the file itself, with the host key at `.id-worlds/host.key`. The path must be one the service may write, such as its state directory.
 - **Restart:** worlds recorded live are reopened after a restart, and a world that fails replay fails the start loudly.
 

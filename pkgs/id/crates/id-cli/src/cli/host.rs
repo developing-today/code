@@ -151,6 +151,22 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Set the most bytes a world's directory may hold for it to wake, or
+    /// lift the limit with `off` (#13748). Over its limit a world wakes
+    /// neither for a client nor for `id host start`; a live world is not
+    /// paused, only refused at its next wake. Reaches the host file as
+    /// `pin` does.
+    DiskLimit {
+        /// The data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The limit in bytes, or `off`.
+        limit: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the host's export signing key (64 hex digits), creating
     /// `host.key` in the data root, readable by its owner alone, when it
     /// is missing. Give this to whoever restores this host's exports.

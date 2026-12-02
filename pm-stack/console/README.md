@@ -219,10 +219,21 @@ quiet or coming back, or something new waiting, draws it again.
 The edge answers that screen itself, so it is there with every machine
 away. Served straight from a machine, the machine answers with itself.
 
-One machine can report today: the one the tunnel leads to, whose key is
-the only one the edge takes reports under. Enrolling another under its
-own key, and sending each action to a machine that can do it, are not
-built.
+The machine the tunnel leads to reports first: the edge learns its key
+through the tunnel. Another machine is enrolled from the screen:
+**Enroll another machine** mints a code, used once and good for fifteen
+minutes, and shows the settings to start that machine's console with
+(`PM_CONSOLE_EDGE_URL` and `PM_CONSOLE_ENROLL_CODE`). Started with them,
+the console enrolls its own key with the code before its first report,
+and from then on the edge takes its reports under that key and lists it
+by name. Up to eight machines may be enrolled beside the first. Each
+machine has **Remove**: its reports are turned away from then on and
+nothing more is sent to it; enrolling it again takes a new code.
+
+An action goes only to a machine that says it can do it. The tunnel
+machine is asked directly; another takes what waits for it with its
+next report. When no machine says it can do a kind, the edge says so at
+once.
 
 ### Platform
 
@@ -588,6 +599,7 @@ the route if the console does not come up with its sign-in settings.
 | `PM_CONSOLE_DEVICES_FILE`                                 | `~/.local/state/pm-console/devices.json`           | Linked phones (hashes of their tokens)                |
 | `PM_CONSOLE_EDGE_URL`                                     | unset (reports to nobody)                          | The public address the edge answers on, `https://`    |
 | `PM_CONSOLE_EDGE_KEY_FILE`, `PM_CONSOLE_EDGE_DONE_FILE`   | `edge-key.json`, `edge-done.json` in the state dir | This host's signing key; what it ran for the edge     |
+| `PM_CONSOLE_ENROLL_CODE`                                  | unset                                              | A code from Machines, to enroll this machine's key once |
 | `PM_CONSOLE_MACHINE`                                      | the host's own name                                | What this machine is called where machines are listed |
 | `PM_CONSOLE_REPO`, `PM_CONSOLE_QUEUE`                     | `developing-today/code`, `repo-health-code-pilot`  | What it operates on                                   |
 

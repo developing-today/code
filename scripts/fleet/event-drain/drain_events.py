@@ -74,8 +74,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -147,20 +145,43 @@ class TursoStore:
                 stmt["args"] = s["args"]
             requests.append({"type": "execute", "stmt": stmt})
         requests.append({"type": "close"})
-        req = urllib.request.Request(
-            f"{self.url}/v2/pipeline",
-            data=json.dumps({"requests": requests}).encode(),
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
+        # The installed Muse detector reaches this same gateway with curl;
+        # Python urllib is rejected by Cloudflare's bot screen (HTTP 403 /
+        # error 1010) even though the endpoint, token, and SQL are valid.
+        # Feed the curl config over stdin so the bearer token and request body
+        # stay out of argv and disk, matching the fleet monitor's Turso client.
+        body = json.dumps({"requests": requests})
+        config = "\n".join(
+            [
+                f'url = "{self.url}/v2/pipeline"',
+                'request = "POST"',
+                f'header = "Authorization: Bearer {self.token}"',
+                'header = "Content-Type: application/json"',
+                f"data = {json.dumps(body)}",
+                "fail",
+                "silent",
+                "show-error",
+                "max-time = 60",
+            ]
         )
         try:
-            with urllib.request.urlopen(req, timeout=60) as res:
-                out = json.loads(res.read().decode())
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+            res = subprocess.run(
+                ["curl", "--config", "-"],
+                input=config,
+                capture_output=True,
+                text=True,
+                timeout=65,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
             raise StoreError(f"turso pipeline failed: {exc}") from exc
+        if res.returncode != 0:
+            raise StoreError(
+                f"turso pipeline failed: {(res.stderr or 'curl failed')[:200]}"
+            )
+        try:
+            out = json.loads(res.stdout)
+        except ValueError as exc:
+            raise StoreError("turso pipeline returned malformed JSON") from exc
         results = out.get("results") if isinstance(out, dict) else None
         if not isinstance(results, list):
             raise StoreError(

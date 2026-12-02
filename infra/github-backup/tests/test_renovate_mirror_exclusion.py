@@ -22,7 +22,10 @@ def mirror_repositories():
         node
         for node in tree.body
         if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "FLEET_REPOS" for target in node.targets)
+        and any(
+            isinstance(target, ast.Name) and target.id == "FLEET_REPOS"
+            for target in node.targets
+        )
     )
     source_repositories = ast.literal_eval(assignment.value)
     return {
@@ -37,7 +40,9 @@ class RenovateMirrorExclusionTests(unittest.TestCase):
         rules = config.get("packageRules", [])
         exclusions = [rule for rule in rules if "matchRepositories" in rule]
 
-        self.assertEqual(len(exclusions), 1, "one mirror-scoped exclusion rule is required")
+        self.assertEqual(
+            len(exclusions), 1, "one mirror-scoped exclusion rule is required"
+        )
         rule = exclusions[0]
         self.assertEqual(set(rule["matchRepositories"]), mirror_repositories())
         self.assertIs(rule.get("enabled"), False)

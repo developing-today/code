@@ -80,13 +80,19 @@ class DeployPathsStampVersion(unittest.TestCase):
             WORKFLOW,
         )
         self.assertIsNotNone(
-            m, "the shared release row does not select cf-container-hello health/version endpoints"
+            m,
+            "the shared release row does not select cf-container-hello health/version endpoints",
         )
-        self.assertIn('bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"', WORKFLOW)
+        self.assertIn(
+            'bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"',
+            WORKFLOW,
+        )
         self.assertIn('--commit "$GITHUB_SHA"', WORKFLOW)
 
     def test_shared_release_helper_stamps_the_merge_sha(self):
-        helper_path = PKG.parent.parent / ".github" / "scripts" / "cf-worker-version-release.sh"
+        helper_path = (
+            PKG.parent.parent / ".github" / "scripts" / "cf-worker-version-release.sh"
+        )
         helper = helper_path.read_text()
         self.assertIn('--var "VERSION:$commit"', helper)
 

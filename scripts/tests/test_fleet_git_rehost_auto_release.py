@@ -38,14 +38,20 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
         shared = SHARED.read_text()
         package = json.loads(PACKAGE.read_text())
         self.assertIn("workflow_call:", shared)
-        self.assertIn('fleet-git-rehost)\n              dir="infra/github-backup/rehost/worker"; build="npm test"', shared)
+        self.assertIn(
+            'fleet-git-rehost)\n              dir="infra/github-backup/rehost/worker"; build="npm test"',
+            shared,
+        )
         self.assertIn('version_url="https://git.security.cab/version"', shared)
         self.assertIn("cf-worker-version-release.sh", shared)
         self.assertEqual(package["scripts"]["test"], "node --test test/*.test.mjs")
 
     def test_backup_publisher_remains_separate_from_worker_deployment(self):
         self.assertIn("rehost_publish_all.py", PUBLISHER.read_text())
-        self.assertIn("rehost_publish_all.py --bucket fleet-git-rehost", HOSTED_PUBLISHER.read_text())
+        self.assertIn(
+            "rehost_publish_all.py --bucket fleet-git-rehost",
+            HOSTED_PUBLISHER.read_text(),
+        )
         auto = AUTO.read_text()
         self.assertNotIn('"infra/github-backup/bin/**"', auto)
 
@@ -55,7 +61,9 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("Direct Worker deployment is disabled", guard)
         self.assertIn(".github/workflows/fleet-git-rehost-deploy.yml", guard)
         self.assertIn("worker/deploy.sh --dry-run", README.read_text())
-        self.assertIn("Worker code releases automatically from main", RUNBOOK.read_text())
+        self.assertIn(
+            "Worker code releases automatically from main", RUNBOOK.read_text()
+        )
 
 
 if __name__ == "__main__":

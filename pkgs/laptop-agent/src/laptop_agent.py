@@ -456,7 +456,10 @@ def _files_mint_delegation(body):
     ).digest()
     capability = ".".join(
         part.decode("ascii").rstrip("=")
-        for part in (base64.urlsafe_b64encode(payload), base64.urlsafe_b64encode(signature))
+        for part in (
+            base64.urlsafe_b64encode(payload),
+            base64.urlsafe_b64encode(signature),
+        )
     )
     return {"capability": capability, "expires_at": expires_at}
 
@@ -491,7 +494,9 @@ def _files_delegation_claims(capability):
         return None, "invalid capability claims"
     if claims["v"] != 1:
         return None, "unsupported capability version"
-    if not isinstance(claims["expires_at"], int) or isinstance(claims["expires_at"], bool):
+    if not isinstance(claims["expires_at"], int) or isinstance(
+        claims["expires_at"], bool
+    ):
         return None, "invalid capability expiry"
     if claims["expires_at"] <= int(time.time()):
         return None, "capability expired"
@@ -2216,8 +2221,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _files_mode_ok(body.get("mode")):
             return None, "mode must be an integer in 0..0o7777"
         if any(
-            body.get(key) != claims[key]
-            for key in ("path", "sha256", "size", "mode")
+            body.get(key) != claims[key] for key in ("path", "sha256", "size", "mode")
         ):
             return None, "capability scope mismatch"
         return claims, None
