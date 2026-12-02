@@ -89,13 +89,20 @@ class LabelRef:
 
 @dataclass(frozen=True)
 class IssueRef:
-    """Lightweight reference to a related issue (blocker, dependent, parent, child)."""
+    """Lightweight reference to a related issue (blocker, dependent, parent, child).
+
+    Carries the endpoint's `labels` so planners and the executor can evaluate the
+    hard safety-stop / review guards on the SPECIFIC endpoint an action acts on —
+    including CLOSED endpoints (closed sub-issues, closed blockers) that never
+    appear as full `IssueNode`s in an open-issues snapshot.
+    """
 
     id: str
     number: int
     state: str
     title: str = ""
     closed_at: str | None = None
+    labels: list[str] = field(default_factory=list)
 
     @property
     def is_open(self) -> bool:
@@ -105,6 +112,10 @@ class IssueRef:
     def is_closed(self) -> bool:
         return self.state.upper() == "CLOSED"
 
+    @property
+    def label_set(self) -> frozenset[str]:
+        return frozenset(self.labels)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -112,6 +123,7 @@ class IssueRef:
             "state": self.state,
             "title": self.title,
             "closed_at": self.closed_at,
+            "labels": list(self.labels),
         }
 
     @classmethod
@@ -124,6 +136,9 @@ class IssueRef:
             state=str(obj.get("state") or "OPEN").upper(),
             title=str(obj.get("title") or ""),
             closed_at=obj.get("closed_at") or obj.get("closedAt"),
+            labels=[
+                str(x) for x in _require_list(obj.get("labels"), "IssueRef.labels")
+            ],
         )
 
 

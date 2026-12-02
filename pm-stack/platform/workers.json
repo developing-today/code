@@ -219,10 +219,10 @@
       "does": "The webhook half of the GitHub mirrors: tells the mirrors what changed so they stay fresh.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "github-backup-worker-release.yml",
+      "workflow": "cf-worker-versions-release.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "f16383638f51bf448b9236796ba765bd27651199"
     },
     {
       "name": "fleet-git-rehost",

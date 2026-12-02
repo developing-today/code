@@ -14,6 +14,7 @@ from .models import (
     AuditRecord,
     ExecutionOutcome,
     GraphSnapshot,
+    IssueRef,
     PlannedAction,
     SafetyDecision,
     utc_now_iso,
@@ -24,6 +25,7 @@ from .safety import (
     SafetyStopError,
     combine_safety_decisions,
     evaluate_issue_safety,
+    evaluate_ref_safety,
     reject_projects_v2_operation,
     validate_batch_size,
     validate_cooldown_minutes,
@@ -60,6 +62,62 @@ _CO_ENDPOINT_PARAM_KEYS: tuple[str, ...] = (
     "sub_issue",
     "previous_parent",
 )
+
+
+def _evaluate_co_endpoints(
+    snapshot: GraphSnapshot,
+    ref_by_number: dict[int, IssueRef],
+    act: PlannedAction,
+    *,
+    now_utc: datetime,
+    cooldown_minutes: int,
+    allow_user_escalated_override: bool,
+) -> list[SafetyDecision]:
+    """Evaluate safety for every co-endpoint a mutating action acts on.
+
+    A co-endpoint is resolved to its full `IssueNode` when the snapshot has one
+    (ANY state — a CLOSED endpoint's labels stop a mutation exactly like an open
+    one's), and otherwise to the `IssueRef` carried on some node's relation list,
+    whose labels are evaluated with `evaluate_ref_safety`. This is the executor's
+    defense-in-depth twin of the planners' per-endpoint evaluation: no mutating
+    action executes against a protected endpoint even if its planner-supplied
+    safety decision never looked at that endpoint.
+    """
+    decisions: list[SafetyDecision] = []
+    checked: set[int] = {act.issue_number}
+    for param_key in _CO_ENDPOINT_PARAM_KEYS:
+        raw_co = act.params.get(param_key)
+        if raw_co is None or isinstance(raw_co, bool):
+            continue
+        try:
+            co_num = int(raw_co)
+        except (TypeError, ValueError):
+            continue
+        if co_num in checked:
+            continue
+        checked.add(co_num)
+        co_issue = snapshot.get_issue(co_num)
+        if co_issue is not None:
+            decisions.append(
+                evaluate_issue_safety(
+                    co_issue,
+                    act.action_type,
+                    now_utc=now_utc,
+                    cooldown_minutes=cooldown_minutes,
+                    allow_user_escalated_override=allow_user_escalated_override,
+                )
+            )
+            continue
+        co_ref = ref_by_number.get(co_num)
+        if co_ref is not None:
+            decisions.append(
+                evaluate_ref_safety(
+                    co_ref,
+                    act.action_type,
+                    allow_user_escalated_override=allow_user_escalated_override,
+                )
+            )
+    return decisions
 
 
 def _resolve_label_ids(
@@ -186,8 +244,18 @@ def run_plan(
         key=lambda a: (a.phase, a.issue_number, a.action_type, a.summary),
     )
 
-    # Defense-in-depth: validate EVERY planned action_type, label mutation, and safety=None BEFORE loop
+    # Defense-in-depth: validate EVERY planned action_type, label mutation, and safety BEFORE loop.
+    # Co-endpoint safety is re-evaluated for EVERY mutating action — not only when the
+    # planner left safety=None, and not only for OPEN co-endpoints: the #1184 defect was a
+    # pre-decided detachment whose CLOSED child carried user/escalated and was invisible
+    # to the old open-only, safety=None-only re-check.
     known_labels = set(snapshot.labels_by_name) or None
+    ref_by_number: dict[int, IssueRef] = {}
+    for _node in snapshot.issues.values():
+        for _ref in (*_node.blocked_by, *_node.blocking, *_node.sub_issues):
+            ref_by_number.setdefault(_ref.number, _ref)
+        if _node.parent is not None:
+            ref_by_number.setdefault(_node.parent.number, _node.parent)
     for act in ordered:
         atype_low = act.action_type.lower()
         if "project_v2" in atype_low or "projectsv2" in atype_low:
@@ -225,29 +293,38 @@ def run_plan(
                         known_repo_labels=known_labels,
                     )
                 )
-            checked_co_nums: set[int] = {act.issue_number}
-            for param_key in _CO_ENDPOINT_PARAM_KEYS:
-                raw_co = act.params.get(param_key)
-                if raw_co is None or isinstance(raw_co, bool):
-                    continue
-                try:
-                    co_num = int(raw_co)
-                except (TypeError, ValueError):
-                    continue
-                if co_num in checked_co_nums:
-                    continue
-                checked_co_nums.add(co_num)
-                co_issue = snapshot.get_issue(co_num)
-                if co_issue is not None and co_issue.is_open:
-                    decisions.append(
-                        evaluate_issue_safety(
-                            co_issue,
-                            act.action_type,
-                            now_utc=started_dt,
-                            cooldown_minutes=cooldown_minutes,
-                        )
-                    )
+            decisions.extend(
+                _evaluate_co_endpoints(
+                    snapshot,
+                    ref_by_number,
+                    act,
+                    now_utc=started_dt,
+                    cooldown_minutes=cooldown_minutes,
+                    allow_user_escalated_override=False,
+                )
+            )
             act.safety = combine_safety_decisions(*decisions)
+        elif act.mutates:
+            # Pre-decided action: re-check its co-endpoints against the stops its
+            # planner decision may not have covered. The user/escalated override is
+            # honored ONLY for P1.1 flip steps, the one path where an operator's
+            # explicit --confirm-inversion-flip legitimately lifts it; every other
+            # planner evaluates endpoints without the override, so the re-check
+            # matches the planner's own semantics.
+            confirmed_flip_step = act.playbook_id == "P1.1" and act.params.get(
+                "step"
+            ) in (1, 2)
+            co_decisions = _evaluate_co_endpoints(
+                snapshot,
+                ref_by_number,
+                act,
+                now_utc=started_dt,
+                cooldown_minutes=cooldown_minutes,
+                allow_user_escalated_override=confirmed_flip_step,
+            )
+            if co_decisions:
+                assert act.safety is not None
+                act.safety = combine_safety_decisions(act.safety, *co_decisions)
 
     # Identify eligible mutating actions within batch cap so we can Tarjan-simulate the exact batch
     eligible_batch: list[PlannedAction] = []

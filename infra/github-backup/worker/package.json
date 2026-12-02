@@ -2,6 +2,9 @@
   "name": "developing-today-backup-worker",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test test/index.test.mjs test/release-version.test.mjs test/version.test.mjs"
+  },
   "devDependencies": {
     "cf": "1.0.0-rc.6",
     "wrangler": "4.169.0"

@@ -19,6 +19,7 @@ from .safety import (
     BLOCKED_EQUIVALENT_LABELS,
     combine_safety_decisions,
     evaluate_issue_safety,
+    evaluate_ref_safety,
 )
 from .tarjan import InversionGuardError, check_lab_inversion_guard, simulate_edge_batch
 
@@ -224,19 +225,67 @@ def plan_p1_2(
     now_utc: datetime,
     cooldown_minutes: int = 15,
 ) -> list[PlannedAction]:
-    """Plan P1.2 removal of all stale CLOSED `blockedBy` edges on open issues."""
+    """Plan P1.2 removal of all stale CLOSED `blockedBy` edges on open issues.
+
+    Safety is evaluated on BOTH endpoints of each edge: the open blocked issue
+    AND the CLOSED blocker itself (labels carried on its `IssueRef`, plus its
+    full `IssueNode` when the snapshot has one). A protected blocker is never
+    pruned — the edge is excluded from the plan and the exclusion is recorded
+    as an `audit_only` plan record naming the protecting labels.
+    """
     actions: list[PlannedAction] = []
     for issue in snapshot.open_issues():
         closed_blockers = sorted(issue.closed_blockers, key=lambda ref: ref.number)
         if not closed_blockers:
             continue
-        safety = evaluate_issue_safety(
+        issue_safety = evaluate_issue_safety(
             issue,
             "remove_blocked_by",
             now_utc=now_utc,
             cooldown_minutes=cooldown_minutes,
         )
         for blocker in closed_blockers:
+            blocker_safety = evaluate_ref_safety(blocker, "remove_blocked_by")
+            blocker_node = snapshot.get_issue(blocker.number)
+            if blocker_node is not None:
+                blocker_safety = combine_safety_decisions(
+                    blocker_safety,
+                    evaluate_issue_safety(
+                        blocker_node,
+                        "remove_blocked_by",
+                        now_utc=now_utc,
+                        cooldown_minutes=cooldown_minutes,
+                    ),
+                )
+            if not blocker_safety.allowed:
+                actions.append(
+                    PlannedAction(
+                        playbook_id="P1.2",
+                        action_type="audit_only",
+                        issue_number=issue.number,
+                        issue_id=issue.id,
+                        summary=(
+                            f"P1.2: EXCLUDED stale CLOSED blocker #{blocker.number} on "
+                            f"#{issue.number} from pruning — protected by "
+                            f"{blocker_safety.stop_labels} ({blocker_safety.reason}); "
+                            "protected endpoints are never pruned"
+                        ),
+                        params={
+                            "blocked_issue": issue.number,
+                            "blocking_issue": blocker.number,
+                            "blocked_issue_id": issue.id,
+                            "blocking_issue_id": blocker.id,
+                            "blocker_closed_at": blocker.closed_at,
+                            "excluded_from_plan": True,
+                            "exclusion_reason": blocker_safety.reason,
+                            "exclusion_violated_rules": blocker_safety.violated_rules,
+                            "exclusion_stop_labels": blocker_safety.stop_labels,
+                        },
+                        mutates=False,
+                        phase=50,
+                    )
+                )
+                continue
             actions.append(
                 PlannedAction(
                     playbook_id="P1.2",
@@ -254,7 +303,7 @@ def plan_p1_2(
                         "blocker_closed_at": blocker.closed_at,
                     },
                     mutates=True,
-                    safety=safety,
+                    safety=combine_safety_decisions(issue_safety, blocker_safety),
                     phase=15,
                 )
             )
