@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { blake3Hex } from '../../lib/live_bootstrap.mjs';
+import { blake3Hex, buildValidPngBytes } from '../../lib/live_bootstrap.mjs';
 import {
   DEFAULT_DRIVE_ROOT_ID,
   normalizeBranchCandidate,
@@ -402,6 +402,18 @@ export function getTests() {
           ],
         };
 
+        // Register real foreground & impure background sessions in SessionPool before workspace/introspection checks
+        const j3Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j3-obs-${j3Nonce}`, app_id: 'obsidian', slot_id: 'q3', page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 720, height: 450, focused: true },
+          { session_id: `j3-fe-${j3Nonce}`, app_id: 'file-explorer', slot_id: 'sp-nav', page_id: 'workspace', status: 'foreground', x: 720, y: 0, width: 480, height: 450, focused: false },
+          { session_id: `j3-chess-${j3Nonce}`, app_id: 'chess', slot_id: 'q1', page_id: 'games', status: 'foreground', x: 0, y: 0, width: 600, height: 600, focused: false },
+          { session_id: `j3-irc-bg-${j3Nonce}`, app_id: 'irc', slot_id: 's1', page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J3 register host session ${sessSpec.session_id}`);
+        }
+
         const ws1 = await postJson(ctx, baseUrl, '/api/layout/workspace', { preset: '1m3', mode: 'embed', tree: recursiveTree, viewport: vp });
         ctx.assert.assertEqual(ws1.status, 200, 'Recursive Embed workspace must solve cleanly');
         ctx.assert.assertEqual(ws1.data.host_pure, true, 'Pure Layout host MUST remain structurally Pure under Embed');
@@ -431,7 +443,14 @@ export function getTests() {
           ctx.assert.assert(s.ticks > startTicks.get(s.session_id), `Background session ${s.session_id} must keep ticking across preset switches`);
         }
 
-        // Contrast with Integrate mode tainting host Impure
+        // Contrast Integrate mode with pure child (stays Pure) vs impure hosted apps (taints Impure)
+        const wsIntPure = await postJson(ctx, baseUrl, '/api/layout/workspace', {
+          preset: 'quarters',
+          mode: 'integrate',
+          child_apps: ['docs-viewer'],
+          viewport: vp,
+        });
+        ctx.assert.assertEqual(wsIntPure.data.host_pure, true, 'Integrate mode with pure child docs-viewer must keep host Pure');
         const wsInt = await postJson(ctx, baseUrl, '/api/layout/workspace', { preset: 'quarters', mode: 'integrate', viewport: vp });
         ctx.assert.assertEqual(wsInt.data.host_pure, false, 'Integrate mode with impure child must taint host Impure');
 
@@ -442,7 +461,7 @@ export function getTests() {
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'J3 ungranted Tier 1 must be denied');
         ctx.assert.assertEqual(t1Deny.data.slots, undefined, 'J3 ungranted Tier 1 must leak zero slots');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j3-obs-${j3Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'J3 granted Tier 1 must succeed');
         ctx.assert.assert(Array.isArray(t1Ok.data.slots) && t1Ok.data.slots.length >= 2, 'J3 Tier 1 must return current page slots');
         const t2Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.page'] });
@@ -531,7 +550,24 @@ export function getTests() {
         ctx.assert.assertEqual(mmCycle.data.error, 'mindmap_cycle_detected', 'Expected mindmap_cycle_detected');
 
         // 3. D2 private transclusion zero-metadata leak & D5 focus_unavailable coalescence
-        const d2Out = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=outsider');
+        const j4TargetId = `j4-priv-${j4Nonce}`;
+        const j4NoteId = `j4-pub-${j4Nonce}`;
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: j4TargetId,
+          title: 'J4 Private Security Incident',
+          body: 'Confidential J4 body',
+          owner: 'security-ops',
+          object_policy: ['authorized-member'],
+        });
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: j4NoteId,
+          title: 'J4 Public Note',
+          body: `Links to ${j4TargetId}`,
+          owner: 'alice',
+          object_policy: 'public',
+          inner_embeds: [{ link_id: `j4-em-${j4Nonce}`, target_id: j4TargetId, kind: 'snapshot' }],
+        });
+        const d2Out = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(j4NoteId)}&viewer=outsider`);
         ctx.assert.assertDeepEqual(d2Out.data.transclusions[0], { state: 'unavailable' }, 'D2 private transclusion must leak zero metadata');
         const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
@@ -769,11 +805,28 @@ export function getTests() {
         ctx.assert.assertEqual(unauthVtt.status, 403, 'Unauthorized WebVTT transcript MUST be withheld');
         ctx.assert.assertEqual(unauthVtt.data.error, 'transcript_unavailable', 'Expected transcript_unavailable');
 
+        const j6PngA = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [255, 255, 255] : [0, 0, 0]),
+        });
+        const j6PngB = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [0, 0, 0] : [255, 255, 255]),
+        });
         const ladder = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(j6PngA).toString('base64'),
           guest_caption: 'photo \x1b_Ga=T,f=100;AAAA\x1b\\ ok',
         });
+        const ladderB = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(j6PngB).toString('base64'),
+          guest_caption: 'inverted',
+        });
         ctx.assert.assertEqual(ladder.status, 200, 'J6 terminal ladder must return 200');
+        ctx.assert.assertEqual(ladderB.status, 200, 'J6 second terminal ladder must return 200');
+        ctx.assert.assert(typeof ladder.data.halfblock_preview === 'string' && ladder.data.halfblock_preview.length > 0, 'J6 pixel-derived halfblock non-empty');
+        ctx.assert.assert(typeof ladder.data.ascii_preview === 'string' && ladder.data.ascii_preview.length > 0, 'J6 pixel-derived ASCII non-empty');
+        ctx.assert.assertNotEqual(ladder.data.halfblock_preview, ladderB.data.halfblock_preview, 'J6 distinct PNGs produce distinct halfblock previews');
+        ctx.assert.assertNotEqual(ladder.data.ascii_preview, ladderB.data.ascii_preview, 'J6 distinct PNGs produce distinct ASCII previews');
         ctx.assert.assertZeroEscBytes(ladder.data.halfblock_preview, 'J6 terminal halfblock');
+        ctx.assert.assertZeroEscBytes(ladder.data.ascii_preview, 'J6 terminal ascii');
         ctx.assert.assertZeroEscBytes(ladder.data.rendered_text, 'J6 sanitized guest terminal caption');
         ctx.assert.assertIncludes(ladder.data.rendered_text, 'photo', 'J6 sanitized guest caption must preserve safe prefix');
         ctx.assert.assertIncludes(ladder.data.rendered_text, 'ok', 'J6 sanitized guest caption must preserve safe suffix');
@@ -1237,7 +1290,18 @@ export function getTests() {
         ctx.assert.assertEqual(embedIpc.status, 403, 'J10 direct cross-slot IPC must fail with 403');
         ctx.assert.assertEqual(embedIpc.data.code, 'isolation_boundary_violation', 'J10 Embed must emit isolation_boundary_violation');
 
-        // 3. Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 escalation & immediate revocation with exact scoped payload assertions (EC-4)
+        // 3. Register real host sessions before Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 escalation & revocation (EC-4)
+        const j10Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j10-obs-${j10Nonce}`, app_id: 'obsidian', slot_id: 'obsidian-slot', page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 600, height: 400, focused: true },
+          { session_id: `j10-fe-${j10Nonce}`, app_id: 'file-explorer', slot_id: `j10-fe-slot-${j10Nonce}`, page_id: 'workspace', status: 'foreground', x: 600, y: 0, width: 600, height: 400, focused: false },
+          { session_id: `j10-chess-${j10Nonce}`, app_id: 'chess', slot_id: `j10-chess-slot-${j10Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `j10-irc-${j10Nonce}`, app_id: 'irc', slot_id: `j10-irc-slot-${j10Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J10 register host session ${sessSpec.session_id}`);
+        }
+
         const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', {
           tier: 0,
           grants: [],
@@ -1253,7 +1317,7 @@ export function getTests() {
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'Tier 1 without grant must be denied');
         ctx.assert.assertEqual(t1Deny.data.slots, undefined, 'Denied Tier 1 must leak zero slots');
-        const t1 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j10-obs-${j10Nonce}` });
         ctx.assert.assertEqual(t1.status, 200, 'Tier 1 granted succeeds');
         ctx.assert.assert(Array.isArray(t1.data.slots) && t1.data.slots.length >= 2, 'Tier 1 must return current page slots');
         for (const s of t1.data.slots) {
@@ -1337,12 +1401,23 @@ export function getTests() {
         const call = await postJson(ctx, baseUrl, '/api/caps/cross-boundary-call', { mode: 'embed' });
         ctx.assert.assertEqual(call.data.code, 'isolation_boundary_violation', 'Embed must enforce isolation_boundary_violation');
 
-        // 3. Tier 0->1->2->3 Layout Introspection escalation & Tier 3 '*' wildcard exclusion (Feature 68, EC-4)
-        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [] });
+        // 3. Register real multi-page + background host sessions before Tier 0->1->2->3 Layout Introspection (Feature 68, EC-4)
+        const j11Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j11-obs-${j11Nonce}`, app_id: 'obsidian', slot_id: `j11-obs-slot-${j11Nonce}`, page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 800, height: 600, focused: true },
+          { session_id: `j11-fe-${j11Nonce}`, app_id: 'file-explorer', slot_id: `j11-fe-slot-${j11Nonce}`, page_id: 'workspace', status: 'foreground', x: 800, y: 0, width: 480, height: 600, focused: false },
+          { session_id: `j11-chess-${j11Nonce}`, app_id: 'chess', slot_id: `j11-chess-slot-${j11Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `j11-irc-${j11Nonce}`, app_id: 'irc', slot_id: `j11-irc-slot-${j11Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J11 register host session ${sessSpec.session_id}`);
+        }
+
+        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [], requester: `j11-obs-${j11Nonce}` });
         ctx.assert.assertEqual(t0.status, 200, 'J11 Tier 0 layout.self must always succeed');
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'J11 ungranted Tier 1 must be denied');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j11-obs-${j11Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'J11 granted Tier 1 must succeed');
         ctx.assert.assert(Array.isArray(t1Ok.data.slots) && t1Ok.data.slots.length >= 2, 'J11 Tier 1 must return slots');
         const t2Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.pages'] });

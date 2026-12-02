@@ -33,7 +33,7 @@ use crate::{AppState, templates::html_escape};
 // Host SessionPool & Layout Introspection / Solver (`/api/sessions`, `/api/layout/*`)
 // =============================================================================
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct CreateSessionRequest {
     pub(super) session_id: Option<String>,
     pub(super) app_id: Option<String>,
@@ -41,6 +41,12 @@ pub(super) struct CreateSessionRequest {
     pub(super) page_id: Option<String>,
     pub(super) mode: Option<String>,
     pub(super) status: Option<String>,
+    pub(super) x: Option<u32>,
+    pub(super) y: Option<u32>,
+    pub(super) width: Option<u32>,
+    pub(super) height: Option<u32>,
+    pub(super) focused: Option<bool>,
+    pub(super) escalated: Option<bool>,
 }
 
 async fn api_sessions_get(State(state): State<AppState>) -> impl IntoResponse {

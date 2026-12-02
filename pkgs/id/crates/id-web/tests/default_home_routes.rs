@@ -11,7 +11,254 @@
 
 mod default_home_support;
 
+use std::fmt::Write as _;
+use std::io::Write as _;
+
 use default_home_support::*;
+use flate2::write::{DeflateEncoder, ZlibEncoder};
+use flate2::{Compression, Crc};
+
+fn ieee_crc32(data: &[u8]) -> u32 {
+    let mut crc = Crc::new();
+    crc.update(data);
+    crc.sum()
+}
+
+fn png_chunk(tag: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(u32::try_from(data.len()).unwrap()).to_be_bytes());
+    out.extend_from_slice(&tag);
+    out.extend_from_slice(data);
+    let mut crc_in = Vec::with_capacity(4 + data.len());
+    crc_in.extend_from_slice(&tag);
+    crc_in.extend_from_slice(data);
+    out.extend_from_slice(&ieee_crc32(&crc_in).to_be_bytes());
+    out
+}
+
+fn build_tiff_exif(little_endian: bool, orientation: u16, color_space: u16) -> Vec<u8> {
+    let push_u16 = |buf: &mut Vec<u8>, v: u16| {
+        if little_endian {
+            buf.extend_from_slice(&v.to_le_bytes());
+        } else {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+    };
+    let push_u32 = |buf: &mut Vec<u8>, v: u32| {
+        if little_endian {
+            buf.extend_from_slice(&v.to_le_bytes());
+        } else {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+    };
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(if little_endian { b"II" } else { b"MM" });
+    push_u16(&mut tiff, 0x002A);
+    push_u32(&mut tiff, 8);
+    // IFD0 at offset 8: 2 entries (Orientation 0x0112 + ExifIFDPointer 0x8769)
+    // IFD0 size = 2 + 2*12 + 4 = 30 => SubIFD starts at 38
+    push_u16(&mut tiff, 2);
+    push_u16(&mut tiff, 0x0112);
+    push_u16(&mut tiff, 3);
+    push_u32(&mut tiff, 1);
+    push_u16(&mut tiff, orientation);
+    push_u16(&mut tiff, 0);
+    push_u16(&mut tiff, 0x8769);
+    push_u16(&mut tiff, 4);
+    push_u32(&mut tiff, 1);
+    push_u32(&mut tiff, 38);
+    push_u32(&mut tiff, 0);
+    // Exif SubIFD at offset 38: 1 entry (ColorSpace 0xA001)
+    push_u16(&mut tiff, 1);
+    push_u16(&mut tiff, 0xA001);
+    push_u16(&mut tiff, 3);
+    push_u32(&mut tiff, 1);
+    push_u16(&mut tiff, color_space);
+    push_u16(&mut tiff, 0);
+    push_u32(&mut tiff, 0);
+    tiff
+}
+
+fn build_test_png(
+    width: u32,
+    height: u32,
+    srgb: bool,
+    exif: Option<&[u8]>,
+    pixel_fn: impl Fn(u32, u32) -> [u8; 3],
+) -> Vec<u8> {
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    out.extend_from_slice(&png_chunk(*b"IHDR", &ihdr));
+    if srgb {
+        out.extend_from_slice(&png_chunk(*b"sRGB", &[0]));
+    }
+    if let Some(exif_bytes) = exif {
+        out.extend_from_slice(&png_chunk(*b"eXIf", exif_bytes));
+    }
+    let mut raw_rows = Vec::with_capacity((height as usize) * (1 + (width as usize) * 3));
+    for y in 0..height {
+        raw_rows.push(0);
+        for x in 0..width {
+            raw_rows.extend_from_slice(&pixel_fn(x, y));
+        }
+    }
+    let mut zenc = ZlibEncoder::new(Vec::new(), Compression::default());
+    zenc.write_all(&raw_rows).unwrap();
+    let idat = zenc.finish().unwrap();
+    out.extend_from_slice(&png_chunk(*b"IDAT", &idat));
+    out.extend_from_slice(&png_chunk(*b"IEND", &[]));
+    out
+}
+
+fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for &(name, data, deflate) in entries {
+        let local_offset = u32::try_from(out.len()).unwrap();
+        let crc = ieee_crc32(data);
+        let (method, comp): (u16, Vec<u8>) = if deflate {
+            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(data).unwrap();
+            (8, enc.finish().unwrap())
+        } else {
+            (0, data.to_vec())
+        };
+        let name_b = name.as_bytes();
+        let comp_len = u32::try_from(comp.len()).unwrap();
+        let uncomp_len = u32::try_from(data.len()).unwrap();
+        let name_len = u16::try_from(name_b.len()).unwrap();
+
+        // Local file header
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&uncomp_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_b);
+        out.extend_from_slice(&comp);
+
+        // Central Directory header
+        cd.extend_from_slice(b"PK\x01\x02");
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&method.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&uncomp_len.to_le_bytes());
+        cd.extend_from_slice(&name_len.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&local_offset.to_le_bytes());
+        cd.extend_from_slice(name_b);
+    }
+    let cd_offset = u32::try_from(out.len()).unwrap();
+    let cd_size = u32::try_from(cd.len()).unwrap();
+    let count = u16::try_from(entries.len()).unwrap();
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn build_test_epub(
+    title: &str,
+    author: &str,
+    chapters: &[&str],
+    deflate: bool,
+    epub3_nav: bool,
+) -> Vec<u8> {
+    let container_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\
+<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>\
+</container>";
+    let mut manifest_items = String::new();
+    let mut spine_refs = String::new();
+    let mut files: Vec<(String, Vec<u8>, bool)> = vec![
+        ("mimetype".to_owned(), b"application/epub+zip".to_vec(), false),
+        (
+            "META-INF/container.xml".to_owned(),
+            container_xml.as_bytes().to_vec(),
+            deflate,
+        ),
+    ];
+    for (idx, ch) in chapters.iter().enumerate() {
+        let num = idx + 1;
+        let _ = write!(
+            manifest_items,
+            "<item id=\"ch{num}\" href=\"ch{num}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        );
+        let _ = write!(spine_refs, "<itemref idref=\"ch{num}\"/>");
+        let xhtml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{ch}</title></head><body><h1>{ch}</h1><p>Body {num}</p></body></html>"
+        );
+        files.push((format!("OEBPS/ch{num}.xhtml"), xhtml.into_bytes(), deflate));
+    }
+    let spine_attr = if epub3_nav {
+        manifest_items.push_str(
+            "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>",
+        );
+        let mut lis = String::new();
+        for (idx, ch) in chapters.iter().enumerate() {
+            let num = idx + 1;
+            let _ = write!(lis, "<li><a href=\"ch{num}.xhtml\">{ch}</a></li>");
+        }
+        let nav_xhtml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body><nav epub:type=\"toc\"><ol>{lis}</ol></nav></body></html>"
+        );
+        files.push(("OEBPS/nav.xhtml".to_owned(), nav_xhtml.into_bytes(), deflate));
+        ""
+    } else {
+        manifest_items.push_str(
+            "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>",
+        );
+        let mut navpoints = String::new();
+        for (idx, ch) in chapters.iter().enumerate() {
+            let num = idx + 1;
+            let _ = write!(
+                navpoints,
+                "<navPoint id=\"np{num}\" playOrder=\"{num}\"><navLabel><text>{ch}</text></navLabel><content src=\"ch{num}.xhtml\"/></navPoint>"
+            );
+        }
+        let ncx = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\"><navMap>{navpoints}</navMap></ncx>"
+        );
+        files.push(("OEBPS/toc.ncx".to_owned(), ncx.into_bytes(), deflate));
+        " toc=\"ncx\""
+    };
+    let opf = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{title}</dc:title><dc:creator>{author}</dc:creator><dc:language>en</dc:language></metadata>\
+<manifest>{manifest_items}</manifest>\
+<spine{spine_attr}>{spine_refs}</spine>\
+</package>"
+    );
+    files.push(("OEBPS/content.opf".to_owned(), opf.into_bytes(), deflate));
+    let refs: Vec<(&str, &[u8], bool)> = files
+        .iter()
+        .map(|(n, d, c)| (n.as_str(), d.as_slice(), *c))
+        .collect();
+    build_zip(&refs)
+}
 
 #[tokio::test]
 async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
@@ -61,6 +308,85 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(j["error"], "corrupt_pdf");
 
+    // 1b. Genuine EPUB parser (stored EPUB2 NCX, deflated EPUB3 Nav, fake stub & corrupt CRC rejection)
+    let epub_ncx = build_test_epub(
+        "Genuine NCX Book",
+        "Ada Lovelace",
+        &["Prologue: Genuine OCF Archive", "Chapter Two: Real OPF Spine"],
+        false,
+        false,
+    );
+    let (s, j, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&epub_ncx) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["title"], "Genuine NCX Book");
+    assert_eq!(j["author"], "Ada Lovelace");
+    assert_eq!(j["spineCount"], 2);
+    assert_eq!(
+        j["toc"],
+        json!(["Prologue: Genuine OCF Archive", "Chapter Two: Real OPF Spine"])
+    );
+
+    let epub_nav = build_test_epub(
+        "Deflated EPUB3 Book",
+        "Grace Hopper",
+        &["Part Alpha: Deflated Nav", "Part Beta: Spine Two", "Part Gamma: Epilogue"],
+        true,
+        true,
+    );
+    let (s, j2, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&epub_nav) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j2["title"], "Deflated EPUB3 Book");
+    assert_eq!(
+        j2["toc"],
+        json!(["Part Alpha: Deflated Nav", "Part Beta: Spine Two", "Part Gamma: Epilogue"])
+    );
+
+    // Reject 32-byte fake ZIP stub, bad CRC, and ZIP without container.xml
+    let stub_32 = [b"PK\x03\x04".as_slice(), b"mimetypeapplication/epub+zip"].concat();
+    let (s, j_stub, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&stub_32) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_stub["error"], "corrupt_epub");
+
+    let mut bad_crc = epub_ncx.clone();
+    // Flip a byte inside stored mimetype data so CRC fails
+    if let Some(pos) = bad_crc.windows(20).position(|w| w == b"application/epub+zip") {
+        bad_crc[pos] ^= 0x01;
+    }
+    let (s, j_crc, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&bad_crc) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_crc["error"], "corrupt_epub");
+
+    let no_container = build_zip(&[("mimetype", b"application/epub+zip", false)]);
+    let (s, j_nc, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "epub", "bytesBase64": BASE64_STD.encode(&no_container) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(j_nc["error"], "corrupt_epub");
+
     // 2. Decks clamp
     let (s, _, b) = get_req(&router, "/api/decks/slide?index=-5").await;
     assert_eq!(s, StatusCode::OK);
@@ -71,7 +397,7 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     let over: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(over["clampedIndex"], 2);
 
-    // 3. Image inspect valid + MIME spoof 415 + pixel ceiling 413
+    // 3. Genuine binary image inspect: plain PNG (null EXIF), PNG w/ sRGB+eXIf, JPEG BE EXIF, GIF, WebP, spoof 415, ceiling 413
     let (s, j, _) = post_json(
         &router,
         "/api/image/inspect",
@@ -85,6 +411,95 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["ok"], true);
+    assert_eq!(j["parsedWidth"], 1);
+    assert_eq!(j["parsedHeight"], 1);
+    assert_eq!(j["exif"]["present"], false);
+    assert_eq!(j["exif"]["colorSpace"], Value::Null);
+    assert_eq!(j["exif"]["orientation"], Value::Null);
+
+    let exif_le = build_tiff_exif(true, 6, 1);
+    let png_with_exif = build_test_png(3, 4, true, Some(&exif_le), |_, _| [200, 100, 50]);
+    let (s, j_exif, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({
+            "declaredMime": "image/png",
+            "bytesBase64": BASE64_STD.encode(&png_with_exif),
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_exif["parsedWidth"], 3);
+    assert_eq!(j_exif["parsedHeight"], 4);
+    assert_eq!(j_exif["exif"]["present"], true);
+    assert_eq!(j_exif["exif"]["colorSpace"], "sRGB");
+    assert_eq!(j_exif["exif"]["orientation"], 6);
+
+    // Minimal JPEG with APP1 Exif (big-endian TIFF, orientation=3, ColorSpace=0xFFFF Uncalibrated) + SOF0 (7x5)
+    let exif_be = build_tiff_exif(false, 3, 0xFFFF);
+    let mut app1_payload = b"Exif\0\0".to_vec();
+    app1_payload.extend_from_slice(&exif_be);
+    let app1_len = u16::try_from(app1_payload.len() + 2).unwrap();
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&app1_len.to_be_bytes());
+    jpeg.extend_from_slice(&app1_payload);
+    // SOF0: len=17, precision=8, height=5, width=7, components=3
+    jpeg.extend_from_slice(&[
+        0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 5, 0x00, 7, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF,
+        0xD9,
+    ]);
+    let (s, j_jpg, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({
+            "declaredMime": "image/jpeg",
+            "bytesBase64": BASE64_STD.encode(&jpeg),
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_jpg["parsedWidth"], 7);
+    assert_eq!(j_jpg["parsedHeight"], 5);
+    assert_eq!(j_jpg["exif"]["present"], true);
+    assert_eq!(j_jpg["exif"]["orientation"], 3);
+    assert_eq!(j_jpg["exif"]["colorSpace"], "Uncalibrated");
+
+    // Minimal GIF89a (11x9)
+    let gif: [u8; 14] = [
+        b'G', b'I', b'F', b'8', b'9', b'a', 11, 0, 9, 0, 0x70, 0, 0, 0x3B,
+    ];
+    let (s, j_gif, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({ "declaredMime": "image/gif", "bytesBase64": BASE64_STD.encode(gif) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_gif["parsedWidth"], 11);
+    assert_eq!(j_gif["parsedHeight"], 9);
+    assert_eq!(j_gif["exif"]["colorSpace"], Value::Null);
+
+    // Minimal WebP VP8L (13x7 -> (0x0C) | (0x06 << 14))
+    let vp8l_bits: u32 = 0x0C_u32 | (0x06_u32 << 14);
+    let mut vp8l_data = vec![0x2F];
+    vp8l_data.extend_from_slice(&vp8l_bits.to_le_bytes());
+    vp8l_data.push(0); // pad to even 6 bytes
+    let mut webp = b"RIFF".to_vec();
+    webp.extend_from_slice(&(4u32 + 8 + 6).to_le_bytes());
+    webp.extend_from_slice(b"WEBP");
+    webp.extend_from_slice(b"VP8L");
+    webp.extend_from_slice(&5u32.to_le_bytes());
+    webp.extend_from_slice(&vp8l_data);
+    let (s, j_webp, _) = post_json(
+        &router,
+        "/api/image/inspect",
+        json!({ "declaredMime": "image/webp", "bytesBase64": BASE64_STD.encode(&webp) }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_webp["parsedWidth"], 13);
+    assert_eq!(j_webp["parsedHeight"], 7);
+    assert_eq!(j_webp["exif"]["colorSpace"], Value::Null);
 
     let (s, j, _) = post_json(
         &router,
@@ -162,24 +577,106 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["discarded"], true);
 
-    // 5. Terminal ladder strips ESC/OSC/Kitty APC cleanly
-    let (s, j, _) = post_json(
+    // 5. Genuine pixel-derived terminal ladder + caption ESC/OSC/Kitty APC stripping
+    let (s, j_none, _) = post_json(
         &router,
         "/api/media/terminal-ladder",
         json!({ "guest_caption": "hello \x1b[31mred\x1b[0m \x1b_Gf=24;AAAA\x1b\\ world" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert!(!j["rendered_text"].as_str().unwrap().contains('\x1b'));
+    assert_eq!(j_none["source"], "none");
+    assert_eq!(j_none["halfblock_preview"], "");
+    assert_eq!(j_none["ascii_preview"], "");
+    assert!(!j_none["rendered_text"].as_str().unwrap().contains('\x1b'));
 
-    // 6. HTML viewer XSS neutralization + Web ABI v1 WASM delivery
-    let (s, _, b) = get_req(&router, "/apps/html-viewer?doc=xss").await;
+    let png_top_bright = build_test_png(4, 4, false, None, |_, y| {
+        if y < 2 { [255, 255, 255] } else { [0, 0, 0] }
+    });
+    let png_bot_bright = build_test_png(4, 4, false, None, |_, y| {
+        if y < 2 { [0, 0, 0] } else { [255, 255, 255] }
+    });
+    let (s, j_la, _) = post_json(
+        &router,
+        "/api/media/terminal-ladder",
+        json!({
+            "image_b64": BASE64_STD.encode(&png_top_bright),
+            "guest_caption": "top bright"
+        }),
+    )
+    .await;
+    let (s2, j_lb, _) = post_json(
+        &router,
+        "/api/media/terminal-ladder",
+        json!({
+            "image_b64": BASE64_STD.encode(&png_bot_bright),
+            "guest_caption": "bot bright"
+        }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let xss_html = String::from_utf8(b).unwrap().to_ascii_lowercase();
-    assert!(!xss_html.contains("javascript:"));
-    assert!(!xss_html.contains("vbscript:"));
-    assert!(!xss_html.contains("<script"));
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(j_la["source"], "image");
+    assert_eq!(j_la["pixel_width"], 4);
+    assert_eq!(j_la["pixel_height"], 4);
+    assert_ne!(j_la["halfblock_preview"].as_str().unwrap(), "");
+    assert_ne!(j_la["ascii_preview"].as_str().unwrap(), "");
+    assert_ne!(j_la["halfblock_preview"], j_lb["halfblock_preview"]);
+    assert_ne!(j_la["ascii_preview"], j_lb["ascii_preview"]);
+
+    // 6. Genuine HTML5 allowlist sanitizer (`?html=...`, POST, API) + strict CSP + Web ABI v1 WASM delivery
+    let hostile = concat!(
+        "<a id=\"bad-js\" href=\"javascript:window.__xss=1\">JS</a>",
+        "<a id=\"bad-ent\" href=\"&#106;avascript:window.__xss=9\">Ent</a>",
+        "<a id=\"bad-vbs\" href=\"vbscript:msgbox(1)\">VBS</a>",
+        "<a id=\"safe-docs\" href=\"/apps/docs-viewer\">Docs</a>",
+        "<img src=x alt=\">\" onerror=\"window.__xss=5\">",
+        "<svg onload=\"window.__xss=6\"><svg></svg><script>window.__xss=7</script></svg>",
+        "<iframe src=\"javascript:window.__xss=8\"></iframe>",
+        "<button id=\"bad-btn\" onclick=\"window.__xss=3\">Click</button>",
+        "<script>window.__xss=4;</script>",
+        "<p>Safe <strong>content</strong></p>"
+    );
+    let encoded_html = urlencoding::encode(hostile);
+    let (s, h_xss, b) = get_req(&router, &format!("/apps/html-viewer?html={encoded_html}")).await;
+    assert_eq!(s, StatusCode::OK);
+    let csp = h_xss
+        .get(header::CONTENT_SECURITY_POLICY)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'none'"));
+    let xss_html = String::from_utf8(b).unwrap();
+    let xss_lower = xss_html.to_ascii_lowercase();
+    assert!(!xss_lower.contains("javascript:"));
+    assert!(!xss_lower.contains("vbscript:"));
+    assert!(!xss_lower.contains("<script"));
+    assert!(!xss_lower.contains("<svg"));
+    assert!(!xss_lower.contains("<iframe"));
+    assert!(!xss_lower.contains("onclick"));
+    assert!(!xss_lower.contains("onerror"));
     assert!(xss_html.contains("id=\"bad-btn\""));
+    assert!(xss_html.contains("href=\"/apps/docs-viewer\""));
+    assert!(xss_html.contains("<p>Safe <strong>content</strong></p>"));
+
+    // `?doc=xss` must NOT trigger any hardcoded XSS branch (renders clean default article)
+    let (s, _, b_doc) = get_req(&router, "/apps/html-viewer?doc=xss").await;
+    assert_eq!(s, StatusCode::OK);
+    let doc_html = String::from_utf8(b_doc).unwrap();
+    assert!(doc_html.contains("Clean Article"));
+    assert!(!doc_html.contains("id=\"bad-btn\""));
+
+    // `POST /api/html-viewer/sanitize` structured sanitizer response
+    let (s, j_san, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": hostile }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_san["ok"], true);
+    assert!(j_san["stripped_attrs"].as_u64().unwrap() >= 2);
+    assert!(j_san["neutralized_urls"].as_u64().unwrap() >= 4);
 
     // Hermetic WASM fixture (#18697): the real `<app>-web.wasm` modules are
     // Roc build artifacts (gitignored — see `apps/<app>/web/build.sh`), so a
@@ -381,29 +878,129 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "depth_limit_exceeded");
 
-    // 3. Layout introspect Tier 0..3
-    let (s, _, _) = post_json(
+    // 3. Real host-session layout introspect Tier 0..3 & manifest-backed workspace purity (V-3.5)
+    for sess in [
+        json!({
+            "session_id": "sess-obs-test",
+            "app_id": "obsidian",
+            "slot_id": "obsidian-slot",
+            "page_id": "workspace",
+            "status": "foreground",
+            "x": 0, "y": 0, "width": 600, "height": 400,
+            "focused": true
+        }),
+        json!({
+            "session_id": "sess-chess-test",
+            "app_id": "chess",
+            "slot_id": "games-chess",
+            "page_id": "games",
+            "status": "foreground",
+            "x": 0, "y": 0, "width": 720, "height": 720
+        }),
+        json!({
+            "session_id": "sess-irc-bg-test",
+            "app_id": "irc",
+            "slot_id": "bg-irc",
+            "page_id": "workspace",
+            "status": "background",
+            "escalated": true
+        }),
+    ] {
+        let (s_reg, _, _) = post_json(&router, "/api/sessions", sess).await;
+        assert_eq!(s_reg, StatusCode::CREATED);
+    }
+
+    let (s, t0, _) = post_json(
         &router,
         "/api/layout/introspect",
-        json!({ "tier": 0, "grants": [] }),
+        json!({ "tier": 0, "grants": [], "slot_id": "obsidian-slot" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, _) = post_json(
+    assert_eq!(t0["own_rect"], json!({ "x": 0, "y": 0, "w": 600, "h": 400 }));
+
+    let (s, t1, _) = post_json(
         &router,
         "/api/layout/introspect",
-        json!({ "tier": 3, "grants": ["*"] }),
+        json!({ "tier": 1, "grants": ["layout.inspect.page"] }),
     )
     .await;
+    assert_eq!(s, StatusCode::OK);
+    let t1_slots = t1["slots"].as_array().unwrap();
+    assert!(t1_slots.iter().any(|sl| sl["app_id"] == "obsidian" && sl["width"] == 600));
+
+    let (s, t2, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 2, "grants": ["layout.inspect.pages"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let t2_pages = t2["pages"].as_array().unwrap();
+    assert!(t2_pages.iter().any(|p| p["page_id"] == "workspace"));
+    assert!(t2_pages.iter().any(|p| p["page_id"] == "games"));
+
+    let (s, _, _) =
+        post_json(&router, "/api/layout/introspect", json!({ "tier": 3, "grants": ["*"] })).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, j, _) = post_json(
+
+    let (s, t3, _) = post_json(
         &router,
         "/api/layout/introspect",
         json!({ "tier": 3, "grants": ["layout.inspect.background"] }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["background_sessions"].as_array().unwrap().len(), 2);
+    let bg_list = t3["background_sessions"].as_array().unwrap();
+    assert_eq!(bg_list.len(), 1);
+    assert_eq!(bg_list[0]["session_id"], "sess-irc-bg-test");
+    assert_eq!(bg_list[0]["app_id"], "irc");
+    assert_eq!(bg_list[0]["escalated"], true);
+
+    // Real manifest-backed /api/layout/workspace purity + host session ticking
+    let (s, ws_embed, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "embed", "child_apps": ["irc", "chess"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_embed["host_pure"], true);
+    let tick_before = ws_embed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess-irc-bg-test")
+        .unwrap()["ticks"]
+        .as_u64()
+        .unwrap();
+
+    let (s, ws_int_pure, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "integrate", "child_apps": ["docs-viewer"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_int_pure["host_pure"], true);
+
+    let (s, ws_int_impure, _) = post_json(
+        &router,
+        "/api/layout/workspace",
+        json!({ "preset": "quarters", "mode": "integrate", "child_apps": ["irc"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ws_int_impure["host_pure"], false);
+    let tick_after = ws_int_impure["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess-irc-bg-test")
+        .unwrap()["ticks"]
+        .as_u64()
+        .unwrap();
+    assert!(tick_after > tick_before);
 
     // 4. Real id-caps endpoints
     let (s, j, _) = post_json(
@@ -1067,7 +1664,7 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     assert_eq!(j["nodes"][0]["id"], "pub-focus");
     assert_eq!(j["edges"].as_array().unwrap().len(), 0);
 
-    // 2. Violation 2: D2 render genuinely backed by CoreGraphState + M1 d2/grant window >= 1
+    // 2. V-3.1 Stateful D2 transclusion: grant mint, exact-pin, nested deny, revoke, and real embedder revocation
     let (s, _, b) = get_req(
         &router,
         "/api/d2/render?note=totally-random-nonexistent-note&viewer=authorized-member",
@@ -1077,59 +1674,138 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let txt = String::from_utf8_lossy(&b);
     assert!(!txt.contains("jira-priv-42"));
 
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=public-note-1&viewer=outsider").await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_out: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_out["transclusions"], json!([{ "state": "unavailable" }]));
-
-    let (s, _, b) = get_req(
-        &router,
-        "/api/d2/render?note=public-note-1&viewer=authorized-member&embedder_revoked=true",
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_auth: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_auth["transclusions"][0]["state"], "available");
-    assert_eq!(d2_auth["transclusions"][0]["target"], "jira-priv-42");
-
-    let (s, _, b) = get_req(
-        &router,
-        "/api/d2/render?note=public-note-1&viewer=authorized-member&nested=true",
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let d2_nest: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(
-        d2_nest["transclusions"],
-        json!([{ "state": "unavailable" }])
-    );
-
+    // Dynamically create isolated CoreGraph objects for D2 transclusion
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/object",
         json!({
-            "id": "dyn-pub-note",
-            "title": "Dynamic Public Note",
-            "body": "Embeds dyn-priv-d5",
-            "owner": "alice",
-            "object_policy": "public",
-            "inner_embeds": [{ "link_id": "dl1", "target_id": "dyn-priv-d5", "kind": "snapshot" }]
+            "id": "dyn-d2-inner",
+            "title": "Inner Secret",
+            "body": "Nested secret body",
+            "owner": "sec-ops",
+            "object_policy": "private"
         }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=outsider").await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "dyn-d2-target",
+            "title": "Scoped Incident Report",
+            "body": "Initial pinned incident summary.",
+            "owner": "sec-ops",
+            "managers": ["sec-ops"],
+            "object_policy": ["authorized-member", "alice"],
+            "inner_embeds": [{ "link_id": "in-1", "target_id": "dyn-d2-inner", "kind": "snapshot" }]
+        }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let d2_dyn_out: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(
-        d2_dyn_out["transclusions"],
-        json!([{ "state": "unavailable" }])
-    );
-    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=dave").await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "dyn-d2-note",
+            "title": "Public Postmortem Note",
+            "body": "Embeds dyn-d2-target",
+            "owner": "alice",
+            "object_policy": "public",
+            "inner_embeds": [{ "link_id": "dl1", "target_id": "dyn-d2-target", "kind": "snapshot" }]
+        }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let d2_dyn_dave: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_dyn_dave["transclusions"][0]["state"], "available");
-    assert_eq!(d2_dyn_dave["transclusions"][0]["target"], "dyn-priv-d5");
+
+    // Outsider sees strictly unavailable & embedder_revoked_unaffected == false
+    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-d2-note&viewer=outsider").await;
+    assert_eq!(s, StatusCode::OK);
+    let d2_out: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(d2_out["transclusions"], json!([{ "state": "unavailable" }]));
+    assert_eq!(d2_out["embedder_revoked_unaffected"], false);
+
+    // Mint genuine stateful delegated snapshot grant for guest-bob
+    let (s, grant, _) = post_json(
+        &router,
+        "/api/d2/grant",
+        json!({
+            "mode": "snapshot",
+            "grantor_role": "manager",
+            "grantor": "sec-ops",
+            "window_days": 3,
+            "note_id": "dyn-d2-note",
+            "object_id": "dyn-d2-target",
+            "embedder_id": "alice",
+            "recipient_id": "guest-bob"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let gid = grant["grant_id"].as_str().unwrap().to_owned();
+    let pinned_hash = grant["pinned_hash"].as_str().unwrap().to_owned();
+    assert_eq!(pinned_hash.len(), 64);
+    assert_eq!(grant["nested_allowed"], false);
+
+    // Delegated render succeeds for recipient with exact pin
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&pinned_hash={pinned_hash}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let d2_del: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(d2_del["transclusions"][0]["state"], "available");
+    assert_eq!(d2_del["transclusions"][0]["access"], "delegated_snapshot");
+    assert_eq!(d2_del["transclusions"][0]["body"], "Initial pinned incident summary.");
+
+    // Wrong pinned_hash and nested=true both fail closed to unavailable
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&pinned_hash={}", "0".repeat(64)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["transclusions"], json!([{ "state": "unavailable" }]));
+
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}&nested=true"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["transclusions"], json!([{ "state": "unavailable" }]));
+
+    // Revoke grant -> guest-bob immediately gets unavailable
+    let (s, _, _) = post_json(&router, "/api/d2/revoke", json!({ "grant_id": gid })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, b) = get_req(
+        &router,
+        &format!("/api/d2/render?note=dyn-d2-note&viewer=guest-bob&grant_id={gid}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["transclusions"], json!([{ "state": "unavailable" }]));
+
+    // Real embedder revocation (`alice` revoked on `dyn-d2-target`): alice loses access,
+    // while independent reader `authorized-member` stays available with `embedder_revoked_unaffected == true`
+    let (s, _, _) = post_json(
+        &router,
+        "/api/d2/revoke",
+        json!({ "object_id": "dyn-d2-target", "subject": "alice" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-d2-note&viewer=alice").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["transclusions"], json!([{ "state": "unavailable" }]));
+
+    let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-d2-note&viewer=authorized-member").await;
+    assert_eq!(s, StatusCode::OK);
+    let d2_auth: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(d2_auth["transclusions"][0]["state"], "available");
+    assert_eq!(d2_auth["transclusions"][0]["target"], "dyn-d2-target");
+    assert_eq!(d2_auth["embedder_revoked_unaffected"], true);
 
     for bad_days in [0, -5] {
         let (s, j, _) = post_json(

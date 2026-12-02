@@ -556,6 +556,36 @@ impl DefaultHomeState {
         let app_id = req.app_id.unwrap_or_else(|| "default-view".to_owned());
         let slot_id = req.slot_id;
         let page_id = req.page_id.unwrap_or_else(|| "workspace".to_owned());
+        let is_pure = crate::default_home_routes::layout_caps::app_capability_profile(&app_id)
+            .is_pure();
+        let existing_prev = custom_session_id.as_deref().and_then(|cid| {
+            self.sessions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .find(|s| s.session_id == cid)
+                .cloned()
+        });
+        let rect = Rect::new(
+            req.x
+                .unwrap_or_else(|| existing_prev.as_ref().map_or(0, |p| p.rect.x)),
+            req.y
+                .unwrap_or_else(|| existing_prev.as_ref().map_or(0, |p| p.rect.y)),
+            req.width
+                .unwrap_or_else(|| existing_prev.as_ref().map_or(480, |p| p.rect.width)),
+            req.height
+                .unwrap_or_else(|| existing_prev.as_ref().map_or(360, |p| p.rect.height)),
+        );
+        let focused = req
+            .focused
+            .unwrap_or_else(|| existing_prev.as_ref().is_some_and(|p| p.focused));
+        let escalated = req
+            .escalated
+            .unwrap_or_else(|| existing_prev.as_ref().is_some_and(|p| p.escalated));
+        let tick_count = existing_prev
+            .as_ref()
+            .map_or(1, |p| p.tick_count.max(1));
+        let now_ms = crate::default_home_routes::apps_common::unix_now_ms();
 
         let make_session = move |num: u64| SessionDescriptor {
             session_id: custom_session_id.unwrap_or_else(|| format!("sess-live-{num}")),
@@ -564,12 +594,12 @@ impl DefaultHomeState {
             page_id,
             status,
             mode,
-            rect: Rect::new(0, 0, 480, 360),
-            focused: false,
-            is_pure: true,
-            tick_count: 1,
-            last_active_at: num,
-            escalated: false,
+            rect,
+            focused,
+            is_pure,
+            tick_count,
+            last_active_at: now_ms.max(num),
+            escalated,
         };
 
         let desc = if let Some(store) = &self.persistence {
@@ -621,6 +651,64 @@ impl DefaultHomeState {
         }
         let count = sessions.len();
         Ok((desc, count))
+    }
+
+    /// Snapshot all host `SessionPool` descriptors (single source of truth).
+    pub(crate) fn snapshot_sessions(&self) -> Vec<SessionDescriptor> {
+        self.sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Advance live `tick_count` and `last_active_at` on all non-destroyed host
+    /// sessions (persisting via [`DefaultHomeStore`] when configured) and return
+    /// the updated snapshot.
+    pub(crate) async fn tick_active_sessions(
+        &self,
+    ) -> Result<Vec<SessionDescriptor>, DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let now_ms = crate::default_home_routes::apps_common::unix_now_ms();
+        let mut updated: Vec<SessionDescriptor> = {
+            let sessions = self
+                .sessions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            sessions.clone()
+        };
+
+        for sess in &mut updated {
+            if sess.status != SessionStatus::Destroyed {
+                sess.tick_count = sess.tick_count.saturating_add(1);
+                sess.last_active_at = now_ms.max(sess.last_active_at.saturating_add(1));
+            }
+        }
+
+        if let Some(store) = &self.persistence {
+            let to_persist: Vec<SessionDescriptor> = updated
+                .iter()
+                .filter(|s| s.status != SessionStatus::Destroyed)
+                .cloned()
+                .collect();
+            let store_handle = Arc::clone(store);
+            tokio::task::spawn_blocking(move || -> Result<(), DefaultHomeStoreError> {
+                for desc in to_persist {
+                    store_handle.upsert_session(move |_| desc)?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(map_join_err)??;
+        }
+
+        {
+            let mut sessions = self
+                .sessions
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            sessions.clone_from(&updated);
+        }
+        Ok(updated)
     }
 
     async fn put_scoped_hash(
@@ -2701,10 +2789,7 @@ mod tests {
             .create_or_upsert_session(CreateSessionRequest {
                 session_id: Some(format!("sess-live-{}", u64::MAX)),
                 app_id: Some("decks".to_owned()),
-                slot_id: None,
-                page_id: None,
-                mode: None,
-                status: None,
+                ..Default::default()
             })
             .await
             .unwrap_err();

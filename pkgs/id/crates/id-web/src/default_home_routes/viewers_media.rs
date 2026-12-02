@@ -1,8 +1,7 @@
-//! Viewers, media streams, binary D4 `#13889` `IDBUNDLE` v1, HTML viewer,
-//! D1 URI parse, store-and-forward transport receipt, and Web ABI v1 WASM routes.
+//! Media streams, captions, binary D4 `#13889` `IDBUNDLE` v1, D1 URI parse,
+//! store-and-forward transport receipt, and Web ABI v1 `.wasm` delivery routes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
@@ -16,24 +15,17 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaRef, MediaSort, MediaStream};
+use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaSort, MediaStream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::default_home::is_safe_viewer_url;
-use crate::templates::html_escape;
 
 use super::apps_common::{
-    blake3_bytes, blake3_hex, detect_image_magic, evaluate_read_authority, hex_encode,
-    html_nosniff, image_magic_matches, json_nosniff, parse_png_ihdr_dims, unix_now_ms,
+    blake3_bytes, blake3_hex, evaluate_read_authority, hex_encode, image_magic_matches,
+    json_nosniff, unix_now_ms,
 };
 
-mod pdf;
-
-use pdf::*;
-
-const MAX_IMAGE_PIXELS: u64 = 67_108_864;
 const MAX_BUNDLE_MANIFEST_BYTES: usize = 1_048_576;
 const MAX_BUNDLE_ENTRIES: usize = 4096;
 const MAX_BUNDLE_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
@@ -145,20 +137,10 @@ impl ViewersMediaState {
     }
 }
 
-/// Build the viewers, media, IDBUNDLE, HTML viewer, D1 parse, transport, and WASM router.
+/// Build the media streams, IDBUNDLE, D1 parse, transport, and WASM router.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        // Docs / PDF / EPUB Viewer
-        .route("/apps/docs-viewer", get(docs_viewer_page))
-        .route("/api/docs/pdf", post(api_docs_pdf))
-        .route("/api/docs/parse", post(api_docs_parse))
-        // Decks Slide Viewer
-        .route("/apps/decks", get(decks_viewer_page))
-        .route("/api/decks/slide", get(api_decks_slide))
-        // Image Viewer
-        .route("/apps/image-viewer", get(image_viewer_page))
-        .route("/api/image/inspect", post(api_image_inspect))
-        // Media Streams, Artifacts, Uploads, Captions & Terminal Ladder
+        // Media Streams, Artifacts, Uploads & Captions
         .route("/api/media/item", get(api_media_item))
         .route("/api/media/stream/open", post(api_media_stream_open))
         .route("/api/media/stream/push", post(api_media_stream_push))
@@ -167,19 +149,12 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/media/artifacts", get(api_media_artifacts))
         .route("/api/media/upload", post(api_media_upload))
         .route("/api/media/captions/{id}", get(api_media_captions))
-        .route(
-            "/api/media/terminal-ladder",
-            get(api_media_terminal_ladder_get).post(api_media_terminal_ladder_post),
-        )
         // Binary D4 #13889 IDBUNDLE v1 (both /api/bundle/* and /api/idbundle/*)
         .route("/api/bundle/store", get(api_bundle_store))
         .route("/api/bundle/import", post(api_bundle_import))
         .route("/api/idbundle/pack", post(api_idbundle_pack))
         .route("/api/idbundle/import", post(api_idbundle_import))
         .route("/api/idbundle/peer-store", get(api_idbundle_peer_store))
-        // HTML Viewer & Embedded WASM
-        .route("/apps/html-viewer", get(html_viewer_page))
-        .route("/apps/html-viewer/embed", get(html_viewer_embed_page))
         // Strict D1 URI parser (Tier 3/4)
         .route("/api/d1/parse", post(api_d1_parse))
         // Store-and-forward transport revoke/receive
@@ -191,295 +166,7 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 // =============================================================================
-// Docs / Books / PDF Viewer & Deterministic PDF 1.4 Generator
-// =============================================================================
-
-async fn docs_viewer_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Docs &amp; Books Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID Docs &amp; Books Viewer</h1></header>\n\
-  <nav aria-label=\"Table of Contents\">\n\
-    <h2>Table of Contents</h2>\n\
-    <ul>\n\
-      <li><a href=\"#chapter-1\">1. Multiplatform Architecture</a></li>\n\
-      <li><a href=\"#chapter-2\">2. Deterministic PDF 1.4 Export</a></li>\n\
-      <li><a href=\"#chapter-3\">3. Offline Content Addressing</a></li>\n\
-    </ul>\n\
-  </nav>\n\
-  <main>\n\
-    <article id=\"chapter-1\">\n\
-      <h2>1. Multiplatform Architecture</h2>\n\
-      <p>Semantic documents lower natively to HTML5, Gopher, Gemini, and terminal screens without requiring WASM.</p>\n\
-    </article>\n\
-    <article id=\"chapter-2\">\n\
-      <h2>2. Deterministic PDF 1.4 Export</h2>\n\
-      <p>Pure PDF 1.4 generation produces byte-for-byte identical output with strict 20-byte xref records.</p>\n\
-    </article>\n\
-    <article id=\"chapter-3\">\n\
-      <h2>3. Offline Content Addressing</h2>\n\
-      <p>Documents and chapters resolve through BLAKE3 content hashes and portable D1 URIs.</p>\n\
-    </article>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-// =============================================================================
-// Decks Slide Viewer (`GET /apps/decks`, `GET /api/decks/slide`)
-// =============================================================================
-
-struct DeckSlide {
-    title: &'static str,
-    body: &'static str,
-    speaker_notes: &'static str,
-}
-
-const DECK_SLIDES: [DeckSlide; 3] = [
-    DeckSlide {
-        title: "Welcome to ID Multiplatform",
-        body: "Write once in pure Roc and run natively on web, terminal, Gopher, Gemini, Telnet, and SSH.",
-        speaker_notes: "Introduce the shared pure core package and zero-import WASM ABI v1.",
-    },
-    DeckSlide {
-        title: "Purity & Capability Algebra",
-        body: "Distinguish Embed containment isolation from Integrate upsert permission unions.",
-        speaker_notes: "Highlight Tier 0-3 layout introspection and client two-key gates.",
-    },
-    DeckSlide {
-        title: "Offline-First Sync & Sneakernet",
-        body: "Verify-before-merge binary IDBUNDLE v1 archives with Ed25519 signatures and BLAKE3 digests.",
-        speaker_notes: "Conclude with deterministic replay and Q&A.",
-    },
-];
-
-fn clamp_slide_index(raw: Option<&str>) -> (i64, usize) {
-    let requested = raw.and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
-    let max_idx = i64::try_from(DECK_SLIDES.len().saturating_sub(1)).unwrap_or(0);
-    let clamped_i64 = requested.clamp(0, max_idx);
-    let clamped_usize = usize::try_from(clamped_i64).unwrap_or(0);
-    (requested, clamped_usize)
-}
-
-#[derive(Debug, Deserialize)]
-struct DecksPageQuery {
-    slide: Option<String>,
-}
-
-async fn decks_viewer_page(Query(query): Query<DecksPageQuery>) -> Response {
-    let (_req, idx) = clamp_slide_index(query.slide.as_deref());
-    let total = DECK_SLIDES.len();
-    let slide = &DECK_SLIDES[idx];
-    let prev = idx.saturating_sub(1);
-    let next = (idx + 1).min(total - 1);
-    let mut overview_html = String::new();
-    for (i, s) in DECK_SLIDES.iter().enumerate() {
-        let _ = writeln!(
-            overview_html,
-            "      <li><a href=\"/apps/decks?slide={i}\">Slide {}: {}</a></li>",
-            i + 1,
-            html_escape(s.title),
-        );
-    }
-    let html = format!(
-        "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Decks — {}</title>\n\
-</head>\n\
-<body>\n\
-  <nav aria-label=\"Slide Controls\">\n\
-    <a href=\"/apps/decks?slide={prev}\">Prev</a>\n\
-    <a href=\"/apps/decks?slide={next}\">Next</a>\n\
-  </nav>\n\
-  <main data-slide-index=\"{idx}\" data-total-slides=\"{total}\">\n\
-    <h1>{}</h1>\n\
-    <p>{}</p>\n\
-    <aside data-role=\"speaker-notes\">\n\
-      <h2>Speaker Notes</h2>\n\
-      <p>{}</p>\n\
-    </aside>\n\
-    <section data-role=\"overview-grid\">\n\
-      <h2>Slide Overview</h2>\n\
-      <ul>\n\
-{overview_html}      </ul>\n\
-    </section>\n\
-  </main>\n\
-</body>\n\
-</html>\n",
-        html_escape(slide.title),
-        html_escape(slide.title),
-        html_escape(slide.body),
-        html_escape(slide.speaker_notes),
-    );
-    html_nosniff(StatusCode::OK, html)
-}
-
-#[derive(Debug, Deserialize)]
-struct DecksApiQuery {
-    index: Option<String>,
-}
-
-async fn api_decks_slide(Query(query): Query<DecksApiQuery>) -> Response {
-    let (requested, clamped) = clamp_slide_index(query.index.as_deref());
-    let slide = &DECK_SLIDES[clamped];
-    let overview: Vec<Value> = DECK_SLIDES
-        .iter()
-        .enumerate()
-        .map(|(i, s)| json!({ "index": i, "title": s.title }))
-        .collect();
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "requestedIndex": requested,
-            "clampedIndex": clamped,
-            "totalSlides": DECK_SLIDES.len(),
-            "slide": {
-                "index": clamped,
-                "title": slide.title,
-                "body": slide.body,
-                "speakerNotes": slide.speaker_notes,
-            },
-            "overview": overview,
-        }),
-    )
-}
-
-// =============================================================================
-// Image Viewer (`GET /apps/image-viewer`, `POST /api/image/inspect`)
-// =============================================================================
-
-async fn image_viewer_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Image Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID Image Viewer</h1></header>\n\
-  <main>\n\
-    <section aria-label=\"Viewport Controls\">\n\
-      <button type=\"button\" data-control=\"pan\">Pan</button>\n\
-      <button type=\"button\" data-control=\"zoom\">Zoom</button>\n\
-    </section>\n\
-    <aside data-role=\"exif-bar\">\n\
-      <p>Color Space: sRGB | Orientation: 1 | Integrity: BLAKE3 verified</p>\n\
-    </aside>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-#[derive(Debug, Deserialize)]
-struct ImageInspectRequest {
-    #[serde(rename = "declaredMime", alias = "declared_mime")]
-    declared_mime: Option<String>,
-    #[serde(rename = "bytesBase64", alias = "bytes_b64")]
-    bytes_base64: Option<String>,
-    width: Option<u64>,
-    height: Option<u64>,
-}
-
-async fn api_image_inspect(Json(req): Json<ImageInspectRequest>) -> Response {
-    let declared = req
-        .declared_mime
-        .as_deref()
-        .unwrap_or("image/png")
-        .trim()
-        .to_ascii_lowercase();
-    let Some(Ok(raw)) = req
-        .bytes_base64
-        .as_deref()
-        .map(|s| BASE64_STD.decode(s.as_bytes()))
-    else {
-        return json_nosniff(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({
-                "ok": false,
-                "error": "mime_magic_mismatch",
-                "declaredMime": declared,
-            }),
-        );
-    };
-
-    if !image_magic_matches(&declared, &raw) {
-        return json_nosniff(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({
-                "ok": false,
-                "error": "mime_magic_mismatch",
-                "declaredMime": declared,
-                "detectedMime": detect_image_magic(&raw),
-            }),
-        );
-    }
-
-    let (ihdr_w, ihdr_h) =
-        parse_png_ihdr_dims(&raw).map_or((1u64, 1u64), |(w, h)| (u64::from(w), u64::from(h)));
-    let width = req.width.unwrap_or(ihdr_w);
-    let height = req.height.unwrap_or(ihdr_h);
-
-    if width.saturating_mul(height) > MAX_IMAGE_PIXELS
-        || ihdr_w.saturating_mul(ihdr_h) > MAX_IMAGE_PIXELS
-    {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "pixel_ceiling_exceeded",
-                "maxPixels": MAX_IMAGE_PIXELS,
-            }),
-        );
-    }
-
-    let w_u32 = u32::try_from(width.max(1)).ok();
-    let h_u32 = u32::try_from(height.max(1)).ok();
-    if let Err(err) = MediaRef::for_bytes(
-        MediaSort::Image,
-        &declared,
-        &raw,
-        w_u32,
-        h_u32,
-        None,
-        unix_now_ms(),
-    ) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": err.to_string() }),
-        );
-    }
-
-    let digest = blake3_hex(&raw);
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "mime": declared,
-            "width": width,
-            "height": height,
-            "blake3": digest,
-            "exif": { "colorSpace": "sRGB", "orientation": 1 },
-            "controls": { "pan": true, "zoom": true },
-        }),
-    )
-}
-
-// =============================================================================
-// Media Streams, Artifacts, Upload, WebVTT Captions & Terminal Ladder
+// Media Streams, Artifacts, Upload & WebVTT Captions
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
@@ -843,10 +530,7 @@ async fn api_media_artifacts(State(state): State<AppState>) -> Response {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "artifacts": artifacts }),
-    )
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "artifacts": artifacts }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -937,114 +621,6 @@ async fn api_media_captions(
         .into_response()
 }
 
-fn skip_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
-    while let Some(&c) = chars.peek() {
-        let code = c as u32;
-        if (0x20..=0x3F).contains(&code) {
-            let _ = chars.next();
-            continue;
-        }
-        if (0x40..=0x7E).contains(&code) {
-            let _ = chars.next();
-        }
-        break;
-    }
-}
-
-fn skip_control_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, allow_bel: bool) {
-    while let Some(c) = chars.next() {
-        if allow_bel && c == '\x07' {
-            break;
-        }
-        if c == '\u{009C}' {
-            break;
-        }
-        if c == '\x1b' && chars.peek() == Some(&'\\') {
-            let _ = chars.next();
-            break;
-        }
-    }
-}
-
-/// Strip 7-bit ESC and 8-bit Unicode C1 control sequences (CSI, OSC, DCS, SOS,
-/// PM, APC, nF/Fp/Fe/Fs, stray C1/ESC) while preserving all valid multi-byte UTF-8.
-fn sanitize_terminal_caption(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' => match chars.peek().copied() {
-                Some('[') => {
-                    let _ = chars.next();
-                    skip_csi(&mut chars);
-                }
-                Some(']') => {
-                    let _ = chars.next();
-                    skip_control_string(&mut chars, true);
-                }
-                Some('P' | 'X' | '^' | '_') => {
-                    let _ = chars.next();
-                    skip_control_string(&mut chars, false);
-                }
-                Some(next) if (' '..='/').contains(&next) => {
-                    while let Some(&ic) = chars.peek() {
-                        if (' '..='/').contains(&ic) {
-                            let _ = chars.next();
-                        } else {
-                            break;
-                        }
-                    }
-                    if let Some(&fc) = chars.peek()
-                        && ('0'..='~').contains(&fc)
-                    {
-                        let _ = chars.next();
-                    }
-                }
-                Some(next) if ('0'..='~').contains(&next) => {
-                    let _ = chars.next();
-                }
-                _ => {}
-            },
-            '\u{009B}' => skip_csi(&mut chars),
-            '\u{009D}' => skip_control_string(&mut chars, true),
-            '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
-                skip_control_string(&mut chars, false);
-            }
-            '\u{0080}'..='\u{009F}' | '\x7f' => {}
-            c if c.is_control() && !c.is_whitespace() => {}
-            _ => out.push(c),
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-#[derive(Debug, Deserialize)]
-struct TerminalLadderInput {
-    guest_caption: Option<String>,
-}
-
-fn render_terminal_ladder_response(caption: Option<&str>) -> Response {
-    let rendered_text = sanitize_terminal_caption(caption.unwrap_or(""));
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "ladder": ["kitty", "sixel", "halfblock", "ascii"],
-            "halfblock_preview": "▀▄█▀▄█\n▄▀█▄▀█",
-            "ascii_preview": "##..##\n..##..",
-            "rendered_text": rendered_text,
-        }),
-    )
-}
-
-async fn api_media_terminal_ladder_get(Query(q): Query<TerminalLadderInput>) -> Response {
-    render_terminal_ladder_response(q.guest_caption.as_deref())
-}
-
-async fn api_media_terminal_ladder_post(Json(req): Json<TerminalLadderInput>) -> Response {
-    render_terminal_ladder_response(req.guest_caption.as_deref())
-}
-
 // =============================================================================
 // Authoritative D4 `#13889` Binary IDBUNDLE v1 Encoder & Verify-Before-Merge
 // =============================================================================
@@ -1090,9 +666,7 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
     if manifest_len > MAX_BUNDLE_MANIFEST_BYTES {
         return Err("manifest_too_large");
     }
-    let manifest_end = 14usize
-        .checked_add(manifest_len)
-        .ok_or("truncated_manifest")?;
+    let manifest_end = 14usize.checked_add(manifest_len).ok_or("truncated_manifest")?;
     if manifest_end > buf.len() {
         return Err("truncated_manifest");
     }
@@ -1297,8 +871,7 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
 
     // Step 5: Object payloads verified by BLAKE3-256
     let mut obj_pos = sig_end;
-    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> =
-        Vec::with_capacity(entries.len());
+    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> = Vec::with_capacity(entries.len());
     let mut present_digests = BTreeSet::new();
     let mut imported_digests = Vec::with_capacity(entries.len());
 
@@ -1337,7 +910,10 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
             && val.get("verb").and_then(Value::as_str) == Some("mention")
             && let Some(target) = val.get("target").and_then(Value::as_str)
         {
-            let bare = target.rsplit("raw-blake3-256.").next().unwrap_or(target);
+            let bare = target
+                .rsplit("raw-blake3-256.")
+                .next()
+                .unwrap_or(target);
             if !present_digests.contains(target) && !present_digests.contains(bare) {
                 dangling_mentions.push(json!({
                     "target": target,
@@ -1735,109 +1311,6 @@ async fn api_idbundle_peer_store(
 }
 
 // =============================================================================
-// HTML Viewer (`GET /apps/html-viewer`, `GET /apps/html-viewer/embed`)
-// =============================================================================
-
-#[derive(Debug, Deserialize)]
-struct HtmlViewerQuery {
-    doc: Option<String>,
-}
-
-fn sanitize_viewer_href(raw: &str) -> (String, bool) {
-    if is_safe_viewer_url(raw) {
-        (raw.to_owned(), false)
-    } else {
-        ("#blocked-unsafe-url".to_owned(), true)
-    }
-}
-
-async fn html_viewer_page(Query(query): Query<HtmlViewerQuery>) -> Response {
-    let body_html = if query.doc.as_deref() == Some("xss") {
-        let hostile_links = [
-            ("JS Scheme Link", "javascript:window.__xss=1"),
-            ("VBScript Link", "vbscript:msgbox(1)"),
-            (
-                "Data HTML Link",
-                "data:text/html,<script>window.__xss=2</script>",
-            ),
-            ("Protocol Relative Link", "//evil.invalid/phish"),
-            ("Backslash Relative Link", "/\\evil.invalid/phish"),
-        ];
-        let mut links_html = String::new();
-        for (label, raw_href) in hostile_links {
-            let (safe_href, sanitized) = sanitize_viewer_href(raw_href);
-            let san_attr = if sanitized {
-                " data-sanitized-url=\"true\""
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                links_html,
-                "      <li><a href=\"{}\"{san_attr}>{}</a></li>",
-                html_escape(&safe_href),
-                html_escape(label),
-            );
-        }
-        format!(
-            "<article>\n\
-      <h2>Sanitized Untrusted Document</h2>\n\
-      <ul>\n\
-{links_html}      </ul>\n\
-      <button id=\"bad-btn\" type=\"button\">Sanitized Button</button>\n\
-    </article>"
-        )
-    } else {
-        "<article>\n\
-      <h2>Clean Article</h2>\n\
-      <p>Semantic sanitized web content with safe navigation to <a href=\"/apps/docs-viewer\">Docs</a>.</p>\n\
-    </article>"
-            .to_owned()
-    };
-
-    let html = format!(
-        "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID HTML Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID HTML Viewer</h1></header>\n\
-  <nav aria-label=\"HTML Viewer Navigation\">\n\
-    <a href=\"/apps/html-viewer?doc=clean\">Clean</a>\n\
-    <a href=\"/apps/docs-viewer\">Docs</a>\n\
-  </nav>\n\
-  <main id=\"viewer-root\">\n\
-    {body_html}\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-    );
-    html_nosniff(StatusCode::OK, html)
-}
-
-async fn html_viewer_embed_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID HTML Viewer — Embedded WASM</title>\n\
-  <script type=\"module\" src=\"/static/roc-web-wasm/embed.mjs\"></script>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID HTML Viewer (Embedded WASM)</h1></header>\n\
-  <main>\n\
-    <roc-wasm-app app=\"html-viewer\" src=\"/static/html-viewer-web.wasm\" mode=\"embed\"><noscript>Semantic fallback for embedded HTML viewer widget.</noscript></roc-wasm-app>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-// =============================================================================
 // Strict D1 URI Parser (`POST /api/d1/parse`)
 // =============================================================================
 
@@ -1849,9 +1322,7 @@ struct D1ParseRequest {
 }
 
 fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
@@ -2001,6 +1472,7 @@ async fn api_transport_receive(
 // Real Disk-Compiled Web ABI v1 `.wasm` Asset Delivery
 // =============================================================================
 
+/// Return whether `slug` is a safe Web ABI v1 app identifier (`[a-zA-Z0-9_-]`, `<= 64` bytes).
 pub(crate) fn is_valid_wasm_app_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 64
@@ -2017,6 +1489,7 @@ fn read_valid_wasm_file(path: &std::path::Path) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
+/// Locate a compiled `<app>-web.wasm` binary on disk (confined to `ID_APPS_DIR` when set).
 pub(crate) fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
     // If `ID_APPS_DIR` is explicitly set (non-empty), search ONLY inside it
     // (canonicalized confinement) and fail closed with 404 when missing.
@@ -2024,10 +1497,7 @@ pub(crate) fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
         let base = PathBuf::from(dir);
         let base_real = std::fs::canonicalize(&base).ok()?;
         let scoped = [
-            base_real
-                .join(app)
-                .join("web")
-                .join(format!("{app}-web.wasm")),
+            base_real.join(app).join("web").join(format!("{app}-web.wasm")),
             base_real.join(format!("{app}-web.wasm")),
         ];
         for cand in scoped {

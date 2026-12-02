@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -415,39 +416,348 @@ function pngChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-export function buildValidPngBytes(width = 2, height = 2) {
+function buildFixtureTiffExif({ littleEndian = true, orientation = 1, colorSpace = 1 } = {}) {
+  const w16 = (buf, off, v) => (littleEndian ? buf.writeUInt16LE(v, off) : buf.writeUInt16BE(v, off));
+  const w32 = (buf, off, v) => (littleEndian ? buf.writeUInt32LE(v, off) : buf.writeUInt32BE(v, off));
+  const hasOrient = orientation !== null && orientation !== undefined;
+  const hasCs = colorSpace !== null && colorSpace !== undefined;
+  const ifd0Entries = (hasOrient ? 1 : 0) + (hasCs ? 1 : 0);
+  const subIfdOff = 8 + 2 + ifd0Entries * 12 + 4;
+  const totalLen = subIfdOff + (hasCs ? 2 + 12 + 4 : 0);
+  const buf = Buffer.alloc(totalLen);
+  buf.write(littleEndian ? 'II' : 'MM', 0, 'ascii');
+  w16(buf, 2, 0x002a);
+  w32(buf, 4, 8);
+  let pos = 8;
+  w16(buf, pos, ifd0Entries);
+  pos += 2;
+  if (hasOrient) {
+    w16(buf, pos, 0x0112);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, orientation);
+    pos += 12;
+  }
+  if (hasCs) {
+    w16(buf, pos, 0x8769);
+    w16(buf, pos + 2, 4);
+    w32(buf, pos + 4, 1);
+    w32(buf, pos + 8, subIfdOff);
+    pos += 12;
+  }
+  w32(buf, pos, 0);
+  if (hasCs) {
+    pos = subIfdOff;
+    w16(buf, pos, 1);
+    pos += 2;
+    w16(buf, pos, 0xa001);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, colorSpace);
+    pos += 12;
+    w32(buf, pos, 0);
+  }
+  return buf;
+}
+
+export function buildValidPngBytes(width = 2, height = 2, opts = {}) {
+  const { srgb = false, exifOrientation = null, exifColorSpace = null, pixelFn = null } = opts;
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-  // Valid zlib uncompressed block for tiny payload (filter byte 0 + RGB pixels)
-  const rawRows = Buffer.alloc(height * (1 + width * 3), 0x40);
-  for (let y = 0; y < height; y++) rawRows[y * (1 + width * 3)] = 0;
-  const zlibHeader = Buffer.from([0x78, 0x01]);
-  const blockHdr = Buffer.alloc(5);
-  blockHdr[0] = 0x01; // final uncompressed block
-  blockHdr.writeUInt16LE(rawRows.length, 1);
-  blockHdr.writeUInt16LE((~rawRows.length) & 0xffff, 3);
-  let s1 = 1;
-  let s2 = 0;
-  for (let i = 0; i < rawRows.length; i++) {
-    s1 = (s1 + rawRows[i]) % 65521;
-    s2 = (s2 + s1) % 65521;
+  const rowStride = 1 + width * 3;
+  const rawRows = Buffer.alloc(height * rowStride, 0x40);
+  for (let y = 0; y < height; y++) {
+    rawRows[y * rowStride] = 0;
+    if (typeof pixelFn === 'function') {
+      for (let x = 0; x < width; x++) {
+        const [r, g, b] = pixelFn(x, y);
+        const off = y * rowStride + 1 + x * 3;
+        rawRows[off] = r & 0xff;
+        rawRows[off + 1] = g & 0xff;
+        rawRows[off + 2] = b & 0xff;
+      }
+    }
   }
-  const adler = Buffer.alloc(4);
-  adler.writeUInt32BE(((s2 << 16) | s1) >>> 0, 0);
-  const idatData = Buffer.concat([zlibHeader, blockHdr, rawRows, adler]);
-  return new Uint8Array(Buffer.concat([
-    sig,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', idatData),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]));
+  const idatData = zlib.deflateSync(rawRows);
+  const chunks = [sig, pngChunk('IHDR', ihdr)];
+  if (srgb) chunks.push(pngChunk('sRGB', Buffer.from([0])));
+  if (exifOrientation !== null || exifColorSpace !== null) {
+    chunks.push(pngChunk('eXIf', buildFixtureTiffExif({ littleEndian: true, orientation: exifOrientation, colorSpace: exifColorSpace })));
+  }
+  chunks.push(pngChunk('IDAT', idatData), pngChunk('IEND', Buffer.alloc(0)));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+function parseFixtureEpubZip(raw) {
+  if (raw.length < 22 || raw[0] !== 0x50 || raw[1] !== 0x4b || raw[2] !== 0x03 || raw[3] !== 0x04) {
+    return { ok: false, error: 'corrupt_epub', message: 'missing_zip_header_or_truncated' };
+  }
+  let eocd = -1;
+  const minScan = Math.max(0, raw.length - 22 - 65535);
+  for (let pos = raw.length - 22; pos >= minScan; pos--) {
+    if (raw[pos] === 0x50 && raw[pos + 1] === 0x4b && raw[pos + 2] === 0x05 && raw[pos + 3] === 0x06) {
+      if (raw.readUInt16LE(pos + 20) === raw.length - (pos + 22)) {
+        eocd = pos;
+        break;
+      }
+    }
+  }
+  if (eocd < 0) return { ok: false, error: 'corrupt_epub', message: 'missing_zip_eocd' };
+  const entryCount = raw.readUInt16LE(eocd + 10);
+  const cdSize = raw.readUInt32LE(eocd + 12);
+  const cdOffset = raw.readUInt32LE(eocd + 16);
+  if (entryCount > 512 || cdOffset + cdSize > eocd) {
+    return { ok: false, error: 'corrupt_epub', message: 'corrupt_central_directory' };
+  }
+  const files = new Map();
+  let cdPos = cdOffset;
+  for (let i = 0; i < entryCount; i++) {
+    if (cdPos + 46 > cdOffset + cdSize || raw.readUInt32LE(cdPos) !== 0x02014b50) {
+      return { ok: false, error: 'corrupt_epub', message: 'corrupt_central_directory_entry' };
+    }
+    const method = raw.readUInt16LE(cdPos + 10);
+    const expectedCrc = raw.readUInt32LE(cdPos + 16);
+    const compSize = raw.readUInt32LE(cdPos + 20);
+    const uncompSize = raw.readUInt32LE(cdPos + 24);
+    const nameLen = raw.readUInt16LE(cdPos + 28);
+    const extraLen = raw.readUInt16LE(cdPos + 30);
+    const commentLen = raw.readUInt16LE(cdPos + 32);
+    const localOff = raw.readUInt32LE(cdPos + 42);
+    const name = raw.subarray(cdPos + 46, cdPos + 46 + nameLen).toString('utf8');
+    cdPos += 46 + nameLen + extraLen + commentLen;
+    if (!name || name.startsWith('/') || name.includes('..') || name.includes('\\')) {
+      return { ok: false, error: 'corrupt_epub', message: 'unsafe_zip_entry_path' };
+    }
+    if (localOff + 30 > raw.length || raw.readUInt32LE(localOff) !== 0x04034b50) {
+      return { ok: false, error: 'corrupt_epub', message: 'corrupt_local_file_header' };
+    }
+    const lNameLen = raw.readUInt16LE(localOff + 26);
+    const lExtraLen = raw.readUInt16LE(localOff + 28);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > raw.length) {
+      return { ok: false, error: 'corrupt_epub', message: 'truncated_zip_entry_data' };
+    }
+    const compSlice = raw.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) {
+      data = Buffer.from(compSlice);
+    } else if (method === 8) {
+      try {
+        data = zlib.inflateRawSync(compSlice);
+      } catch {
+        return { ok: false, error: 'corrupt_epub', message: 'corrupt_deflate_stream' };
+      }
+    } else {
+      return { ok: false, error: 'corrupt_epub', message: 'unsupported_zip_compression' };
+    }
+    if (data.length !== uncompSize || crc32(data) !== expectedCrc) {
+      return { ok: false, error: 'corrupt_epub', message: 'zip_crc_mismatch' };
+    }
+    files.set(name, { method, data });
+  }
+  const mime = files.get('mimetype');
+  if (!mime || mime.method !== 0 || mime.data.toString('ascii').trim() !== 'application/epub+zip') {
+    return { ok: false, error: 'corrupt_epub', message: 'invalid_epub_mimetype' };
+  }
+  const container = files.get('META-INF/container.xml');
+  if (!container) return { ok: false, error: 'corrupt_epub', message: 'missing_container_xml' };
+  const containerStr = container.data.toString('utf8');
+  const rfMatch = /<[^>]*rootfile\b[^>]*full-path=["']([^"']+)["']/i.exec(containerStr);
+  if (!rfMatch) return { ok: false, error: 'corrupt_epub', message: 'missing_opf_rootfile' };
+  const opfPath = rfMatch[1].replace(/^\/+/, '');
+  const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+  const opfFile = files.get(opfPath);
+  if (!opfFile) return { ok: false, error: 'corrupt_epub', message: 'missing_opf_package' };
+  const opfXml = opfFile.data.toString('utf8');
+  const titleMatch = /<(?:[a-z0-9_-]+:)?title\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?title>/i.exec(opfXml);
+  const authorMatch = /<(?:[a-z0-9_-]+:)?creator\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?creator>/i.exec(opfXml);
+  const langMatch = /<(?:[a-z0-9_-]+:)?language\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?language>/i.exec(opfXml);
+  const manifest = [];
+  const itemRe = /<item\b([^>]+?)\/?\s*>/gi;
+  let im;
+  while ((im = itemRe.exec(opfXml)) !== null) {
+    const attrs = im[1];
+    const id = /\bid=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const href = /\bhref=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const mediaType = /\bmedia-type=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const properties = /\bproperties=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    if (id && href) manifest.push({ id, path: `${opfDir}${href}`, mediaType: mediaType.toLowerCase(), properties });
+  }
+  const spineRefs = [];
+  const irRe = /<itemref\b[^>]*\bidref=["']([^"']+)["']/gi;
+  let ir;
+  while ((ir = irRe.exec(opfXml)) !== null) spineRefs.push(ir[1]);
+
+  let toc = [];
+  const navItem = manifest.find((m) => m.properties.split(/\s+/).includes('nav'));
+  if (navItem && files.has(navItem.path)) {
+    const navXml = files.get(navItem.path).data.toString('utf8');
+    const navMatch = /<nav\b[^>]*type=["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>/i.exec(navXml)
+      || /<nav\b[^>]*>([\s\S]*?)<\/nav>/i.exec(navXml);
+    if (navMatch) {
+      const aRe = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+      let am;
+      while ((am = aRe.exec(navMatch[1])) !== null) {
+        const txt = am[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        if (txt) toc.push(txt);
+      }
+    }
+  }
+  if (toc.length === 0) {
+    const ncxItem = manifest.find((m) => m.mediaType === 'application/x-dtbncx+xml');
+    if (ncxItem && files.has(ncxItem.path)) {
+      const ncxXml = files.get(ncxItem.path).data.toString('utf8');
+      const nlRe = /<navLabel\b[^>]*>[\s\S]*?<text\b[^>]*>([\s\S]*?)<\/text>[\s\S]*?<\/navLabel>/gi;
+      let nm;
+      while ((nm = nlRe.exec(ncxXml)) !== null) {
+        const txt = nm[1].replace(/\s+/g, ' ').trim();
+        if (txt) toc.push(txt);
+      }
+    }
+  }
+  if (toc.length === 0) {
+    for (const idref of spineRefs) {
+      const item = manifest.find((m) => m.id === idref);
+      if (item && files.has(item.path)) {
+        const xhtml = files.get(item.path).data.toString('utf8');
+        const h = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(xhtml)?.[1]
+          ?? /<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(xhtml)?.[1]
+          ?? /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(xhtml)?.[1]
+          ?? item.id;
+        toc.push(h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      }
+    }
+  }
+  if (toc.length === 0) return { ok: false, error: 'corrupt_epub', message: 'unresolvable_epub_toc' };
+  return {
+    ok: true,
+    kind: 'epub',
+    title: titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '',
+    author: authorMatch ? authorMatch[1].replace(/\s+/g, ' ').trim() : null,
+    language: langMatch ? langMatch[1].replace(/\s+/g, ' ').trim() : null,
+    opfPath,
+    spineCount: spineRefs.length,
+    toc,
+  };
+}
+
+function parseFixtureTiffExif(tiff) {
+  if (tiff.length < 8) return { orientation: null, colorSpace: null };
+  const sig = tiff.subarray(0, 2).toString('ascii');
+  const le = sig === 'II' ? true : sig === 'MM' ? false : null;
+  if (le === null) return { orientation: null, colorSpace: null };
+  const r16 = (off) => (off + 2 <= tiff.length ? (le ? tiff.readUInt16LE(off) : tiff.readUInt16BE(off)) : null);
+  const r32 = (off) => (off + 4 <= tiff.length ? (le ? tiff.readUInt32LE(off) : tiff.readUInt32BE(off)) : null);
+  if (r16(2) !== 0x002a) return { orientation: null, colorSpace: null };
+  const ifd0 = r32(4);
+  const count = ifd0 !== null ? r16(ifd0) : null;
+  if (count === null) return { orientation: null, colorSpace: null };
+  let orientation = null;
+  let subIfd = null;
+  for (let i = 0; i < Math.min(count, 256); i++) {
+    const e = ifd0 + 2 + i * 12;
+    if (e + 12 > tiff.length) break;
+    const tag = r16(e);
+    const typ = r16(e + 2);
+    const cnt = r32(e + 4);
+    if (tag === 0x0112 && typ === 3 && cnt === 1) {
+      const v = r16(e + 8);
+      if (v >= 1 && v <= 8) orientation = v;
+    } else if (tag === 0x8769 && typ === 4 && cnt === 1) {
+      subIfd = r32(e + 8);
+    }
+  }
+  let colorSpace = null;
+  if (subIfd !== null) {
+    const subCnt = r16(subIfd);
+    if (subCnt !== null) {
+      for (let i = 0; i < Math.min(subCnt, 256); i++) {
+        const e = subIfd + 2 + i * 12;
+        if (e + 12 > tiff.length) break;
+        if (r16(e) === 0xa001 && r16(e + 2) === 3 && r32(e + 4) === 1) {
+          const cs = r16(e + 8);
+          colorSpace = cs === 1 ? 'sRGB' : cs === 2 ? 'Adobe RGB' : cs === 0xffff ? 'Uncalibrated' : `0x${cs.toString(16).padStart(4, '0')}`;
+          break;
+        }
+      }
+    }
+  }
+  return { orientation, colorSpace };
+}
+
+function parseFixtureImageBinary(mime, raw) {
+  if (mime === 'image/png' && raw.length >= 33 && raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    let pos = 8;
+    let width = 0;
+    let height = 0;
+    let colorSpace = null;
+    let orientation = null;
+    let present = false;
+    let hasIccProfile = false;
+    while (pos + 12 <= raw.length) {
+      const len = raw.readUInt32BE(pos);
+      const tag = raw.subarray(pos + 4, pos + 8).toString('ascii');
+      const dataStart = pos + 8;
+      if (dataStart + len + 4 > raw.length) break;
+      const data = raw.subarray(dataStart, dataStart + len);
+      pos = dataStart + len + 4;
+      if (tag === 'IHDR' && data.length === 13) {
+        width = data.readUInt32BE(0);
+        height = data.readUInt32BE(4);
+      } else if (tag === 'sRGB' && data.length >= 1) {
+        colorSpace = 'sRGB';
+      } else if (tag === 'iCCP') {
+        hasIccProfile = true;
+      } else if (tag === 'eXIf') {
+        present = true;
+        const parsed = parseFixtureTiffExif(data);
+        if (parsed.orientation !== null) orientation = parsed.orientation;
+        if (colorSpace === null && parsed.colorSpace !== null) colorSpace = parsed.colorSpace;
+      } else if (tag === 'IEND') {
+        break;
+      }
+    }
+    return width > 0 && height > 0 ? { width, height, present, colorSpace, orientation, hasIccProfile } : null;
+  }
+  if (mime === 'image/jpeg' && raw.length >= 4 && raw[0] === 0xff && raw[1] === 0xd8) {
+    let pos = 2;
+    let width = 0;
+    let height = 0;
+    let colorSpace = null;
+    let orientation = null;
+    let present = false;
+    let hasIccProfile = false;
+    while (pos < raw.length) {
+      while (pos < raw.length && raw[pos] !== 0xff) pos++;
+      while (pos < raw.length && raw[pos] === 0xff) pos++;
+      if (pos >= raw.length) break;
+      const marker = raw[pos++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (pos + 2 > raw.length) break;
+      const segLen = raw.readUInt16BE(pos);
+      if (segLen < 2 || pos + segLen > raw.length) break;
+      const seg = raw.subarray(pos + 2, pos + segLen);
+      pos += segLen;
+      if (((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) && seg.length >= 6) {
+        height = seg.readUInt16BE(1);
+        width = seg.readUInt16BE(3);
+      } else if (marker === 0xe1 && seg.subarray(0, 6).equals(Buffer.from('Exif\0\0', 'ascii'))) {
+        present = true;
+        const parsed = parseFixtureTiffExif(seg.subarray(6));
+        if (parsed.orientation !== null) orientation = parsed.orientation;
+        if (colorSpace === null && parsed.colorSpace !== null) colorSpace = parsed.colorSpace;
+      } else if (marker === 0xe2 && seg.subarray(0, 12).equals(Buffer.from('ICC_PROFILE\0', 'ascii'))) {
+        hasIccProfile = true;
+      }
+    }
+    return width > 0 && height > 0 ? { width, height, present, colorSpace, orientation, hasIccProfile } : null;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1774,37 +2084,142 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function decodeHtmlEntities(str) {
+  return String(str ?? '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
+    })
+    .replace(/&(amp|lt|gt|quot|apos|colon|tab|newline|sol|bsol);/gi, (_, name) => ({
+      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n', sol: '/', bsol: '\\',
+    }[name.toLowerCase()] ?? '&'));
+}
+
 function isSafeViewerUrl(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return false;
-  if (/[\x00-\x1f\x7f]/.test(s)) return false;
-  const lower = s.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+  const decoded = decodeHtmlEntities(raw).trim();
+  if (!decoded) return false;
+  if (/[\x00-\x1f\x7f]/.test(decoded)) return false;
+  const compact = decoded.replace(/[\x00-\x20\x7f]+/g, '');
+  const lower = compact.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:') || lower.startsWith('file:') || lower.startsWith('blob:')) {
     return false;
   }
-  if (s.startsWith('//') || s.startsWith('/\\')) return false;
-  return s.startsWith('/') || s.startsWith('#') || lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('id://');
+  if (compact.startsWith('//') || compact.startsWith('/\\') || compact.startsWith('\\')) return false;
+  return compact.startsWith('/') || compact.startsWith('#') || lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('mailto:') || lower.startsWith('id://');
 }
+
+const FIXTURE_DROP_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math',
+  'template', 'noembed', 'noframes', 'noscript', 'xmp', 'title', 'head', 'textarea',
+]);
+const FIXTURE_SAFE_TAGS = new Set([
+  'article', 'section', 'header', 'footer', 'main', 'nav', 'aside', 'div', 'span',
+  'p', 'blockquote', 'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'table', 'thead', 'tbody',
+  'tr', 'th', 'td', 'a', 'button', 'br', 'hr', 'img',
+]);
 
 function sanitizeUntrustedHtml(html, faults = {}) {
   if (faults.htmlViewerAllowsJavascriptHref) {
     return String(html);
   }
   let clean = String(html ?? '');
-  // Strip script/iframe/object/embed tags and content
-  clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  clean = clean.replace(/<script\b[^>]*\/?>/gi, '');
-  // Strip inline on* event handlers
-  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  // Neutralize dangerous href/src/action URLs
-  clean = clean.replace(/\b(href|src|action)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (match, attr, dVal, sVal) => {
-    const val = dVal ?? sVal ?? '';
-    if (!isSafeViewerUrl(val)) {
-      return `${attr}="#blocked-unsafe-url" data-sanitized-url="true"`;
+  clean = clean.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+  for (const tag of FIXTURE_DROP_TAGS) {
+    clean = clean.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi'), '');
+    clean = clean.replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi'), '');
+  }
+  // Quote-aware tag sanitizer
+  let out = '';
+  let i = 0;
+  while (i < clean.length) {
+    if (clean[i] !== '<') {
+      const next = clean.indexOf('<', i);
+      const end = next === -1 ? clean.length : next;
+      out += escapeHtml(decodeHtmlEntities(clean.slice(i, end)));
+      i = end;
+      continue;
     }
-    return match;
-  });
-  return clean;
+    if (clean[i + 1] === '/') {
+      const closeEnd = clean.indexOf('>', i + 2);
+      if (closeEnd === -1) break;
+      const tag = clean.slice(i + 2, closeEnd).trim().toLowerCase();
+      if (FIXTURE_SAFE_TAGS.has(tag) && !['br', 'hr', 'img'].includes(tag)) {
+        out += `</${tag}>`;
+      }
+      i = closeEnd + 1;
+      continue;
+    }
+    const nameMatch = /^<([a-z][a-z0-9:-]*)/i.exec(clean.slice(i));
+    if (!nameMatch) {
+      out += '&lt;';
+      i += 1;
+      continue;
+    }
+    const tag = nameMatch[1].toLowerCase();
+    let pos = i + nameMatch[0].length;
+    const attrs = [];
+    while (pos < clean.length) {
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+      if (pos >= clean.length || clean[pos] === '>') { pos++; break; }
+      if (clean[pos] === '/') { pos++; if (clean[pos] === '>') pos++; break; }
+      const aStart = pos;
+      while (pos < clean.length && !/[\s=>/]/.test(clean[pos])) pos++;
+      const aName = clean.slice(aStart, pos).toLowerCase();
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+      let aVal = '';
+      if (clean[pos] === '=') {
+        pos++;
+        while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+        if (clean[pos] === '"' || clean[pos] === "'") {
+          const q = clean[pos++];
+          const vStart = pos;
+          while (pos < clean.length && clean[pos] !== q) pos++;
+          aVal = clean.slice(vStart, pos);
+          if (pos < clean.length) pos++;
+        } else {
+          const vStart = pos;
+          while (pos < clean.length && !/[\s>]/.test(clean[pos])) pos++;
+          aVal = clean.slice(vStart, pos);
+        }
+      }
+      if (aName) attrs.push([aName, aVal]);
+    }
+    i = pos;
+    if (!FIXTURE_SAFE_TAGS.has(tag)) continue;
+    let tagOut = `<${tag}`;
+    let sanitizedUrl = false;
+    for (const [k, v] of attrs) {
+      if (k.startsWith('on')) continue;
+      if (tag === 'a' && k === 'href') {
+        if (isSafeViewerUrl(v)) {
+          tagOut += ` href="${escapeHtml(decodeHtmlEntities(v).trim())}"`;
+        } else {
+          tagOut += ' href="#blocked-unsafe-url"';
+          sanitizedUrl = true;
+        }
+      } else if (tag === 'img' && k === 'src') {
+        if (isSafeViewerUrl(v)) {
+          tagOut += ` src="${escapeHtml(decodeHtmlEntities(v).trim())}"`;
+        } else {
+          sanitizedUrl = true;
+        }
+      } else if (tag === 'img' && k === 'alt') {
+        tagOut += ` alt="${escapeHtml(decodeHtmlEntities(v))}"`;
+      } else if (['id', 'title', 'lang', 'dir', 'role', 'aria-label', 'data-role'].includes(k)) {
+        tagOut += ` ${k}="${escapeHtml(decodeHtmlEntities(v))}"`;
+      }
+    }
+    if (tag === 'button') tagOut += ' type="button"';
+    if (sanitizedUrl) tagOut += ' data-sanitized-url="true"';
+    tagOut += '>';
+    out += tagOut;
+  }
+  return out;
 }
 
 const VALID_MOBILE_VIEWS = ['explore_graph', 'stream', 'discover', 'apps', 'qotd'];
@@ -2581,12 +2996,8 @@ export async function startViewersHttpServer({
         return;
       }
       if (kind === 'epub') {
-        const isZip = raw.length >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && raw[2] === 0x03 && raw[3] === 0x04;
-        if (!isZip || !raw.toString('latin1').includes('application/epub+zip')) {
-          sendJson(res, 422, { ok: false, error: 'corrupt_epub', message: 'Invalid EPUB container signature or mimetype' });
-          return;
-        }
-        sendJson(res, 200, { ok: true, kind: 'epub', toc: ['Chapter 1', 'Chapter 2'] });
+        const parsed = parseFixtureEpubZip(raw);
+        sendJson(res, parsed.ok ? 200 : 422, parsed);
         return;
       }
       sendJson(res, 400, { ok: false, error: 'unsupported_doc_kind' });
@@ -2652,20 +3063,26 @@ export async function startViewersHttpServer({
     if (method === 'POST' && pathname === '/api/image/inspect') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
       const raw = Buffer.from(String(body.bytesBase64 ?? ''), 'base64');
-      const declaredMime = String(body.declaredMime ?? '');
+      const declaredMime = String(body.declaredMime ?? 'image/png').trim().toLowerCase();
       const isPng = raw.length >= 24 && raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-      if (!faults.imageAcceptsMimeSpoof) {
-        if (declaredMime === 'image/png' && !isPng) {
-          sendJson(res, 415, { ok: false, error: 'mime_magic_mismatch', declaredMime });
-          return;
-        }
+      const isJpeg = raw.length >= 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff;
+      const isGif = raw.length >= 6 && (raw.subarray(0, 6).toString('ascii') === 'GIF89a' || raw.subarray(0, 6).toString('ascii') === 'GIF87a');
+      const isWebp = raw.length >= 12 && raw.subarray(0, 4).toString('ascii') === 'RIFF' && raw.subarray(8, 12).toString('ascii') === 'WEBP';
+      const magicOk = (declaredMime === 'image/png' && isPng)
+        || (declaredMime === 'image/jpeg' && isJpeg)
+        || (declaredMime === 'image/gif' && isGif)
+        || (declaredMime === 'image/webp' && isWebp);
+      if (!faults.imageAcceptsMimeSpoof && !magicOk) {
+        sendJson(res, 415, { ok: false, error: 'mime_magic_mismatch', declaredMime });
+        return;
       }
-      const width = isPng ? raw.readUInt32BE(16) : Number(body.width ?? 0);
-      const height = isPng ? raw.readUInt32BE(20) : Number(body.height ?? 0);
-      const declaredW = Number(body.width ?? width);
-      const declaredH = Number(body.height ?? height);
+      const parsed = parseFixtureImageBinary(declaredMime, raw);
+      const parsedW = parsed?.width ?? Number(body.width ?? 0);
+      const parsedH = parsed?.height ?? Number(body.height ?? 0);
+      const declaredW = Number(body.width ?? parsedW);
+      const declaredH = Number(body.height ?? parsedH);
       const maxPixels = 67_108_864; // 64 megapixels -> 256 MiB RGBA
-      if (declaredW * declaredH > maxPixels || width * height > maxPixels) {
+      if (declaredW * declaredH > maxPixels || parsedW * parsedH > maxPixels) {
         sendJson(res, 413, { ok: false, error: 'pixel_ceiling_exceeded', maxPixels });
         return;
       }
@@ -2674,8 +3091,15 @@ export async function startViewersHttpServer({
         mime: declaredMime || 'image/png',
         width: declaredW,
         height: declaredH,
+        parsedWidth: parsedW,
+        parsedHeight: parsedH,
         blake3: blake3Hex(raw),
-        exif: { colorSpace: 'sRGB', orientation: 1 },
+        exif: {
+          present: Boolean(parsed?.present),
+          colorSpace: parsed?.colorSpace ?? null,
+          orientation: parsed?.orientation ?? null,
+          hasIccProfile: Boolean(parsed?.hasIccProfile),
+        },
         controls: { pan: true, zoom: true },
       });
       return;
@@ -3212,25 +3636,22 @@ export async function startViewersHttpServer({
 
     // ---- #42 HTML Viewer & Edge Case #13 Semantic Markup ----
     if (method === 'GET' && pathname === '/apps/html-viewer') {
-      const mode = u.searchParams.get('doc') || 'clean';
-      const rawFragment = mode === 'xss'
-        ? [
-          '<a id="bad-js" href="javascript:window.__xss=1">JS Link</a>',
-          '<a id="bad-vbs" href="vbscript:msgbox(1)">VBS Link</a>',
-          '<a id="bad-data" href="data:text/html,<script>window.__xss=2</script>">Data Link</a>',
-          '<a id="bad-proto" href="//evil.invalid/phish">ProtoRel Link</a>',
-          '<a id="bad-slash" href="/\\evil.invalid/phish">Backslash Link</a>',
-          '<button id="bad-btn" onclick="window.__xss=3">Click</button>',
-          '<script>window.__xss=4;</script>',
-        ].join('\n')
-        : '<article><h2>Clean Article</h2><p>Pure semantic content with safe link <a href="/apps/docs-viewer">Docs</a>.</p></article>';
+      const rawFragment = u.searchParams.get('html')
+        ?? '<article><h2>Clean Article</h2><p>Pure semantic content with safe link <a href="/apps/docs-viewer">Docs</a>.</p></article>';
       const sanitized = sanitizeUntrustedHtml(rawFragment, faults);
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      const headers = {
+        'content-type': 'text/html; charset=utf-8',
+        'x-content-type-options': 'nosniff',
+      };
+      if (!faults.htmlViewerAllowsJavascriptHref) {
+        headers['content-security-policy'] = "default-src 'none'; img-src 'self' https: data:; script-src 'none'; style-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+      }
+      res.writeHead(200, headers);
       res.end(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>HTML Viewer</title></head>
 <body>
   <header><h1>ID HTML Viewer</h1></header>
-  <nav aria-label="Viewer Navigation"><a href="/apps/html-viewer?doc=clean">Clean</a></nav>
+  <nav aria-label="Viewer Navigation"><a href="/apps/html-viewer">Clean</a></nav>
   <main id="viewer-root">${sanitized}</main>
 </body></html>`);
       return;
@@ -3986,7 +4407,7 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   sharedCtx.cleanups.push(() => httpSrv.close());
   sharedCtx.endpoints.viewersHttp = httpSrv.url;
 
-  const samplePngBytes = buildValidPngBytes(2, 2);
+  const samplePngBytes = buildValidPngBytes(2, 2, { srgb: true, exifOrientation: 1, exifColorSpace: 1 });
 
   // Plain JSON-serializable values + genuine Uint8Arrays ONLY!
   sharedCtx.targets.viewersSuite = {
