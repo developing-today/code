@@ -141,10 +141,10 @@
       "does": "The fleet's own relay for remote desktop commands, in place of the vendor's metered one.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "desktop-commander-worker-publish.yml",
+      "workflow": "desktop-commander-auto-release.yml",
       "address": "https://desktop-commander.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "45b22063b942ecfb5e00a58c23e3a48f39f3102f"
     },
     {
       "name": "fleet-hosted",

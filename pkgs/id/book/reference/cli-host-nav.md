@@ -98,7 +98,15 @@ id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
 id host drill <ROOT> <WORLD> [--json]
 ```
 
-Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling and the missing-success alarm are follow-ups, not part of this verb.
+Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling is a follow-up, not part of this verb; `drill-status` is the missing-success alarm.
+
+### `id host drill-status`
+
+```
+id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
+```
+
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
 
 ### `id host snapshots`
 

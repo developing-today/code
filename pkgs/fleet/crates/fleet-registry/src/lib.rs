@@ -101,6 +101,10 @@ pub enum Capability {
     /// `opencode`, `openchamber` and `mcpx` domains and the
     /// `endpoint`/`raw` verbs of `id`. Full only.
     Tools,
+    /// `fleet mcp serve --standalone` — fleet itself as a stdio MCP
+    /// server whose tools are this build's effective domain set
+    /// (design #10405 D1, slice S1). Full only.
+    McpServe,
 }
 
 impl Capability {
@@ -133,6 +137,7 @@ impl Capability {
             Capability::Kv => "kv",
             Capability::Id => "id",
             Capability::Tools => "tools",
+            Capability::McpServe => "mcp-serve",
         }
     }
 
@@ -164,6 +169,7 @@ impl Capability {
         Capability::Kv,
         Capability::Id,
         Capability::Tools,
+        Capability::McpServe,
     ];
 }
 
@@ -508,11 +514,11 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "opencode",
-        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it.",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate and media are typed OpenCode API commands (slice S4).",
         capabilities: &[Capability::Tools],
         primary: Capability::Tools,
         aliases: &[],
-        subcommands: &["endpoint", "raw"],
+        subcommands: &["endpoint", "raw", "session", "model", "generate", "media"],
     },
     Domain {
         name: "openchamber",
@@ -529,6 +535,14 @@ pub const DOMAINS: &[Domain] = &[
         primary: Capability::Tools,
         aliases: &[],
         subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcp",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
+        capabilities: &[Capability::McpServe],
+        primary: Capability::McpServe,
+        aliases: &[],
+        subcommands: &["serve"],
     },
     Domain {
         name: "agent",

@@ -1,0 +1,159 @@
+# Design: the public registry endpoint — views, filters and honesty rules
+
+This chapter carries the v2 public registry endpoint design (issue #10712,
+core topic #6277) into the book. The design record is
+`doc/2026-11-27_design_id10712_public_registry_endpoint_v2.md`; this chapter
+is its book coverage (§13 item 6, issue #18469). It documents what the
+hosted instance's public window shows and the rules every surface over a
+registry list must keep, so the window is described where its curation is
+described ([open discovery — curation and abuse resistance](discovery-curation.md)).
+
+The endpoint is a window, never a dependency. Every answer it gives is
+computable by any client over its own local copies of the registry lists it
+subscribes to, with the same code. A client that never touches the endpoint
+loses only convenience, and a fresh self-host subscribes to no registry at
+all (`ClientDiscoveryConfig::fresh_self_host`). The hosted instance differs
+from anyone else's only in which list it subscribes to by default: our
+curated one. That is a setting, not a protocol branch.
+
+## What is built and what is not
+
+The query layer lives in `id-sync`. `discovery_resolver` holds the landed
+`search` and `search_filtered` functions and the `arbitrate` rule;
+`registry_query` adds the attributed rows of design §6 and the freshness
+fields of §4 (`attributed_search`, `fresh_search`, `list_freshness`);
+`registry_signals` computes the three admitted signals of §5 from signed
+lists alone. The read-only HTTP service (#18467) and the `id registry` CLI
+surface (#18468) are separately scoped follow-ons. This chapter describes
+the views they must present; it does not describe either as shipped.
+
+## The views (design §9)
+
+Every surface (web page, JSON, CLI) offers the same three views over the
+operator's subscribed list copies, and nothing else:
+
+- **Browse.** Every live, listed world in the queried lists. Browsing is
+  search with an empty query.
+- **Search.** Browse narrowed by the filters below.
+- **Detail.** One world: its announcement verbatim, the attribution of every
+  queried registry, its key provenance, and each attributing registry's
+  policy statement.
+
+The endpoint is read-only. It takes no submissions and has no accounts. It
+keeps aggregate operation counters only, never a per-client log, because
+per-client observation is exactly the telemetry the signal set refuses. The
+CLI runs the same query code as the service, so a self-hoster gets the same
+rows and attribution without operating anything. If the endpoint and a
+client disagree about the same lists, the endpoint has a bug.
+
+## Filters and ordering (design §3)
+
+A query names a set of subscribed lists (by default all of them) and
+returns rows. Each list is verified exactly as a client verifies it: the
+registry's signature against the chosen registry key, and every entry's
+announcement against its own world key. There is no index of worlds outside
+subscribed lists, no crawl and no aggregation feed.
+
+The filters are all optional and conjunctive:
+
+| Filter | Matches | Notes |
+| --- | --- | --- |
+| `q` | Case-insensitive substring over `name` and `description` | An empty `q` lists everything live |
+| `tag` | Exact, case-insensitive match against the announcement's `tags` | A tag is a discovery hint, never a claim the endpoint vouches for |
+| `occupancy` | Exactly one of `has_room`, `near_full`, `full` | Coarse on purpose; the endpoint never invents precision the announcements withhold |
+| `visibility` | `listed` only, always | Unlisted worlds are refused at inclusion and again at read time |
+
+Ordering is fixed: by name, then by `world_id`. There is no relevance
+ranking to tune.
+
+## Freshness is a fact, not a score (design §4)
+
+- **Expired is void.** An announcement past its `expires_at` does not
+  appear at all, not greyed out and not marked "possibly stale".
+- **Each row shows its current `seq` and the age since its `issued_at`.** A
+  live world republishes at half its lifetime, so an old but unexpired
+  announcement looks like what it is: valid, ageing, and one missed
+  heartbeat away from void. There is no freshness curve, half-life badge or
+  score, and freshness never changes the order of rows.
+- **Each list states its `published_at` and `seq`.** A list copy older than
+  the longest announcement lifetime it contains is refused, with the reason
+  stated, rather than served as if current.
+
+## Signals: three, and no popularity (design §5)
+
+A signal is admitted only if it can be checked from the lists, is costly or
+pointless to fake, and needs no traffic data, accounts or per-client state.
+Exactly three qualify:
+
+1. **Curator inclusion, by signature.** Which registries, by key, include
+   the world, under which stated policy. Inclusion is always a named
+   registry's opinion, never the endpoint's.
+2. **Tombstone history.** Delistings carry their reasons and their
+   registry's signature, so a delist and relist, or a delist by one registry
+   while another keeps the world, stays visible.
+3. **Republication continuity.** The world's own `seq` chain and `issued_at`
+   times. Faking it requires the world key. It is shown as continuity, not
+   endorsement.
+
+Join counts, view counts and every other traffic-derived figure are
+excluded. They are cheap for a world operator to fake, collecting them
+truthfully would turn the endpoint into a tracking central index, and only
+an endpoint that already has traffic could compute them. There is no
+ranking of any kind.
+
+## When registries disagree (design §6)
+
+Disagreement between registries is the expected state. The endpoint shows
+it and never resolves it:
+
+- **One row per world.** A world any queried registry lists live appears
+  once, keyed by `world_id`. The row shows the highest valid `seq` any
+  registry holds, and each registry's own `seq` stays visible.
+- **Every row is attributed per registry.** For each queried registry the
+  row says one of three things: listed (with that list's `included_at` and
+  `registry_seq`), delisted (with `removed_at` and the tombstone's reason,
+  verbatim), or silent, meaning never seen, which is not disapproval.
+- **No intersection mode and no merged score.** A reader who wants worlds
+  that three trusted registries all list queries those three and reads the
+  attribution.
+- **A tombstone never vetoes.** A delisting is its registry's stated opinion
+  on the row. The row stands while any queried registry lists the world
+  live.
+
+A mirror re-signs its chosen subset under its own key, so to the query
+layer a mirror is a registry like any other: attribution is by signing key,
+with no separate mirror badge (design §8). By convention a mirror states
+what it mirrors in its policy text, which the endpoint shows verbatim.
+
+## Honesty rules on every surface (design §7)
+
+These apply to the page, the JSON and the CLI alike:
+
+- **Names are claims; keys are identity.** Every row shows the `world_id`
+  next to the name (truncated, with the full key one action away), and
+  states who signed what: the world's own key for the announcement and
+  each listing registry's key for its inclusion. A name shown without its
+  key is a display bug.
+- **Same-name collisions are flagged, not hidden.** When two listed worlds
+  share a normalized name, both rows carry a lookalike notice pointing at
+  each other. The endpoint never picks the "real" one.
+- **Tags are labelled as hints.** A tag match is shown as matching an
+  unsigned hint, and the filter repeats that warning where a tag is
+  entered.
+- **Policy is one action away.** Every attributing registry's inclusion
+  policy statement is reachable from each row it attributes, so "included"
+  always comes with "by whom, under what stated rules".
+- **Tombstone reasons are shown attributed and unedited.** The endpoint
+  does not moderate them; a delister owns their words in public.
+
+## What the endpoint does not do
+
+- It does not rank, recommend or score worlds, and it keeps no central
+  index (design §5, upholding v1 §12).
+- It does not adjudicate name disputes or delist for confusing similarity;
+  that judgment is each curator's, in their own list.
+- It does not gate joining, publishing or resolving. Invites and pkarr
+  lookups never pass through it.
+- Rate limits, abuse response and fair scheduling (#1067) are the hosted
+  operation's concern. They govern how the instance runs, never what a
+  query returns.

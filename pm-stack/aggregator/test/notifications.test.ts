@@ -8,10 +8,12 @@ import {
   deriveSoleDoorPoolIds,
   nextNotificationDigestAt,
   NOTIFICATION_CLASS_DEFAULTS,
+  NOTIFICATION_CLASSES,
   normalizeSendTimestamp,
   repairLegacySendRow,
   rollupNotificationSends,
   sendTimestamp,
+  type ConsoleNotificationCandidate,
   type NotificationCandidate,
   type NotificationSnapshot,
 } from "../src/notifications.ts";
@@ -33,6 +35,24 @@ function snapshot(overrides: Partial<NotificationSnapshot> = {}): NotificationSn
 }
 
 describe("dashboard notification candidate derivation", () => {
+  test("console trouble candidate enters the unified candidate pipeline", () => {
+    const consoleCandidate: ConsoleNotificationCandidate = {
+      class: "trouble",
+      objectRef: "console:trouble:unit-pm-aggregator.service",
+      stateFingerprint: "failed:since:1733250000000",
+      title: "A unit keeps failing",
+      body: "pm-aggregator.service has stayed failed for five minutes.",
+      url: "/console/#more/services",
+      observedAt: new Date(TASK_NOW).toISOString(),
+      breakthrough: true,
+    };
+    const input = snapshot({ consoleCandidates: [consoleCandidate] });
+
+    expect(buildNotificationCandidates(input, TASK_NOW)).toEqual([consoleCandidate]);
+    expect(NOTIFICATION_CLASS_DEFAULTS.trouble).toBe(true);
+    expect(NOTIFICATION_CLASSES.some((entry) => entry.id === "trouble")).toBe(true);
+  });
+
   test("includes non-session needs-drew items and emits the 48-hour breakthrough step", () => {
     const item = {
       id: "developing-today/code#3317",

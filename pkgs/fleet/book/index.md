@@ -3,7 +3,7 @@
 `fleet` is one multicall binary for the fleet's tools. A _multicall binary_ is a
 single executable that behaves as many different programs depending on the name
 it is invoked under and the first argument it is given. The fleet binary is
-version `0.1.0`. Invoked as `fleet`, it dispatches to one of twenty-two _domains_ —
+version `0.1.0`. Invoked as `fleet`, it dispatches to one of twenty-six _domains_ —
 a domain is a named tool area, such as the work queue or the secrets resolver —
 and invoked under one of its alias names (`repo-queue`, `queue-broker`,
 `secrets-broker`, `laptop-agent-broker`, `atlas-search`, `laptop-agent`) it
@@ -81,6 +81,7 @@ answers with a stub message and exit code 69. The full mechanics are in
 | `orgs`          | Turso-backed GitHub org, App and installation registry.                                                                                                                          |
 | `kv`            | Key/value bytes for this session in the host-local store: get, set, list, delete, clear-override and revert, per namespace; snapshot and restore back up the whole host store.   |
 | `id`            | Iroh-native ID transport: `session-key` mints this session's NodeId stamp.                                                                                                       |
+| `mcp`           | MCP server: `serve --standalone` speaks MCP over stdio, one tool per command of this build.                                                                                      |
 | `agent`         | The agent's front door: enrol an agent of any kind, check what this seat reaches, and take the next piece of work down the intake ladder.                                        |
 | `shell`         | Run a command, or open a shell, where builds belong: the laptop, a codespace, or here.                                                                                           |
 | `search`        | Atlas corpus search over the session history (hybrid full-text plus vector search). Alias: `atlas-search`.                                                                       |
