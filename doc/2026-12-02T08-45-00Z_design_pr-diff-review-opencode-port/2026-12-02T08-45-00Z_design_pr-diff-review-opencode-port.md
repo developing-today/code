@@ -1,9 +1,13 @@
 # Port boundary: `pr-diff-review` pair to OpenCode
 
-**Date:** 2026-12-02  
-**Tracking issue:** [#15343](https://github.com/developing-today/code/issues/15343)  
-**Programme gate:** [#2174](https://github.com/developing-today/code/issues/2174)  
-**Source inventory:** [Muse to OpenCode cron wrapper inventory](../2026-11-26T02-43-19Z_inventory_cron-wrappers-opencode-migration/2026-11-26T02-43-19Z_inventory_cron-wrappers-opencode-migration.md), row 9  
+**Date:** 2026-12-02
+
+**Tracking issue:** [#15343](https://github.com/developing-today/code/issues/15343)
+
+**Programme gate:** [#2174](https://github.com/developing-today/code/issues/2174)
+
+**Source inventory:** [Muse to OpenCode cron wrapper inventory](../2026-11-26T02-43-19Z_inventory_cron-wrappers-opencode-migration/2026-11-26T02-43-19Z_inventory_cron-wrappers-opencode-migration.md), row 9
+
 **Stage B record:** [#2313](https://github.com/developing-today/code/issues/2313), Stage B apply note
 
 ## Intent
