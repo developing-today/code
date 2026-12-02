@@ -914,19 +914,6 @@ func killChildProcess(child *exec.Cmd, sig syscall.Signal, grace time.Duration, 
 	}
 }
 
-// killChild signals the current child's process group and escalates
-// to SIGKILL if the child has not exited within grace.
-func (s *supervisor) killChild(sig syscall.Signal, grace time.Duration, waitDone chan struct{}) {
-	s.mu.Lock()
-	child := s.child
-	exited := s.exited
-	s.mu.Unlock()
-	if exited {
-		return
-	}
-	killChildProcess(child, sig, grace, waitDone)
-}
-
 // restartChild replaces the supervisor's child with a fresh spawn of
 // the same command (#9963): `mcpx restart` operates through the
 // supervisor, so the supervisor — not the daemon — owns the restart,
