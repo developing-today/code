@@ -811,12 +811,17 @@ pub enum ChallengePurpose {
         /// The requested scope entries (worlds × capabilities, #5889).
         scope: Vec<String>,
     },
+    /// Replace the account's OPAQUE password file and wrapped ID key
+    /// ciphertext (a password change). It never touches the binding:
+    /// the bound ID key itself is what authorises the change.
+    PasswordReplacement,
 }
 
 impl ChallengePurpose {
     fn to_value(&self) -> Value {
         match self {
             Self::LoginAcceptance => map(vec![("kind", text("login"))]),
+            Self::PasswordReplacement => map(vec![("kind", text("password-replacement"))]),
             Self::DeviceEnrolment { device_key, scope } => map(vec![
                 ("kind", text("device-enrolment")),
                 ("device_key", Value::Bytes(device_key.to_vec())),
@@ -1511,6 +1516,35 @@ mod tests {
         assert_eq!(
             b.verify(&registry, &forged, NOW),
             Err(BindingError::BadSignature { which: "challenge" })
+        );
+    }
+
+    #[test]
+    fn password_replacement_purpose_is_signed_apart_from_login() {
+        let (registry, k) = enrolled(1);
+        let mut issuer = ChallengeIssuer::new("https://id.example", 60).unwrap();
+        let replacement = issuer
+            .issue(
+                &registry,
+                &account(),
+                ChallengePurpose::PasswordReplacement,
+                NOW,
+            )
+            .unwrap();
+        let mut as_login = replacement.clone();
+        as_login.purpose = ChallengePurpose::LoginAcceptance;
+        // The purpose is inside the signed bytes, so a login signature
+        // can never stand in for a password replacement.
+        assert_ne!(
+            replacement.signing_preimage().unwrap(),
+            as_login.signing_preimage().unwrap()
+        );
+        let verified = issuer
+            .verify(&registry, &replacement.sign(&k).unwrap(), NOW)
+            .unwrap();
+        assert_eq!(
+            verified.challenge.purpose,
+            ChallengePurpose::PasswordReplacement
         );
     }
 

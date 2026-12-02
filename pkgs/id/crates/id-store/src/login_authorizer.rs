@@ -18,6 +18,11 @@
 //! | GET    | `/login/bindings`        | read a binding     |
 //! | POST   | `/login/challenges`      | issue a challenge  |
 //! | POST   | `/login/challenges/verify` | verify a response |
+//! | POST   | `/login/opaque/register/start`  | OPAQUE registration, step 2 |
+//! | POST   | `/login/opaque/register/finish` | OPAQUE registration, step 4 |
+//! | POST   | `/login/opaque/login/start`     | OPAQUE login, step 2 |
+//! | POST   | `/login/opaque/login/finish`    | OPAQUE login, step 4 |
+//! | POST   | `/login/session/bindings`       | enrol from a login session |
 //!
 //! A transport decodes its wire format into a [`LoginRequest`], calls
 //! [`LoginAuthorizer::dispatch`], and encodes the [`LoginResponse`].
@@ -34,17 +39,55 @@
 //! bindings are durable in the store and every route re-reads the
 //! persisted registry, so an enrolment served by one route call is
 //! visible to the next.
+//!
+//! ## OPAQUE password login
+//!
+//! An authorizer built [`LoginAuthorizer::with_opaque`] also serves the
+//! OPAQUE flow itself, so a transport never has to trust a
+//! client-asserted [`AuthenticatedAccount`]:
+//!
+//! * Registration stores the
+//!   [`OpaqueAccountRecord`](id_core::opaque_login::OpaqueAccountRecord) (password file and
+//!   wrapped ID key ciphertext) in [`OpaqueAccountStore`]. The first
+//!   registration of an account needs nothing more. Replacing an
+//!   existing record (a password change), or registering an account
+//!   that is already bound, needs a verified
+//!   [`ChallengePurpose::PasswordReplacement`] challenge signed by the
+//!   bound ID key, so knowing the account name never lets anyone swap
+//!   the password file or the wrapped key. Replacement never touches
+//!   the binding.
+//! * Login start answers with the OPAQUE credential response and a
+//!   single-use handle; an unknown account gets OPAQUE's decoy, so the
+//!   answer does not reveal whether the account exists.
+//! * Login finish checks the finalization server-side and returns a
+//!   single-use session token plus the account's wrapped ID key, which
+//!   only the client's password-derived key opens.
+//! * `POST /login/session/bindings` enrols a first binding from that
+//!   session. The session is consumed by the attempt, success or not.
+//!
+//! Pending logins and sessions live in memory with the challenge
+//! lifetime and a size cap, like the issuer's outstanding challenges.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use id_core::login_binding::{
     AuthAccount, AuthenticatedAccount, BindingRegistry, Challenge, ChallengeIssuer,
     ChallengePurpose, ChallengeResponse, NoRecoveryThreshold, RecoveryThreshold, SignedBinding,
     StoredBinding, VerifiedChallenge,
 };
+use id_core::oidc_login::random_token;
+use id_core::opaque_login::{ClientUpload, OpaqueServer, PendingServerLogin};
 
 use crate::login_binding::LoginBindingStore;
+use crate::opaque_accounts::OpaqueAccountStore;
+
+/// The most OPAQUE logins that may be between start and finish at once.
+pub const MAX_PENDING_LOGINS: usize = 1024;
+
+/// The most unused login sessions held at once.
+pub const MAX_LOGIN_SESSIONS: usize = 1024;
 
 /// The route a [`LoginRequest`] is dispatched to. The method/path
 /// pairs are the contract a transport mounts; see the module docs.
@@ -60,13 +103,30 @@ pub enum LoginRoute {
     IssueChallenge,
     /// `POST /login/challenges/verify`
     VerifyChallenge,
+    /// `POST /login/opaque/register/start`
+    OpaqueRegistrationStart,
+    /// `POST /login/opaque/register/finish`
+    OpaqueRegistrationFinish,
+    /// `POST /login/opaque/login/start`
+    OpaqueLoginStart,
+    /// `POST /login/opaque/login/finish`
+    OpaqueLoginFinish,
+    /// `POST /login/session/bindings`
+    EnrolWithSession,
 }
 
 impl LoginRoute {
     /// The HTTP method a transport mounts this route under.
     pub const fn method(&self) -> &'static str {
         match self {
-            Self::EnrolBinding | Self::IssueChallenge | Self::VerifyChallenge => "POST",
+            Self::EnrolBinding
+            | Self::IssueChallenge
+            | Self::VerifyChallenge
+            | Self::OpaqueRegistrationStart
+            | Self::OpaqueRegistrationFinish
+            | Self::OpaqueLoginStart
+            | Self::OpaqueLoginFinish
+            | Self::EnrolWithSession => "POST",
             Self::UpdateBinding => "PUT",
             Self::ReadBinding => "GET",
         }
@@ -78,6 +138,11 @@ impl LoginRoute {
             Self::EnrolBinding | Self::UpdateBinding | Self::ReadBinding => "/login/bindings",
             Self::IssueChallenge => "/login/challenges",
             Self::VerifyChallenge => "/login/challenges/verify",
+            Self::OpaqueRegistrationStart => "/login/opaque/register/start",
+            Self::OpaqueRegistrationFinish => "/login/opaque/register/finish",
+            Self::OpaqueLoginStart => "/login/opaque/login/start",
+            Self::OpaqueLoginFinish => "/login/opaque/login/finish",
+            Self::EnrolWithSession => "/login/session/bindings",
         }
     }
 }
@@ -117,6 +182,47 @@ pub enum LoginRequest {
         /// The client's answer to an issued challenge.
         response: ChallengeResponse,
     },
+    /// OPAQUE registration step 2: evaluate the client's blinded
+    /// registration request.
+    OpaqueRegistrationStart {
+        /// The OPAQUE account being registered.
+        account: AuthAccount,
+        /// The serialized `RegistrationRequest`.
+        request: Vec<u8>,
+    },
+    /// OPAQUE registration step 4: store the client's upload.
+    OpaqueRegistrationFinish {
+        /// The OPAQUE account being registered.
+        account: AuthAccount,
+        /// The registration upload and wrapped ID key.
+        upload: ClientUpload,
+        /// A [`ChallengePurpose::PasswordReplacement`] response signed
+        /// by the bound ID key. Required when the account already has
+        /// a record or a binding; ignored otherwise.
+        authority: Option<ChallengeResponse>,
+    },
+    /// OPAQUE login step 2: answer the client's credential request.
+    OpaqueLoginStart {
+        /// The OPAQUE account logging in.
+        account: AuthAccount,
+        /// The serialized `CredentialRequest`.
+        request: Vec<u8>,
+    },
+    /// OPAQUE login step 4: check the client's finalization.
+    OpaqueLoginFinish {
+        /// The handle [`LoginResponse::OpaqueLoginStarted`] returned.
+        handle: String,
+        /// The serialized `CredentialFinalization`.
+        finalization: Vec<u8>,
+    },
+    /// Enrol the first binding for the account a login session
+    /// authenticated. The session is consumed by the attempt.
+    EnrolWithSession {
+        /// The token [`LoginResponse::OpaqueLoggedIn`] returned.
+        session: String,
+        /// The binding signed by the client-held ID key.
+        signed: SignedBinding,
+    },
 }
 
 /// The response to a dispatched [`LoginRequest`].
@@ -130,6 +236,43 @@ pub enum LoginResponse {
     Challenge(Challenge),
     /// A challenge response verified against the bound key.
     Verified(VerifiedChallenge),
+    /// The serialized OPAQUE `RegistrationResponse`.
+    OpaqueRegistrationResponse(Vec<u8>),
+    /// The OPAQUE record was stored.
+    OpaqueRegistered,
+    /// The OPAQUE credential response and the handle to finish with.
+    OpaqueLoginStarted {
+        /// Single-use handle for [`LoginRequest::OpaqueLoginFinish`].
+        handle: String,
+        /// The serialized `CredentialResponse`.
+        response: Vec<u8>,
+    },
+    /// The login succeeded.
+    OpaqueLoggedIn {
+        /// Single-use session for [`LoginRequest::EnrolWithSession`].
+        session: String,
+        /// The account's ID key ciphertext, opened client-side.
+        wrapped_id_key: Vec<u8>,
+    },
+}
+
+struct PendingLogin {
+    login: PendingServerLogin,
+    expires_at: u64,
+}
+
+struct LoginSession {
+    account: AuthenticatedAccount,
+    expires_at: u64,
+}
+
+/// The server-held OPAQUE state behind the OPAQUE routes.
+struct OpaqueLogin {
+    server: OpaqueServer,
+    accounts: OpaqueAccountStore,
+    registration: Mutex<()>,
+    pending: Mutex<HashMap<String, PendingLogin>>,
+    sessions: Mutex<HashMap<String, LoginSession>>,
 }
 
 /// The authorizer: the login-binding store plus the challenge issuer
@@ -138,6 +281,8 @@ pub struct LoginAuthorizer {
     store: LoginBindingStore,
     issuer: Mutex<ChallengeIssuer>,
     recovery: Box<dyn RecoveryThreshold + Send + Sync>,
+    ttl_secs: u64,
+    opaque: Option<OpaqueLogin>,
 }
 
 impl LoginAuthorizer {
@@ -170,7 +315,24 @@ impl LoginAuthorizer {
             store,
             issuer: Mutex::new(ChallengeIssuer::new(audience, ttl_secs)?),
             recovery,
+            ttl_secs,
+            opaque: None,
         })
+    }
+
+    /// Serve the OPAQUE registration and login routes with `server`'s
+    /// long-term secrets over `accounts`. Pending logins and sessions
+    /// live as long as a challenge does.
+    #[must_use]
+    pub fn with_opaque(mut self, server: OpaqueServer, accounts: OpaqueAccountStore) -> Self {
+        self.opaque = Some(OpaqueLogin {
+            server,
+            accounts,
+            registration: Mutex::new(()),
+            pending: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
+        });
+        self
     }
 
     /// Serve one route at time `now` (unix seconds; only the
@@ -208,6 +370,56 @@ impl LoginAuthorizer {
                 let verified = issuer.verify(&registry, &response, now)?;
                 Ok(LoginResponse::Verified(verified))
             }
+            LoginRequest::OpaqueRegistrationStart { account, request } => {
+                let opaque = self.opaque()?;
+                let response = opaque.server.registration_response(&account, &request)?;
+                Ok(LoginResponse::OpaqueRegistrationResponse(response))
+            }
+            LoginRequest::OpaqueRegistrationFinish {
+                account,
+                upload,
+                authority,
+            } => {
+                self.finish_registration(&account, &upload, authority, now)?;
+                Ok(LoginResponse::OpaqueRegistered)
+            }
+            LoginRequest::OpaqueLoginStart { account, request } => {
+                let opaque = self.opaque()?;
+                let record = opaque.accounts.record(&account)?;
+                let (response, login) =
+                    opaque
+                        .server
+                        .login_response(&account, record.as_ref(), &request)?;
+                let handle = random_token();
+                let mut pending = opaque.pending.lock().map_err(poisoned)?;
+                admit(&mut pending, now, MAX_PENDING_LOGINS, |entry| {
+                    entry.expires_at
+                })?;
+                pending.insert(
+                    handle.clone(),
+                    PendingLogin {
+                        login,
+                        expires_at: now.saturating_add(self.ttl_secs),
+                    },
+                );
+                drop(pending);
+                Ok(LoginResponse::OpaqueLoginStarted { handle, response })
+            }
+            LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization,
+            } => self.finish_login(&handle, &finalization, now),
+            LoginRequest::EnrolWithSession { session, signed } => {
+                let opaque = self.opaque()?;
+                let entry = opaque.sessions.lock().map_err(poisoned)?.remove(&session);
+                let Some(entry) = entry.filter(|entry| now < entry.expires_at) else {
+                    bail!("unknown or expired login session");
+                };
+                let stored = self
+                    .store
+                    .enrol(&entry.account, signed, self.recovery.as_ref())?;
+                Ok(LoginResponse::Binding(stored))
+            }
         }
     }
 
@@ -219,12 +431,111 @@ impl LoginAuthorizer {
             LoginRequest::Read { .. } => LoginRoute::ReadBinding,
             LoginRequest::IssueChallenge { .. } => LoginRoute::IssueChallenge,
             LoginRequest::VerifyChallenge { .. } => LoginRoute::VerifyChallenge,
+            LoginRequest::OpaqueRegistrationStart { .. } => LoginRoute::OpaqueRegistrationStart,
+            LoginRequest::OpaqueRegistrationFinish { .. } => LoginRoute::OpaqueRegistrationFinish,
+            LoginRequest::OpaqueLoginStart { .. } => LoginRoute::OpaqueLoginStart,
+            LoginRequest::OpaqueLoginFinish { .. } => LoginRoute::OpaqueLoginFinish,
+            LoginRequest::EnrolWithSession { .. } => LoginRoute::EnrolWithSession,
         }
     }
 
     fn registry_snapshot(&self) -> Result<BindingRegistry> {
         self.store.registry_snapshot(self.recovery.as_ref())
     }
+
+    fn opaque(&self) -> Result<&OpaqueLogin> {
+        match &self.opaque {
+            Some(opaque) => Ok(opaque),
+            None => bail!("OPAQUE login is not configured on this authorizer"),
+        }
+    }
+
+    /// Store a registration upload. A first registration of an unbound
+    /// account is open; anything that would replace an existing record
+    /// or attach a password to a bound account needs a
+    /// `PasswordReplacement` challenge signed by the bound key.
+    fn finish_registration(
+        &self,
+        account: &AuthAccount,
+        upload: &ClientUpload,
+        authority: Option<ChallengeResponse>,
+        now: u64,
+    ) -> Result<()> {
+        let opaque = self.opaque()?;
+        let registering = opaque.registration.lock().map_err(poisoned)?;
+        let existing = opaque.accounts.record(account)?;
+        let bound = self
+            .store
+            .binding(account, self.recovery.as_ref())?
+            .is_some();
+        if existing.is_some() || bound {
+            let Some(response) = authority else {
+                bail!(
+                    "this account is already registered; replacing its password needs a \
+                     password-replacement challenge signed by the bound ID key"
+                );
+            };
+            let registry = self.registry_snapshot()?;
+            let verified = self
+                .issuer
+                .lock()
+                .map_err(poisoned)?
+                .verify(&registry, &response, now)?;
+            if verified.challenge.account != *account {
+                bail!("the password-replacement challenge is for another account");
+            }
+            if verified.challenge.purpose != ChallengePurpose::PasswordReplacement {
+                bail!("the challenge does not authorise a password replacement");
+            }
+        }
+        let record = opaque.server.finish_registration(upload)?;
+        let stored = opaque.accounts.put(account, &record);
+        drop(registering);
+        stored
+    }
+
+    fn finish_login(&self, handle: &str, finalization: &[u8], now: u64) -> Result<LoginResponse> {
+        let opaque = self.opaque()?;
+        let entry = opaque.pending.lock().map_err(poisoned)?.remove(handle);
+        let Some(entry) = entry.filter(|entry| now < entry.expires_at) else {
+            bail!("unknown or expired login handle");
+        };
+        let authenticated = entry.login.finish(finalization)?;
+        let Some(record) = opaque.accounts.record(authenticated.account())? else {
+            bail!("password login failed");
+        };
+        let session = random_token();
+        let mut sessions = opaque.sessions.lock().map_err(poisoned)?;
+        admit(&mut sessions, now, MAX_LOGIN_SESSIONS, |entry| {
+            entry.expires_at
+        })?;
+        sessions.insert(
+            session.clone(),
+            LoginSession {
+                account: authenticated,
+                expires_at: now.saturating_add(self.ttl_secs),
+            },
+        );
+        drop(sessions);
+        Ok(LoginResponse::OpaqueLoggedIn {
+            session,
+            wrapped_id_key: record.wrapped_id_key,
+        })
+    }
+}
+
+/// Drop expired entries, then refuse a new one if the map is full.
+fn admit<T>(
+    entries: &mut HashMap<String, T>,
+    now: u64,
+    cap: usize,
+    expires_at: impl Fn(&T) -> u64,
+) -> Result<()> {
+    entries.retain(|_, entry| now < expires_at(entry));
+    if entries.len() >= cap {
+        bail!("too many logins in progress; try again shortly");
+    }
+    Ok(())
 }
 
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> anyhow::Error {
@@ -239,13 +550,15 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use id_core::login_binding::{
         AuthAccount, AuthenticatedAccount, BindingError, BindingStatement, ChallengePurpose,
-        CustodyProfile, SignedBinding,
+        ChallengeResponse, CustodyProfile, SignedBinding,
     };
+    use id_core::opaque_login::{OpaqueServer, client_login_start, client_registration_start};
     use redb::Database;
     use tempfile::tempdir;
 
     use super::{LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute};
     use crate::login_binding::LoginBindingStore;
+    use crate::opaque_accounts::OpaqueAccountStore;
 
     const NOW: u64 = 1_767_225_600;
 
@@ -290,6 +603,15 @@ mod tests {
         assert_eq!(
             LoginRoute::VerifyChallenge.path(),
             "/login/challenges/verify"
+        );
+        assert_eq!(LoginRoute::OpaqueLoginStart.method(), "POST");
+        assert_eq!(
+            LoginRoute::OpaqueRegistrationFinish.path(),
+            "/login/opaque/register/finish"
+        );
+        assert_eq!(
+            LoginRoute::EnrolWithSession.path(),
+            "/login/session/bindings"
         );
     }
 
@@ -468,9 +790,303 @@ mod tests {
             panic!("issue route must answer with a challenge");
         };
         let stale = challenge.sign(&old_key)?;
-        assert!(reopened
-            .dispatch(LoginRequest::VerifyChallenge { response: stale }, NOW + 1)
-            .is_err());
+        assert!(
+            reopened
+                .dispatch(LoginRequest::VerifyChallenge { response: stale }, NOW + 1)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    fn opaque_authorizer(directory: &tempfile::TempDir) -> LoginAuthorizer {
+        let database =
+            Arc::new(Database::create(directory.path().join("id.redb")).expect("create store"));
+        let store = LoginBindingStore::new(Arc::clone(&database)).expect("binding store");
+        let accounts = OpaqueAccountStore::new(database).expect("account store");
+        LoginAuthorizer::new(store, "id-login", 300)
+            .expect("authorizer")
+            .with_opaque(OpaqueServer::generate(), accounts)
+    }
+
+    /// Run the client and both registration routes.
+    fn register(
+        authorizer: &LoginAuthorizer,
+        account: &AuthAccount,
+        password: &[u8],
+        id_key: &SigningKey,
+        authority: Option<ChallengeResponse>,
+    ) -> anyhow::Result<LoginResponse> {
+        let (request, pending) = client_registration_start(password)?;
+        let LoginResponse::OpaqueRegistrationResponse(response) = authorizer.dispatch(
+            LoginRequest::OpaqueRegistrationStart {
+                account: account.clone(),
+                request,
+            },
+            NOW,
+        )?
+        else {
+            panic!("registration start must answer with the OPRF response");
+        };
+        let upload = pending.finish(password, &response, id_key)?;
+        authorizer.dispatch(
+            LoginRequest::OpaqueRegistrationFinish {
+                account: account.clone(),
+                upload,
+                authority,
+            },
+            NOW,
+        )
+    }
+
+    /// Run the client and both login routes; the session token and
+    /// the ID key the client unwrapped.
+    fn login(
+        authorizer: &LoginAuthorizer,
+        account: &AuthAccount,
+        password: &[u8],
+    ) -> anyhow::Result<(String, SigningKey)> {
+        let (request, pending) = client_login_start(password)?;
+        let LoginResponse::OpaqueLoginStarted { handle, response } = authorizer.dispatch(
+            LoginRequest::OpaqueLoginStart {
+                account: account.clone(),
+                request,
+            },
+            NOW,
+        )?
+        else {
+            panic!("login start must answer with a handle and response");
+        };
+        let (finalization, unwrapper) = pending.finish(password, &response)?;
+        let LoginResponse::OpaqueLoggedIn {
+            session,
+            wrapped_id_key,
+        } = authorizer.dispatch(
+            LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization,
+            },
+            NOW + 1,
+        )?
+        else {
+            panic!("login finish must answer with a session");
+        };
+        Ok((session, unwrapper.unwrap_id_key(&wrapped_id_key)?))
+    }
+
+    fn enrol_with_session(
+        authorizer: &LoginAuthorizer,
+        session: String,
+        account: &AuthAccount,
+        key: &SigningKey,
+        now: u64,
+    ) -> anyhow::Result<LoginResponse> {
+        let signed = SignedBinding::enrol(statement(account, key, 1), key)?;
+        authorizer.dispatch(LoginRequest::EnrolWithSession { session, signed }, now)
+    }
+
+    #[test]
+    fn opaque_register_login_and_enrol_from_the_session() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let authorizer = opaque_authorizer(&directory);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let account = AuthAccount::opaque("alice")?;
+
+        let registered = register(&authorizer, &account, b"correct horse", &key, None)?;
+        assert_eq!(registered, LoginResponse::OpaqueRegistered);
+
+        // The login hands back the wrapped key, and only the client's
+        // password-derived key opens it.
+        let (session, recovered) = login(&authorizer, &account, b"correct horse")?;
+        assert_eq!(recovered.to_bytes(), key.to_bytes());
+        assert!(login(&authorizer, &account, b"wrong password").is_err());
+
+        // The server-held session enrols the first binding.
+        let LoginResponse::Binding(stored) =
+            enrol_with_session(&authorizer, session.clone(), &account, &key, NOW + 2)?
+        else {
+            panic!("session enrolment must answer with the stored binding");
+        };
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
+
+        // Sessions are single-use, and an invented one is refused.
+        assert!(enrol_with_session(&authorizer, session, &account, &key, NOW + 3).is_err());
+        assert!(
+            enrol_with_session(&authorizer, "made-up".to_owned(), &account, &key, NOW + 3).is_err()
+        );
+
+        // A tampered finalization fails and consumes the handle.
+        let (request, _pending) = client_login_start(b"correct horse")?;
+        let LoginResponse::OpaqueLoginStarted { handle, .. } = authorizer.dispatch(
+            LoginRequest::OpaqueLoginStart {
+                account: account.clone(),
+                request,
+            },
+            NOW,
+        )?
+        else {
+            panic!("login start must answer with a handle and response");
+        };
+        let forged = authorizer.dispatch(
+            LoginRequest::OpaqueLoginFinish {
+                handle: handle.clone(),
+                finalization: vec![0; 64],
+            },
+            NOW + 1,
+        );
+        assert!(forged.is_err());
+        let replay = authorizer.dispatch(
+            LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization: vec![0; 64],
+            },
+            NOW + 1,
+        );
+        assert!(
+            replay
+                .unwrap_err()
+                .to_string()
+                .contains("unknown or expired")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn re_registration_needs_a_password_replacement_challenge() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let authorizer = opaque_authorizer(&directory);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let attacker_key = SigningKey::from_bytes(&[13; 32]);
+        let account = AuthAccount::opaque("alice")?;
+        register(&authorizer, &account, b"first password", &key, None)?;
+
+        // Knowing the account name is not enough to replace the
+        // record, bound or not.
+        assert!(register(&authorizer, &account, b"hijack", &attacker_key, None).is_err());
+        let (session, _) = login(&authorizer, &account, b"first password")?;
+        let LoginResponse::Binding(stored) =
+            enrol_with_session(&authorizer, session, &account, &key, NOW + 2)?
+        else {
+            panic!("session enrolment must answer with the stored binding");
+        };
+        assert!(register(&authorizer, &account, b"hijack", &attacker_key, None).is_err());
+
+        // A challenge for another purpose does not authorise it.
+        let LoginResponse::Challenge(acceptance) = authorizer.dispatch(
+            LoginRequest::IssueChallenge {
+                account: account.clone(),
+                purpose: ChallengePurpose::LoginAcceptance,
+            },
+            NOW,
+        )?
+        else {
+            panic!("issue route must answer with a challenge");
+        };
+        let wrong_purpose = acceptance.sign(&key)?;
+        assert!(
+            register(
+                &authorizer,
+                &account,
+                b"second password",
+                &key,
+                Some(wrong_purpose)
+            )
+            .is_err()
+        );
+
+        // A password-replacement challenge signed by the bound key
+        // replaces the record.
+        let LoginResponse::Challenge(replacement) = authorizer.dispatch(
+            LoginRequest::IssueChallenge {
+                account: account.clone(),
+                purpose: ChallengePurpose::PasswordReplacement,
+            },
+            NOW,
+        )?
+        else {
+            panic!("issue route must answer with a challenge");
+        };
+        let authority = replacement.sign(&key)?;
+        let replaced = register(
+            &authorizer,
+            &account,
+            b"second password",
+            &key,
+            Some(authority),
+        )?;
+        assert_eq!(replaced, LoginResponse::OpaqueRegistered);
+        assert!(login(&authorizer, &account, b"first password").is_err());
+        let (_, recovered) = login(&authorizer, &account, b"second password")?;
+        assert_eq!(recovered.to_bytes(), key.to_bytes());
+
+        // The binding is untouched by a password change.
+        let read = authorizer.dispatch(
+            LoginRequest::Read {
+                account: account.clone(),
+            },
+            NOW,
+        )?;
+        assert_eq!(read, LoginResponse::CurrentBinding(Some(stored)));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_accounts_get_a_decoy_and_flows_expire() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let authorizer = opaque_authorizer(&directory);
+        let key = SigningKey::from_bytes(&[9; 32]);
+
+        // An unknown account still gets a credential response; only
+        // the client finds out that it does not verify.
+        let nobody = AuthAccount::opaque("nobody")?;
+        assert!(login(&authorizer, &nobody, b"anything").is_err());
+
+        let account = AuthAccount::opaque("alice")?;
+        register(&authorizer, &account, b"correct horse", &key, None)?;
+
+        // A handle finished after the challenge lifetime is refused.
+        let (request, pending) = client_login_start(b"correct horse")?;
+        let LoginResponse::OpaqueLoginStarted { handle, response } = authorizer.dispatch(
+            LoginRequest::OpaqueLoginStart {
+                account: account.clone(),
+                request,
+            },
+            NOW,
+        )?
+        else {
+            panic!("login start must answer with a handle and response");
+        };
+        let (finalization, _) = pending.finish(b"correct horse", &response)?;
+        let late = authorizer.dispatch(
+            LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization,
+            },
+            NOW + 300,
+        );
+        assert!(late.is_err());
+
+        // So is a session used after it expired (issued at NOW + 1).
+        let (session, _) = login(&authorizer, &account, b"correct horse")?;
+        assert!(enrol_with_session(&authorizer, session, &account, &key, NOW + 301).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_routes_need_an_opaque_server() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let (authorizer, _) = authorizer(&directory);
+        let (request, _pending) = client_login_start(b"correct horse")?;
+        let refused = authorizer.dispatch(
+            LoginRequest::OpaqueLoginStart {
+                account: AuthAccount::opaque("alice")?,
+                request,
+            },
+            NOW,
+        );
+        assert!(refused.unwrap_err().to_string().contains("not configured"));
         Ok(())
     }
 }
