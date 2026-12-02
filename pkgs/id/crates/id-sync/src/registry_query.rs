@@ -285,7 +285,10 @@ mod tests {
         assert_eq!(row.listed_by(), vec![key(2)]);
 
         // Delisted everywhere it was listed: no row, nothing to show.
-        assert_eq!(attributed_search(&lists[..1], "harbor", None, NOW), Vec::new());
+        assert_eq!(
+            attributed_search(&lists[..1], "harbor", None, NOW),
+            Vec::new()
+        );
     }
 
     #[test]
