@@ -469,7 +469,7 @@ fn opencode_typed_commands_plan_and_send_one_request() {
     );
     let out = fleet(&dir, &["opencode", "--help"], &[]);
     assert!(
-        stdout(&out).contains("Commands: endpoint, raw, session, model"),
+        stdout(&out).contains("Commands: endpoint, raw, session, model, generate, media"),
         "{}",
         stdout(&out)
     );
@@ -596,4 +596,75 @@ fn opencode_typed_commands_plan_and_send_one_request() {
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body, serde_json::json!({"text": "hello", "resume": false}));
     assert!(!stderr(&out).contains("pw\""), "{}", stderr(&out));
+}
+
+#[test]
+fn opencode_generate_and_media_dry_runs() {
+    let dir = scratch("generate");
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "generate",
+            "text",
+            "--prompt",
+            "hi",
+            "--model",
+            "p/m",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with("POST http://127.0.0.1:13420/api/experimental/generate/text\n"),
+        "{text}"
+    );
+    assert!(text.contains("(application/json)"), "{text}");
+    assert!(!text.contains("hi"), "the body is never printed: {text}");
+
+    fs::write(
+        dir.join("q.json"),
+        r#"{"model":{"providerID":"p","id":"m"},"input":[],"questions":[]}"#,
+    )
+    .unwrap();
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "generate",
+            "decisions",
+            "--request-file",
+            "q.json",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out)
+            .starts_with("POST http://127.0.0.1:13420/api/experimental/generate/decisions\n")
+    );
+
+    let hash = "0".repeat(64);
+    let out = fleet(
+        &dir,
+        &["opencode", "media", "get", &hash, "--no-auth", "--dry-run"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with(&format!(
+        "GET http://127.0.0.1:13420/api/experimental/media/{hash}\n"
+    )));
+
+    let out = fleet(&dir, &["opencode", "media", "get", "abc"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("64 lowercase hex"),
+        "{}",
+        stderr(&out)
+    );
 }

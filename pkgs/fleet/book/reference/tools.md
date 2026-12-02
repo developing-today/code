@@ -107,6 +107,23 @@ resolution, remote opt-in, credentials and `--dry-run` as raw mode:
 | `model list [--directory D] [--type T]…`      | `GET /api/model`                                 |
 | `model default [--directory D]`               | `GET /api/model/default`                         |
 
+`fleet opencode generate` and `fleet opencode media` reach OpenCode's
+experimental one-shot routes:
+
+| Command                                                  | Request                                                   |
+| -------------------------------------------------------- | --------------------------------------------------------- |
+| `generate text --prompt T [--model P/M]`                 | `POST /api/experimental/generate/text`                    |
+| `generate image --model P/M --prompt T [--n N] …`        | `POST /api/experimental/generate/image`                   |
+| `generate video --model P/M --prompt T [--duration S] …` | `POST /api/experimental/generate/video`                   |
+| `generate video-get ID`                                  | `GET /api/experimental/generate/video/ID`                 |
+| `generate decisions --request-file F`                    | `POST /api/experimental/generate/decisions` with F's JSON |
+| `media get SHA256`                                       | `GET /api/experimental/media/SHA256`, bytes to stdout     |
+
+`--model` takes `provider/model` or `provider/model#variant`, read as
+OpenCode reads a model reference. A decisions request has nested
+inputs and questions, so it comes from a file (`-` for stdin) that must
+hold a JSON object.
+
 The response body is printed exactly as received. Ids may contain only
 letters, digits, `_` and `-`, so an id can never add a path segment or
 a query; query values are percent-encoded. `session prompt` returns

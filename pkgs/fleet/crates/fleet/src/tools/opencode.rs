@@ -1,4 +1,4 @@
-//! Typed OpenCode commands (design #10390 slice S4a).
+//! Typed OpenCode commands (design #10390 slices S4a and S4b).
 //!
 //! `fleet opencode session …` and `fleet opencode model …` build the
 //! request for one route of OpenCode's HTTP API (the
@@ -19,7 +19,7 @@ use super::{
 use fleet_config::{Pass1Tool, ToolEndpointConfig};
 
 /// The typed families `fleet opencode` accepts besides endpoint/raw.
-pub const FAMILIES: [&str; 2] = ["session", "model"];
+pub const FAMILIES: [&str; 4] = ["session", "model", "generate", "media"];
 
 pub fn is_family(verb: &str) -> bool {
     FAMILIES.contains(&verb)
@@ -55,15 +55,25 @@ pub fn usage() -> &'static str {
        fleet opencode session interrupt <session-id> [--force] [--resume]
        fleet opencode model list [--directory DIR] [--type TYPE]...
        fleet opencode model default [--directory DIR]
+       fleet opencode generate text --prompt TEXT [--model PROVIDER/MODEL[#VARIANT]]
+       fleet opencode generate image --model M --prompt TEXT [--n N] [--aspect W:H]
+                                     [--resolution R]
+       fleet opencode generate video --model M --prompt TEXT [--duration SECONDS]
+                                     [--aspect W:H|auto] [--resolution R] [--sound true|false]
+       fleet opencode generate video-get <video-id>
+       fleet opencode generate decisions --request-file <file|->
+       fleet opencode media get <sha256>
 
 Shared flags: [--via rest] [--endpoint <target>] [--allow-remote] [--no-auth] [--dry-run]
 
-Each command sends one request to OpenCode's HTTP API (#10390 S4a) with
+Each command sends one request to OpenCode's HTTP API (#10390 S4) with
 the endpoint, remote opt-in and credential rules of 'fleet opencode raw'.
 The response body is printed exactly as received. Ids may hold only
 letters, digits, '_' and '-'; query values are percent-encoded. Routes
 without a typed command stay reachable with 'fleet opencode raw'.
---via acp is not wired yet."
+generate and media use OpenCode's experimental routes; decisions sends
+the request file's JSON object as is, and media get writes the blob's
+bytes to stdout. --via acp is not wired yet."
 }
 
 /// Percent-encode one query component (RFC 3986 unreserved kept).
@@ -153,7 +163,14 @@ fn common_flag<'a>(
 
 /// Split `args` into shared flags and the command's own words, then
 /// plan the request. Pure: reads nothing and sends nothing.
-fn parse<'a>(family: &str, args: &'a [String]) -> Result<(Planned, Common<'a>), String> {
+/// Reads a request file named on the command line (`-` for stdin).
+pub type ReadRequest<'r> = &'r dyn Fn(&str) -> Result<String, String>;
+
+fn parse<'a>(
+    family: &str,
+    args: &'a [String],
+    read: ReadRequest<'_>,
+) -> Result<(Planned, Common<'a>), String> {
     let mut common = Common::default();
     let mut own: Vec<&'a str> = Vec::new();
     let mut i = 0;
@@ -172,7 +189,7 @@ fn parse<'a>(family: &str, args: &'a [String]) -> Result<(Planned, Common<'a>), 
         }
         i += 1;
     }
-    Ok((plan(family, &own)?, common))
+    Ok((plan(family, &own, read)?, common))
 }
 
 fn takes_value(flag: &str) -> bool {
@@ -188,12 +205,20 @@ fn takes_value(flag: &str) -> bool {
             | "--title"
             | "--id"
             | "--text"
+            | "--prompt"
+            | "--model"
+            | "--n"
+            | "--aspect"
+            | "--resolution"
+            | "--duration"
+            | "--sound"
+            | "--request-file"
     )
 }
 
 /// Plan the request for one typed command from its own words (shared
 /// flags already removed).
-pub fn plan(family: &str, words: &[&str]) -> Result<Planned, String> {
+pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Planned, String> {
     let (verb, rest) = words
         .split_first()
         .ok_or_else(|| format!("'fleet opencode {family}' needs a command\n\n{}", usage()))?;
@@ -395,11 +420,101 @@ pub fn plan(family: &str, words: &[&str]) -> Result<Planned, String> {
             }
             get_route(with_query("/api/model/default".into(), &query))
         }
+        ("generate", "text") => {
+            allow(&["--prompt", "--model"], &[])?;
+            positionals(0, "no positional arguments")?;
+            let prompt = get("--prompt").ok_or("'generate text' needs --prompt")?;
+            let mut body = serde_json::json!({ "prompt": prompt });
+            if let Some(m) = get("--model") {
+                body["model"] = model_ref(m)?;
+            }
+            post_json("/api/experimental/generate/text", body)
+        }
+        ("generate", "image") => {
+            allow(
+                &["--prompt", "--model", "--n", "--aspect", "--resolution"],
+                &[],
+            )?;
+            positionals(0, "no positional arguments")?;
+            let mut body = model_and_prompt(&cmd, get("--model"), get("--prompt"))?;
+            if let Some(v) = get("--n") {
+                body["n"] = positive("--n", v)?.into();
+            }
+            if let Some(v) = get("--aspect") {
+                body["aspect"] = v.into();
+            }
+            if let Some(v) = get("--resolution") {
+                body["resolution"] = v.into();
+            }
+            post_json("/api/experimental/generate/image", body)
+        }
+        ("generate", "video") => {
+            allow(
+                &[
+                    "--prompt",
+                    "--model",
+                    "--duration",
+                    "--aspect",
+                    "--resolution",
+                    "--sound",
+                ],
+                &[],
+            )?;
+            positionals(0, "no positional arguments")?;
+            let mut body = model_and_prompt(&cmd, get("--model"), get("--prompt"))?;
+            if let Some(v) = get("--duration") {
+                body["duration"] = positive("--duration", v)?.into();
+            }
+            if let Some(v) = get("--aspect") {
+                body["aspect"] = v.into();
+            }
+            if let Some(v) = get("--resolution") {
+                body["resolution"] = v.into();
+            }
+            if let Some(v) = get("--sound") {
+                body["sound"] = (one_of("--sound", v, &["true", "false"])? == "true").into();
+            }
+            post_json("/api/experimental/generate/video", body)
+        }
+        ("generate", "video-get") => {
+            allow(&[], &[])?;
+            let p = positionals(1, "one video id")?;
+            get_route(format!(
+                "/api/experimental/generate/video/{}",
+                check_id("video id", p[0])?
+            ))
+        }
+        ("generate", "decisions") => {
+            allow(&["--request-file"], &[])?;
+            positionals(0, "no positional arguments")?;
+            let file = get("--request-file").ok_or("'generate decisions' needs --request-file")?;
+            let text = read(file)?;
+            let body: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| format!("--request-file {file} is not JSON: {e}"))?;
+            if !body.is_object() {
+                return Err(format!(
+                    "--request-file {file} must hold a JSON object (model, input, questions)"
+                ));
+            }
+            post_json("/api/experimental/generate/decisions", body)
+        }
+        ("media", "get") => {
+            allow(&[], &[])?;
+            let p = positionals(1, "one media hash")?;
+            let hash = p[0];
+            if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(format!(
+                    "media hash must be 64 lowercase hex characters (SHA-256), not '{hash}'"
+                ));
+            }
+            get_route(format!("/api/experimental/media/{hash}"))
+        }
         _ => {
-            let verbs = if family == "session" {
-                "list, get, active, messages, message, create, prompt, interrupt"
-            } else {
-                "list, default"
+            let verbs = match family {
+                "session" => "list, get, active, messages, message, create, prompt, interrupt",
+                "model" => "list, default",
+                "generate" => "text, image, video, video-get, decisions",
+                _ => "get",
             };
             return Err(format!(
                 "unrecognized command '{family} {verb}' ({verbs}); other routes: 'fleet opencode raw'"
@@ -407,6 +522,70 @@ pub fn plan(family: &str, words: &[&str]) -> Result<Planned, String> {
         }
     };
     Ok(planned)
+}
+
+fn post_json(path: &str, body: serde_json::Value) -> Planned {
+    Planned {
+        method: "POST",
+        path: path.to_string(),
+        body: Some(body),
+    }
+}
+
+fn positive(flag: &str, value: &str) -> Result<u64, String> {
+    match value.parse::<u64>() {
+        Ok(n) if n >= 1 => Ok(n),
+        _ => Err(format!(
+            "{flag} must be a whole number of 1 or more, not '{value}'"
+        )),
+    }
+}
+
+fn model_and_prompt(
+    cmd: &str,
+    model: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let model = model.ok_or_else(|| format!("'{cmd}' needs --model provider/model"))?;
+    let prompt = prompt.ok_or_else(|| format!("'{cmd}' needs --prompt"))?;
+    Ok(serde_json::json!({ "model": model_ref(model)?, "prompt": prompt }))
+}
+
+/// `provider/model[#variant]` as OpenCode's `Model.Ref.parse` reads
+/// it: no empty, padded or whitespace segment, and no `#` in the
+/// provider or variant.
+pub fn model_ref(input: &str) -> Result<serde_json::Value, String> {
+    let bad = || format!("--model must be provider/model or provider/model#variant, not '{input}'");
+    if input
+        .split(['/', '#'])
+        .any(|seg| seg.is_empty() || seg.chars().any(char::is_whitespace))
+    {
+        return Err(bad());
+    }
+    let (provider, rest) = input.split_once('/').ok_or_else(bad)?;
+    if provider.contains('#') {
+        return Err(bad());
+    }
+    let (id, variant) = match rest.split_once('#') {
+        Some((id, variant)) if !variant.contains('#') => (id, Some(variant)),
+        Some(_) => return Err(bad()),
+        None => (rest, None),
+    };
+    let mut value = serde_json::json!({ "providerID": provider, "id": id });
+    if let Some(v) = variant {
+        value["variant"] = v.into();
+    }
+    Ok(value)
+}
+
+fn read_request_file(path: &str) -> Result<String, String> {
+    if path == "-" {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+            .map_err(|e| format!("reading the request from stdin: {e}"))?;
+        return Ok(text);
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("reading --request-file {path}: {e}"))
 }
 
 fn get_route(path: String) -> Planned {
@@ -428,7 +607,7 @@ pub fn cmd(
         println!("{}", usage());
         return Ok(EXIT_OK);
     }
-    let (planned, common) = parse(family, args)?;
+    let (planned, common) = parse(family, args, &read_request_file)?;
     let tool = Pass1Tool::OpenCode;
     let resolved = resolve(tool, common.endpoint, section.endpoint.as_deref(), env);
     // OpenCode always has a standard-local endpoint, so this is set.
@@ -464,8 +643,12 @@ pub fn cmd(
 mod tests {
     use super::*;
 
+    fn no_read(path: &str) -> Result<String, String> {
+        Err(format!("unexpected read of {path}"))
+    }
+
     fn p(family: &str, words: &[&str]) -> Result<Planned, String> {
-        plan(family, words)
+        plan(family, words, &no_read)
     }
 
     #[test]
@@ -608,7 +791,7 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let (planned, common) = parse("session", &args).unwrap();
+        let (planned, common) = parse("session", &args, &no_read).unwrap();
         assert_eq!(
             planned.body,
             Some(serde_json::json!({"title": "--dry-run"}))
@@ -620,7 +803,7 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert!(
-            parse("session", &args)
+            parse("session", &args, &no_read)
                 .err()
                 .unwrap()
                 .contains("--via acp is not wired")
@@ -630,10 +813,177 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert!(
-            parse("session", &args)
+            parse("session", &args, &no_read)
                 .err()
                 .unwrap()
                 .contains("--title needs a value")
+        );
+    }
+
+    #[test]
+    fn generate_and_media_routes_and_bodies() {
+        let planned = p("generate", &["text", "--prompt", "hi"]).unwrap();
+        assert_eq!(
+            (planned.method, planned.path.as_str()),
+            ("POST", "/api/experimental/generate/text")
+        );
+        assert_eq!(planned.body, Some(serde_json::json!({"prompt": "hi"})));
+        let planned = p(
+            "generate",
+            &["text", "--prompt", "hi", "--model", "anthropic/claude#fast"],
+        )
+        .unwrap();
+        assert_eq!(
+            planned.body,
+            Some(serde_json::json!({
+                "prompt": "hi",
+                "model": {"providerID": "anthropic", "id": "claude", "variant": "fast"}
+            }))
+        );
+        let planned = p(
+            "generate",
+            &[
+                "image",
+                "--model",
+                "openai/gpt-image",
+                "--prompt",
+                "a cat",
+                "--n",
+                "2",
+                "--aspect",
+                "16:9",
+            ],
+        )
+        .unwrap();
+        assert_eq!(planned.path, "/api/experimental/generate/image");
+        assert_eq!(
+            planned.body,
+            Some(serde_json::json!({
+                "model": {"providerID": "openai", "id": "gpt-image"},
+                "prompt": "a cat", "n": 2, "aspect": "16:9"
+            }))
+        );
+        let planned = p(
+            "generate",
+            &[
+                "video",
+                "--model",
+                "g/veo",
+                "--prompt",
+                "p",
+                "--duration",
+                "8",
+                "--sound",
+                "false",
+            ],
+        )
+        .unwrap();
+        assert_eq!(planned.path, "/api/experimental/generate/video");
+        assert_eq!(planned.body.as_ref().unwrap()["duration"], 8);
+        assert_eq!(planned.body.as_ref().unwrap()["sound"], false);
+        let planned = p(
+            "generate",
+            &["video-get", "video_0123456789abABCDEFGHIJKLMN"],
+        )
+        .unwrap();
+        assert_eq!(
+            (planned.method, planned.path.as_str()),
+            (
+                "GET",
+                "/api/experimental/generate/video/video_0123456789abABCDEFGHIJKLMN"
+            )
+        );
+        let hash = "a".repeat(64);
+        let planned = p("media", &["get", &hash]).unwrap();
+        assert_eq!(planned.path, format!("/api/experimental/media/{hash}"));
+        let read = |path: &str| {
+            assert_eq!(path, "req.json");
+            Ok(r#"{"model":{"providerID":"p","id":"m"},"input":[],"questions":[{"type":"predicate","name":"q"}]}"#.to_string())
+        };
+        let planned = plan(
+            "generate",
+            &["decisions", "--request-file", "req.json"],
+            &read,
+        )
+        .unwrap();
+        assert_eq!(planned.path, "/api/experimental/generate/decisions");
+        assert_eq!(planned.body.as_ref().unwrap()["questions"][0]["name"], "q");
+    }
+
+    #[test]
+    fn generate_and_media_refusals() {
+        for (family, words, needle) in [
+            ("generate", &["text"][..], "needs --prompt"),
+            ("generate", &["image", "--prompt", "x"][..], "needs --model"),
+            (
+                "generate",
+                &["image", "--model", "p/m"][..],
+                "needs --prompt",
+            ),
+            (
+                "generate",
+                &["image", "--model", "p/m", "--prompt", "x", "--n", "0"][..],
+                "--n must be",
+            ),
+            (
+                "generate",
+                &["video", "--model", "p/m", "--prompt", "x", "--sound", "yes"][..],
+                "--sound must be",
+            ),
+            (
+                "generate",
+                &["text", "--prompt", "x", "--model", "nomodel"][..],
+                "--model must be",
+            ),
+            (
+                "generate",
+                &["text", "--prompt", "x", "--model", "/m"][..],
+                "--model must be",
+            ),
+            (
+                "generate",
+                &["text", "--prompt", "x", "--model", "p/m#"][..],
+                "--model must be",
+            ),
+            (
+                "generate",
+                &["text", "--prompt", "x", "--model", "p/m#a#b"][..],
+                "--model must be",
+            ),
+            (
+                "generate",
+                &["text", "--prompt", "x", "--model", "p/ m"][..],
+                "--model must be",
+            ),
+            ("generate", &["video-get", "../x"][..], "video id must be"),
+            ("generate", &["decisions"][..], "needs --request-file"),
+            (
+                "generate",
+                &["audio"][..],
+                "text, image, video, video-get, decisions",
+            ),
+            ("media", &["get", "ABC"][..], "64 lowercase hex"),
+            ("media", &["get", "A".repeat(64).as_str()][..], "64 lowercase hex"),
+            (
+                "media",
+                &["put", "x"][..],
+                "unrecognized command 'media put'",
+            ),
+        ] {
+            let err = p(family, words).unwrap_err();
+            assert!(err.contains(needle), "{words:?}: {err}");
+        }
+        let not_json = |_: &str| Ok("not json".to_string());
+        assert!(
+            plan("generate", &["decisions", "--request-file", "f"], &not_json)
+                .unwrap_err()
+                .contains("is not JSON")
+        );
+        let array = |_: &str| Ok("[]".to_string());
+        assert!(
+            plan("generate", &["decisions", "--request-file", "f"], &array)
+                .unwrap_err()
+                .contains("must hold a JSON object")
         );
     }
 
