@@ -45,6 +45,16 @@ async function makeDeps(store?: FixtureSecretsStore): Promise<AuthDeps> {
   return store ? { config, secretsStore: store } : { config };
 }
 
+test("GitHub Actions secret lookup route exists and refuses a missing OIDC token", async () => {
+  const deps = await makeDeps(new FixtureSecretsStore());
+  const res = await dispatch(
+    new Request("https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli"),
+    deps,
+  );
+  assert.equal(res.status, 401);
+  assert.equal(((await res.json()) as { error: string }).error, "missing_token");
+});
+
 function syncReq(token: string, body: unknown): Request {
   return bearerReq("/v1/secrets/sync", token, {
     method: "POST",
