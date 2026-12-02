@@ -21,10 +21,31 @@
 //! Safety defaults from §4: a non-loopback target needs an explicit
 //! `--allow-remote`, so a pasted URL cannot silently send a raw body
 //! off the machine. Raw bodies are never echoed or logged — `--dry-run`
-//! prints the method, URL and body length only. Credential handoff is
-//! slice S2: no credential is attached by this slice.
+//! prints the method, URL and body length only.
+//!
+//! Credential handoff (slice S2, design §4 "Credential source per
+//! service") is target-specific and never crosses tools:
+//!
+//! - **OpenCode:** Basic auth, user `opencode`, password from the JSON
+//!   file `OPENCODE_AUTH_FILE` (default
+//!   `~/.local/state/opencode/service-prod.json`). A missing file or
+//!   field is a refusal naming the path; `--no-auth` sends without it.
+//! - **OpenChamber:** nothing. Fleet has no verified OpenChamber source
+//!   and never reuses OpenCode's password for it.
+//! - **ID:** nothing by default (a guest capability travels in the join
+//!   body, not a header). `--admin` attaches `x-world-admin-token` from
+//!   `ID_WORLD_ADMIN_TOKEN` and refuses when it is unset; without
+//!   `--admin` no admin authority is ever sent.
+//! - **mcpx:** the mcpx client's own rule (`withDaemonAuth`):
+//!   `Authorization: Bearer` from `MCPX_TRANSPORT_BEARER_TOKEN` when it
+//!   is set, nothing otherwise, so mcpx refuses a missing credential.
+//!
+//! Credential values never reach stdout, stderr or `Debug` output:
+//! only the header name and the source are ever shown.
 
 use std::io::{Read, Write};
+
+use base64::Engine;
 
 use fleet_config::{Config, Pass1Tool};
 
@@ -177,12 +198,188 @@ pub fn is_loopback_host(host: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// A raw request, built exactly as supplied.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A raw request, built exactly as supplied. `Debug` shows header
+/// names and the body length only, never a credential or body byte.
+#[derive(Clone, PartialEq, Eq)]
 pub struct RawRequest {
     pub method: String,
     pub url: String,
     pub body: Vec<u8>,
+    pub auth: Option<AuthHeader>,
+}
+
+impl std::fmt::Debug for RawRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("body_len", &self.body.len())
+            .field("auth", &self.auth)
+            .finish()
+    }
+}
+
+/// One credential header to attach. The value is secret: `Debug`
+/// prints the name and source only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthHeader {
+    pub name: &'static str,
+    value: String,
+    /// Where the value came from, e.g. `basic from /path/file.json`.
+    pub source: String,
+}
+
+impl std::fmt::Debug for AuthHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthHeader")
+            .field("name", &self.name)
+            .field("value", &"<redacted>")
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+/// Env var naming the OpenCode credential file.
+pub const OPENCODE_AUTH_FILE_ENV: &str = "OPENCODE_AUTH_FILE";
+/// Env var holding the ID world admin token.
+pub const ID_ADMIN_TOKEN_ENV: &str = "ID_WORLD_ADMIN_TOKEN";
+/// Env var holding the mcpx daemon bearer (mcpx's own name).
+pub const MCPX_BEARER_ENV: &str = "MCPX_TRANSPORT_BEARER_TOKEN";
+
+/// Credential choices from the command line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AuthOptions {
+    /// `--no-auth`: attach nothing.
+    pub no_auth: bool,
+    /// `--admin` (id only): attach the world admin token.
+    pub admin: bool,
+}
+
+/// What a tool's credential source is, for display: kind, source
+/// and whether it is present. Never the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialSource {
+    pub kind: &'static str,
+    pub source: String,
+    pub present: bool,
+}
+
+fn opencode_auth_path(env: &dyn Fn(&str) -> Option<String>, home: Option<&str>) -> Option<String> {
+    if let Some(path) = env(OPENCODE_AUTH_FILE_ENV).filter(|v| !v.trim().is_empty()) {
+        return Some(path.trim().to_string());
+    }
+    home.filter(|h| !h.is_empty())
+        .map(|h| format!("{h}/.local/state/opencode/service-prod.json"))
+}
+
+fn opencode_password(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    value
+        .get("password")?
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+}
+
+fn non_empty_env(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    env(name).filter(|v| !v.is_empty())
+}
+
+/// Describe a tool's credential source without reading a value out.
+pub fn credential_source(
+    tool: Pass1Tool,
+    opts: AuthOptions,
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&str) -> Option<String>,
+    home: Option<&str>,
+) -> Option<CredentialSource> {
+    if opts.no_auth {
+        return None;
+    }
+    match tool {
+        Pass1Tool::OpenCode => {
+            let path = opencode_auth_path(env, home);
+            let present = path
+                .as_deref()
+                .and_then(read)
+                .and_then(|t| opencode_password(&t))
+                .is_some();
+            Some(CredentialSource {
+                kind: "basic",
+                source: path.unwrap_or_else(|| format!("{OPENCODE_AUTH_FILE_ENV} (no HOME)")),
+                present,
+            })
+        }
+        Pass1Tool::OpenChamber => None,
+        Pass1Tool::Id if opts.admin => Some(CredentialSource {
+            kind: "x-world-admin-token",
+            source: ID_ADMIN_TOKEN_ENV.to_string(),
+            present: non_empty_env(env, ID_ADMIN_TOKEN_ENV).is_some(),
+        }),
+        Pass1Tool::Id => None,
+        Pass1Tool::Mcpx => Some(CredentialSource {
+            kind: "bearer",
+            source: MCPX_BEARER_ENV.to_string(),
+            present: non_empty_env(env, MCPX_BEARER_ENV).is_some(),
+        }),
+    }
+}
+
+/// Resolve the credential header for one tool. Errors name the source
+/// that is missing and never carry a value.
+pub fn resolve_credential(
+    tool: Pass1Tool,
+    opts: AuthOptions,
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&str) -> Option<String>,
+    home: Option<&str>,
+) -> Result<Option<AuthHeader>, String> {
+    if opts.admin && tool != Pass1Tool::Id {
+        return Err("--admin applies to 'fleet id' only".to_string());
+    }
+    if opts.admin && opts.no_auth {
+        return Err("give one of --admin / --no-auth".to_string());
+    }
+    if opts.no_auth {
+        return Ok(None);
+    }
+    match tool {
+        Pass1Tool::OpenCode => {
+            let path = opencode_auth_path(env, home).ok_or_else(|| {
+                format!(
+                    "OpenCode credential: set {OPENCODE_AUTH_FILE_ENV} or HOME, or pass --no-auth"
+                )
+            })?;
+            let password = read(&path).and_then(|t| opencode_password(&t)).ok_or_else(|| {
+                format!(
+                    "OpenCode credential source {path} is unavailable (missing file or `password` field); pass --no-auth to send without it"
+                )
+            })?;
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}"));
+            Ok(Some(AuthHeader {
+                name: "authorization",
+                value: format!("Basic {encoded}"),
+                source: format!("basic from {path}"),
+            }))
+        }
+        Pass1Tool::OpenChamber => Ok(None),
+        Pass1Tool::Id if opts.admin => {
+            let token = non_empty_env(env, ID_ADMIN_TOKEN_ENV)
+                .ok_or_else(|| format!("--admin needs {ID_ADMIN_TOKEN_ENV}; it is unset"))?;
+            Ok(Some(AuthHeader {
+                name: "x-world-admin-token",
+                value: token,
+                source: format!("admin token from {ID_ADMIN_TOKEN_ENV}"),
+            }))
+        }
+        Pass1Tool::Id => Ok(None),
+        Pass1Tool::Mcpx => Ok(non_empty_env(env, MCPX_BEARER_ENV).map(|token| AuthHeader {
+            name: "authorization",
+            value: format!("Bearer {token}"),
+            source: format!("bearer from {MCPX_BEARER_ENV}"),
+        })),
+    }
 }
 
 /// Build the raw request: URL is `base` followed by `path` verbatim.
@@ -218,6 +415,7 @@ pub fn build_raw_request(
         method,
         url: format!("{base}{path}"),
         body,
+        auth: None,
     })
 }
 
@@ -228,19 +426,40 @@ fn usage(tool: Pass1Tool) -> String {
         None => "no fleet-owned standard: with nothing set, fleet delegates to the tool's own CLI"
             .to_string(),
     };
+    let credential = match tool {
+        Pass1Tool::OpenCode => format!(
+            "Basic auth (user opencode) from the JSON file {OPENCODE_AUTH_FILE_ENV}, default\n~/.local/state/opencode/service-prod.json; refused when missing (--no-auth skips it)."
+        ),
+        Pass1Tool::OpenChamber => "none: fleet attaches no OpenChamber credential.".to_string(),
+        Pass1Tool::Id => format!(
+            "none by default; --admin attaches x-world-admin-token from {ID_ADMIN_TOKEN_ENV}\n(refused when unset). A guest capability travels in the request body."
+        ),
+        Pass1Tool::Mcpx => format!(
+            "Bearer from {MCPX_BEARER_ENV} when it is set, nothing otherwise\n(the mcpx client's own rule; --no-auth skips it)."
+        ),
+    };
+    let admin = if tool == Pass1Tool::Id {
+        " [--admin]"
+    } else {
+        ""
+    };
     format!(
-        "Usage: fleet {name} endpoint [--endpoint <target>] [--json]
+        "Usage: fleet {name} endpoint [--endpoint <target>] [--no-auth]{admin} [--json]
        fleet {name} raw --raw-path <path> [--raw-body <text> | --raw-body-file <file|->]
-                        [--endpoint <target>] [--method <METHOD>] [--allow-remote] [--dry-run]
+                        [--endpoint <target>] [--method <METHOD>] [--allow-remote]
+                        [--no-auth]{admin} [--dry-run]
 
 Endpoint resolution (#10390): --endpoint flag, then [{name}].endpoint in the
 fleet config, then {env}, then the {standard}.
 Blank levels count as unset; the winner is used exactly as given.
 
+Credential: {credential}
+Values are never printed; only the header name and source are shown.
+
 raw sends the path and body exactly as supplied (URL = base + path, no
 joining or normalisation). A non-loopback target needs --allow-remote.
-The body is never printed or logged; --dry-run shows method, URL and
-body length only. No credential is attached by this slice.",
+The body is never printed or logged; --dry-run shows method, URL, the
+credential source and body length only.",
         env = tool.endpoint_env(),
     )
 }
@@ -250,6 +469,18 @@ fn take_value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a s
     args.get(*i)
         .map(|s| s.as_str())
         .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn read_file(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+fn home() -> Option<String> {
+    std::env::var("HOME").ok().filter(|h| !h.is_empty())
 }
 
 /// Entry point: `args` starts at the verb (`endpoint` / `raw`).
@@ -280,6 +511,17 @@ pub fn run(config: &Config, tool: Pass1Tool, args: &[String]) -> i32 {
     }
 }
 
+/// Parse the flags shared by both verbs that pick a credential.
+fn auth_flag(tool: Pass1Tool, arg: &str, opts: &mut AuthOptions) -> Result<bool, String> {
+    match arg {
+        "--no-auth" => opts.no_auth = true,
+        "--admin" if tool == Pass1Tool::Id => opts.admin = true,
+        "--admin" => return Err("--admin applies to 'fleet id' only".to_string()),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn cmd_endpoint(
     tool: Pass1Tool,
     args: &[String],
@@ -288,11 +530,13 @@ fn cmd_endpoint(
 ) -> Result<i32, String> {
     let mut flag = None;
     let mut json = false;
+    let mut opts = AuthOptions::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--endpoint" => flag = Some(take_value(args, &mut i, "--endpoint")?),
             "--json" => json = true,
+            other if auth_flag(tool, other, &mut opts)? => {}
             other => return Err(format!("unexpected argument '{other}' for 'endpoint'")),
         }
         i += 1;
@@ -303,12 +547,19 @@ fn cmd_endpoint(
         .as_deref()
         .and_then(http_host)
         .map(|h| !is_loopback_host(h));
+    let home = home();
+    let credential = credential_source(tool, opts, &process_env, &read_file, home.as_deref());
     if json {
         let value = serde_json::json!({
             "tool": command_name(tool),
             "endpoint": resolved.endpoint,
             "source": resolved.source.as_str(),
             "remote": remote,
+            "credential": credential.as_ref().map(|c| serde_json::json!({
+                "kind": c.kind,
+                "source": c.source,
+                "present": c.present,
+            })),
         });
         println!("{value}");
     } else {
@@ -322,6 +573,15 @@ fn cmd_endpoint(
         println!("source: {}", resolved.source.as_str());
         if let Some(r) = remote {
             println!("remote: {r}");
+        }
+        match &credential {
+            Some(c) => println!(
+                "credential: {} from {} ({})",
+                c.kind,
+                c.source,
+                if c.present { "present" } else { "missing" }
+            ),
+            None => println!("credential: none"),
         }
     }
     Ok(EXIT_OK)
@@ -338,6 +598,22 @@ fn read_body_file(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("reading --raw-body-file {path}: {e}"))
 }
 
+/// The `--dry-run` rendering: method, URL, source, credential source
+/// and body length. Never a credential value or a body byte.
+pub fn describe(request: &RawRequest, source: Source) -> String {
+    let auth = match &request.auth {
+        Some(a) => format!("{} ({})", a.name, a.source),
+        None => "none".to_string(),
+    };
+    format!(
+        "{} {}\nsource: {}\nauth: {auth}\nbody: {} bytes",
+        request.method,
+        request.url,
+        source.as_str(),
+        request.body.len()
+    )
+}
+
 fn cmd_raw(
     tool: Pass1Tool,
     args: &[String],
@@ -350,6 +626,7 @@ fn cmd_raw(
     let mut method = None;
     let mut allow_remote = false;
     let mut dry_run = false;
+    let mut opts = AuthOptions::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -371,6 +648,7 @@ fn cmd_raw(
             "--method" => method = Some(take_value(args, &mut i, "--method")?),
             "--allow-remote" => allow_remote = true,
             "--dry-run" => dry_run = true,
+            other if auth_flag(tool, other, &mut opts)? => {}
             other => return Err(format!("unexpected argument '{other}' for 'raw'")),
         }
         i += 1;
@@ -385,11 +663,14 @@ fn cmd_raw(
             tool.endpoint_env()
         )
     })?;
-    let request = build_raw_request(&base, path, method, body.unwrap_or_default(), allow_remote)?;
+    let mut request =
+        build_raw_request(&base, path, method, body.unwrap_or_default(), allow_remote)?;
+    // Resolved after the request is built, so a malformed or refused
+    // request fails before any credential source is read.
+    let home = home();
+    request.auth = resolve_credential(tool, opts, &process_env, &read_file, home.as_deref())?;
     if dry_run {
-        println!("{} {}", request.method, request.url);
-        println!("source: {}", resolved.source.as_str());
-        println!("body: {} bytes", request.body.len());
+        println!("{}", describe(&request, resolved.source));
         return Ok(EXIT_OK);
     }
     Ok(send(tool, &request))
@@ -422,7 +703,8 @@ fn send(tool: Pass1Tool, request: &RawRequest) -> i32 {
 }
 
 /// One HTTP round trip without status-as-error, so the caller sees the
-/// target's own answer whatever its status.
+/// target's own answer whatever its status. Transport errors are
+/// reported without the request's headers.
 pub fn send_request(request: &RawRequest) -> Result<(u16, Vec<u8>), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -435,11 +717,15 @@ pub fn send_request(request: &RawRequest) -> Result<(u16, Vec<u8>), String> {
         )
         .build()
         .into();
-    let http_request = ureq::http::Request::builder()
+    let mut builder = ureq::http::Request::builder()
         .method(request.method.as_str())
-        .uri(request.url.as_str())
+        .uri(request.url.as_str());
+    if let Some(auth) = &request.auth {
+        builder = builder.header(auth.name, auth.value.as_str());
+    }
+    let http_request = builder
         .body(request.body.clone())
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "the request could not be built (check the method and URL)".to_string())?;
     let mut response = agent.run(http_request).map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
     let body = response
@@ -615,6 +901,7 @@ mod tests {
             let mut request_line = String::new();
             reader.read_line(&mut request_line).unwrap();
             let mut length = 0usize;
+            let mut headers = Vec::new();
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -624,6 +911,7 @@ mod tests {
                 if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = v.trim().parse().unwrap();
                 }
+                headers.push(line.trim_end().to_string());
             }
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).unwrap();
@@ -632,7 +920,7 @@ mod tests {
                 b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
             )
             .unwrap();
-            (request_line, body)
+            (request_line, body, headers)
         });
         let body = b"{\"k\":\"v\"}\x01".to_vec();
         let request = build_raw_request(
@@ -643,14 +931,265 @@ mod tests {
             false,
         )
         .unwrap();
+        let mut request = request;
+        request.auth = resolve_credential(
+            Pass1Tool::OpenCode,
+            AuthOptions::default(),
+            &|_| None,
+            &|_| Some(r#"{"password":"secret"}"#.to_string()),
+            Some("/home/test"),
+        )
+        .unwrap();
         let (status, response) = send_request(&request).unwrap();
         assert_eq!(status, 201);
         assert_eq!(response, b"ok");
-        let (line, received) = server.join().unwrap();
+        let (line, received, headers) = server.join().unwrap();
         assert_eq!(
             line,
             "PUT /api/session/ses_1/message?dir=%2Ftmp HTTP/1.1\r\n"
         );
         assert_eq!(received, body);
+        assert!(
+            headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("authorization: Basic b3BlbmNvZGU6c2VjcmV0")),
+            "{headers:?}"
+        );
+    }
+
+    const CANARY: &str = "canary-7f3e-not-a-real-secret";
+
+    fn env_with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    fn no_file(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn opencode_reads_only_its_basic_source() {
+        let env = env_with(&[
+            ("OPENCODE_AUTH_FILE", "/tmp/oc.json"),
+            ("MCPX_TRANSPORT_BEARER_TOKEN", "other"),
+            ("ID_WORLD_ADMIN_TOKEN", "other"),
+        ]);
+        let read =
+            |path: &str| (path == "/tmp/oc.json").then(|| r#"{"password":"secret"}"#.to_string());
+        let auth = resolve_credential(
+            Pass1Tool::OpenCode,
+            AuthOptions::default(),
+            &env,
+            &read,
+            Some("/h"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(auth.name, "authorization");
+        assert_eq!(auth.value, "Basic b3BlbmNvZGU6c2VjcmV0");
+        assert_eq!(auth.source, "basic from /tmp/oc.json");
+        // Default path under HOME when the env var is blank.
+        let env = env_with(&[("OPENCODE_AUTH_FILE", "  ")]);
+        let read = |path: &str| {
+            (path == "/h/.local/state/opencode/service-prod.json")
+                .then(|| r#"{"password":"p"}"#.to_string())
+        };
+        assert!(
+            resolve_credential(
+                Pass1Tool::OpenCode,
+                AuthOptions::default(),
+                &env,
+                &read,
+                Some("/h")
+            )
+            .unwrap()
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn missing_sources_refuse_by_name_without_values() {
+        let env = env_with(&[("OPENCODE_AUTH_FILE", "/tmp/missing.json")]);
+        let err = resolve_credential(
+            Pass1Tool::OpenCode,
+            AuthOptions::default(),
+            &env,
+            &no_file,
+            Some("/h"),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("/tmp/missing.json") && err.contains("--no-auth"),
+            "{err}"
+        );
+        // A file without a password field is the same refusal.
+        let read = |_: &str| Some(format!(r#"{{"user":"{CANARY}"}}"#));
+        let err = resolve_credential(
+            Pass1Tool::OpenCode,
+            AuthOptions::default(),
+            &env,
+            &read,
+            Some("/h"),
+        )
+        .unwrap_err();
+        assert!(!err.contains(CANARY), "{err}");
+        let admin = AuthOptions {
+            admin: true,
+            ..Default::default()
+        };
+        let err =
+            resolve_credential(Pass1Tool::Id, admin, &env_with(&[]), &no_file, None).unwrap_err();
+        assert!(err.contains("ID_WORLD_ADMIN_TOKEN"), "{err}");
+        // --no-auth sends nothing, even with a source present.
+        let none = AuthOptions {
+            no_auth: true,
+            ..Default::default()
+        };
+        let env = env_with(&[("MCPX_TRANSPORT_BEARER_TOKEN", "t")]);
+        assert_eq!(
+            resolve_credential(Pass1Tool::Mcpx, none, &env, &no_file, None).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn id_guest_and_admin_stay_distinct() {
+        let env = env_with(&[
+            ("ID_WORLD_ADMIN_TOKEN", "adm"),
+            ("ID_WORLD_CAPABILITY", "cap"),
+        ]);
+        // Without --admin, no admin authority is ever attached.
+        assert_eq!(
+            resolve_credential(Pass1Tool::Id, AuthOptions::default(), &env, &no_file, None)
+                .unwrap(),
+            None
+        );
+        let admin = AuthOptions {
+            admin: true,
+            ..Default::default()
+        };
+        let auth = resolve_credential(Pass1Tool::Id, admin, &env, &no_file, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (auth.name, auth.value.as_str()),
+            ("x-world-admin-token", "adm")
+        );
+        // --admin is id-only.
+        for t in [Pass1Tool::OpenCode, Pass1Tool::OpenChamber, Pass1Tool::Mcpx] {
+            assert!(resolve_credential(t, admin, &env, &no_file, None).is_err());
+        }
+        let both = AuthOptions {
+            admin: true,
+            no_auth: true,
+        };
+        assert!(resolve_credential(Pass1Tool::Id, both, &env, &no_file, None).is_err());
+    }
+
+    #[test]
+    fn mcpx_follows_its_client_rule_and_openchamber_gets_nothing() {
+        let env = env_with(&[("MCPX_TRANSPORT_BEARER_TOKEN", "tok")]);
+        let auth = resolve_credential(
+            Pass1Tool::Mcpx,
+            AuthOptions::default(),
+            &env,
+            &no_file,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (auth.name, auth.value.as_str()),
+            ("authorization", "Bearer tok")
+        );
+        let empty = env_with(&[("MCPX_TRANSPORT_BEARER_TOKEN", "")]);
+        assert_eq!(
+            resolve_credential(
+                Pass1Tool::Mcpx,
+                AuthOptions::default(),
+                &empty,
+                &no_file,
+                None
+            )
+            .unwrap(),
+            None
+        );
+        // OpenChamber never receives OpenCode's (or anyone's) secret.
+        let all = env_with(&[
+            ("OPENCODE_AUTH_FILE", "/tmp/oc.json"),
+            ("MCPX_TRANSPORT_BEARER_TOKEN", "tok"),
+            ("ID_WORLD_ADMIN_TOKEN", "adm"),
+        ]);
+        let read = |_: &str| Some(r#"{"password":"secret"}"#.to_string());
+        assert_eq!(
+            resolve_credential(
+                Pass1Tool::OpenChamber,
+                AuthOptions::default(),
+                &all,
+                &read,
+                Some("/h")
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            credential_source(
+                Pass1Tool::OpenChamber,
+                AuthOptions::default(),
+                &all,
+                &read,
+                Some("/h")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn canary_never_appears_in_debug_describe_or_source() {
+        let read = |_: &str| Some(format!(r#"{{"password":"{CANARY}"}}"#));
+        let env = env_with(&[("OPENCODE_AUTH_FILE", "/tmp/oc.json")]);
+        let mut request = build_raw_request(
+            "http://127.0.0.1:1",
+            "/x",
+            None,
+            CANARY.as_bytes().to_vec(),
+            false,
+        )
+        .unwrap();
+        request.auth = resolve_credential(
+            Pass1Tool::OpenCode,
+            AuthOptions::default(),
+            &env,
+            &read,
+            None,
+        )
+        .unwrap();
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("opencode:{CANARY}"));
+        for text in [
+            format!("{request:?}"),
+            describe(&request, Source::Standard),
+            format!(
+                "{:?}",
+                credential_source(
+                    Pass1Tool::OpenCode,
+                    AuthOptions::default(),
+                    &env,
+                    &read,
+                    None
+                )
+            ),
+        ] {
+            assert!(!text.contains(CANARY) && !text.contains(&encoded), "{text}");
+        }
+        assert!(
+            describe(&request, Source::Standard)
+                .contains("auth: authorization (basic from /tmp/oc.json)")
+        );
     }
 }
