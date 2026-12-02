@@ -98,6 +98,14 @@ impl SessionStore {
         Some(session)
     }
 
+    /// End every session acting for `account_id` (#13975: a merged
+    /// secondary's sessions end with the merge).
+    pub fn revoke_account(&self, account_id: &str) {
+        if let Ok(mut map) = self.sessions.lock() {
+            map.retain(|_, s| s.account_id != account_id);
+        }
+    }
+
     /// End a session (logout / revocation).
     pub fn revoke(&self, token: &str) {
         if let Ok(mut map) = self.sessions.lock() {
@@ -144,6 +152,18 @@ mod tests {
         assert_eq!(session.identity_key, "google:sub-1");
         store.revoke(&token);
         assert!(store.get(&token).is_none());
+    }
+
+    #[test]
+    fn revoke_account_ends_only_that_accounts_sessions() {
+        let store = SessionStore::new();
+        let a1 = store.create("a", "google:a").expect("create");
+        let a2 = store.create("a", "github:a").expect("create");
+        let b = store.create("b", "google:b").expect("create");
+        store.revoke_account("a");
+        assert!(store.get(&a1).is_none());
+        assert!(store.get(&a2).is_none());
+        assert!(store.get(&b).is_some());
     }
 
     #[test]

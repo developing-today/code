@@ -115,5 +115,5 @@
   - [ID design history and decisions carried forward](research/research-archive.md)
   - [Design review of the 41 open design-labeled ID issues](research/design-review.md)
   - [Route each open issue to its next proof](research/roadmap-routing.md)
-  - [The ID idea inventory: dependencies and priority order](research/research-idea-inventory.md)
+  - [The ID idea inventory: every recorded idea, its dependencies, and the priority order](research/research-idea-inventory.md)
   - [Maintaining and publishing the ID book](research/landing.md)

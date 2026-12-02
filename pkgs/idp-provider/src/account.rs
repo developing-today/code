@@ -40,7 +40,7 @@ use serde::Deserialize;
 pub const ACCOUNT_ACT_LIMIT: u32 = 30;
 pub const ACCOUNT_ACT_WINDOW_SECS: i64 = 60;
 
-fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
+pub(crate) fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
     st.flow.as_deref().ok_or_else(|| {
         err_json(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -53,7 +53,7 @@ fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
 /// Resolve the caller's account session from the cookie header.
 /// A missing, unknown, or expired session is a denial, audited
 /// like every other denied attempt on the provider.
-fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Response> {
+pub(crate) fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Response> {
     let token = headers
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
@@ -76,7 +76,7 @@ fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Res
 /// The surface-wide rate limit: checked after the session (the
 /// budget is per account) and before any store work, so denied and
 /// malformed attempts consume budget exactly like successful ones.
-fn rate_limit(flow: &FlowState, session: &Session) -> Result<(), Response> {
+pub(crate) fn rate_limit(flow: &FlowState, session: &Session) -> Result<(), Response> {
     if flow.rate_limiter.allow(
         "account",
         &session.account_id,
