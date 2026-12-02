@@ -237,6 +237,9 @@ pub struct BindingBoundary {
     pub name: String,
     /// The binding's tick boundary.
     pub outcome: BoundaryOutcome,
+    /// Fuel the boundary's own work spent (recovery, the old version's
+    /// snapshot and the new version's restore), charged to this tick.
+    pub fuel: u64,
 }
 
 /// One function version the host holds: its artifact's module and seed,
@@ -272,8 +275,13 @@ struct Instances {
     active: Option<Loaded>,
     /// The pending candidate, freshly initialized.
     pending: Option<Loaded>,
-    /// Fuel this binding's calls spent this tick.
+    /// Fuel this binding spent this tick: its calls and its boundary work.
     tick_fuel: u64,
+    /// Fuel this binding's last tick boundary spent.
+    boundary_fuel: u64,
+    /// This binding's own per-tick budget, replacing
+    /// [`TickBudget::per_function`] when set.
+    budget: Option<u64>,
     /// Every crash, oldest first.
     crashes: Vec<Crash>,
     /// Every recovery attempt, oldest first.
@@ -345,6 +353,29 @@ impl FunctionHost {
     #[must_use]
     pub fn tick_fuel(&self, user: &str, name: &str) -> u64 {
         self.slot(user, name).map_or(0, |slot| slot.tick_fuel)
+    }
+
+    /// Fuel (user, name)'s last tick boundary spent on recovery and on
+    /// the snapshot and restore of a swap.
+    #[must_use]
+    pub fn boundary_fuel(&self, user: &str, name: &str) -> u64 {
+        self.slot(user, name).map_or(0, |slot| slot.boundary_fuel)
+    }
+
+    /// Give (user, name) its own per-tick budget in place of
+    /// [`TickBudget::per_function`], or `None` to go back to the shared
+    /// per-function budget. The world's ceiling still applies.
+    pub fn set_function_budget(&mut self, user: &str, name: &str, budget: Option<u64>) {
+        self.slot_mut(user, name).budget = budget;
+    }
+
+    /// (user, name)'s per-tick budget: its own when set, otherwise
+    /// [`TickBudget::per_function`].
+    #[must_use]
+    pub fn function_budget(&self, user: &str, name: &str) -> u64 {
+        self.slot(user, name)
+            .and_then(|slot| slot.budget)
+            .unwrap_or(self.tick_budget.per_function)
     }
 
     /// The publish/swap state the host drives.
@@ -494,12 +525,20 @@ impl FunctionHost {
     ///
     /// This is one binding's part of the boundary and does not reset the
     /// per-tick accounting; [`Self::tick`] runs the whole world's.
+    ///
+    /// The boundary's own guest work (re-instantiating and restoring a
+    /// crashed version, the old version's snapshot and the new version's
+    /// restore) is charged to the binding's and the world's per-tick fuel,
+    /// so it counts against the tick that follows the boundary. It is
+    /// never refused: a boundary always runs, and calls that no longer
+    /// fit in what it left are refused instead.
     #[must_use]
     pub fn tick_boundary(&mut self, user: &str, name: &str) -> BoundaryOutcome {
         let Self {
             limits,
             registry,
             instances,
+            world_tick_fuel,
             ..
         } = self;
         let limits = *limits;
@@ -508,25 +547,40 @@ impl FunctionHost {
             .get_mut(user)
             .and_then(|names| names.get_mut(name))
             .unwrap_or(&mut unknown);
+        let mut fuel = 0_u64;
         if let Some(active) = slot.active.as_mut()
             && let Some(recovery) = recover(limits, active)
         {
+            fuel = fuel.saturating_add(loaded_fuel(Some(active)));
             slot.recoveries.push(recovery);
         }
         let mut candidate = slot.pending.take();
         let mut crashed = None;
+        let mut swap_fuel = 0_u64;
         let active = &mut slot.active;
         let outcome = registry.tick_boundary(user, name, |swap| {
+            let old_before = loaded_fuel(active.as_ref());
+            let new_before = loaded_fuel(candidate.as_ref());
             let (outcome, crash) = hand_over(swap, limits, active.as_mut(), candidate.as_mut());
+            let old_spent = crash.as_ref().map_or_else(
+                || loaded_fuel(active.as_ref()).saturating_sub(old_before),
+                |crash| crash.fuel,
+            );
+            let new_spent = loaded_fuel(candidate.as_ref()).saturating_sub(new_before);
+            swap_fuel = old_spent.saturating_add(new_spent);
             crashed = crash;
             outcome
         });
+        fuel = fuel.saturating_add(swap_fuel);
         if let Some(crash) = crashed {
             slot.crashes.push(crash);
         }
         if matches!(outcome, BoundaryOutcome::Activated { .. }) {
             *active = candidate;
         }
+        slot.boundary_fuel = fuel;
+        slot.tick_fuel = slot.tick_fuel.saturating_add(fuel);
+        *world_tick_fuel = world_tick_fuel.saturating_add(fuel);
         outcome
     }
 
@@ -547,10 +601,12 @@ impl FunctionHost {
             .into_iter()
             .map(|(user, name)| {
                 let outcome = self.tick_boundary(&user, &name);
+                let fuel = self.boundary_fuel(&user, &name);
                 BindingBoundary {
                     user,
                     name,
                     outcome,
+                    fuel,
                 }
             })
             .collect()
@@ -600,7 +656,10 @@ impl FunctionHost {
         let Some(instance) = active.instance.as_mut() else {
             return CallOutcome::AwaitingRecovery { version };
         };
-        let remaining = tick_budget.per_function.saturating_sub(slot.tick_fuel);
+        let remaining = slot
+            .budget
+            .unwrap_or(tick_budget.per_function)
+            .saturating_sub(slot.tick_fuel);
         if allowance > remaining {
             return CallOutcome::TickBudgetExhausted {
                 scope: BudgetScope::Function,
@@ -699,6 +758,13 @@ fn fuel_total(instance: &WorldInstance) -> u64 {
         .metrics()
         .iter()
         .fold(0, |sum, (_, stats)| sum.saturating_add(stats.fuel_total))
+}
+
+/// Fuel `loaded`'s live instance has spent, or 0 when there is none.
+fn loaded_fuel(loaded: Option<&Loaded>) -> u64 {
+    loaded
+        .and_then(|loaded| loaded.instance.as_ref())
+        .map_or(0, fuel_total)
 }
 
 /// What one call returns: the view output and the new state snapshot.
@@ -1059,13 +1125,18 @@ mod tests {
         u32::from_le_bytes(output.as_slice().try_into().expect("a 4-byte counter"))
     }
 
-    /// The only boundary a [`FunctionHost::tick`] ran for (USER, NAME).
-    fn only_boundary(outcome: BoundaryOutcome) -> Vec<BindingBoundary> {
-        vec![BindingBoundary {
-            user: USER.to_owned(),
-            name: NAME.to_owned(),
-            outcome,
-        }]
+    /// The only boundary a [`FunctionHost::tick`] ran for (USER, NAME),
+    /// as (user, name, outcome); its fuel is checked separately.
+    fn only_boundary(outcome: BoundaryOutcome) -> Vec<(String, String, BoundaryOutcome)> {
+        vec![(USER.to_owned(), NAME.to_owned(), outcome)]
+    }
+
+    /// What a [`FunctionHost::tick`] did, without the boundaries' fuel.
+    fn outcomes(boundaries: Vec<BindingBoundary>) -> Vec<(String, String, BoundaryOutcome)> {
+        boundaries
+            .into_iter()
+            .map(|boundary| (boundary.user, boundary.name, boundary.outcome))
+            .collect()
     }
 
     #[test]
@@ -1393,7 +1464,7 @@ mod tests {
             matches!(outcome, CallOutcome::Refused { version: 1, .. }),
             "{outcome:?}"
         );
-        assert!(host.crashes(USER, NAME).is_empty());
+        assert_eq!(host.crashes(USER, NAME), []);
         assert!(!host.awaiting_recovery(USER, NAME));
         assert_eq!(host.world_tick_fuel(), spent);
         assert_eq!(returned(&host.call(USER, NAME, b"tick")), 3);
@@ -1434,8 +1505,11 @@ mod tests {
             CallOutcome::AwaitingRecovery { version: 1 }
         );
         assert_eq!(host.registry().resolve(USER, NAME).unwrap().version, 1);
-        assert!(host.recoveries(USER, NAME).is_empty());
-        assert_eq!(host.tick(), only_boundary(BoundaryOutcome::NothingPending));
+        assert_eq!(host.recoveries(USER, NAME), []);
+        assert_eq!(
+            outcomes(host.tick()),
+            only_boundary(BoundaryOutcome::NothingPending)
+        );
         assert_eq!(
             host.recoveries(USER, NAME).to_vec(),
             vec![Recovery {
@@ -1479,7 +1553,7 @@ mod tests {
             .unwrap();
         assert_eq!(accepted.version, 2);
         assert_eq!(
-            host.tick(),
+            outcomes(host.tick()),
             only_boundary(BoundaryOutcome::Activated {
                 version: 2,
                 previous: Some(1)
@@ -1529,7 +1603,7 @@ mod tests {
         let counter_fuel = host.tick_fuel(USER, NAME);
         assert!(counter_fuel > 0 && counter_fuel < FUEL, "{counter_fuel}");
         assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
-        assert!(host.crashes(USER, NAME).is_empty());
+        assert_eq!(host.crashes(USER, NAME), []);
         assert_eq!(host.world_tick_fuel(), FUEL + host.tick_fuel(USER, NAME));
         assert_eq!(
             host.call(USER, SPIN, b"go"),
@@ -1546,10 +1620,14 @@ mod tests {
                 outcome: RecoveryOutcome::Recovered { restored: false },
             }]
         );
-        assert!(host.recoveries(USER, NAME).is_empty());
-        assert_eq!(host.world_tick_fuel(), 0);
-        assert_eq!(host.tick_fuel(USER, SPIN), 0);
+        assert_eq!(host.recoveries(USER, NAME), []);
+        // The new tick starts with only the spinner's recovery (its init)
+        // charged, to the spinner alone.
+        let recovery = host.boundary_fuel(USER, SPIN);
+        assert!(recovery > 0, "{recovery}");
+        assert_eq!(host.tick_fuel(USER, SPIN), recovery);
         assert_eq!(host.tick_fuel(USER, NAME), 0);
+        assert_eq!(host.world_tick_fuel(), recovery);
         let outcome = host.call(USER, SPIN, b"go");
         assert!(
             matches!(outcome, CallOutcome::FuelExhausted { version: 1, .. }),
@@ -1635,6 +1713,87 @@ mod tests {
         assert_eq!(host.world_tick_fuel(), spent + host.tick_fuel(USER, OTHER));
         host.tick();
         assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+    }
+
+    #[test]
+    fn boundary_work_is_charged_to_the_tick_that_follows() {
+        // Oracle: design #5964 §4 — no work escapes the per-tick budget:
+        // a swap's snapshot and restore are charged to the binding and to
+        // the world in the tick the boundary opens, and calls that no
+        // longer fit are refused.
+        let mut host = running(3);
+        let allowance = host.call_allowance();
+        let v1 = interface("counter-u32");
+        host.publish(USER, NAME, &artifact(v1, counter(10, Fault::Healthy)), 0)
+            .unwrap();
+        let boundaries = host.tick();
+        let swap = boundaries[0].fuel;
+        assert_eq!(
+            outcomes(boundaries),
+            only_boundary(BoundaryOutcome::Activated {
+                version: 2,
+                previous: Some(1)
+            })
+        );
+        assert!(swap > 0, "{swap}");
+        assert_eq!(host.boundary_fuel(USER, NAME), swap);
+        assert_eq!(host.tick_fuel(USER, NAME), swap);
+        assert_eq!(host.world_tick_fuel(), swap);
+        // A per-function budget of one call's allowance no longer fits a
+        // call once the swap has spent from it.
+        host.set_function_budget(USER, NAME, Some(allowance));
+        assert_eq!(host.function_budget(USER, NAME), allowance);
+        assert_eq!(
+            host.call(USER, NAME, b"tick"),
+            CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::Function,
+                needed: allowance,
+                remaining: allowance - swap,
+            }
+        );
+        // A boundary with no work charges nothing, and the call fits again.
+        let boundaries = host.tick();
+        assert_eq!(boundaries[0].fuel, 0);
+        assert_eq!(host.world_tick_fuel(), 0);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 13);
+    }
+
+    #[test]
+    fn a_function_budget_overrides_the_shared_per_function_budget() {
+        // Oracle: design #5964 §4 — per-function fuel budgets inside the
+        // world's ceiling: one binding can be given its own budget without
+        // changing any other binding's.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        let allowance = host.call_allowance();
+        host.set_tick_budget(TickBudget {
+            world: u64::MAX,
+            per_function: allowance,
+        });
+        deploy(&mut host, NAME, counter(1, Fault::Healthy));
+        deploy(&mut host, OTHER, counter(1, Fault::Healthy));
+        host.set_function_budget(USER, OTHER, Some(allowance * 3));
+        assert_eq!(host.function_budget(USER, NAME), allowance);
+        assert_eq!(host.function_budget(USER, OTHER), allowance * 3);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        assert!(matches!(
+            host.call(USER, NAME, b"tick"),
+            CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::Function,
+                ..
+            }
+        ));
+        assert_eq!(returned(&host.call(USER, OTHER, b"tick")), 1);
+        assert_eq!(returned(&host.call(USER, OTHER, b"tick")), 2);
+        // Clearing the override puts OTHER back on the shared budget.
+        host.set_function_budget(USER, OTHER, None);
+        assert_eq!(host.function_budget(USER, OTHER), allowance);
+        assert!(matches!(
+            host.call(USER, OTHER, b"tick"),
+            CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::Function,
+                ..
+            }
+        ));
     }
 
     #[test]
