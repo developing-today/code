@@ -109,6 +109,9 @@ fn forms_for_kind(kind: &str) -> &'static [&'static str] {
         "laptop-agent" | "tsnet" => &["T2", "T5"],
         // T3 ssh/fleet, T6 ssh/raw.
         "ssh" => &["T3", "T6"],
+        // I1 iroh/fleet, I2 iroh/raw. These direct-peer forms are
+        // separate from the T0–T7 laptop route matrix.
+        "iroh" => &["I1", "I2"],
         _ => &[],
     }
 }
@@ -265,7 +268,8 @@ members — one per (transport offer × invocation form), the #13717
 matrix as data — and select through the fleet-pool primitive.
 Every result names the serving offer and form. The name `laptop`
 resolves to the `amd` record. Agent classes: muse-seats (default),
-opencode-lanes, external-mcp-clients.";
+opencode-lanes, external-mcp-clients. Iroh offers yield I1 (fleet)
+and I2 (raw) candidates, separate from the T0–T7 laptop forms.";
 
 fn usage_error(message: &str) -> i32 {
     eprintln!("fleet host: {message}\n\n{HOST_USAGE}");
@@ -395,6 +399,32 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 8, "candidate ids are unique: {got:?}");
+    }
+
+    // Oracle (design #13752 §1.3): an iroh offer yields its direct-peer
+    // invocation forms, one candidate for the fleet and raw command shapes.
+    #[test]
+    fn iroh_offer_yields_direct_peer_invocation_forms() {
+        const IROH_OFFERS: &[TransportOffer] = &[TransportOffer {
+            name: "iroh-peer",
+            kind: "iroh",
+        }];
+        const IROH_ENROLLMENT: &[(&str, &[&str])] = &[("opencode-lanes", &["iroh-peer"])];
+        const SYNTHETIC_HOST: HostRecord = HostRecord {
+            id: "iroh-test-host",
+            names: &["iroh-test-host"],
+            offers: IROH_OFFERS,
+            enrollment: IROH_ENROLLMENT,
+        };
+
+        let got = candidates(&SYNTHETIC_HOST, "opencode-lanes");
+        assert_eq!(
+            got.iter().map(|candidate| candidate.form).collect::<Vec<_>>(),
+            ["I1", "I2"],
+            "one iroh offer has fleet and raw invocation forms: {got:?}"
+        );
+        assert_eq!(got[0].id, "iroh-test-host/iroh-peer/I1");
+        assert_eq!(got[1].id, "iroh-test-host/iroh-peer/I2");
     }
 
     // Oracle (design §1.2): enrollment gates offers per agent
