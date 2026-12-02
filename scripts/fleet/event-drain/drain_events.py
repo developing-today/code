@@ -76,6 +76,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # The queued kinds, in the design D3 threshold-table order. This list
 # mirrors QUEUE_KINDS in the one checked-in thresholds file
@@ -134,6 +135,22 @@ class TursoStore:
         if not url or not token:
             raise StoreError("turso url/token unset")
         self.url = url.rstrip("/")
+        try:
+            parsed = urlsplit(self.url)
+        except ValueError as exc:
+            raise StoreError("invalid turso URL") from exc
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or any(ord(ch) < 33 or ord(ch) > 126 or ch in '"\\' for ch in self.url)
+        ):
+            raise StoreError("invalid turso URL")
+        if any(ord(ch) < 33 or ord(ch) > 126 or ch in '"\\' for ch in token):
+            raise StoreError("turso token contains unsupported characters")
         self.token = token
 
     def _pipeline(self, stmts: list[dict]) -> list[dict]:
@@ -150,14 +167,14 @@ class TursoStore:
         # error 1010) even though the endpoint, token, and SQL are valid.
         # Feed the curl config over stdin so the bearer token and request body
         # stay out of argv and disk, matching the fleet monitor's Turso client.
-        body = json.dumps({"requests": requests})
+        body = json.dumps({"requests": requests}, ensure_ascii=False)
         config = "\n".join(
             [
                 f'url = "{self.url}/v2/pipeline"',
                 'request = "POST"',
                 f'header = "Authorization: Bearer {self.token}"',
                 'header = "Content-Type: application/json"',
-                f"data = {json.dumps(body)}",
+                f"data = {json.dumps(body, ensure_ascii=False)}",
                 "fail",
                 "silent",
                 "show-error",
@@ -166,19 +183,19 @@ class TursoStore:
         )
         try:
             res = subprocess.run(
-                ["curl", "--config", "-"],
-                input=config,
+                ["curl", "--disable", "--config", "-"],
+                input=config.encode("utf-8"),
                 capture_output=True,
-                text=True,
                 timeout=65,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise StoreError(f"turso pipeline failed: {exc}") from exc
+            raise StoreError("turso pipeline request failed") from exc
         if res.returncode != 0:
-            raise StoreError(f"turso pipeline failed: {(res.stderr or 'curl failed')[:200]}")
+            raise StoreError(f"turso pipeline request failed (curl exit {res.returncode})")
         try:
-            out = json.loads(res.stdout)
-        except ValueError as exc:
+            stdout = res.stdout.decode("utf-8") if isinstance(res.stdout, bytes) else res.stdout
+            out = json.loads(stdout)
+        except (UnicodeDecodeError, ValueError) as exc:
             raise StoreError("turso pipeline returned malformed JSON") from exc
         results = out.get("results") if isinstance(out, dict) else None
         if not isinstance(results, list):
