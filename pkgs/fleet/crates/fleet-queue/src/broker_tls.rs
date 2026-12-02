@@ -379,7 +379,7 @@ mod server {
     /// The trust verifier checks the chain and clientAuth EKU. The
     /// profile-specific SAN rule is separate: a broker-client leaf must
     /// name an internal component and at least one tailnet address.
-    fn is_broker_client_leaf(der: &[u8]) -> bool {
+    pub(super) fn is_broker_client_leaf(der: &[u8]) -> bool {
         use x509_parser::extensions::{GeneralName, ParsedExtension};
 
         let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
@@ -400,13 +400,13 @@ mod server {
         let mut ip_addresses = Vec::new();
         for name in &san.general_names {
             match name {
-                GeneralName::DNSName(name) => dns_names.push(name.to_owned()),
+                GeneralName::DNSName(name) => dns_names.push((*name).to_owned()),
                 GeneralName::IPAddress(bytes) => match bytes.len() {
                     4 => ip_addresses.push(std::net::IpAddr::from([
                         bytes[0], bytes[1], bytes[2], bytes[3],
                     ])),
                     16 => {
-                        let octets: [u8; 16] = bytes.try_into().expect("length checked");
+                        let octets: [u8; 16] = (*bytes).try_into().expect("length checked");
                         ip_addresses.push(std::net::IpAddr::from(octets));
                     }
                     _ => return false,
@@ -564,10 +564,13 @@ mod client {
         /// variable, which wins over the Phase 0 default.
         pub fn from_env_for(leg: BrokerTlsLeg) -> Result<Self, String> {
             let client_identity = Self::client_identity_from_env(leg)?;
+            let identity = client_identity
+                .as_ref()
+                .map(|(cert, key)| (cert.as_slice(), key.as_slice()));
             if let Ok(v) = std::env::var(leg.break_glass_var()) {
                 let v = v.trim();
                 if v == leg.display() {
-                    return Self::break_glass_with_identity(leg, client_identity.as_deref());
+                    return Self::break_glass_with_identity(leg, identity);
                 }
                 if !v.is_empty() {
                     return Err(format!(
@@ -583,7 +586,7 @@ mod client {
                     return Self::validate_from_store_with_identity_for(
                         Path::new(store.trim()),
                         leg,
-                        client_identity.as_deref(),
+                        identity,
                     );
                 }
             }
@@ -848,7 +851,7 @@ mod tests {
     //! staged, acknowledged and activated — then the real
     //! `tcp_http::serve_tls` broker leg and the real client
     //! wrap, exercised over loopback.
-    use super::{BrokerTlsClient, BrokerTlsServer};
+    use super::{BrokerTlsClient, BrokerTlsLeg, BrokerTlsServer};
     use crate::tcp_http;
     use fleet_cert::algorithm::AlgorithmId;
     use fleet_cert::bundle::{load_bundle, read_artifact};

@@ -2237,7 +2237,9 @@ mod tests {
         let health = crate::uds_http::HttpRequest {
             method: "GET".into(),
             target: "/healthz".into(),
-            ..request.clone()
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+            transport: request.transport,
         };
         assert_eq!(phase2_pairing_log_line(&health, true, "passed"), None);
 
