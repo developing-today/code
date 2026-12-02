@@ -133,7 +133,7 @@ impl From<KdlError> for CanonicalError {
 // ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
-enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Int(i128),
@@ -143,7 +143,7 @@ enum Json {
     Obj(BTreeMap<String, Json>),
 }
 
-fn write_json(out: &mut String, j: &Json) {
+pub(crate) fn write_json(out: &mut String, j: &Json) {
     match j {
         Json::Null => out.push_str("null"),
         Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -180,7 +180,7 @@ fn write_json(out: &mut String, j: &Json) {
 /// Shortest decimal that reads back as the same `f64`, with `.0` on
 /// integral values so a reader can tell `1.0` from `1` (#5906 §3.6
 /// rule 5). Only finite values other than `-0.0` reach here.
-fn format_float(x: f64) -> String {
+pub(crate) fn format_float(x: f64) -> String {
     let s = format!("{x:?}");
     if s.contains(['.', 'e', 'E']) {
         s
@@ -423,7 +423,7 @@ impl<'a> JsonReader<'a> {
     }
 }
 
-fn parse_json(src: &str) -> Result<Json, CanonicalError> {
+pub(crate) fn parse_json(src: &str) -> Result<Json, CanonicalError> {
     let mut r = JsonReader {
         src: src.as_bytes(),
         pos: 0,
