@@ -53,6 +53,7 @@ jobs:
           npm test
       - name: Stage, verify, then promote the exact commit
         id: deploy
+        working-directory: pkgs/github-ci/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -62,11 +63,11 @@ jobs:
             echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to release github-ci." >&2
             exit 1
           fi
-          bash .github/scripts/cf-worker-version-release.sh \
+          bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
             --worker github-ci \
             --commit "$GITHUB_SHA" \
             --health-url https://github-ci.developing-today.workers.dev/version \
-            --wrangler-bin "$GITHUB_WORKSPACE/pkgs/github-ci/worker/node_modules/.bin/wrangler" \
+            --wrangler-bin "$PWD/node_modules/.bin/wrangler" \
             --curl-bin "$(command -v curl)" \
             --github-output "$GITHUB_OUTPUT"
 
