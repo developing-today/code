@@ -13,6 +13,7 @@ import {
   type CachedStamp,
   type ControlEvent,
   type ControlRecord,
+  type ReadThrough,
 } from "../src/cache_contract";
 
 // Oracle: design part C "#9134 tenant hot cache" (S2.4–S2.6, S2.17),
@@ -270,7 +271,7 @@ describe("generated traces with event loss, duplicates, lease expiry and revocat
           const flags = { realtime: rand() < 0.1, cacheDisabled: rand() < 0.1 };
           const request = { flags, authorizedEpoch: m.trueEpoch };
           const want = modelServes(m, flags, entry, now, lag);
-          const got = await readThrough(
+          const got: ReadThrough<string> = await readThrough(
             request,
             record,
             entry,
