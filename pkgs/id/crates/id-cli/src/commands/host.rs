@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use id_worlds::host::{
-    Census, HostFile, Supervisor, WakeMode, WorldInspection, census_of, inspect_world,
-    settings_body, snapshot_settings_body,
+    ArchiveProposal, Census, HostFile, Supervisor, WakeMode, WorldInspection, archive_proposals,
+    census_of, inspect_world, settings_body, snapshot_settings_body,
 };
 use id_worlds::host_snapshots::{SnapshotPolicy, parse_duration_secs};
 
@@ -171,6 +171,21 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&census)?);
             } else {
                 print!("{}", census_lines(&census, &file));
+            }
+            Ok(())
+        }
+        HostCommand::ProposeArchive {
+            root,
+            asleep_bytes,
+            json,
+        } => {
+            let file = HostFile::read_or_rebuild(&root)
+                .with_context(|| format!("reading data root {}", root.display()))?;
+            let proposals = archive_proposals(&census_of(&root, &file), &file, asleep_bytes);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&proposals)?);
+            } else {
+                print!("{}", proposal_lines(&proposals, asleep_bytes));
             }
             Ok(())
         }
@@ -545,6 +560,46 @@ fn run_limits_line(seen: &WorldInspection) -> String {
     )
 }
 
+/// What the world may send off the host (#13748): `egress none` when
+/// no fetch host is listed, as on a host-mode data root.
+fn egress_line(egress: &id_worlds::host::WorldEgress) -> String {
+    if egress.http_fetch_hosts.is_empty() {
+        return "egress none: no outbound fetch host".to_owned();
+    }
+    format!(
+        "egress hosts={} fetches-per-window={} window-ms={} request-url-bytes={} \
+         response-bytes={}",
+        egress.http_fetch_hosts.join(","),
+        egress.fetches_per_window,
+        egress.window_ms,
+        egress.request_url_bytes,
+        egress.response_bytes
+    )
+}
+
+/// One line per proposed archive, then what to do about them.
+fn proposal_lines(proposals: &[ArchiveProposal], budget: u64) -> String {
+    if proposals.is_empty() {
+        return format!("asleep storage is within {budget} bytes: nothing to propose\n");
+    }
+    let mut out = String::new();
+    for proposal in proposals {
+        let changed = proposal
+            .changed_at_secs
+            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+        let _ = writeln!(
+            out,
+            "propose archive {} bytes={} changed={changed}",
+            proposal.name, proposal.bytes
+        );
+    }
+    let _ = writeln!(
+        out,
+        "nothing is archived until you run `id host archive` for each"
+    );
+    out
+}
+
 /// `off`, or a whole number of bytes.
 fn parse_disk_limit(text: &str) -> Result<Option<u64>> {
     if text == "off" {
@@ -823,6 +878,7 @@ fn inspection_lines(seen: &WorldInspection) -> String {
         ceilings.total_memory_bytes
     );
     let _ = writeln!(out, "{}", run_limits_line(seen));
+    let _ = writeln!(out, "{}", egress_line(&seen.egress));
     let missing = if seen.storage.missing {
         " (directory missing)"
     } else {
@@ -963,6 +1019,34 @@ mod tests {
         );
         assert!(text.contains(" ops from asleep\n"), "{text}");
         assert!(text.contains("\nrun-limits unknown\n"), "{text}");
+        assert!(
+            text.contains("\negress none: no outbound fetch host\n"),
+            "{text}"
+        );
+        assert_eq!(
+            proposal_lines(&[], 10),
+            "asleep storage is within 10 bytes: nothing to propose\n"
+        );
+        let proposed = proposal_lines(
+            &[ArchiveProposal {
+                name: "old".to_owned(),
+                bytes: 40,
+                changed_at_secs: None,
+            }],
+            10,
+        );
+        assert_eq!(
+            proposed,
+            "propose archive old bytes=40 changed=never\n\
+             nothing is archived until you run `id host archive` for each\n"
+        );
+        let mut listed = seen.egress.clone();
+        listed.http_fetch_hosts = vec!["api.example".to_owned()];
+        assert_eq!(
+            egress_line(&listed),
+            "egress hosts=api.example fetches-per-window=10 window-ms=60000 \
+             request-url-bytes=2048 response-bytes=32768"
+        );
         let alpha = inspection_lines(&inspect_world(root.path(), &file, "alpha").unwrap());
         assert!(alpha.contains("history none\n"), "{alpha}");
         assert!(alpha.contains("\nrecovery none\n"), "{alpha}");
