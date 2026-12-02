@@ -13,7 +13,9 @@
 
 use std::fmt;
 
-use id_core::graph::query::{GraphReadPolicy, Profile, Query, QueryError, QueryPage, Snapshot, run};
+use id_core::graph::query::{
+    GraphReadPolicy, Profile, Query, QueryError, QueryPage, Snapshot, run,
+};
 use id_core::graph::view::{Completeness, GraphView, ViewError};
 
 /// Fewest pages a command may read; one page is always needed.
@@ -104,7 +106,7 @@ pub fn run_graph_view(
             Err(err) => return Err(GraphViewCommandError::Query(err)),
         }
     }
-    let view = GraphView::build(query, &pages, stopped.as_ref())
-        .map_err(GraphViewCommandError::View)?;
+    let view =
+        GraphView::build(query, &pages, stopped.as_ref()).map_err(GraphViewCommandError::View)?;
     Ok(GraphViewReport { view, pages })
 }

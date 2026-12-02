@@ -7,7 +7,12 @@
 //! the pages it read. A page budget that leaves rows unread, and a query
 //! that stops over its step budget, must both read as incomplete.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_const_for_fn
+)]
 
 use std::collections::BTreeSet;
 
@@ -146,7 +151,12 @@ fn drawn_edges_equal_the_authorized_rows() {
         .pages
         .iter()
         .flat_map(|p| &p.rows)
-        .map(|r| (*r.matched[0].record.content_id().digest(), r.matched[0].index))
+        .map(|r| {
+            (
+                *r.matched[0].record.content_id().digest(),
+                r.matched[0].index,
+            )
+        })
         .collect();
     let readable: BTreeSet<_> = fixture()
         .iter()
@@ -194,7 +204,10 @@ fn an_over_budget_query_reads_as_stopped() {
     )
     .unwrap();
     let Completeness::Stopped { scanned } = report.view.completeness else {
-        panic!("expected a stopped view, got {:?}", report.view.completeness);
+        panic!(
+            "expected a stopped view, got {:?}",
+            report.view.completeness
+        );
     };
     assert!(!report.is_complete());
     assert_eq!(
