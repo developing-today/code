@@ -100,7 +100,7 @@ fn standalone_mcp_lists_only_effective_set() {
         "duplicate tool names: {listed:?}"
     );
     assert_eq!(unique, expected);
-    assert!(!unique.iter().any(|n| n.starts_with("fleet_mcp")));
+    assert!(!unique.iter().any(|n| n.starts_with("fleet_mcp_")));
 
     // A call round-trips through the same binary: `fleet kv get` with
     // no key is kv's own usage error (exit 2), before any store access.
