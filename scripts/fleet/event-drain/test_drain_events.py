@@ -131,7 +131,7 @@ class TestTursoTransport(unittest.TestCase):
         urlopen.assert_not_called()
         run.assert_called_once()
         argv = run.call_args.args[0]
-        self.assertEqual(argv, ["curl", "--disable", "--config", "-"])
+        self.assertEqual(argv, ["curl", "--disable", "--globoff", "--config", "-"])
         self.assertNotIn(token, " ".join(argv))
         config = run.call_args.kwargs["input"].decode("utf-8")
         self.assertIn(f'header = "Authorization: Bearer {token}"', config)
@@ -177,6 +177,26 @@ class TestTursoTransport(unittest.TestCase):
                 TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
                     [{"sql": "SELECT 1"}]
                 )
+
+    def test_missing_execute_or_close_result_is_rejected(self):
+        # Oracle: a write is not reported complete unless each submitted
+        # statement has an execute result and the final close is confirmed.
+        for response in (
+            {"results": []},
+            {
+                "results": [
+                    {"type": "ok", "response": {"type": "execute", "result": {}}}
+                ]
+            },
+        ):
+            completed = subprocess.CompletedProcess(
+                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+            )
+            with patch("subprocess.run", return_value=completed):
+                with self.assertRaises(StoreError):
+                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                        [{"sql": "UPDATE agent_watermarks SET value = '1'", "args": []}]
+                    )
 
 
 def issue_event(event_id: int, number: int) -> dict:

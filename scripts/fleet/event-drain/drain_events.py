@@ -183,7 +183,7 @@ class TursoStore:
         )
         try:
             res = subprocess.run(
-                ["curl", "--disable", "--config", "-"],
+                ["curl", "--disable", "--globoff", "--config", "-"],
                 input=config.encode("utf-8"),
                 capture_output=True,
                 timeout=65,
@@ -206,6 +206,26 @@ class TursoStore:
             if isinstance(r, dict) and r.get("type") == "error":
                 msg = (r.get("error") or {}).get("message", "pipeline error")
                 raise StoreError(f"turso pipeline failed: {msg}")
+        if len(results) != len(stmts) + 1:
+            raise StoreError("turso pipeline returned an incomplete response batch")
+        for result in results[:-1]:
+            response = result.get("response") if isinstance(result, dict) else None
+            if (
+                not isinstance(result, dict)
+                or result.get("type") != "ok"
+                or not isinstance(response, dict)
+                or response.get("type") != "execute"
+                or not isinstance(response.get("result"), dict)
+            ):
+                raise StoreError("turso pipeline returned a malformed execute result")
+        close = results[-1]
+        if (
+            not isinstance(close, dict)
+            or close.get("type") != "ok"
+            or not isinstance(close.get("response"), dict)
+            or close["response"].get("type") != "close"
+        ):
+            raise StoreError("turso pipeline did not confirm the close request")
         return results
 
     def _rows(self, sql: str, args: list) -> list[list]:
