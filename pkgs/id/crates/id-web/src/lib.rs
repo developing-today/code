@@ -425,6 +425,7 @@ pub const RESERVED_EXPLORER_ROUTES: &[&str] = &[
     "/peers",
     "/settings",
     "/sw.js",
+    "/talk",
     "/view",
     "/world",
     "/ws",
