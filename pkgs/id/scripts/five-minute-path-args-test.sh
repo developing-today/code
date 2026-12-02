@@ -65,6 +65,8 @@ grep -q 'Argument contract (#3352)' "$tmp/help" || fail "--help printed no contr
 bash "$script" --dry-run --dir "$tmp/run" >"$tmp/dry" 2>"$tmp/dry.err" || fail "--dry-run failed"
 grep -q 'git clone' "$tmp/dry" || fail "--dry-run printed no clone step"
 grep -q 'cargo build' "$tmp/dry" || fail "--dry-run printed no build step"
+grep -q -- '--profile ci-check' "$tmp/dry" || fail "--dry-run does not use the fast ci-check build profile"
+grep -q 'target/ci-check/id' "$tmp/dry" || fail "--dry-run does not point to the ci-check binary"
 # The build step must keep the default features (the lib variant):
 # --no-default-features strips the `world` feature the serve step
 # needs, and serve exits at startup (#12231 timed run 46318435588).
