@@ -596,6 +596,37 @@ export function getTests() {
         ctx.assert.assertEqual(q1.fallback, false, 'Non-empty corpus uses primary quote');
         ctx.assert.assertDeepEqual(q1, q2, 'QOTD selection is deterministic for a fixed date');
 
+        // Ingest dynamic provenance recommendation edges before querying
+        const seedRecs = await safeHttp(ctx, `${baseUrl}/api/recommendations/edges`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            edges: [
+              {
+                object_id: 'obj-quote-1',
+                title: 'Spec Excerpt',
+                reason: 'Quoted by Root Design Note',
+                rule_id: 'graph-neighbor',
+                signal: 'cooccur',
+                readable_by: ['alice', 'bob'],
+                is_public: false,
+                inputs_ref: 'inputs:seed-v1',
+              },
+              {
+                object_id: 'obj-reply-1',
+                title: 'Peer Review Comment',
+                reason: 'Recent reply in workspace',
+                rule_id: 'recent-reply',
+                signal: 'cooccur',
+                readable_by: ['alice', 'bob'],
+                is_public: false,
+                inputs_ref: 'inputs:seed-v2',
+              },
+            ],
+          }),
+        });
+        ctx.assert.assertEqual(seedRecs.status, 201, 'POST /api/recommendations/edges must persist dynamic edges');
+
         const rec = (await safeHttp(ctx, `${baseUrl}/api/recommendations?viewer=bob`)).json();
         ctx.assert.assertEqual(rec.ok, true, 'Recommendations fetch ok');
         ctx.assert.assert(Array.isArray(rec.envelopes) && rec.envelopes.length >= 2, 'Provenance envelopes returned');
@@ -915,6 +946,8 @@ export function getTests() {
           '%2e%2e/outside-secret.txt',
           '/etc/passwd',
           'escape-link',
+          'arbitrary-escape-symlink',
+          'dangling-escape-symlink',
         ];
         for (const payload of attacks) {
           const r = await safeHttp(
@@ -1138,6 +1171,23 @@ export function getTests() {
         const overQ = (await safeHttp(ctx, `${baseUrl}/api/qotd?oversize=1`)).json();
         ctx.assert.assert(overQ.banner.length <= 120, 'Oversize QOTD banner truncated to <= 120 chars');
         ctx.assert.assert(overQ.banner.endsWith('…'), 'Oversize QOTD banner ends with ellipsis');
+
+        // Ingest private recommendation edge readable only by alice
+        const seedPriv = await safeHttp(ctx, `${baseUrl}/api/recommendations/edges`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            object_id: 'obj-private-secret',
+            title: 'Confidential Private Memo',
+            reason: 'Private doc',
+            rule_id: 'private',
+            signal: 'cooccur',
+            readable_by: ['alice'],
+            is_public: false,
+            inputs_ref: 'inputs:seed-v3',
+          }),
+        });
+        ctx.assert.assertEqual(seedPriv.status, 201, 'POST /api/recommendations/edges persists private edge');
 
         // Positive control: authorized viewer alice DOES see obj-private-secret
         const aliceRecs = (await safeHttp(ctx, `${baseUrl}/api/recommendations?viewer=alice`)).json();

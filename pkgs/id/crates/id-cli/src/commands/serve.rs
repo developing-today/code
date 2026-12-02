@@ -1115,9 +1115,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             status!("{warning}");
         }
     }
-    let apps_root = apps_dir
-        .or_else(|| std::env::var_os("ID_APPS_DIR").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("apps"));
+    let apps_root = protocols::resolve_default_apps_root(apps_dir);
     let app_discovery = crate::app_manifest::discover_apps(&apps_root);
     // #14226: the discovered apps' run manifests, which the web
     // surface's `POST /v1/runs` loader checks app runs against.
@@ -2159,6 +2157,9 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 Some(run_apps),
             )
             .await?;
+            surface.default_home().set_native_app_executor(Arc::new(
+                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+            ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
                     &gemini_addr.ip().to_string(),

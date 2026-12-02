@@ -68,6 +68,8 @@ const DH_TOFU_PINS: TableDefinition<'static, &'static str, &'static str> =
     TableDefinition::new("dh_tofu_pins_v1");
 const DH_REVOKED_CAPS: TableDefinition<'static, &'static str, ()> =
     TableDefinition::new("dh_revoked_caps_v1");
+const DH_RECO_EDGES: TableDefinition<'static, u64, &'static [u8]> =
+    TableDefinition::new("dh_reco_edges_v1");
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_INITIALIZED: &str = "initialized";
@@ -79,6 +81,7 @@ const META_JOURNAL_HEAD_HASH: &str = "journal_head_hash";
 const META_QOTD_SEQ: &str = "qotd_seq";
 const META_STREAM_SEQ: &str = "stream_seq";
 const META_SESSION_SEQ: &str = "session_seq";
+const META_RECO_SEQ: &str = "reco_seq";
 
 /// Quote of the Day corpus entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -130,6 +133,49 @@ pub struct ScopedHashRecord {
     pub content: String,
 }
 
+/// Persisted recommendation edge stored in `dh_reco_edges_v1`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecommendationEdge {
+    /// Monotonic 1-based version assigned atomically by [`DefaultHomeStore`].
+    pub version: u64,
+    /// Optional subject object ID anchoring this recommendation (`None` = workspace-wide).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<String>,
+    /// Recommended target object identifier.
+    pub object_id: String,
+    /// Human-readable title displayed in recommendation envelopes and sidebars.
+    pub title: String,
+    /// Explanation describing why this candidate was recommended.
+    pub reason: String,
+    /// Identifier of the recommendation rule that produced this edge.
+    pub rule_id: String,
+    /// Candidate signal family (`cooccur`, `similar-user`, `content`, `graph-neighbor`, etc.).
+    pub signal: String,
+    /// Optional author handle allowed to read private edges they created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Explicit allowlist of reader handles (overrides `is_public` when present).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readable_by: Option<Vec<String>>,
+    /// Whether the target is publicly readable when `readable_by` is absent.
+    pub is_public: bool,
+    /// RFC 3339 capture timestamp.
+    pub captured_at: String,
+    /// Provenance reference identifying inputs used to compute this edge.
+    pub inputs_ref: String,
+    /// Edge age in hours enforced against the 48-hour recommendation TTL.
+    pub age_hours: u32,
+    /// Optional absolute expiration timestamp in Unix epoch milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    /// k-anonymity cohort size for `similar-user` edges.
+    pub cohort_k: usize,
+    /// Whether the target belongs to the top-1% popularity tier.
+    pub top1_pct: bool,
+    /// Deterministic ranking score scaled to `[0..=1000]`.
+    pub score_millis: u32,
+}
+
 /// Complete hydrated snapshot of durable Default `id` Layout View state.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DefaultHomeSnapshot {
@@ -151,6 +197,8 @@ pub struct DefaultHomeSnapshot {
     pub tofu_pins: BTreeMap<String, String>,
     /// Revoked capability references checked on carrier dispatch receipt.
     pub revoked_caps: BTreeSet<String>,
+    /// Ordered dynamically ingested recommendation edges.
+    pub recommendation_edges: Vec<RecommendationEdge>,
     /// Current 1-based journal sequence number (`0` before seeding).
     pub journal_seq: u64,
     /// BLAKE3 head hash of the journal chain (`[0; 32]` before seeding).
@@ -176,6 +224,7 @@ impl fmt::Debug for DefaultHomeSnapshot {
             .field("carrier_signing_key_bytes", &"<redacted>")
             .field("tofu_pins", &self.tofu_pins.len())
             .field("revoked_caps", &self.revoked_caps.len())
+            .field("recommendation_edges", &self.recommendation_edges.len())
             .field("journal_seq", &self.journal_seq)
             .field("journal_head_hash", &hex::encode(self.journal_head_hash))
             .finish()
@@ -200,6 +249,8 @@ pub enum JournalOp {
     PinTofu,
     /// Capability revocation.
     RevokeCap,
+    /// Dynamic recommendation edge ingestion.
+    PutRecoEdge,
 }
 
 impl JournalOp {
@@ -213,6 +264,7 @@ impl JournalOp {
             Self::PutScopedHash => "put_scoped_hash",
             Self::PinTofu => "pin_tofu",
             Self::RevokeCap => "revoke_cap",
+            Self::PutRecoEdge => "put_reco_edge",
         }
     }
 }
@@ -857,6 +909,65 @@ impl DefaultHomeStore {
         Ok(())
     }
 
+    /// Persist a dynamically ingested [`RecommendationEdge`], assigning its
+    /// monotonic 1-based `version` atomically inside the `redb` write
+    /// transaction and appending a [`JournalOp::PutRecoEdge`] record.
+    pub fn add_recommendation_edge(
+        &self,
+        make_edge: impl FnOnce(u64) -> RecommendationEdge,
+    ) -> Result<RecommendationEdge, DefaultHomeStoreError> {
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        let edge = {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut reco_edges = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+
+            let meta_reco_seq = read_meta_u64_mut(&meta, META_RECO_SEQ)?
+                .ok_or(DefaultHomeStoreError::CorruptMeta("missing reco_seq"))?;
+            let mut max_reco_key = 0u64;
+            let mut max_reco_ver = 0u64;
+            {
+                let iter = reco_edges.iter().map_err(redb_err)?;
+                for row in iter {
+                    let (key, val) = row.map_err(redb_err)?;
+                    max_reco_key = max_reco_key.max(key.value());
+                    let stored: RecommendationEdge = serde_json::from_slice(val.value())?;
+                    max_reco_ver = max_reco_ver.max(stored.version);
+                }
+            }
+            if meta_reco_seq < max_reco_key || meta_reco_seq < max_reco_ver {
+                return Err(DefaultHomeStoreError::CorruptMeta(
+                    "reco_seq below existing recommendation edge",
+                ));
+            }
+
+            let next_seq = meta_reco_seq
+                .max(max_reco_key)
+                .max(max_reco_ver)
+                .checked_add(1)
+                .ok_or(DefaultHomeStoreError::CorruptMeta("reco_seq overflow"))?;
+            let mut edge = make_edge(next_seq);
+            edge.version = next_seq;
+            let edge_bytes = serde_json::to_vec(&edge)?;
+            reco_edges
+                .insert(next_seq, edge_bytes.as_slice())
+                .map_err(redb_err)?;
+            write_meta_u64(&mut meta, META_RECO_SEQ, next_seq)?;
+            append_journal_entry(
+                &mut meta,
+                &mut blobs,
+                &mut journal,
+                JournalOp::PutRecoEdge,
+                &edge_bytes,
+            )?;
+            edge
+        };
+        wtxn.commit().map_err(redb_err)?;
+        Ok(edge)
+    }
+
     /// Verify the entire contiguous BLAKE3 hash chain in `dh_journal_v1`,
     /// verifying every referenced payload blob in `dh_blobs_v1` and exact
     /// agreement with `dh_meta_v1` head pointers.
@@ -990,6 +1101,7 @@ fn init_new_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
         let _ = wtxn.open_table(DH_SCOPED_HASHES).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
+        let _ = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
 
         write_meta_u64(&mut meta, META_SCHEMA_VERSION, DEFAULT_HOME_SCHEMA_VERSION)?;
         write_meta_u64(&mut meta, META_JOURNAL_SEQ, 0)?;
@@ -1035,6 +1147,9 @@ fn validate_existing_schema(db: &Database) -> Result<(), DefaultHomeStoreError> 
     let _ = rtxn
         .open_table(DH_REVOKED_CAPS)
         .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_revoked_caps_v1 table"))?;
+    let _ = rtxn
+        .open_table(DH_RECO_EDGES)
+        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_reco_edges_v1 table"))?;
     Ok(())
 }
 
@@ -1051,6 +1166,7 @@ fn seed_in_txn(
     let mut scoped = wtxn.open_table(DH_SCOPED_HASHES).map_err(redb_err)?;
     let mut pins = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
     let mut revoked = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
+    let mut reco_edges = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
 
     if read_initialized_marker_mut(&meta)? {
         return Err(DefaultHomeStoreError::CorruptMeta(
@@ -1069,6 +1185,7 @@ fn seed_in_txn(
         && meta.get(META_QOTD_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_STREAM_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_SESSION_SEQ).map_err(redb_err)?.is_none()
+        && meta.get(META_RECO_SEQ).map_err(redb_err)?.is_none()
         && journal.is_empty().map_err(redb_err)?
         && blobs.is_empty().map_err(redb_err)?
         && qotd.is_empty().map_err(redb_err)?
@@ -1076,7 +1193,8 @@ fn seed_in_txn(
         && sessions.is_empty().map_err(redb_err)?
         && scoped.is_empty().map_err(redb_err)?
         && pins.is_empty().map_err(redb_err)?
-        && revoked.is_empty().map_err(redb_err)?;
+        && revoked.is_empty().map_err(redb_err)?
+        && reco_edges.is_empty().map_err(redb_err)?;
     if !is_pristine {
         return Err(DefaultHomeStoreError::CorruptMeta(
             "initialized marker missing on non-empty store",
@@ -1186,6 +1304,22 @@ fn seed_in_txn(
         revoked.insert(cap.as_str(), ()).map_err(redb_err)?;
     }
 
+    let mut reco_seq = 0u64;
+    for (idx, edge) in seed.recommendation_edges.iter_mut().enumerate() {
+        let seq = u64::try_from(idx)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or(DefaultHomeStoreError::CorruptMeta("reco index overflow"))?;
+        if edge.version == 0 {
+            edge.version = seq;
+        }
+        let bytes = serde_json::to_vec(edge)?;
+        reco_edges
+            .insert(seq, bytes.as_slice())
+            .map_err(redb_err)?;
+        reco_seq = reco_seq.max(seq).max(edge.version);
+    }
+
     meta.insert(
         META_CARRIER_SIGNING_KEY,
         seed.carrier_signing_key_bytes.as_slice(),
@@ -1196,6 +1330,7 @@ fn seed_in_txn(
     write_meta_u64(&mut meta, META_NEXT_STREAM_ID, next_stream_id)?;
     write_meta_u64(&mut meta, META_SESSION_SEQ, session_seq)?;
     write_meta_u64(&mut meta, META_NEXT_SESSION_NUM, next_session_num)?;
+    write_meta_u64(&mut meta, META_RECO_SEQ, reco_seq)?;
     meta.insert(META_INITIALIZED, [1u8].as_slice())
         .map_err(redb_err)?;
 
@@ -1207,6 +1342,7 @@ fn seed_in_txn(
         "scoped_count": scoped_count,
         "tofu_count": seed.tofu_pins.len(),
         "revoked_count": seed.revoked_caps.len(),
+        "reco_count": seed.recommendation_edges.len(),
         "carrier_pub_hex": carrier_pub_hex,
     }))?;
     let rec = append_journal_entry(
@@ -1326,6 +1462,18 @@ fn load_snapshot_in_txn(
         revoked_caps.insert(k.value().to_owned());
     }
 
+    let reco_table = rtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+    let mut recommendation_edges = Vec::new();
+    let mut max_reco_key = 0u64;
+    let mut max_reco_ver = 0u64;
+    for row in reco_table.iter().map_err(redb_err)? {
+        let (seq, val) = row.map_err(redb_err)?;
+        max_reco_key = max_reco_key.max(seq.value());
+        let edge: RecommendationEdge = serde_json::from_slice(val.value())?;
+        max_reco_ver = max_reco_ver.max(edge.version);
+        recommendation_edges.push(edge);
+    }
+
     let carrier_signing_key_bytes = read_meta_bytes32(&meta, META_CARRIER_SIGNING_KEY)?.ok_or(
         DefaultHomeStoreError::CorruptMeta("missing carrier_signing_key"),
     )?;
@@ -1365,6 +1513,13 @@ fn load_snapshot_in_txn(
             "next_session_num below existing session id",
         ));
     }
+    let reco_seq = read_meta_u64(&meta, META_RECO_SEQ)?
+        .ok_or(DefaultHomeStoreError::CorruptMeta("missing reco_seq"))?;
+    if reco_seq < max_reco_key || reco_seq < max_reco_ver {
+        return Err(DefaultHomeStoreError::CorruptMeta(
+            "reco_seq below existing recommendation edge",
+        ));
+    }
 
     Ok(DefaultHomeSnapshot {
         qotd_quotes,
@@ -1376,6 +1531,7 @@ fn load_snapshot_in_txn(
         carrier_signing_key_bytes,
         tofu_pins,
         revoked_caps,
+        recommendation_edges,
         journal_seq,
         journal_head_hash,
     })
@@ -1824,6 +1980,7 @@ mod tests {
             carrier_signing_key_bytes: [42u8; 32],
             tofu_pins: BTreeMap::new(),
             revoked_caps,
+            recommendation_edges: Vec::new(),
             journal_seq: 0,
             journal_head_hash: [0u8; 32],
         }
@@ -3294,5 +3451,72 @@ mod tests {
         let keep = &snap.scoped_hashes["scope-keep"];
         assert_eq!(keep[&h_v1].alias, "same.txt");
         assert_eq!(keep[&h_v1].content, "version-one");
+    }
+
+    #[test]
+    fn recommendation_edges_persist_across_reopen_and_verify_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            assert!(initial.recommendation_edges.is_empty());
+
+            let e1 = store
+                .add_recommendation_edge(|version| RecommendationEdge {
+                    version,
+                    subject_id: Some("doc-root".to_owned()),
+                    object_id: "doc-neighbor-1".to_owned(),
+                    title: "Neighbor Note".to_owned(),
+                    reason: "Co-edited with doc-root".to_owned(),
+                    rule_id: "cooccur-v1".to_owned(),
+                    signal: "cooccur".to_owned(),
+                    author: Some("alice".to_owned()),
+                    readable_by: Some(vec!["alice".to_owned(), "bob".to_owned()]),
+                    is_public: false,
+                    captured_at: "2026-12-02T12:00:00Z".to_owned(),
+                    inputs_ref: "inputs:blake3:0123456789abcdef".to_owned(),
+                    age_hours: 1,
+                    expires_at_ms: None,
+                    cohort_k: 12,
+                    top1_pct: false,
+                    score_millis: 850,
+                })
+                .unwrap();
+            assert_eq!(e1.version, 1);
+
+            let e2 = store
+                .add_recommendation_edge(|version| RecommendationEdge {
+                    version,
+                    subject_id: None,
+                    object_id: "doc-public-2".to_owned(),
+                    title: "Public Guide".to_owned(),
+                    reason: "Referenced in stream".to_owned(),
+                    rule_id: "content-v1".to_owned(),
+                    signal: "content".to_owned(),
+                    author: None,
+                    readable_by: None,
+                    is_public: true,
+                    captured_at: "2026-12-02T12:05:00Z".to_owned(),
+                    inputs_ref: "inputs:blake3:fedcba9876543210".to_owned(),
+                    age_hours: 0,
+                    expires_at_ms: None,
+                    cohort_k: 20,
+                    top1_pct: false,
+                    score_millis: 720,
+                })
+                .unwrap();
+            assert_eq!(e2.version, 2);
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.verify_journal().unwrap(), 3);
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(snap.recommendation_edges.len(), 2);
+        assert_eq!(snap.recommendation_edges[0].version, 1);
+        assert_eq!(snap.recommendation_edges[0].object_id, "doc-neighbor-1");
+        assert_eq!(snap.recommendation_edges[1].version, 2);
+        assert_eq!(snap.recommendation_edges[1].object_id, "doc-public-2");
     }
 }

@@ -71,7 +71,13 @@ export function getTests() {
           'html-viewer clean semantic HTML',
         );
 
-        // 3. Real headless Chrome CDP DOM inspection
+        // 3. Real headless Chrome CDP DOM inspection + 4. Embedded <roc-wasm-app> upgrade
+        const embedRes = await safeHttp(ctx, `${baseUrl}/apps/html-viewer/embed`);
+        ctx.assert.assertEqual(embedRes.status, 200, 'HTML viewer embed page HTTP 200');
+        ctx.assert.assertIncludes(embedRes.text, '/static/roc-web-wasm/embed.mjs', 'Embed page loads embed.mjs');
+        const embedAudit = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.text, 'html-viewer');
+        ctx.assert.assertEqual(embedAudit.ok, true, 'Embedded <roc-wasm-app> validated');
+
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/apps/html-viewer?doc=clean`, { width: 1280, height: 800 });
@@ -80,15 +86,42 @@ export function getTests() {
           ctx.assert.assertIncludes(info.text, 'Clean Article', 'Sanitized article text rendered in Chrome DOM');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page errors in Chrome');
           ctx.assert.assertEqual(page.getConsoleErrors().length, 0, 'Zero console errors in Chrome');
+
+          const embedPage = await browser.openPage(`${baseUrl}/apps/html-viewer/embed`, { width: 1280, height: 800 });
+          const embedState = await embedPage.evaluate(`new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const el = document.querySelector('roc-wasm-app');
+              if (el && el.sessionState === 'ready') {
+                const stage = el.shadowRoot ? el.shadowRoot.querySelector('.roc-stage') : null;
+                return resolve({
+                  defined: Boolean(customElements.get('roc-wasm-app')),
+                  sessionState: el.sessionState,
+                  hasShadowRoot: Boolean(el.shadowRoot),
+                  stageVisible: Boolean(stage && !stage.hidden),
+                  stageText: stage ? String(stage.textContent || '').trim() : '',
+                });
+              }
+              if (el && el.sessionState === 'error') {
+                return reject(new Error('roc-wasm-app entered error state'));
+              }
+              if (performance.now() - t0 > 8000) {
+                return reject(new Error('Timed out waiting for <roc-wasm-app> ready'));
+              }
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          ctx.assert.assertEqual(embedState.defined, true, 'roc-wasm-app custom element registered');
+          ctx.assert.assertEqual(embedState.sessionState, 'ready', 'html-viewer embed session reached ready');
+          ctx.assert.assertEqual(embedState.hasShadowRoot, true, 'roc-wasm-app attached Shadow DOM');
+          ctx.assert.assertEqual(embedState.stageVisible, true, 'roc-wasm-app .roc-stage visible');
+          ctx.assert.assert(embedState.stageText.length > 0, 'roc-wasm-app rendered non-empty Shadow DOM view');
+          ctx.assert.assertEqual(embedPage.getPageErrors().length, 0, 'Zero page errors on html-viewer embed');
+          ctx.assert.assertEqual(embedPage.getConsoleErrors().length, 0, 'Zero console errors on html-viewer embed');
         } finally {
           await browser.close();
         }
-
-        // 4. Embedded WASM widget containment + closed <noscript> fallback
-        const embedRes = await safeHttp(ctx, `${baseUrl}/apps/html-viewer/embed`);
-        ctx.assert.assertEqual(embedRes.status, 200, 'HTML viewer embed page HTTP 200');
-        const embedAudit = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.text, 'html-viewer');
-        ctx.assert.assertEqual(embedAudit.ok, true, 'Embedded <roc-wasm-app> validated');
       },
     },
 
