@@ -18,7 +18,7 @@ ID_DIR="$(cd "$STDIO_DIR/../.." && pwd)"
 ROC="${ROC:-roc}"
 PYTHON="${PYTHON:-python3}"
 
-echo "[1/4] Building roc-stdio x64musl host..."
+echo "[1/5] Building roc-stdio x64musl host..."
 bash "$STDIO_DIR/build-host.sh"
 
 SCRATCH="$(mktemp -d)"
@@ -111,12 +111,12 @@ view : Model -> Str
 view = |model| "T\${U64.to_str(model.turns)}|\${model.reply}"
 ROC
 
-echo "[2/4] Compiling native x64musl smoke binary and demo/roc-stdio-demo..."
+echo "[2/5] Compiling native x64musl smoke binary and demo/roc-stdio-demo..."
 "$ROC" build "$SCRATCH/main.roc" --target=x64musl --output="$SCRATCH/stdio-smoke"
 file "$SCRATCH/stdio-smoke"
 bash "$STDIO_DIR/demo/build.sh"
 
-echo "[3/4] Driving native stdio binary (ID_DISPLAY=text, C1 CSI/OSC stripping, 2/3/4-byte UTF-8 preservation)..."
+echo "[3/5] Driving native stdio binary (ID_DISPLAY=text, C1 CSI/OSC stripping, 2/3/4-byte UTF-8 preservation)..."
 printf '/echo \033[31mred\033[0m mode=safe\r\n/layout id_default_home\n/qr HELLO\n/pdf Report\n/raw_esc\n/c1_csi\n/c1_osc' \
     | ID_DISPLAY=text "$SCRATCH/stdio-smoke" > "$SCRATCH/stdout.bin"
 
@@ -150,7 +150,7 @@ assert lines[7] == "T7|OSC_OK_END", lines[7]
 print("PASS: roc-stdio smoke binary passed with ZERO 0x1B/C1 bytes and 2/3/4-byte UTF-8 preserved!")
 PY
 
-echo "[4/4] Verifying ID_DISPLAY fail-closed refusal and demo/roc-stdio-demo..."
+echo "[4/5] Verifying ID_DISPLAY fail-closed refusal and demo/roc-stdio-demo..."
 DEMO_BIN="$STDIO_DIR/demo/roc-stdio-demo"
 
 # 4a. Invalid ID_DISPLAY must fail closed with non-zero exit, canonical stderr, zero stdout, and no input echo
@@ -194,4 +194,107 @@ assert lines == [
 ], f"unexpected demo output: {lines!r}"
 print("PASS: roc-stdio-demo passed READY mode=text / ACK 2/3/4-byte UTF-8 / padded quit BYE with ZERO ESC bytes!")
 PY
+
+echo "[5/5] Verifying raw-echo RFC 3629 UTF-8 soundness and C1 CSI smuggling defense..."
+cat > "$SCRATCH/raw_echo.roc" <<ROC
+app [program] {
+    pf: platform "$REL_PF",
+}
+
+Model := { line : Str }
+
+program = { init, update, view }
+
+init : U64 -> Model
+init = |_seed| { line: "READY" }
+
+update : Model, Str -> Model
+update = |_model, raw_line| { line: "ECHO:\${raw_line}" }
+
+view : Model -> Str
+view = |model| model.line
+ROC
+
+"$ROC" build "$SCRATCH/raw_echo.roc" --target=x64musl --output="$SCRATCH/raw-echo"
+
+"$PYTHON" - "$SCRATCH/raw-echo" <<'PY'
+import subprocess
+import sys
+
+bin_path = sys.argv[1]
+
+def scan_rfc3629_escapes(buf: bytes):
+    """Exact RFC 3629 UTF-8 + ESC/C1-CSI scanner matching E2E assertions.mjs."""
+    hits = []
+    i = 0
+    n = len(buf)
+    while i < n:
+        b = buf[i]
+        if b == 0x1B:
+            hits.append((i, "ESC_0x1B"))
+            i += 1
+            continue
+        if b < 0x80:
+            i += 1
+            continue
+        if 0xC2 <= b <= 0xDF and i + 1 < n and (buf[i + 1] & 0xC0) == 0x80:
+            if b == 0xC2 and buf[i + 1] == 0x9B:
+                hits.append((i, "C1_CSI_UTF8"))
+            i += 2
+            continue
+        if 0xE0 <= b <= 0xEF and i + 2 < n:
+            b1, b2 = buf[i + 1], buf[i + 2]
+            b1_ok = (0xA0 <= b1 <= 0xBF) if b == 0xE0 else ((0x80 <= b1 <= 0x9F) if b == 0xED else (0x80 <= b1 <= 0xBF))
+            if b1_ok and (b2 & 0xC0) == 0x80:
+                i += 3
+                continue
+        if 0xF0 <= b <= 0xF4 and i + 3 < n:
+            b1, b2, b3 = buf[i + 1], buf[i + 2], buf[i + 3]
+            b1_ok = (0x90 <= b1 <= 0xBF) if b == 0xF0 else ((0x80 <= b1 <= 0x8F) if b == 0xF4 else (0x80 <= b1 <= 0xBF))
+            if b1_ok and (b2 & 0xC0) == 0x80 and (b3 & 0xC0) == 0x80:
+                i += 4
+                continue
+        if b == 0x9B:
+            hits.append((i, "C1_CSI_RAW"))
+        i += 1
+    return hits
+
+cases = [
+    ("overlong-3b-E0-80-9B", b"\xe0\x80\x9b31mX\n", None),
+    ("surrogate-3b-ED-A0-9B", b"\xed\xa0\x9b31mX\n", None),
+    ("overlong-4b-F0-80-80-9B", b"\xf0\x80\x80\x9b31mX\n", None),
+    ("above-max-4b-F4-90-80-9B", b"\xf4\x90\x80\x9b31mX\n", None),
+    ("raw-invalid-FF-FE", b"\xff\xfeA\n", "ECHO:\ufffd\ufffdA"),
+    ("utf8-c1-csi", b"\xc2\x9b31mX\n", "ECHO:X"),
+    ("ansi-esc-csi", b"\x1b[31mX\n", "ECHO:X"),
+    ("valid-2-3-4-utf8", "ÛΛЛ♛┛🚀\n".encode("utf-8"), "ECHO:ÛΛЛ♛┛🚀"),
+]
+
+for name, payload, expected_line in cases:
+    proc = subprocess.run(
+        [bin_path],
+        input=payload,
+        env={"ID_DISPLAY": "text"},
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"{name}: unexpected rc={proc.returncode} stderr={proc.stderr!r}"
+    out = proc.stdout
+    hits = scan_rfc3629_escapes(out)
+    assert not hits, f"{name}: found escape hits {hits!r} in stdout={out.hex()}"
+    assert b"\x1b" not in out, f"{name}: raw 0x1B leaked in {out.hex()}"
+    assert b"\xff" not in out and b"\xfe" not in out, f"{name}: raw 0xFF/0xFE leaked in {out.hex()}"
+    decoded = out.decode("utf-8")  # strictly asserts valid RFC 3629 UTF-8
+    assert not any(0x80 <= ord(ch) <= 0x9F for ch in decoded), f"{name}: C1 control leaked in {decoded!r}"
+    lines = decoded.splitlines()
+    assert len(lines) == 2 and lines[0] == "READY", f"{name}: unexpected lines={lines!r}"
+    if expected_line is not None:
+        assert lines[1] == expected_line, f"{name}: expected {expected_line!r}, got {lines[1]!r}"
+    else:
+        assert "\ufffd" in lines[1], f"{name}: expected U+FFFD replacement in {lines[1]!r}"
+    print(f"  PASS {name}: {lines[1]!r}")
+
+print("PASS: raw-echo RFC 3629 UTF-8 + C1 CSI smuggling regression suite passed (8/8)!")
+PY
+
 

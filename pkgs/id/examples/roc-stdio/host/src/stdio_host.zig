@@ -106,6 +106,106 @@ fn isUtf8Cont(b: u8) bool {
     return (b & 0xC0) == 0x80;
 }
 
+/// Strict RFC 3629 2-byte UTF-8 validator (U+0080..U+07FF).
+fn isValidUtf8_2(b0: u8, b1: u8) bool {
+    return b0 >= 0xC2 and b0 <= 0xDF and isUtf8Cont(b1);
+}
+
+/// Strict RFC 3629 3-byte UTF-8 validator (U+0800..U+D7FF, U+E000..U+FFFF).
+/// Rejects overlong `0xE0 0x80..0x9F` and UTF-16 surrogates `0xED 0xA0..0xBF`.
+fn isValidUtf8_3(b0: u8, b1: u8, b2: u8) bool {
+    if (!isUtf8Cont(b2)) return false;
+    if (b0 == 0xE0) return b1 >= 0xA0 and b1 <= 0xBF;
+    if (b0 == 0xED) return b1 >= 0x80 and b1 <= 0x9F;
+    return b0 >= 0xE1 and b0 <= 0xEF and isUtf8Cont(b1);
+}
+
+/// Strict RFC 3629 4-byte UTF-8 validator (U+10000..U+10FFFF).
+/// Rejects overlong `0xF0 0x80..0x8F` and out-of-range `0xF4 0x90..0xBF`.
+fn isValidUtf8_4(b0: u8, b1: u8, b2: u8, b3: u8) bool {
+    if (!isUtf8Cont(b2) or !isUtf8Cont(b3)) return false;
+    if (b0 == 0xF0) return b1 >= 0x90 and b1 <= 0xBF;
+    if (b0 == 0xF4) return b1 >= 0x80 and b1 <= 0x8F;
+    return b0 >= 0xF1 and b0 <= 0xF3 and isUtf8Cont(b1);
+}
+
+/// Strict RFC 3629 UTF-8 validity check for a complete byte slice.
+fn isValidUtf8(slice: []const u8) bool {
+    var i: usize = 0;
+    while (i < slice.len) {
+        const b = slice[i];
+        if (b < 0x80) {
+            i += 1;
+        } else if (i + 1 < slice.len and isValidUtf8_2(b, slice[i + 1])) {
+            i += 2;
+        } else if (i + 2 < slice.len and isValidUtf8_3(b, slice[i + 1], slice[i + 2])) {
+            i += 3;
+        } else if (i + 3 < slice.len and isValidUtf8_4(b, slice[i + 1], slice[i + 2], slice[i + 3])) {
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Lossy RFC 3629 UTF-8 sanitizer matching Rust `String::from_utf8_lossy`
+/// maximal-subpart replacement with `U+FFFD` (`0xEF 0xBF 0xBD`).
+/// Returns `slice` directly without copying when already valid UTF-8.
+fn sanitizeUtf8Lossy(
+    allocator: std.mem.Allocator,
+    out: *std.ArrayList(u8),
+    slice: []const u8,
+) ![]const u8 {
+    if (isValidUtf8(slice)) return slice;
+    out.clearRetainingCapacity();
+    const replacement = [_]u8{ 0xEF, 0xBF, 0xBD };
+    var i: usize = 0;
+    while (i < slice.len) {
+        const b = slice[i];
+        if (b < 0x80) {
+            try out.append(allocator, b);
+            i += 1;
+        } else if (i + 1 < slice.len and isValidUtf8_2(b, slice[i + 1])) {
+            try out.appendSlice(allocator, slice[i .. i + 2]);
+            i += 2;
+        } else if (i + 2 < slice.len and isValidUtf8_3(b, slice[i + 1], slice[i + 2])) {
+            try out.appendSlice(allocator, slice[i .. i + 3]);
+            i += 3;
+        } else if (i + 3 < slice.len and isValidUtf8_4(b, slice[i + 1], slice[i + 2], slice[i + 3])) {
+            try out.appendSlice(allocator, slice[i .. i + 4]);
+            i += 4;
+        } else {
+            // Advance by the maximal subpart of the ill-formed UTF-8 sequence.
+            var step: usize = 1;
+            if (b >= 0xE0 and b <= 0xEF and i + 1 < slice.len) {
+                const b1 = slice[i + 1];
+                const b1_ok = if (b == 0xE0)
+                    (b1 >= 0xA0 and b1 <= 0xBF)
+                else if (b == 0xED)
+                    (b1 >= 0x80 and b1 <= 0x9F)
+                else
+                    isUtf8Cont(b1);
+                if (b1_ok) step = 2;
+            } else if (b >= 0xF0 and b <= 0xF4 and i + 1 < slice.len) {
+                const b1 = slice[i + 1];
+                const b1_ok = if (b == 0xF0)
+                    (b1 >= 0x90 and b1 <= 0xBF)
+                else if (b == 0xF4)
+                    (b1 >= 0x80 and b1 <= 0x8F)
+                else
+                    isUtf8Cont(b1);
+                if (b1_ok) {
+                    step = if (i + 2 < slice.len and isUtf8Cont(slice[i + 2])) 3 else 2;
+                }
+            }
+            try out.appendSlice(allocator, &replacement);
+            i += step;
+        }
+    }
+    return out.items;
+}
+
 /// Skip CSI parameter/intermediate bytes up to and including final byte `0x40..0x7E`.
 fn skipCsiParams(slice: []const u8, start: usize) usize {
     var i = start;
@@ -145,10 +245,11 @@ fn skipEscape(slice: []const u8, start: usize) usize {
 
 /// Write `slice` to stdout with every ANSI escape sequence, stray `0x1B`,
 /// UTF-8 C1 control (`U+0080..U+009F`, including C1 CSI `0xC2 0x9B`), and lone
-/// raw `0x9B` stripped, while preserving valid multi-byte UTF-8 sequences
-/// (including 2/3/4-byte code points containing `0x9B` continuation bytes such
-/// as `Û`, `Λ`, `Л`, `♛`, or `┛`) and ensuring a trailing newline is always
-/// emitted.
+/// raw `0x9B` stripped, while preserving strictly valid RFC 3629 multi-byte
+/// UTF-8 sequences (including 2/3/4-byte code points containing `0x9B`
+/// continuation bytes such as `Û`, `Λ`, `Л`, `♛`, or `┛`), replacing any
+/// remaining non-UTF-8 byte with `U+FFFD`, and ensuring a trailing newline is
+/// always emitted.
 fn writeSanitizedStdout(slice: []const u8) bool {
     var buf: [4096]u8 = undefined;
     var used: usize = 0;
@@ -172,7 +273,7 @@ fn writeSanitizedStdout(slice: []const u8) bool {
             i += 2;
             continue;
         }
-        if (b >= 0xC2 and b <= 0xDF and i + 1 < slice.len and isUtf8Cont(slice[i + 1])) {
+        if (i + 1 < slice.len and isValidUtf8_2(b, slice[i + 1])) {
             // Valid 2-byte UTF-8 sequence (forwarded atomically so 0x9B continuation bytes stay intact)
             if (used + 2 > buf.len) {
                 if (!writeAll(1, buf[0..used])) return false;
@@ -186,8 +287,8 @@ fn writeSanitizedStdout(slice: []const u8) bool {
             i += 2;
             continue;
         }
-        if (b >= 0xE0 and b <= 0xEF and i + 2 < slice.len and isUtf8Cont(slice[i + 1]) and isUtf8Cont(slice[i + 2])) {
-            // Valid 3-byte UTF-8 sequence (must be forwarded atomically so 0x9B continuation bytes stay intact)
+        if (i + 2 < slice.len and isValidUtf8_3(b, slice[i + 1], slice[i + 2])) {
+            // Strictly valid RFC 3629 3-byte UTF-8 sequence (rejects overlong/surrogate smuggling)
             if (used + 3 > buf.len) {
                 if (!writeAll(1, buf[0..used])) return false;
                 used = 0;
@@ -201,8 +302,8 @@ fn writeSanitizedStdout(slice: []const u8) bool {
             i += 3;
             continue;
         }
-        if (b >= 0xF0 and b <= 0xF4 and i + 3 < slice.len and isUtf8Cont(slice[i + 1]) and isUtf8Cont(slice[i + 2]) and isUtf8Cont(slice[i + 3])) {
-            // Valid 4-byte UTF-8 sequence
+        if (i + 3 < slice.len and isValidUtf8_4(b, slice[i + 1], slice[i + 2], slice[i + 3])) {
+            // Strictly valid RFC 3629 4-byte UTF-8 sequence (rejects overlong/above-U+10FFFF smuggling)
             if (used + 4 > buf.len) {
                 if (!writeAll(1, buf[0..used])) return false;
                 used = 0;
@@ -220,6 +321,21 @@ fn writeSanitizedStdout(slice: []const u8) bool {
         if (b == 0x9B) {
             // Lone raw 8-bit C1 CSI byte (not a continuation byte of a valid UTF-8 sequence)
             i = skipCsiParams(slice, i + 1);
+            continue;
+        }
+        if (b >= 0x80) {
+            // Invalid / non-RFC-3629 UTF-8 byte -> emit U+FFFD so stdout stays valid UTF-8
+            if (used + 3 > buf.len) {
+                if (!writeAll(1, buf[0..used])) return false;
+                used = 0;
+            }
+            buf[used] = 0xEF;
+            buf[used + 1] = 0xBF;
+            buf[used + 2] = 0xBD;
+            used += 3;
+            last_byte = 0xBD;
+            wrote_any = true;
+            i += 1;
             continue;
         }
         if (used + 1 > buf.len) {
@@ -276,6 +392,8 @@ pub fn main() u8 {
 
     var line_buf: std.ArrayList(u8) = .empty;
     defer line_buf.deinit(std.heap.c_allocator);
+    var utf8_buf: std.ArrayList(u8) = .empty;
+    defer utf8_buf.deinit(std.heap.c_allocator);
 
     var read_buf: [4096]u8 = undefined;
     while (true) {
@@ -287,7 +405,11 @@ pub fn main() u8 {
         if (got == 0) {
             if (line_buf.items.len > 0) {
                 const trimmed = stripTrailingCr(line_buf.items);
-                const s = abi.RocStr.fromSlice(trimmed, &roc_host);
+                const safe_line = sanitizeUtf8Lossy(std.heap.c_allocator, &utf8_buf, trimmed) catch {
+                    _ = writeAll(2, "roc-stdio: out of memory sanitizing line\n");
+                    return 1;
+                };
+                const s = abi.RocStr.fromSlice(safe_line, &roc_host);
                 model = abi.roc_update(model, s);
                 if (!writeView(model)) return 1;
             }
@@ -298,9 +420,14 @@ pub fn main() u8 {
             if (ch == '\n') {
                 const trimmed = stripTrailingCr(line_buf.items);
                 const should_quit = isQuitLine(trimmed);
-                const s = abi.RocStr.fromSlice(trimmed, &roc_host);
+                const safe_line = sanitizeUtf8Lossy(std.heap.c_allocator, &utf8_buf, trimmed) catch {
+                    _ = writeAll(2, "roc-stdio: out of memory sanitizing line\n");
+                    return 1;
+                };
+                const s = abi.RocStr.fromSlice(safe_line, &roc_host);
                 model = abi.roc_update(model, s);
                 line_buf.clearRetainingCapacity();
+                utf8_buf.clearRetainingCapacity();
                 if (!writeView(model)) return 1;
                 if (should_quit) return 0;
             } else {
