@@ -2759,26 +2759,35 @@ mod tests {
         group_log_with_members_at(&dir.join(GROUPS_FILE_NAME), members)
     }
 
+    // The members arrive in the group's create event, which a normal group
+    // accepts (the fold's `new_group` gives each the role it names), so the
+    // fixture costs one fold. Adding them one by one cost two folds of the
+    // whole log per member, which made the 96-member fixtures the slowest
+    // tests in the `pkgs/id` unit suite (#15142); the projection the serve
+    // warning path reads is the same either way.
     fn group_log_with_members_at(path: &std::path::Path, members: usize) -> Hash {
         use id_events::groups::Role;
-        use id_groups::groups::actions::NewGroup;
+        use id_groups::groups::{Body, Create, Outcome, Policy, Template};
 
         let mut log = GroupLog::open(path).unwrap();
         let author: GroupKey = [1; 32];
+        let initial = (1..members)
+            .map(|i| ([u8::try_from(i + 1).unwrap(); 32], Role::Read))
+            .collect();
         let created = log
-            .create(
+            .record(
                 author,
-                NewGroup::Normal {
-                    max: None,
+                None,
+                Body::Create(Create {
+                    template: Template::Custom,
+                    policy: Policy::default(),
+                    members: initial,
                     admins_on_create: false,
-                },
+                }),
             )
             .unwrap();
-        for i in 1..members {
-            let member: GroupKey = [u8::try_from(i + 1).unwrap(); 32];
-            log.add(author, created.group, member, Role::Read).unwrap();
-        }
-        created.group
+        assert_eq!(created.outcome, Outcome::Applied);
+        created.event
     }
 
     #[test]
