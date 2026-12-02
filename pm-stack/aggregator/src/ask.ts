@@ -187,9 +187,11 @@ export class AskService {
       };
     }
     const limit = opts.limit ?? DEFAULT_LIMIT;
-    const matched = read.rows
-      .map((row) => ({ row, score: scoreRow(q, row) }))
-      .filter((m) => m.score > 0)
+    const scored = read.rows.map((row) => ({ row, score: scoreRow(q, row) }));
+    // An exact canonical-ref mention is decisive: when any row matches
+    // it, token overlap with other rows must not dilute the answer.
+    const exact = scored.filter((m) => m.score >= 1000);
+    const matched = (exact.length > 0 ? exact : scored.filter((m) => m.score > 0))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
     if (matched.length === 0) {
