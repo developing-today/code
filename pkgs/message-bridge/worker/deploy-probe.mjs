@@ -30,6 +30,45 @@ export function classifyWorkerProbe(status, body) {
 
 export const CODE_ONLY_MARK = "via message-bridge-deploy workflow";
 
+/** The current version keeps all traffic while the uploaded candidate is probed. */
+export function stagedDeploymentVersions(previousId, candidateId) {
+  if (!previousId || !candidateId || previousId === candidateId) {
+    throw new Error("staging requires distinct previous and candidate version ids");
+  }
+  return [
+    { version_id: previousId, percentage: 100 },
+    { version_id: candidateId, percentage: 0 },
+  ];
+}
+
+/** Whether this deployment has exactly the old-live/new-zero split we requested. */
+export function isStagedDeployment(deployment, candidateId, previousId, deploymentId = null) {
+  if (deploymentId != null && deployment?.id !== deploymentId) return false;
+  const versions = deployment?.versions;
+  if (!Array.isArray(versions) || versions.length !== 2) return false;
+  return (
+    versions.some((v) => v?.version_id === previousId && v.percentage === 100) &&
+    versions.some((v) => v?.version_id === candidateId && v.percentage === 0)
+  );
+}
+
+/** A candidate passes only when /version and /healthz describe the exact upload. */
+export function verifyStagedCandidate({ commit, versionId, fingerprint, version, health }) {
+  if (version?.ok !== true || version.version !== commit) {
+    return `candidate /version did not report merge commit ${commit}`;
+  }
+  if (!health?.ok || !health.configured) {
+    return "candidate /healthz did not report a configured access token";
+  }
+  if (health.version !== versionId) {
+    return `candidate /healthz did not report candidate version ${versionId}`;
+  }
+  if (!fingerprint || health.token_fingerprint !== fingerprint) {
+    return "candidate token fingerprint did not match the previous live version";
+  }
+  return null;
+}
+
 /** Thrown when the versions list is missing a version number, as it can for a few seconds after an upload. */
 export class VersionListGap extends Error {}
 
@@ -153,11 +192,16 @@ export async function promoteOrRollBack({ newId, previousId, promote, verify, ro
  * @returns {string | null}
  * @throws {Error} when the newest deployment isn't this one or nothing preceded it
  */
-export function replacedOtherThan(newestFirst, newId, previousId) {
+export function replacedOtherThan(newestFirst, newId, previousId, stagedId = null) {
   const only = (d) => (d?.versions?.length === 1 && d.versions[0].percentage === 100 ? d.versions[0].version_id : null);
   if (only(newestFirst[0]) !== newId) throw new Error(`the newest deployment is not version ${newId} alone`);
+  if (stagedId && isStagedDeployment(newestFirst[1], newId, previousId, stagedId)) return null;
   const before = only(newestFirst[1]);
-  if (!before) throw new Error(`could not tell which deployment version ${newId} replaced`);
+  if (!before) {
+    const serving = newestFirst[1]?.versions?.find((v) => v?.percentage === 100)?.version_id;
+    if (serving) return serving === previousId ? null : serving;
+    throw new Error(`could not tell which deployment version ${newId} replaced`);
+  }
   return before === previousId ? null : before;
 }
 

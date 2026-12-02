@@ -52,8 +52,8 @@
       "deploy": "actions",
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
+      "lastDeployedCommit": "d07a5137857ff3acd90f51af3ea355b59d9ca960"
     },
     {
       "name": "decision-events",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "7eb19bd416493a67b732b3e250b6b0e2ca7623b1"
+      "lastDeployedCommit": "fc8a946136d968e64e7cd270f7a39d546dd45f7b"
     },
     {
       "name": "voice-line",
@@ -156,8 +156,8 @@
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
-      "next": "Deployed by #14870 (2026-11-25) via Cloudflare versions with the queue door on the fleet-queue D1 database. The other doors' production wiring (RP issuer, tenancy DB, GitHub App material) is still owned elsewhere; until it lands they fail closed. Its queue door is how the edge will file, cancel and unblock tasks with no machine.",
-      "lastDeployedCommit": "21c2ae1ca17bc06f00321819a65a26710aa96518"
+      "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
+      "lastDeployedCommit": "34793a5b0505d975b83a36b702a5b3c182c0d925"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -196,7 +196,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "d2bc51a72d5a2188f5e897c69e5cebc5c880d482"
+      "lastDeployedCommit": "3d11c90dce297353e55cf7b151dfc7372d09237a"
     },
     {
       "name": "cold-store-rehydrator",
