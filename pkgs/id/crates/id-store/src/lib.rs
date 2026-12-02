@@ -89,6 +89,7 @@ pub mod turso;
 pub mod vector_envelope;
 pub mod vector_job;
 pub mod vfs_manifest;
+pub mod vfs_rebuild;
 pub mod vfs_rows;
 
 pub use store::STORE_PATH;

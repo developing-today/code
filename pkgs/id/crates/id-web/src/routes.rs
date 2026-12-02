@@ -597,8 +597,14 @@ fn create_router_inner(state: AppState) -> Router {
             get(blocks_partial_handler).post(block_create_handler),
         )
         .route("/api/blocks/remove", post(block_remove_handler))
-        .route("/api/talk/threads", get(talk_threads_handler))
-        .route("/talk/threads", get(talk_threads_page_handler))
+        .route(
+            "/api/talk/threads",
+            get(talk_threads_handler).post(talk_thread_step_handler),
+        )
+        .route(
+            "/talk/threads",
+            get(talk_threads_page_handler).post(talk_thread_step_page_handler),
+        )
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
@@ -1328,6 +1334,88 @@ async fn talk_threads_handler(
     }
 }
 
+/// One thread step to sign: the conversation group, as 64 hex characters, and the
+/// step's terminal line, as `id talk` writes it (`POST /api/talk/threads` as JSON,
+/// `POST /talk/threads` as a form).
+#[derive(Debug, Deserialize)]
+struct TalkThreadStepForm {
+    group: String,
+    line: String,
+}
+
+/// Signs the thread step `line` names as this node in `raw`'s group (#7849), by
+/// [`LocalEvents::send_thread_line`](id_events::local_events::LocalEvents::send_thread_line),
+/// the same path `id talk propose`, `resolve`, `reject` and `withdraw` take.
+///
+/// A malformed group or line, or an `accept` line, is a 400: accepting is a revision
+/// of the proposal's note, which `id talk accept` makes with the new content. A
+/// group this node is not a member of is a 403, as the library refuses the write. A
+/// store failure is a 500.
+async fn send_thread_step(
+    state: &AppState,
+    raw: &str,
+    line: &str,
+) -> Result<(p2panda_core::Hash, id_events::local_events::SentThreadStep), (StatusCode, String)> {
+    use id_store::thread_text::{ThreadCommand, parse_command};
+
+    let group = id_groups::groups::log::hash_from_hex(raw.trim())
+        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err:#}")))?;
+    match parse_command(line) {
+        Ok(ThreadCommand::Event(_)) => {}
+        Ok(ThreadCommand::Accept { .. }) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "accepting a proposal is a revision of its note with the new content; \
+                 use `id talk accept`"
+                    .to_owned(),
+            ));
+        }
+        Err(err) => return Err((StatusCode::BAD_REQUEST, err.to_string())),
+    }
+    let mut events = state.local_events.lock().await;
+    match events.is_member(group) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "this node is not a member of the group, so it cannot write a thread step there"
+                    .to_owned(),
+            ));
+        }
+        Err(err) => {
+            tracing::error!("[routes] Could not read the group's roster: {err:#}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")));
+        }
+    }
+    events
+        .send_thread_line(group, line)
+        .map(|sent| (group, sent))
+        .map_err(|err| {
+            tracing::error!("[routes] Could not sign the thread step: {err:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
+        })
+}
+
+/// Signs one thread step (`POST /api/talk/threads`, #7849) and answers
+/// `{group, kind, event, line}`, or `{error}` with [`send_thread_step`]'s status.
+async fn talk_thread_step_handler(
+    State(state): State<AppState>,
+    Json(form): Json<TalkThreadStepForm>,
+) -> Response {
+    match send_thread_step(&state, &form.group, &form.line).await {
+        Ok((group, sent)) => Json(serde_json::json!({
+            "group": group.to_hex(),
+            "kind": sent.kind,
+            "event": sent.event.to_hex(),
+            "line": sent.line,
+        }))
+        .into_response(),
+        Err((status, error)) => {
+            (status, Json(serde_json::json!({ "error": error }))).into_response()
+        }
+    }
+}
+
 /// Query for the `/talk/threads` page: the group is optional, since the page
 /// without one is the form that asks for it.
 #[derive(Debug, Deserialize)]
@@ -1335,51 +1423,116 @@ struct TalkThreadsPageQuery {
     group: Option<String>,
 }
 
-/// `GET /talk/threads?group=<hex>` (#7849): the page form of
-/// [`talk_threads_handler`]. It asks for a group and shows that group's thread
-/// lines, one per resolution head and per proposal, with the same statuses.
-async fn talk_threads_page_handler(
-    State(state): State<AppState>,
-    Query(query): Query<TalkThreadsPageQuery>,
+/// The `/talk/threads` page for `raw`: the group form, the group's thread lines
+/// when one is named, and the step form. `notice` leads the page with the outcome
+/// of a step the form just sent; an error notice sets the page's status.
+async fn threads_page(
+    state: &AppState,
+    raw: &str,
+    line: &str,
+    notice: Option<Result<String, (StatusCode, String)>>,
 ) -> Response {
-    let raw = query.group.as_deref().map_or("", str::trim);
-    let mut content = format!(
+    let escape = super::templates::html_escape;
+    let mut content = String::from(
         "<h1>Threads</h1>\
          <p>Thread resolutions and change proposals in a conversation group, as this node \
-         may see them. Read-only; <code>id talk</code> writes the steps.</p>\
-         <form method=\"get\" action=\"/talk/threads\">\
+         may see them.</p>",
+    );
+    let mut status = StatusCode::OK;
+    match notice {
+        Some(Ok(text)) => {
+            content.push_str("<p class=\"notice\">");
+            content.push_str(&escape(&text));
+            content.push_str("</p>");
+        }
+        Some(Err((code, error))) => {
+            status = code;
+            content.push_str("<p class=\"error\">");
+            content.push_str(&escape(&error));
+            content.push_str("</p>");
+        }
+        None => {}
+    }
+    content.push_str(&format!(
+        "<form method=\"get\" action=\"/talk/threads\">\
          <label>Group <input name=\"group\" value=\"{}\" size=\"66\" \
          placeholder=\"64 hex characters\"></label> <button type=\"submit\">Show</button>\
          </form>",
-        super::templates::html_escape(raw)
-    );
-    let mut status = StatusCode::OK;
+        escape(raw)
+    ));
     if !raw.is_empty() {
-        match read_thread_lines(&state, raw).await {
+        match read_thread_lines(state, raw).await {
             Ok((_, lines)) if lines.is_empty() => {
                 content.push_str("<p>No resolutions or proposals in this group yet.</p>");
             }
             Ok((_, lines)) => {
                 content.push_str("<pre class=\"thread-lines\">");
                 for line in &lines {
-                    content.push_str(&super::templates::html_escape(line));
+                    content.push_str(&escape(line));
                     content.push('\n');
                 }
                 content.push_str("</pre>");
             }
             Err((code, error)) => {
-                status = code;
+                if status == StatusCode::OK {
+                    status = code;
+                }
                 content.push_str("<p class=\"error\">");
-                content.push_str(&super::templates::html_escape(&error));
+                content.push_str(&escape(&error));
                 content.push_str("</p>");
             }
         }
+        content.push_str(&format!(
+            "<h2>Send a step</h2>\
+             <p>One line, as <code>id talk</code> writes it: \
+             <code>propose &lt;object&gt; base &lt;revision&gt; content &lt;blob&gt; thread \
+             &lt;thread&gt;</code>, <code>resolve &lt;thread&gt; no-action</code> (or \
+             <code>decision &lt;blob&gt;</code>, or <code>edit &lt;object&gt; \
+             &lt;edit&gt;</code>), <code>reject &lt;proposal&gt; because &lt;blob&gt;</code>, \
+             or <code>withdraw &lt;proposal&gt;</code>. Accepting a proposal revises its \
+             note, which <code>id talk accept</code> does.</p>\
+             <form method=\"post\" action=\"/talk/threads\">\
+             <input type=\"hidden\" name=\"group\" value=\"{}\">\
+             <label>Step <input name=\"line\" value=\"{}\" size=\"100\"></label> \
+             <button type=\"submit\">Send</button></form>",
+            escape(raw),
+            escape(line)
+        ));
     }
     (
         status,
         Html(render_page("Threads", &content, "", &state.assets)),
     )
         .into_response()
+}
+
+/// `GET /talk/threads?group=<hex>` (#7849): the page form of
+/// [`talk_threads_handler`]. It asks for a group and shows that group's thread
+/// lines, one per resolution head and per proposal, with the same statuses, and a
+/// form that sends a step there.
+async fn talk_threads_page_handler(
+    State(state): State<AppState>,
+    Query(query): Query<TalkThreadsPageQuery>,
+) -> Response {
+    let raw = query.group.as_deref().map_or("", str::trim);
+    threads_page(&state, raw, "", None).await
+}
+
+/// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
+/// It signs the step and shows the group's page again, led by the outcome. A
+/// refused step keeps its line in the form, so it can be corrected.
+async fn talk_thread_step_page_handler(
+    State(state): State<AppState>,
+    Form(form): Form<TalkThreadStepForm>,
+) -> Response {
+    let raw = form.group.trim();
+    match send_thread_step(&state, raw, &form.line).await {
+        Ok((_, sent)) => {
+            let notice = format!("Sent {} {}: {}", sent.kind, sent.event.to_hex(), sent.line);
+            threads_page(&state, raw, "", Some(Ok(notice))).await
+        }
+        Err(refused) => threads_page(&state, raw, &form.line, Some(Err(refused))).await,
+    }
 }
 
 /// Which block rows a list/unblock form addresses (#2245).
@@ -2473,6 +2626,81 @@ mod save_publication_tests {
         let stranger = page(Some(&group)).await;
         assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
         assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_refuses_a_bad_group_a_bad_line_an_accept_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let step = |group: &str, line: &str| {
+            talk_thread_step_handler(
+                State(state.clone()),
+                Json(TalkThreadStepForm {
+                    group: group.to_owned(),
+                    line: line.to_owned(),
+                }),
+            )
+        };
+
+        let resolve = format!("resolve {thread} no-action");
+        let bad_group = step("not-hex", &resolve).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad_group).await["error"].is_string());
+
+        let bad_line = step(&stranger_group, "resolve nonsense").await;
+        assert_eq!(bad_line.status(), StatusCode::BAD_REQUEST);
+
+        let accept = step(&stranger_group, &format!("accept {thread}")).await;
+        assert_eq!(accept.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(accept).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("id talk accept")
+        );
+
+        let stranger = step(&stranger_group, &resolve).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["event"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_page_keeps_a_refused_line_in_the_form() {
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let line = "withdraw <b>x</b>";
+        let response = talk_thread_step_page_handler(
+            State(state.clone()),
+            Form(TalkThreadStepForm {
+                group: group.clone(),
+                line: line.to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("class=\"error\""));
+        assert!(body.contains("method=\"post\" action=\"/talk/threads\""));
+        assert!(body.contains("withdraw &lt;b&gt;x&lt;/b&gt;"));
+        assert!(!body.contains("<b>x</b>"));
+
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger = talk_thread_step_page_handler(
+            State(state),
+            Form(TalkThreadStepForm {
+                group,
+                line: format!("resolve {thread} no-action"),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
