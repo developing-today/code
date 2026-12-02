@@ -41,9 +41,9 @@ impl Sensitivity {
 
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
-    /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`] until the
-    /// output cutover is decided.
+    /// sensitive`). Stored values stay on [`Sensitivity::from_name`]
+    /// and [`Sensitivity::name`]; reported `effective_ceiling` fields
+    /// emit [`Sensitivity::canonical_name`] (stage 4).
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -92,9 +92,9 @@ const CEILING_NAMES: [&str; 8] = [
     "sensitive",
 ];
 
-/// Deserialize a requested ceiling, accepting either spelling. Only
-/// request ceilings use this; every other sensitivity field keeps
-/// the strict legacy serde names.
+/// Deserialize a ceiling, accepting either spelling. Request
+/// ceilings and the reported `effective_ceiling` fields use this;
+/// every other sensitivity field keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -102,6 +102,20 @@ where
     let name = String::deserialize(deserializer)?;
     Sensitivity::from_ceiling_name(&name)
         .ok_or_else(|| serde::de::Error::unknown_variant(&name, &CEILING_NAMES))
+}
+
+/// Serialize a reported ceiling under its canonical ladder name
+/// (#13506 stage 4, effective-ceiling output slice): job handles,
+/// job status, result pages and job summaries report
+/// `effective_ceiling` as `public`/`internal`/`private`/`sensitive`.
+/// Readers of these fields accept either spelling
+/// ([`deserialize_ceiling`]), so a client still reads a service that
+/// reports the legacy names.
+fn serialize_canonical_ceiling<S>(ceiling: &Sensitivity, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(ceiling.canonical_name())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -741,6 +755,10 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
+    #[serde(
+        serialize_with = "serialize_canonical_ceiling",
+        deserialize_with = "deserialize_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), in canonical
     /// (sorted, deduplicated) form; empty = unscoped.
@@ -806,6 +824,10 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
+    #[serde(
+        serialize_with = "serialize_canonical_ceiling",
+        deserialize_with = "deserialize_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), canonical
     /// form; empty = unscoped.
@@ -839,6 +861,10 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
+    #[serde(
+        serialize_with = "serialize_canonical_ceiling",
+        deserialize_with = "deserialize_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope this page was computed under (#16880),
     /// canonical form; empty = unscoped. Callers that requested a
@@ -866,6 +892,10 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
+    #[serde(
+        serialize_with = "serialize_canonical_ceiling",
+        deserialize_with = "deserialize_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
@@ -1027,6 +1057,97 @@ mod tests {
         assert!(bad.is_err());
         // Other sensitivity fields stay strict.
         assert!(serde_json::from_str::<Sensitivity>("\"internal\"").is_err());
+    }
+
+    #[test]
+    fn effective_ceiling_reports_canonical_and_reads_either_spelling() {
+        // Golden oracle (#13506 stage 4): the public ladder is
+        // public < internal < private < sensitive; every reported
+        // effective_ceiling uses it, and readers still accept the
+        // legacy spelling an older service reports.
+        for (rung, legacy, canonical) in [
+            (Sensitivity::Shareable, "shareable", "public"),
+            (Sensitivity::Personal, "personal", "internal"),
+            (Sensitivity::LocalOnly, "local-only", "private"),
+            (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
+        ] {
+            let created = JobCreated {
+                job_id: "j".into(),
+                job_token: "t".into(),
+                status: JobStatus::Queued,
+                effective_ceiling: rung,
+                effective_corpora: vec![],
+                queue_depth: 0,
+                queue_position: None,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+            };
+            let wire = serde_json::to_value(&created).unwrap();
+            assert_eq!(wire["effective_ceiling"], canonical);
+            let back: JobCreated = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(back, created);
+            let mut old = wire;
+            old["effective_ceiling"] = serde_json::json!(legacy);
+            let from_old: JobCreated = serde_json::from_value(old).unwrap();
+            assert_eq!(from_old.effective_ceiling, rung);
+
+            let status = JobStatusResponse {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                branch_states: BranchStates::default(),
+                effective_ceiling: rung,
+                effective_corpora: vec![],
+                pool: 100,
+                queue_depth: 0,
+                queue_position: None,
+                notes: vec![],
+                error: None,
+                result_count: None,
+                submitted_at_ms: 0,
+                started_at_ms: None,
+                completed_at_ms: None,
+                expires_at_ms: 1,
+            };
+            assert_eq!(
+                serde_json::to_value(&status).unwrap()["effective_ceiling"],
+                canonical
+            );
+
+            let page = SearchPage {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: vec![],
+                envelope: serde_json::json!({}),
+                results: vec![],
+                next_cursor: None,
+                total_results: 0,
+            };
+            assert_eq!(
+                serde_json::to_value(&page).unwrap()["effective_ceiling"],
+                canonical
+            );
+
+            let summary = JobSummary {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                query: "q".into(),
+                mode: SearchMode::Hybrid,
+                pool: 100,
+                effective_ceiling: rung,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+                queue_position: None,
+            };
+            let wire = serde_json::to_value(&summary).unwrap();
+            assert_eq!(wire["effective_ceiling"], canonical);
+            assert_eq!(serde_json::from_value::<JobSummary>(wire).unwrap(), summary);
+        }
+        let bad = serde_json::from_value::<JobSummary>(serde_json::json!({
+            "job_id": "j", "status": "done", "query": "q", "mode": "hybrid", "pool": 1,
+            "effective_ceiling": "secret", "submitted_at_ms": 0, "expires_at_ms": 1
+        }));
+        assert!(bad.is_err());
     }
 
     #[test]
