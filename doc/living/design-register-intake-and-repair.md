@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
 last-modified: 2026-12-02
-revision: 1
+revision: 2
 ---
 
 # Design register: new-design intake and repair items
@@ -81,21 +81,28 @@ names the member issue. Use this shape:
 `invariant` is one of these keys. Audit slices use the same keys, so a
 finding is deduplicated by `issue` + `invariant`:
 
-| Key              | Rule broken                                                          |
-| ---------------- | -------------------------------------------------------------------- |
-| `duplicate-home` | Two open issues track the same design.                               |
-| `doc-gap`        | No committed design record is linked, and the body does not say why. |
-| `doc-missing`    | The linked record is not on `main`.                                  |
-| `label-missing`  | `design`, `epic/design-register` or the area epic label is absent.   |
-| `parent-link`    | Listed on #8986 but not a native sub-issue, with no exception row.   |
-| `wrong-parent`   | The native parent is neither #8986 nor the recorded exception.       |
-| `exception-gap`  | Cross-epic member with no line in "Linking exceptions".              |
-| `mirror-gap`     | Board-eligible and expected, but not in the `Design Register` view.  |
-| `checklist-gap`  | A native sub-issue is missing from the #8986 body checklist.         |
+| Key                | Rule broken                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| `duplicate-home`   | Two open issues track the same design.                                                        |
+| `doc-gap`          | No committed design record is linked, and the body does not say why.                          |
+| `doc-missing`      | The linked record is not on `main`.                                                           |
+| `backlink-missing` | No linked record on `main` links back to the issue.                                           |
+| `label-missing`    | `design`, `epic/design-register` or the area epic label is absent.                            |
+| `parent-link`      | Listed on #8986 but not a native sub-issue, with no exception row.                            |
+| `wrong-parent`     | The native parent is neither #8986 nor the recorded exception.                                |
+| `exception-gap`    | Cross-epic exception not recorded on both #8986 ("Linking exceptions") and its native parent. |
+| `mirror-gap`       | Board-eligible and expected, but not in the `Design Register` view.                           |
+| `checklist-gap`    | A native sub-issue is missing from the #8986 body checklist.                                  |
 
 The fix goes through the owner route: the member's own issue, or a queue
 packet that names it. A second repair item for the same `issue` +
 `invariant` updates the first one instead of being posted again.
+
+The read-only audit oracle (`pm-stack/aggregator/src/design-register-audit.ts`,
+slice 3) checks these keys. It reports unreadable, partial, stale or
+unfilterable inputs as an incomplete run, never as a clean run or a false
+`mirror-gap`, and skips `mirror-gap` for issues that cannot be placed on
+Project #4.
 
 ## 3. Dry-run, 2026-12-02
 
@@ -142,3 +149,5 @@ reads the board snapshot and reports a missing or stale snapshot as
 
 - r1 (2026-12-02): Intake checklist, repair-item format and invariant keys,
   and the #8820 / #8833 dry-run (#8986 slice 2).
+- r2 (2026-12-02): Added `backlink-missing`, widened `exception-gap` to both
+  surfaces, and linked the slice 3 audit oracle.
