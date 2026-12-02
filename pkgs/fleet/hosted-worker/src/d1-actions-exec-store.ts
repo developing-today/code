@@ -11,7 +11,7 @@
 // clause per conditional update, atomic at the DB, exactly the
 // native engine's statements.
 
-import type { SqlParam } from "./queue-store.ts";
+import type { SqlParam } from "./libsql-queue-store.ts";
 import { D1DatabaseClient, type D1Client, type D1DatabaseLike, type D1Result } from "./d1-queue-store.ts";
 import {
   ACTIONS_EXEC_DDL,
