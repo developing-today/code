@@ -1,8 +1,9 @@
-//! Versioned recommendation objects and their retention contract
-//! (slice C9140-01, issue #10173; parent #9140; design
+//! Versioned recommendation objects and their retention contract.
+//!
+//! Slice C9140-01, issue #10173; parent #9140; design
 //! `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-c/versioned-design.md`,
 //! section "#9140 recommendation objects/history", statements
-//! S6.8–S6.12 and S6.16–S6.17).
+//! S6.8–S6.12 and S6.16–S6.17.
 //!
 //! A recommendation is two kinds of immutable signed object over the
 //! shared signed-envelope profile of `id_core::signed_envelope`:

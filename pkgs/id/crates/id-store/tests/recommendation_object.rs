@@ -28,7 +28,7 @@ use id_store::recommendation_object::{
 
 fn candidate(id: &str, score_micros: u64, arrival_sequence: u64) -> Candidate {
     Candidate {
-        id: id.to_string(),
+        id: id.to_owned(),
         score_micros,
         arrival_sequence,
     }
@@ -40,11 +40,11 @@ fn key(seed: u8) -> SigningKey {
 
 fn spec(tenant: &str, created_at: u64, retention: RetentionClass) -> ParentSpec {
     ParentSpec {
-        tenant: tenant.to_string(),
-        subject: "user-1".to_string(),
-        input_ref: "history:q-1".to_string(),
-        algorithm: "score-desc-id-asc-v1".to_string(),
-        model_version: "ranker-3".to_string(),
+        tenant: tenant.to_owned(),
+        subject: "user-1".to_owned(),
+        input_ref: "history:q-1".to_owned(),
+        algorithm: "score-desc-id-asc-v1".to_owned(),
+        model_version: "ranker-3".to_owned(),
         created_at,
         cutoff_sequence: 7,
         page_size: 2,
@@ -54,12 +54,12 @@ fn spec(tenant: &str, created_at: u64, retention: RetentionClass) -> ParentSpec 
             candidate("rec-a", 900, 4),
             candidate("rec-aa", 999, 8),
         ],
-        provenance: "ranker@node-1".to_string(),
+        provenance: "ranker@node-1".to_owned(),
         retention,
     }
 }
 
-fn policy() -> RetentionPolicy {
+const fn policy() -> RetentionPolicy {
     RetentionPolicy {
         hot_intermediate_ttl: 60,
         comparison_ttl: 3_600,
@@ -72,7 +72,7 @@ fn parent(tenant: &str, created_at: u64, retention: RetentionClass) -> Recommend
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_string())
+    Value::Text(value.to_owned())
 }
 
 fn map(entries: Vec<(&str, Value)>) -> Value {
@@ -123,7 +123,7 @@ fn reproduces_the_design_page_fixture_vector() {
     );
 
     let late = candidate("rec-aa", 999, 8);
-    let mut with_late = set.clone();
+    let mut with_late = set;
     with_late.push(late.clone());
     assert!(
         !ranked(&with_late, 7).contains(&late),
@@ -303,14 +303,14 @@ fn forged_page(snapshot: &RecommendationSnapshot, entries: &[Candidate], done: b
     .unwrap();
     let signer = key(1);
     let body = Body {
-        domain: RECOMMENDATION_PAGE_DOMAIN.to_string(),
+        domain: RECOMMENDATION_PAGE_DOMAIN.to_owned(),
         context: snapshot.spec.tenant.clone(),
         subject: Some(*snapshot.id.content_id()),
         graph: None,
         predecessor: None,
-        signer_id: "ranker".to_string(),
+        signer_id: "ranker".to_owned(),
         key: signer.verifying_key().to_bytes(),
-        suite: SUITE_ED25519.to_string(),
+        suite: SUITE_ED25519.to_owned(),
         payload_id: PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
@@ -525,7 +525,7 @@ fn search_history_is_separate_from_snapshots() {
     store.record_history(
         "q-1",
         HistoryRecord {
-            tenant: "tenant-a".to_string(),
+            tenant: "tenant-a".to_owned(),
             input_ref: snapshot.spec.input_ref.clone(),
             created_at: 0,
         },
@@ -543,7 +543,7 @@ fn search_history_is_separate_from_snapshots() {
     store.record_history(
         "q-2",
         HistoryRecord {
-            tenant: "tenant-a".to_string(),
+            tenant: "tenant-a".to_owned(),
             input_ref: snapshot.spec.input_ref.clone(),
             created_at: 0,
         },
