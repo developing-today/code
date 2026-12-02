@@ -1470,9 +1470,11 @@ dependencies = [
 name = "fleet-secrets"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "fleet-config",
  "fleet-proxy-proto",
  "libc",
+ "proptest",
  "serde_json",
  "sha2",
  "ureq",
