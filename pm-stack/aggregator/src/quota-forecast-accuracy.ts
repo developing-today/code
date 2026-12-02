@@ -1322,10 +1322,12 @@ export function downtimeRealizedFromSnapshots(records: readonly SnapshotRecord[]
   for (const pools of poolsByProvider.values()) {
     const spans: { start: number; end: number }[] = [];
     const seen = new Set<string>();
+    let hasSeries = false;
     for (const pool of pools) {
       for (const window of FORECAST_WINDOWS) {
         const points = pointsForWindow(index, pool.serviceId, window);
         if (!points.length) continue;
+        hasSeries = true;
         for (const period of segmentPeriods(points)) {
           if (period.resetMs === null) continue;
           const walled = period.points.find((p) => p.pct >= 100 && p.ts < (period.resetMs as number));
@@ -1337,7 +1339,13 @@ export function downtimeRealizedFromSnapshots(records: readonly SnapshotRecord[]
         }
       }
     }
-    if (spans.length) perProvider.push(spans);
+    // Register membership is series presence, not wall presence: a
+    // provider with a percent series in the store but no walled span
+    // is measured and up, so it contributes an EMPTY down-set and no
+    // complete downtime can be realized. Only a provider with no
+    // series at all is absent from the register (unmeasured).
+    if (!hasSeries) continue;
+    perProvider.push(spans);
   }
   return deriveRealizedDowntimeWindows(perProvider).map((w) => ({
     start: new Date(w.start).toISOString(),

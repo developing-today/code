@@ -142,6 +142,17 @@ export function queueStoreFor(
 // binding still stamps its queue fields null (not queue-originated).
 const queueRecords = new StoreQueueRecordSource(queueStore, sessions);
 
+/** Adapt a service binding to the (url, init) fetch shape the
+ * decision-events publisher / push notifier accept (#18231): the
+ * binding's fetch takes a Request. The URL's host is immaterial to
+ * a binding call — the bound Worker's fetch handler routes on the
+ * path — so the configured webhook URL passes through unchanged. */
+function bindingFetch(binding: {
+  fetch(request: Request): Promise<Response>;
+}): (url: string, init?: RequestInit) => Promise<Response> {
+  return (url, init) => binding.fetch(new Request(url, init));
+}
+
 /** Assemble the door deps for one invocation (fetch),
  * exactly as the Worker wires them in production. The optional
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
@@ -234,16 +245,24 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     // its shared secret (a Worker secret, resolved by name
     // `cloudflare.decision-events.webhook-secret` outside this repo)
     // are configured; absent either, the decisions door publishes
-    // nothing, exactly its pre-slice posture.
+    // nothing, exactly its pre-slice posture. When the
+    // DECISION_EVENTS service binding is present (the deployed
+    // shape, declared in wrangler.toml), the calls go through it:
+    // a Worker's public fetch to another Worker's workers.dev URL
+    // in the same account is refused at the edge and never reaches
+    // the target Worker, so over the public URL every door-raised
+    // set records publish_failed instead.
     ...(env.DECISION_EVENTS_WEBHOOK_URL && env.DECISION_EVENTS_WEBHOOK_SECRET
       ? {
           decisionEvents: httpDecisionEventsPublisher({
             webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
             webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
           }),
           decisionEventsPush: httpDecisionEventsPushNotifier({
             webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
             webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
           }),
         }
       : {}),

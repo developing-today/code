@@ -37,6 +37,7 @@ updates:
       - "/pkgs/id/browser"
       - "/pkgs/identity/web"
       - "/pkgs/id/hosted-worker"
+      - "/pkgs/id/tests/e2e_multiplatform"
       - "/pkgs/id/worker-poc"
       - "/pkgs/lab-ops-hub"
       - "/pkgs/mcpx/worker"
