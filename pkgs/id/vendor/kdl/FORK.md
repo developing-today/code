@@ -202,6 +202,27 @@ wrappers carry over unchanged.
 corpus and the in-tree files through YAML, and tests the risky
 strings, the number wrappers, hand-written YAML and every refusal.
 
+## Fork changes (Packet B, #5753): annotation payloads and triples
+
+`src/payload.rs` implements the decision record's Q1.2–Q1.3 and the Q2
+document metadata. `AnnotationPayload::parse` (also
+`KdlIdentifier::payload`) reads an annotation by the convention
+`path ( "#" segment )*`, where the path splits on `:` (empty segments
+kept) and a segment is `key:value` or a positional value. It never
+fails, and `render` gives the raw text back exactly.
+`annotation_triples` emits, for the annotations on one statement
+part: `annotation`, `position`, `name`, one `namespace` per path
+segment before the name, the parameters, and always `payload` with the
+raw text. `declaration_triples` gives `kdlx-version` and one
+`extension` per token. The caller mints node identifiers; statement
+identity is #5907's, not the fork's.
+
+The record leaves "`param-position` on a per-parameter node" loose.
+The reading here: one positional parameter is `(A, param, value)`;
+with several, each is a node `P` with `(A, param, P)`,
+`(P, param-position, i)` and `(P, value, value)`. Keyed parameters are
+`(A, param:<key>, value)`.
+
 ## Known Packet B limits
 
 - **KDL 2 only.** `"kdl":1` is refused and KDL input is parsed as
