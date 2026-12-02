@@ -36,7 +36,7 @@ scripts/graph-hygiene/
 
 1. **Operator Script Argument Contract (`#3352`):** All flags are parsed strictly up front via `argparse` before any subprocess, network, or filesystem I/O. Unknown flags, stray positional arguments, conflicting `--dry-run`/`--apply`, invalid `--batch-size` (must be `1..25`), or negative `--cooldown-minutes` fail immediately with exit code `2`.
 2. **Dry-Run Default:** Every mutating subcommand defaults to `--dry-run`. Live GraphQL mutations require explicit `--apply` and are hard-capped at `--batch-size <= 25` mutations per invocation.
-3. **5-Label Hard Safety Stop:** Issues/PRs carrying `held`, `user/owned`, `do-not-merge`, `do-not-auto-edit`, or `user/escalated` are never mutated automatically.
+3. **5-Label Hard Safety Stop:** Issues/PRs carrying `held`, `user/owned`, `do-not-merge`, `do-not-auto-edit`, or `user/escalated` are never mutated automatically. Safety is evaluated **per endpoint**: every planned mutation evaluates the labels of the specific issue / child / co-endpoint it acts on — including CLOSED endpoints (closed sub-issues, closed blockers, closed parents), whose labels are fetched on their `IssueRef`s — never just the primary issue the plan is keyed on. A protected endpoint is excluded from the plan, with the exclusion recorded as an `audit_only` plan record naming the protecting labels; the executor re-checks every mutating action's co-endpoints as defense-in-depth (the `user/escalated` override is honored only for operator-confirmed P1.1 inversion-flip steps).
 4. **`user/review` Guard:** `user/review` issues are never unilaterally closed or re-decided (audit/report only).
 5. **Strict `queue/*` Supabase Mirror Guard:** `scripts/graph-hygiene/` **NEVER** adds or removes any `queue/*` label (`SafetyStopError`). Contradictions between `queue/*` and native graph truth emit `monitor_reconcile_needed` records for the fleet monitor/broker.
 6. **`ProjectsV2` & Priority Protection:** Any `ProjectsV2` operation is explicitly rejected (`ProjectsV2ForbiddenError`). Legacy `priority/medium` / `priority/very-high` and nonexistent `status/waiting-ci` / `status/stale` labels are never added; `priority/*` and `expedite` are never overridden.
@@ -95,18 +95,18 @@ PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -v scripts/graph-hygiene/
 
 Verified read-only against live `developing-today/code` GraphQL state on `2026-12-01T15:06Z` (recorded machine-readably under `manifests/p0_p3_manifests.json#live_census_baseline`):
 
-| Graph Metric | Nov 30 (`2026-11-30`) | Dec 1 (`2026-12-01T15:06Z`) | Delta / Status |
-|---|---:|---:|---|
-| Open issues | `752` | `713` | `-39` |
-| Open→Open native `blockedBy` edges | `308` | `294` | `-14` |
-| Tarjan SCC cycles (`verify-dag`) | `0` | `0` | Clean |
-| Open issues with `CLOSED` native parent (P3.1) | `58` | `0` | 100% cleared upstream |
-| Stale `CLOSED` `blockedBy` edges / issues (P1.2) | `123` / `55` | `39` / `30` | `-84` edges pruned; `39` remain |
-| Open-blocked missing `status/blocked` (P1.4) | `44` | `25` | `-19`; `25` remain |
-| Legacy colon `status:*` labels (P3.2) | `138` | `55` | `55` `status:to-do` remain |
-| Strict multi-status collisions (P3.2) | `39` | `3` | `-36` cleared upstream |
-| `status/in-progress` with open blockers (P0.6) | `7` | `1` | `#1400` umbrella only |
-| `#1184` sub-issues total / `CLOSED` (P3.1 cap) | `100` (`95` closed) | `100` (`95` closed) | Still at hard 100-cap blocking `#9060` |
+| Graph Metric                                     | Nov 30 (`2026-11-30`) | Dec 1 (`2026-12-01T15:06Z`) | Delta / Status                         |
+| ------------------------------------------------ | --------------------: | --------------------------: | -------------------------------------- |
+| Open issues                                      |                 `752` |                       `713` | `-39`                                  |
+| Open→Open native `blockedBy` edges               |                 `308` |                       `294` | `-14`                                  |
+| Tarjan SCC cycles (`verify-dag`)                 |                   `0` |                         `0` | Clean                                  |
+| Open issues with `CLOSED` native parent (P3.1)   |                  `58` |                         `0` | 100% cleared upstream                  |
+| Stale `CLOSED` `blockedBy` edges / issues (P1.2) |          `123` / `55` |                 `39` / `30` | `-84` edges pruned; `39` remain        |
+| Open-blocked missing `status/blocked` (P1.4)     |                  `44` |                        `25` | `-19`; `25` remain                     |
+| Legacy colon `status:*` labels (P3.2)            |                 `138` |                        `55` | `55` `status:to-do` remain             |
+| Strict multi-status collisions (P3.2)            |                  `39` |                         `3` | `-36` cleared upstream                 |
+| `status/in-progress` with open blockers (P0.6)   |                   `7` |                         `1` | `#1400` umbrella only                  |
+| `#1184` sub-issues total / `CLOSED` (P3.1 cap)   |   `100` (`95` closed) |         `100` (`95` closed) | Still at hard 100-cap blocking `#9060` |
 
 - **Remaining Class [B] eligible mutations:** `238` (`p0_blockers`: `6`, `p1_edges`: `84`, `p3_hierarchy`: `148`), ready for capped `--apply` execution from a write-scoped seat.
 - **Class [C] non-mutating audit ledger:** `91` entries (`class_c_ledger.json`).

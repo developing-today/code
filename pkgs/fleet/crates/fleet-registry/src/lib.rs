@@ -97,6 +97,14 @@ pub enum Capability {
     /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
     /// as later slices of the same design. Full only.
     Id,
+    /// The pass-1 tool adapters (design #10390 slice S1): the
+    /// `opencode`, `openchamber` and `mcpx` domains and the
+    /// `endpoint`/`raw` verbs of `id`. Full only.
+    Tools,
+    /// `fleet mcp serve --standalone` — fleet itself as a stdio MCP
+    /// server whose tools are this build's effective domain set
+    /// (design #10405 D1, slice S1). Full only.
+    McpServe,
 }
 
 impl Capability {
@@ -128,6 +136,8 @@ impl Capability {
             Capability::Orgs => "orgs",
             Capability::Kv => "kv",
             Capability::Id => "id",
+            Capability::Tools => "tools",
+            Capability::McpServe => "mcp-serve",
         }
     }
 
@@ -158,6 +168,8 @@ impl Capability {
         Capability::Orgs,
         Capability::Kv,
         Capability::Id,
+        Capability::Tools,
+        Capability::McpServe,
     ];
 }
 
@@ -491,7 +503,46 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::Id],
         primary: Capability::Id,
         aliases: &[],
-        subcommands: &["session-key", "proxy-mode", "proxy", "serve-ws"],
+        subcommands: &[
+            "session-key",
+            "proxy-mode",
+            "proxy",
+            "serve-ws",
+            "endpoint",
+            "raw",
+        ],
+    },
+    Domain {
+        name: "opencode",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session and model are typed OpenCode API commands (slice S4a).",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw", "session", "model"],
+    },
+    Domain {
+        name: "openchamber",
+        summary: "OpenChamber through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard, so it delegates to the openchamber CLI unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcpx",
+        summary: "mcpx through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard; mcpx owns its socket resolution unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcp",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
+        capabilities: &[Capability::McpServe],
+        primary: Capability::McpServe,
+        aliases: &[],
+        subcommands: &["serve"],
     },
     Domain {
         name: "agent",

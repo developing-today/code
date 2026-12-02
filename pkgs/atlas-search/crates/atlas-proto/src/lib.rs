@@ -42,8 +42,8 @@ impl Sensitivity {
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
     /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`] until the
-    /// output cutover is decided.
+    /// [`Sensitivity::from_name`] and [`Sensitivity::name`]; reported
+    /// `effective_ceiling` fields are read in either spelling.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -92,9 +92,13 @@ const CEILING_NAMES: [&str; 8] = [
     "sensitive",
 ];
 
-/// Deserialize a requested ceiling, accepting either spelling. Only
-/// request ceilings use this; every other sensitivity field keeps
-/// the strict legacy serde names.
+/// Deserialize a ceiling, accepting either spelling. Request
+/// ceilings and the reported `effective_ceiling` fields use this, so
+/// a reader is ready for a service that reports canonical names
+/// (#13506 stage 4). The service itself keeps reporting the legacy
+/// name until the atlas-search Worker that checks it is redeployed
+/// with its either-spelling check; every other sensitivity field
+/// keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -501,6 +505,9 @@ impl SearchParametersV1 {
                 return Err(format!("{name} must be between 1 and 400"));
             }
         }
+        if self.jaccard_depth > 4000 {
+            return Err("jaccard_depth must be between 0 and 4000".to_string());
+        }
         if self.rrf_k == 0 || self.rrf_k > 10_000 {
             return Err("rrf_k must be between 1 and 10000".to_string());
         }
@@ -741,6 +748,7 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), in canonical
     /// (sorted, deduplicated) form; empty = unscoped.
@@ -806,6 +814,7 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), canonical
     /// form; empty = unscoped.
@@ -839,6 +848,7 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope this page was computed under (#16880),
     /// canonical form; empty = unscoped. Callers that requested a
@@ -866,6 +876,7 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
@@ -1030,6 +1041,54 @@ mod tests {
     }
 
     #[test]
+    fn effective_ceiling_reads_either_spelling_and_still_reports_legacy() {
+        // #13506 stage 4: readers accept the canonical ladder name
+        // (public < internal < private < sensitive) and the legacy
+        // one. Emission stays legacy until the atlas-search Worker's
+        // either-spelling ceiling check is deployed; a deployed Worker
+        // that only knows the legacy name would refuse every search.
+        for (rung, legacy, canonical) in [
+            (Sensitivity::Shareable, "shareable", "public"),
+            (Sensitivity::Personal, "personal", "internal"),
+            (Sensitivity::LocalOnly, "local-only", "private"),
+            (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
+        ] {
+            let summary = JobSummary {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                query: "q".into(),
+                mode: SearchMode::Hybrid,
+                pool: 100,
+                effective_ceiling: rung,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+                queue_position: None,
+            };
+            let wire = serde_json::to_value(&summary).unwrap();
+            assert_eq!(wire["effective_ceiling"], legacy);
+            for spelling in [legacy, canonical] {
+                let mut w = wire.clone();
+                w["effective_ceiling"] = serde_json::json!(spelling);
+                assert_eq!(
+                    serde_json::from_value::<JobSummary>(w.clone()).unwrap(),
+                    summary
+                );
+                let page: SearchPage = serde_json::from_value(serde_json::json!({
+                    "job_id": "j", "status": "done", "effective_ceiling": spelling,
+                    "envelope": {}, "results": [], "next_cursor": null, "total_results": 0
+                }))
+                .unwrap();
+                assert_eq!(page.effective_ceiling, rung);
+            }
+        }
+        let bad = serde_json::from_value::<JobSummary>(serde_json::json!({
+            "job_id": "j", "status": "done", "query": "q", "mode": "hybrid", "pool": 1,
+            "effective_ceiling": "secret", "submitted_at_ms": 0, "expires_at_ms": 1
+        }));
+        assert!(bad.is_err());
+    }
+
+    #[test]
     fn search_request_defaults_are_production_defaults() {
         let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
         assert_eq!(req.mode, SearchMode::Hybrid);
@@ -1086,6 +1145,11 @@ mod tests {
         let mut p = defaults.clone();
         p.jaccard_depth = 10;
         assert!(p.validate(0).is_ok());
+        // The JSON path carries the same guard-rail as the CLI (#5774).
+        p.jaccard_depth = 4000;
+        assert!(p.validate(0).is_ok());
+        p.jaccard_depth = 4001;
+        assert!(p.validate(0).unwrap_err().contains("jaccard_depth"));
         let mut p = defaults.clone();
         p.jaccard_threshold = 1.5;
         assert!(p.validate(0).unwrap_err().contains("jaccard_threshold"));

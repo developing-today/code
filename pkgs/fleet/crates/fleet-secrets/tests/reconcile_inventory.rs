@@ -20,8 +20,7 @@ use fleet_secrets::model::{
 };
 use fleet_secrets::reconcile::contract::{EncryptedArtifactRef, ReadbackProof, VerifiedItemBase};
 use fleet_secrets::reconcile::inventory::{
-    Completeness, FixtureManifest, InventoryAssembly, InventoryEntry, InventoryPage,
-    ItemBaseStore,
+    Completeness, FixtureManifest, InventoryAssembly, InventoryEntry, InventoryPage, ItemBaseStore,
 };
 
 fn entry(id: &str, native: &str, rev: &str) -> InventoryEntry {
@@ -48,10 +47,18 @@ fn scope() -> (ScopeId, ScopeEpoch) {
 fn complete_assembly() -> InventoryAssembly {
     let (scope_id, epoch) = scope();
     let mut asm = InventoryAssembly::new(scope_id, epoch);
-    asm.add_page(page(0, vec![entry("item.a", "native-a", "rev-1")], Some("tok-1")))
-        .unwrap();
-    asm.add_page(page(1, vec![entry("item.b", "native-b", "rev-1")], Some("tok-2")))
-        .unwrap();
+    asm.add_page(page(
+        0,
+        vec![entry("item.a", "native-a", "rev-1")],
+        Some("tok-1"),
+    ))
+    .unwrap();
+    asm.add_page(page(
+        1,
+        vec![entry("item.b", "native-b", "rev-1")],
+        Some("tok-2"),
+    ))
+    .unwrap();
     asm.add_page(page(2, vec![entry("item.c", "native-c", "rev-1")], None))
         .unwrap();
     asm
@@ -76,8 +83,12 @@ fn partial_page_cannot_prove_absence() {
     let (scope_id, epoch) = scope();
     let mut asm = InventoryAssembly::new(scope_id, epoch);
     // Only page 0 of a longer listing: it names a continuation.
-    asm.add_page(page(0, vec![entry("item.a", "native-a", "rev-1")], Some("tok-1")))
-        .unwrap();
+    asm.add_page(page(
+        0,
+        vec![entry("item.a", "native-a", "rev-1")],
+        Some("tok-1"),
+    ))
+    .unwrap();
     assert_eq!(asm.completeness(), Completeness::MissingTerminalPage);
     let manifest = manifest_for(&asm);
     assert_eq!(
@@ -91,12 +102,19 @@ fn partial_page_cannot_prove_absence() {
     let (scope_id, epoch) = scope();
     let mut gapped = InventoryAssembly::new(scope_id, epoch);
     gapped
-        .add_page(page(0, vec![entry("item.a", "native-a", "rev-1")], Some("tok-1")))
+        .add_page(page(
+            0,
+            vec![entry("item.a", "native-a", "rev-1")],
+            Some("tok-1"),
+        ))
         .unwrap();
     gapped
         .add_page(page(2, vec![entry("item.c", "native-c", "rev-1")], None))
         .unwrap();
-    assert_eq!(gapped.completeness(), Completeness::MissingPage { index: 1 });
+    assert_eq!(
+        gapped.completeness(),
+        Completeness::MissingPage { index: 1 }
+    );
     let manifest = manifest_for(&gapped);
     assert_eq!(
         gapped.prove_absence(&manifest, &LogicalId::new("item.b")),
@@ -219,11 +237,15 @@ fn store_roundtrip_preserves_base_exactly() {
     let artifact_ref = store.store_authoritative(&base, 5).unwrap();
     assert_eq!(artifact_ref.artifact_id, "item-base:item.alpha");
     assert_eq!(
-        store.load_authoritative(&LogicalId::new("item.alpha")).unwrap(),
+        store
+            .load_authoritative(&LogicalId::new("item.alpha"))
+            .unwrap(),
         Some(base)
     );
     assert_eq!(
-        store.load_authoritative(&LogicalId::new("item.absent")).unwrap(),
+        store
+            .load_authoritative(&LogicalId::new("item.absent"))
+            .unwrap(),
         None
     );
     let _ = std::fs::remove_dir_all(&dir);

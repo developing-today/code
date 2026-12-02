@@ -121,7 +121,7 @@ let
   # The same root-flake Fleet output that serves the laptop CLI and
   # brokers (U3 of #14134). Runtime NixOS switches must not create a
   # second Fleet derivation from the host's unrelated nixpkgs pin.
-  fleetPackage = cfg.fleetPackage;
+  inherit (cfg) fleetPackage;
   statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
     builtins.readFile ./laptop-state-backup.sh
   );

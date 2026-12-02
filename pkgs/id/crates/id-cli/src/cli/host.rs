@@ -46,6 +46,19 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Propose which asleep worlds to archive to bring asleep storage
+    /// within a budget, least recently changed first, never a pinned
+    /// world. Proposes only: nothing is archived until you run
+    /// `id host archive`.
+    ProposeArchive {
+        /// The data root.
+        root: PathBuf,
+        /// The asleep storage budget, in bytes.
+        asleep_bytes: u64,
+        /// Print the proposals as JSON instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start an asleep world on the running host: asleep to live, by
     /// replay. An archived world is refused until it is restored.
     Start {
@@ -151,6 +164,22 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Set the most bytes a world's directory may hold for it to wake, or
+    /// lift the limit with `off` (#13748). Over its limit a world wakes
+    /// neither for a client nor for `id host start`; a live world is not
+    /// paused, only refused at its next wake. Reaches the host file as
+    /// `pin` does.
+    DiskLimit {
+        /// The data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The limit in bytes, or `off`.
+        limit: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the host's export signing key (64 hex digits), creating
     /// `host.key` in the data root, readable by its owner alone, when it
     /// is missing. Give this to whoever restores this host's exports.
@@ -197,14 +226,31 @@ pub enum HostCommand {
     /// into a fresh scratch world outside the data root, replay the
     /// scratch to the same journal head, and compare. The source world
     /// is never mutated and the scratch is never adopted; the attempt is
-    /// appended to `.drills.jsonl` in the data root. Scheduling and the
-    /// missing-success alarm stay follow-ups.
+    /// appended to `.drills.jsonl` in the data root. Scheduling stays a
+    /// follow-up; `drill-status` is the missing-success alarm.
     Drill {
         /// The data root.
         root: PathBuf,
         /// The world to drill.
         world: String,
         /// Print the drill record as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The missing-success alarm for restore drills (#13744): one line per
+    /// world with its newest passing drill and newest attempt, read from
+    /// `.drills.jsonl`. Fails when any checked world has no passing drill
+    /// inside `--max-age`, so a timer or monitor can run it as-is. Reads
+    /// only; it never runs a drill.
+    DrillStatus {
+        /// The data root.
+        root: PathBuf,
+        /// One world instead of every world the host file records.
+        world: Option<String>,
+        /// How old the newest passing drill may be, such as `36h` or `7d`.
+        #[arg(long, default_value = "7d")]
+        max_age: String,
+        /// Print the statuses as JSON instead of lines.
         #[arg(long)]
         json: bool,
     },

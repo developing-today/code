@@ -19,8 +19,10 @@
 // (DISPATCH_HOSTS); public reachability arrives later via the pm-stack
 // Cloudflare tunnel, not from here.
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { APP_INSTALLED_REPOS, REPO_DIRS, REPO_QUEUES, loadConfig, type Config } from "./config.ts";
-import { AuthError, assertCallerRepo, authenticate, type CallerIdentity } from "./auth.ts";
+import { AuthError, assertCallerRepo, authenticate, timingSafeStringEqual, type CallerIdentity } from "./auth.ts";
 import {
   ValidationError,
   parseAgentWakeRequest,
@@ -53,6 +55,7 @@ import { OpenCodeClient, OpenCodeError } from "./opencode.ts";
 import { createDispatchWorktree, worktreeNotice } from "./worktree.ts";
 import { WorktreeRegistry, cleanupDispatchWorktree, sweepDispatchWorktrees } from "./worktree_cleanup.ts";
 import { enforcePlacementGuard } from "./placement-guard.ts";
+import { DEFAULT_PM_DISPATCH_HOSTED_URL, runLaptopDriverProbe } from "./hosted_driver_cycle.ts";
 
 const cfg: Config = loadConfig();
 // #9028: the queue client talks to the fleet queue broker. Its token
@@ -1093,6 +1096,30 @@ export async function handler(req: Request): Promise<Response> {
   try {
     if (req.method === "GET" && (path === "/health" || path === "/api/health")) {
       return json(200, { ok: true, status: "ok", version: cfg.buildVersion });
+    }
+    if (req.method === "POST" && path === "/v1/driver/cycle") {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+        return json(400, { error: "driver cycle probe accepts an empty JSON object only" });
+      }
+      const tokenFile =
+        process.env.PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE?.trim() ||
+        join(homedir(), ".config", "fleet", "pm-dispatch-laptop-driver-token");
+      let token: string;
+      try {
+        token = readFileSync(tokenFile, "utf8").trim();
+      } catch {
+        token = "";
+      }
+      if (!token) return json(503, { error: "laptop driver token is not installed" });
+      const authorization = req.headers.get("authorization") ?? "";
+      const supplied = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length).trim() : "";
+      if (!supplied || !timingSafeStringEqual(supplied, token)) return json(401, { error: "unauthorized" });
+      const result = await runLaptopDriverProbe({
+        baseUrl: process.env.PM_DISPATCH_HOSTED_URL?.trim() || DEFAULT_PM_DISPATCH_HOSTED_URL,
+        token,
+      });
+      return json(result.status, result.body);
     }
     if (req.method === "POST" && (path === "/v1/sessions" || path === "/v1/tasks")) {
       const caller = await authenticate(req, {

@@ -164,6 +164,13 @@ The router (`src/lib.rs`) serves 21 paths / 23 method routes:
 - `POST /account/passkeys/rename` — rename a passkey.
 - `POST /account/passkeys/rebind` — rebind a passkey to another account.
 - `POST /account/passkeys/revoke` — revoke a passkey.
+- `GET /account/merge` — account surface: the open merge offers this account takes part in, with the merge preview once claimed.
+- `POST /account/merge/offer` — the primary account's session opens a merge offer and gets its one-time `offer` code.
+- `POST /account/merge/claim` — the other account's session presents the `offer` code, consenting to be merged in; answers with the preview (identities that repoint, secondary-only roles).
+- `POST /account/merge/confirm` — the primary's session completes a claimed offer (`offer`, plus comma-separated `keep` / `drop` covering every secondary-only role).
+- `POST /account/merge/cancel` — either party ends an open offer (`offer`).
+- `GET /account/profile` — where each profile attribute reads from now, and the accounts it may be sourced from.
+- `POST /account/profile/repoint` — source one profile attribute (`attribute`, `source`) from this account or an account merged into it.
 
 ## Federated doors (#13411 / #13412 / #13414)
 

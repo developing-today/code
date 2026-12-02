@@ -89,10 +89,10 @@
       "does": "The OAuth-fronted MCP door at mcpx.security.cab that proxies to the mcpx bridge on the laptop.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "mcpx-worker-publish.yml",
+      "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
-      "next": "Publishes a version from Actions; promotion to live is its own workflow.",
-      "lastDeployedCommit": null
+      "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "d5663bbc3944e254b8ce2e8e82c8d3ffa6f20927"
     },
     {
       "name": "github-ci",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "896bde0160f6533a702246d22bc25e2360fba135"
+      "lastDeployedCommit": "60ba8c72eae04ae7f1ebaced25d0fa7fc56513c6"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "473ade596a8f157ee70c0dfcef1b17913d5da9c3"
+      "lastDeployedCommit": "6511419322414be9a4221fec6b8cddd20fec1005"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -196,7 +196,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "3d11c90dce297353e55cf7b151dfc7372d09237a"
+      "lastDeployedCommit": "559104e98c0dab5fe51943d5a46209617c0ff616"
     },
     {
       "name": "cold-store-rehydrator",
@@ -219,10 +219,10 @@
       "does": "The webhook half of the GitHub mirrors: tells the mirrors what changed so they stay fresh.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "github-backup-worker-release.yml",
+      "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
+      "lastDeployedCommit": "60ba8c72eae04ae7f1ebaced25d0fa7fc56513c6"
     },
     {
       "name": "fleet-git-rehost",
@@ -310,7 +310,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "df6651ee1a2f6dc4468f945872705af8e4dc9d65"
+      "lastDeployedCommit": "60ba8c72eae04ae7f1ebaced25d0fa7fc56513c6"
     }
   ]
 }

@@ -813,6 +813,7 @@ if (import.meta.main) {
         machine: () => ({ name: self.name, actions: Object.keys(deps.actions ?? {}).sort() }),
         apk: androidBuild(cfg.androidApk),
         keys: fileStore(cfg.edgeKeyFile),
+        enrollCode: cfg.edgeEnrollCode,
         done: fileStore(cfg.edgeDoneFile),
         named,
         docs,

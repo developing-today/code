@@ -3683,6 +3683,24 @@ fn test_cli_parse_host_pin_and_wake_mode() {
         _ => panic!("Expected host wake-mode"),
     }
     assert!(Cli::try_parse_from(["id", "host", "wake-mode", "/data", "w", "never"]).is_err());
+    let cli = Cli::parse_from(["id", "host", "disk-limit", "/data", "w", "off"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::DiskLimit { world, limit, .. })) => {
+            assert_eq!(world, "w");
+            assert_eq!(limit, "off");
+        }
+        _ => panic!("Expected host disk-limit"),
+    }
+    let cli = Cli::parse_from(["id", "host", "propose-archive", "/data", "1000"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::ProposeArchive {
+            asleep_bytes, json, ..
+        })) => {
+            assert_eq!(asleep_bytes, 1000);
+            assert!(!json);
+        }
+        _ => panic!("Expected host propose-archive"),
+    }
 }
 
 #[test]

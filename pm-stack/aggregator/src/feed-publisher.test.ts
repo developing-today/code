@@ -15,12 +15,12 @@ import {
 // Authorization header, and an unresolvable token by name is a
 // configuration fact (null publisher), never an error.
 
-const FEED: FeedPublishSource = {
+const FEED = {
   generatedAt: "2026-12-01T16:13:37.000Z",
   answers: [{ ledgerId: "demo-item", answeredAt: "2026-12-01T16:10:00.000Z", via: "push" }],
   decisionResolutions: [{ setId: "s1", ledgerId: "demo-item", qid: "q1", kind: "answered" }],
   meta: { sections: { quota: { status: "ok" } } },
-};
+} satisfies FeedPublishSource;
 
 describe("buildFeedPublishPayload", () => {
   test("projects exactly the consumer sections, unedited", () => {
