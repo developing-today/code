@@ -159,3 +159,74 @@ describe("bandLaneChart behavioural (#8600)", () => {
     expect(bandLaneChart("T", "cost", "USD / task", noChoices)).toBe("");
   });
 });
+
+type Centre = { key: string; cx: number; cy: number };
+type NearestBandPickKey = (centres: Centre[], clickX: number, clickY: number) => string | null;
+
+function loadNearestBandPickKey(): NearestBandPickKey {
+  const script = explorerScript();
+  const helper = sliceFn(script, "function nearestBandPickKey(", "function bandLaneChart(");
+  const factory = new Function(`"use strict";\n${helper}\nreturn nearestBandPickKey;`);
+  return factory() as NearestBandPickKey;
+}
+
+const nearestBandPickKey = loadNearestBandPickKey();
+
+/** Point centres from the chart's own emitted SVG, in paint order. */
+function hitCentres(svg: string): Centre[] {
+  const re = /data-pick="([^"]+)"><circle class="xpt-hit" cx="([\d.]+)" cy="([\d.]+)" r="40"\/><circle class="xpt" cx="([\d.]+)" cy="([\d.]+)"/g;
+  return [...svg.matchAll(re)].map((m) => ({ key: m[1], cx: Number(m[4]), cy: Number(m[5]) }));
+}
+
+describe("bandLaneChart click resolution (#18384)", () => {
+  // Two choices in one lane ~20 units apart (their r=40 hit circles
+  // cover each other's centres) and a third in the lane below at the
+  // same x (30 units away — also inside the r=40 circle). Under the
+  // old painted-on-top resolution, clicking nearA's dot could select
+  // nearB or belowA; nearest-centre resolution must select the point
+  // whose dot was clicked, every time.
+  const bands: Band[] = [
+    {
+      label: "Lane 0",
+      members: [pt("stretch-lo", 0.5), pt("nearA", 5), pt("nearB", 6.5), pt("stretch-hi", 500)],
+      choices: [pt("nearA", 5), pt("nearB", 6.5)],
+    },
+    {
+      label: "Lane 1",
+      members: [pt("stretch-lo", 0.5), pt("belowA", 5), pt("stretch-hi", 500)],
+      choices: [pt("belowA", 5)],
+    },
+  ];
+  const svg = bandLaneChart("T", "cost", "USD / task", bands);
+  const centres = hitCentres(svg);
+
+  test("the fixture really has overlapping hit circles", () => {
+    expect(centres.map((c) => c.key)).toEqual(["nearA", "nearB", "belowA"]);
+    const [a, b, below] = centres;
+    const dist = (p: Centre, q: Centre) => Math.hypot(p.cx - q.cx, p.cy - q.cy);
+    // Each centre lies inside the other points' r=40 hit circles.
+    expect(dist(a, b)).toBeLessThan(40);
+    expect(dist(a, below)).toBeLessThan(40);
+    // The large touch target is kept.
+    expect(svg).toContain('r="40"');
+  });
+
+  test("clicking each point's visible dot selects that point", () => {
+    for (const c of centres) {
+      expect(nearestBandPickKey(centres, c.cx, c.cy)).toBe(c.key);
+    }
+  });
+
+  test("clicks between two points resolve to the nearer centre", () => {
+    const [a, b] = centres;
+    expect(nearestBandPickKey(centres, a.cx + (b.cx - a.cx) * 0.25, a.cy)).toBe("nearA");
+    expect(nearestBandPickKey(centres, a.cx + (b.cx - a.cx) * 0.75, a.cy)).toBe("nearB");
+    expect(nearestBandPickKey([], 0, 0)).toBeNull();
+  });
+
+  test("the click handler in the emitted page uses nearest-centre resolution", () => {
+    const script = explorerScript();
+    expect(script).toContain("nearestBandPickKey(centres, loc.x, loc.y)");
+    expect(script).toContain('svg.querySelectorAll("g.xpt-control")');
+  });
+});
