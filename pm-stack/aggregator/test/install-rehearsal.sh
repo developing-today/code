@@ -3,6 +3,7 @@
 # touch a live service or require credentials, then install with an
 # isolated HOME and assert the checkout/state layout.
 set -euo pipefail
+unset CLOUDFLARE_ACCOUNT_ID
 
 PKG="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="${TMPDIR:-${XDG_RUNTIME_DIR:-/tmp}}"
@@ -38,12 +39,22 @@ mkdir -p "$BIN" "$HOME_TEST/pm-stack" "$STATE"
 mkdir -p "$(dirname "$INSTALL_SRC")"
 ln -s "$PKG" "$INSTALL_SRC"
 ln -s "$PKG/../systemd" "$HOME_TEST/git/code/pm-stack/systemd"
-ln -s "$PKG/../../pkgs" "$HOME_TEST/git/code/pkgs"
 ln -s "$STATE" "$HOME_TEST/pm-stack/aggregator"
 UNIT_DST="$HOME_TEST/.config/systemd/user/pm-aggregator.service"
 STORE_UNIT="$TMP/nix/store/home-manager-files/.config/systemd/user/pm-aggregator.service"
 TEST_CLOUDFLARE_ACCOUNT_ID="0123456789abcdef0123456789abcdef"
+TEST_D1_DATABASE_ID="57d15925-b0b8-4466-a92c-c200a6af4c45"
+TEST_D1_DATABASE_ID_CHANGED="e3cf5078-1639-4c15-b078-378f0dc15621"
 export TEST_CLOUDFLARE_ACCOUNT_ID
+D1_GATEWAY_MANIFEST="$HOME_TEST/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
+mkdir -p "$(dirname "$D1_GATEWAY_MANIFEST")"
+cat >"$D1_GATEWAY_MANIFEST" <<JSONC
+{
+  // Deliberately compacted to prove selection is by the fleet-platform
+  // binding rather than the last database_id on a matching line.
+  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
+}
+JSONC
 mkdir -p "$(dirname "$UNIT_DST")" "$(dirname "$STORE_UNIT")"
 cp "$PKG/../systemd/pm-aggregator.service" "$STORE_UNIT"
 printf '%s\n' '# preserved Home Manager unit' >>"$STORE_UNIT"
@@ -155,10 +166,7 @@ grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev
 grep -Fx "PM_PUSH_REGISTRY_BACKEND=d1" "$STATE/.env" >/dev/null
 # The D1 client also needs the fleet-platform database id; its canonical
 # source is the d1-gateway binding, shared by local D1 API clients.
-D1_FLEET_PLATFORM_ID="$(sed -nE '/"database_name"[[:space:]]*:[[:space:]]*"fleet-platform"/{s/.*"database_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p;}' \
-  "$PKG/../../pkgs/d1-gateway/worker/wrangler.jsonc")"
-test -n "$D1_FLEET_PLATFORM_ID"
-grep -Fx "PM_AGG_D1_DATABASE_ID=$D1_FLEET_PLATFORM_ID" "$STATE/.env" >/dev/null
+grep -Fx "PM_AGG_D1_DATABASE_ID=$TEST_D1_DATABASE_ID" "$STATE/.env" >/dev/null
 
 # The legacy checkout store is migrated, not orphaned (#8763).
 grep -Fx '{"kept":"legacy annotations"}' "$STATE/roadmap-annotations.json" >/dev/null
@@ -231,5 +239,30 @@ test "$(grep -c -F 'systemctl --user start pm-aggregator.service' "$LOG")" = 1
 grep -Fx '{"kept":"legacy annotations"}' "$STATE/roadmap-annotations.json" >/dev/null
 test ! -e "$INSTALL_SRC/roadmap-annotations.json"
 test ! -e "$STATE/.env.tmp"
+
+# Restore the initial absent-SOPS state before isolating the two D1
+# deployment-input changes; otherwise the earlier failure fixtures would
+# also change the hash and obscure what caused the rerender.
+rm -f "$HOME_TEST/secrets/pm-stack.sops.yaml"
+# Deployment input changes must re-render and restart even when package
+# source is unchanged: first the account only, then the D1 target only.
+TEST_CLOUDFLARE_ACCOUNT_ID="fedcba9876543210fedcba9876543210"
+export TEST_CLOUDFLARE_ACCOUNT_ID
+TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
+  TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  bash "$INSTALL_SRC/install.sh" >"$TMP/install-account-change.out"
+grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev/null
+test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 2
+
+cat >"$D1_GATEWAY_MANIFEST" <<JSONC
+{
+  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID_CHANGED"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
+}
+JSONC
+TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
+  TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  bash "$INSTALL_SRC/install.sh" >"$TMP/install-d1-change.out"
+grep -Fx "PM_AGG_D1_DATABASE_ID=$TEST_D1_DATABASE_ID_CHANGED" "$STATE/.env" >/dev/null
+test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 3
 
 echo 'install rehearsal passed (isolated HOME; no live service or credentials used)'
