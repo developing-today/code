@@ -14,6 +14,7 @@ import {
   type PromptAttachment,
 } from "./prompt-attachments.ts";
 import { notifyPromptCompletion, promptCompletionTransition } from "./prompt-notify.ts";
+import { enqueuePrompt } from "./prompt-queue.ts";
 import { getAlertsStore } from "./alerts.ts";
 import { confirmOutageWrite, rejectOutageWrite } from "./outage-queue.ts";
 import { validateNewRoadmapAnnotation } from "./roadmap-annotations.ts";
@@ -48,6 +49,7 @@ import {
   cfg,
   promptsStore,
   promptAttachmentsStore,
+  promptEnqueuer,
   tryQueueOutageAction,
   roadmapAnnotationsStore,
   actionsStore,
@@ -532,7 +534,11 @@ export async function handleWriteRoutes(
       if (!parsed.ok) return json({ error: parsed.error }, 400);
     }
     try {
-      const record = await promptsStore.add(parsed.value);
+      const stored = await promptsStore.add(parsed.value);
+      // #10032 S1 (design §3.5/§5): every mode hands the stored
+      // submission to the fleet queue as a kind: prompt task when a queue
+      // is configured; a failed enqueue marks the record failed.
+      const record = await enqueuePrompt(promptsStore, stored, promptEnqueuer);
       // #10033 S3 (design §3.5/§3.7): a sync-block submission waits
       // in-band for the answer and returns it in the response body,
       // bounded by the configured timeout. Async returns the record
@@ -543,7 +549,10 @@ export async function handleWriteRoutes(
         const result = syncBlockHttpResult(wait, cfg.promptSyncTimeoutMs);
         return json(result.body, result.status);
       }
-      return json({ prompt: record }, 201);
+      return json(
+        { id: record.id, status: record.status, queueItemId: record.queueItemId ?? null, prompt: record },
+        201,
+      );
     } catch (err) {
       // A submission that failed to persist must not orphan its blobs.
       for (const attachment of savedAttachments) {
@@ -625,6 +634,7 @@ export async function handleWriteRoutes(
     return json({
       id: prompt.id,
       status: prompt.status,
+      queueItemId: prompt.queueItemId ?? null,
       answer: prompt.answer,
       error: prompt.error,
       threadId: prompt.threadId,

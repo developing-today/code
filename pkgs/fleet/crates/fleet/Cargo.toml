@@ -258,7 +258,7 @@ id = [
 # The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
 # `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
 # A working-seat client surface, so full only.
-tools = ["dep:ureq"]
+tools = ["dep:ureq", "dep:base64"]
 
 [dev-dependencies]
 # Property tests for the gh read classifier (AGENTS.md testing
