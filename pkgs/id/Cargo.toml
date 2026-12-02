@@ -421,6 +421,16 @@ lto = false
 codegen-units = 256
 strip = false
 
+[profile.bootstrap]
+# The five-minute path builds a disposable CLI from a fresh clone. It does
+# not need release optimization; keeping codegen cheap is part of that
+# end-to-end time criterion. This profile is not used for shipped binaries.
+inherits = "dev"
+opt-level = 0
+debug = false
+incremental = false
+codegen-units = 256
+
 [profile.test]
 # Line tables only, not full debuginfo (#15181): with debug = true every
 # one of the ~95 test binaries carried ~1 GB of debuginfo (56 GB under
