@@ -10,11 +10,11 @@
 # six groups — step 3 covers the three serve-side commands (start the
 # host, read its node id, wait until it answers):
 #   1. git clone --depth 1 <repo> <dir>/repo
-#   2. cargo build --profile ci-check -p id
-#      (in <dir>/repo/pkgs/id; release-shaped codegen without LTO or a
-#      single codegen unit keeps the timed bootstrap build bounded. Default
-#      features select the lib variant — --no-default-features strips the
-#      `world` feature step 3 serves with, and serve exits at startup.)
+#   2. cargo build --profile bootstrap -p id
+#      (in <dir>/repo/pkgs/id; this disposable CLI uses unoptimized codegen
+#      to keep the timed bootstrap build bounded. Default features select
+#      the lib variant — --no-default-features strips the `world` feature
+#      step 3 serves with, and serve exits at startup.)
 #   3. id serve --world --world-name <world> --data-dir <dir>/host
 #        --iroh-port <port> --no-relay --no-gossip --no-mdns   (background)
 #      id --data-dir <dir>/host id
@@ -222,7 +222,7 @@ die() {
 # --dry-run prints the exact steps and exits before any tool runs
 # and before the run directory is created.
 if [ "$dry_run" -eq 1 ]; then
-  id_path="${id_bin:-${CARGO_TARGET_DIR:-<dir>/repo/pkgs/id/target}/ci-check/id}"
+  id_path="${id_bin:-${CARGO_TARGET_DIR:-<dir>/repo/pkgs/id/target}/bootstrap/id}"
   display_dir="${run_dir:-<fresh temporary directory>}"
   printf 'five-minute-path dry run (run dir: %s)\n' "$display_dir"
   if [ -z "$id_bin" ]; then
@@ -231,7 +231,7 @@ if [ "$dry_run" -eq 1 ]; then
     else
       printf '  1. git clone --depth 1 %s %s/repo\n' "$repo" "$display_dir"
     fi
-    printf '  2. cargo build --profile ci-check -p id --manifest-path %s/repo/pkgs/id/Cargo.toml\n' "$display_dir"
+    printf '  2. cargo build --profile bootstrap -p id --manifest-path %s/repo/pkgs/id/Cargo.toml\n' "$display_dir"
   else
     printf '  1. clone: skipped (--id-bin)\n'
     printf '  2. build: skipped (--id-bin)\n'
@@ -295,7 +295,7 @@ else
   # which CARGO_TARGET_DIR overrides (the fleet-command executor and
   # shared-cache CI setups set it); looking only under the clone's
   # own target dir fails after a successful build (#16861).
-  id_path="${CARGO_TARGET_DIR:-$repo_dir/pkgs/id/target}/ci-check/id"
+  id_path="${CARGO_TARGET_DIR:-$repo_dir/pkgs/id/target}/bootstrap/id"
   step_begin
   printf 'step 1/6: clone %s\n' "$repo"
   clone_args=(clone --depth 1)
@@ -307,8 +307,8 @@ else
   step_end clone
 
   step_begin
-  printf 'step 2/6: build id (ci-check, lib variant)\n'
-  cargo build --profile ci-check -p id \
+  printf 'step 2/6: build id (bootstrap, unoptimized lib variant)\n'
+  cargo build --profile bootstrap -p id \
     --manifest-path "$repo_dir/pkgs/id/Cargo.toml" ||
     die "cargo build failed"
   [ -x "$id_path" ] || die "build finished but no binary at $id_path"
