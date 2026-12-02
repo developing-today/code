@@ -1329,15 +1329,16 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 		opts.StateDir = StateDir()
 	}
 	if opts.SpawnTimeout <= 0 {
-		// 20s, not 5s: the wait covers re-exec of this binary, the
+		// 30s, not 5s: the wait covers re-exec of this binary, the
 		// supervisor's own start, and its child spawn, all of which
 		// slow down under load (a full test suite, a busy daemon
-		// host). At 5s a healthy-but-slow supervisor lost the race
-		// and the caller reported "did not attach" for a server that
-		// was in fact coming up (#13481 item 5). The supervisor's
+		// host). A full race/shuffle run exceeded 20s before a healthy
+		// supervisor attached. At 5s, a healthy-but-slow supervisor
+		// lost the race and the caller reported "did not attach" for a
+		// server that was in fact coming up (#13481 item 5). The supervisor's
 		// own first-attach grace is 10s; the spawn wait must not be
 		// shorter than the grace the other side allows.
-		opts.SpawnTimeout = 20 * time.Second
+		opts.SpawnTimeout = 30 * time.Second
 	}
 	sock := SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 
