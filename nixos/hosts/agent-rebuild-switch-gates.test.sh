@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# agent-rebuild-switch-gates.test.sh — rebuild gate transition oracles.
+# Oracles: pre-switch failures keep the old generation, a healthy path
+# builds/checks/switches/probes, post-switch probe failure rolls back, and
+# an active local interactive session defers without building.
+# Arguments: none.
+if (($# != 0)); then
+  echo "usage: agent-rebuild-switch-gates.test.sh (takes no arguments)" >&2
+  exit 2
+fi
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+source "$repo_root/nixos/hosts/agent-rebuild-switch-gates.sh"
+
+CALLS=()
+MESSAGES=()
+FLAKE_REFS=()
+LOCKED_REV=0123456789abcdef0123456789abcdef01234567
+METADATA_STATUS=0
+TEST_TIME=0500
+ACTIVE_SESSION=no
+LOGINCTL_FAIL=no
+BUILD_STATUS=0
+DRY_STATUS=0
+SWITCH_STATUS=0
+SWITCH_CHANGES_GENERATION=yes
+ROLLBACK_STATUS=0
+FAILED_HEALTH_UNIT=
+CURRENT_SYSTEM=/nix/store/old-system
+OLD_SYSTEM=/nix/store/old-system
+
+say() { MESSAGES+=("$*"); }
+run_logged() { "$@"; }
+nix() {
+  [[ "$*" == "flake metadata --json --refresh github:developing-today/code/main" ]] || return 2
+  printf '{"locked":{"rev":"%s"}}\n' "$LOCKED_REV"
+  return "$METADATA_STATUS"
+}
+jq() {
+  [[ "$*" == "-er .locked.rev" ]] || return 2
+  while IFS= read -r _; do :; done
+  printf '%s\n' "$LOCKED_REV"
+}
+date() { [[ "$1" == +%H%M ]] || return 2; printf '%s\n' "$TEST_TIME"; }
+
+loginctl() {
+  [[ "$LOGINCTL_FAIL" != yes ]] || return 1
+  case "$1" in
+    list-sessions)
+      if [[ "$ACTIVE_SESSION" == yes ]]; then
+        printf '8 1000 user seat0 62083 user tty2 no -\n'
+      elif [[ "$ACTIVE_SESSION" == remote ]]; then
+        printf '24 1000 user - 1586194 user tty yes -\n'
+      elif [[ "$ACTIVE_SESSION" == manager ]]; then
+        printf '1 1000 user - 1441 manager - no -\n'
+      fi
+      ;;
+    show-session)
+      if [[ "$ACTIVE_SESSION" == yes ]]; then
+        printf 'Active=yes\nRemote=no\nType=wayland\nClass=user\n'
+      elif [[ "$ACTIVE_SESSION" == remote ]]; then
+        printf 'Active=yes\nRemote=yes\nType=tty\nClass=user\n'
+      else
+        printf 'Active=yes\nRemote=no\nType=unspecified\nClass=user\n'
+      fi
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+readlink() {
+  [[ "$1" == -f && "$2" == /run/current-system ]] || return 2
+  printf '%s\n' "$CURRENT_SYSTEM"
+}
+
+nixos-rebuild() {
+  case "$1" in
+    build)
+      CALLS+=(build)
+      FLAKE_REFS+=("$4")
+      return "$BUILD_STATUS"
+      ;;
+    dry-activate)
+      CALLS+=(dry-activate)
+      FLAKE_REFS+=("$4")
+      return "$DRY_STATUS"
+      ;;
+    switch)
+      if [[ "${2:-}" == --rollback ]]; then
+        CALLS+=(rollback)
+        CURRENT_SYSTEM="$OLD_SYSTEM"
+        return "$ROLLBACK_STATUS"
+      fi
+      CALLS+=(switch)
+      FLAKE_REFS+=("$4")
+      if [[ "$SWITCH_CHANGES_GENERATION" == yes ]]; then
+        CURRENT_SYSTEM=/nix/store/new-system
+      fi
+      return "$SWITCH_STATUS"
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+systemctl() {
+  [[ "$1" == is-active && "$2" == --quiet ]] || return 2
+  CALLS+=("health:$3")
+  [[ -z "$FAILED_HEALTH_UNIT" || "$3" != "$FAILED_HEALTH_UNIT" ]]
+}
+
+reset_case() {
+  CALLS=()
+  MESSAGES=()
+  FLAKE_REFS=()
+  METADATA_STATUS=0
+  TEST_TIME=0500
+  ACTIVE_SESSION=no
+  LOGINCTL_FAIL=no
+  BUILD_STATUS=0
+  DRY_STATUS=0
+  SWITCH_STATUS=0
+  SWITCH_CHANGES_GENERATION=yes
+  ROLLBACK_STATUS=0
+  FAILED_HEALTH_UNIT=
+  CURRENT_SYSTEM=/nix/store/old-system
+}
+
+has_call() {
+  local wanted="$1" call
+  for call in "${CALLS[@]}"; do
+    [[ "$call" == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+has_message() {
+  local wanted="$1" message
+  for message in "${MESSAGES[@]}"; do
+    [[ "$message" == *"$wanted"* ]] && return 0
+  done
+  return 1
+}
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+reset_case
+BUILD_STATUS=1
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'pre-switch build failure should fail the run'
+fi
+[[ "$CURRENT_SYSTEM" == "$OLD_SYSTEM" ]] || fail 'pre-switch build failure changed the generation'
+has_call build || fail 'build failure oracle did not observe build'
+! has_call dry-activate || fail 'dry activation ran after build failure'
+! has_call switch || fail 'switch ran after build failure'
+echo 'PASS: pre-switch build failure keeps the running generation'
+
+reset_case
+METADATA_STATUS=1
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'metadata failure should fail the run'
+fi
+[[ "$CURRENT_SYSTEM" == "$OLD_SYSTEM" ]] || fail 'metadata failure changed the generation'
+! has_call build || fail 'build ran without a resolved revision'
+has_message 'could not resolve a full main revision' || fail 'revision failure was not reported'
+echo 'PASS: unresolved main revision leaves the running generation untouched'
+
+reset_case
+ACTIVE_SESSION=yes
+agent_rebuild_run github:developing-today/code/main || fail 'active-session deferral should be successful'
+[[ ${#CALLS[@]} == 0 ]] || fail 'active session reached build/switch commands'
+has_message 'active interactive session' || fail 'active-session deferral was not reported'
+echo 'PASS: active interactive session defers before build'
+
+reset_case
+ACTIVE_SESSION=remote
+agent_rebuild_run github:developing-today/code/main || fail 'remote interactive-session deferral should be successful'
+[[ ${#CALLS[@]} == 0 ]] || fail 'remote interactive session reached build/switch commands'
+has_message 'active interactive session' || fail 'remote active-session deferral was not reported'
+echo 'PASS: remote interactive session defers before build'
+
+reset_case
+agent_rebuild_run github:developing-today/code/main || fail 'healthy run should succeed'
+has_call build && has_call dry-activate && has_call switch || fail 'healthy run skipped a pre-switch gate or activation'
+[[ "$CURRENT_SYSTEM" == /nix/store/new-system ]] || fail 'healthy run did not activate the new generation'
+[[ "${#FLAKE_REFS[@]}" == 3 ]] || fail 'build, dry activation, and switch did not all receive one resolved ref'
+for ref in "${FLAKE_REFS[@]}"; do [[ "$ref" == "github:developing-today/code/$LOCKED_REV#amd" ]] || fail 'the run changed flake revisions between gates'; done
+has_call 'health:nix-daemon.service' && has_call 'health:dhcpcd.service' && has_call 'health:tailscaled.service' || fail 'healthy run skipped critical service probes'
+echo 'PASS: healthy build/check/switch passes critical service probes'
+
+reset_case
+FAILED_HEALTH_UNIT=dhcpcd.service
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'failed post-switch health probe should fail the run'
+fi
+has_call rollback || fail 'post-switch health failure did not roll back'
+[[ "$CURRENT_SYSTEM" == "$OLD_SYSTEM" ]] || fail 'post-switch health failure did not restore the prior generation'
+has_message 'health probe failed: dhcpcd.service' || fail 'failed health probe was not reported'
+echo 'PASS: failed post-switch health probe rolls back and reports the unit'
+
+reset_case
+DRY_STATUS=1
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'dry-activation failure should fail the run'
+fi
+[[ "$CURRENT_SYSTEM" == "$OLD_SYSTEM" ]] || fail 'dry-activation failure changed the generation'
+! has_call switch || fail 'switch ran after dry-activation failure'
+echo 'PASS: pre-switch dry-activation failure leaves the generation unchanged'
+
+reset_case
+SWITCH_STATUS=1
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'switch failure should fail the run'
+fi
+has_call rollback || fail 'partially applied switch failure did not roll back'
+[[ "$CURRENT_SYSTEM" == "$OLD_SYSTEM" ]] || fail 'switch failure did not restore the prior generation'
+echo 'PASS: partially applied switch failure rolls back'
+
+reset_case
+TEST_TIME=0300
+agent_rebuild_run github:developing-today/code/main || fail 'outside-window deferral should be successful'
+[[ ${#CALLS[@]} == 0 ]] || fail 'outside-window trigger reached build/switch commands'
+has_message 'outside the 04:00' || fail 'outside-window deferral was not reported'
+echo 'PASS: out-of-window manual trigger defers safely'
