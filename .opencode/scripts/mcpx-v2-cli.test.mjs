@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
@@ -7,9 +8,12 @@ import { fileURLToPath } from "node:url";
 
 const opencodeDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repoRoot = resolve(opencodeDir, "..");
+const profileDir = resolve(opencodeDir, "v2-profile");
+const profileConfigPath = resolve(profileDir, "opencode.jsonc");
+const profilePluginPath = resolve(profileDir, "plugins/mcpx-session-v2/index.ts");
 const packageJson = JSON.parse(readFileSync(resolve(opencodeDir, "package.json"), "utf8"));
-const config = readFileSync(resolve(opencodeDir, "opencode.jsonc"), "utf8");
-const v2Entry = readFileSync(resolve(repoRoot, "pkgs/mcpx/plugin/opencode/v2/index.ts"), "utf8");
+const profileConfig = existsSync(profileConfigPath) ? readFileSync(profileConfigPath, "utf8") : "";
+const profilePlugin = existsSync(profilePluginPath) ? readFileSync(profilePluginPath, "utf8") : "";
 const v1Deployed = readFileSync(resolve(opencodeDir, "plugin/mcpx-session.ts"));
 const v1Packaged = readFileSync(resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-session.ts"));
 const cli = resolve(opencodeDir, "node_modules/.bin/opencode");
@@ -19,14 +23,11 @@ test("pins the v2 plugin SDK and CLI directly", () => {
   assert.equal(packageJson.devDependencies?.["@opencode/cli"], "2.1.4");
 });
 
-test("the project v2 config selects the packaged v2 mcpx adapter", () => {
-  assert.match(config, /"plugins"\s*:\s*\[/);
-  assert.match(
-    config,
-    /"package"\s*:\s*"\.\.\/pkgs\/mcpx\/plugin\/opencode\/v2"/,
-  );
-  assert.match(v2Entry, /id:\s*"mcpx"/);
-  assert.match(v2Entry, /setup:\s*\(ctx:\s*McpxV2Context\)/);
+test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
+  assert.notEqual(profileConfig, "", "the v2 profile needs its own opencode.jsonc");
+  assert.match(profileConfig, /"plugins"\s*:\s*\[/);
+  assert.match(profileConfig, /"package"\s*:\s*"\.\/plugins\/mcpx-session-v2"/);
+  assert.match(profilePlugin, /pkgs\/mcpx\/plugin\/opencode\/v2\/index\.ts/);
 });
 
 test("the v1 deployed plugin remains byte-identical to its package mirror", () => {
@@ -34,26 +35,31 @@ test("the v1 deployed plugin remains byte-identical to its package mirror", () =
 });
 
 test(
-  "the pinned v2 CLI loads the project configuration and mcpx plugin",
+  "the pinned v2 CLI loads the isolated mcpx runtime profile",
   { skip: !existsSync(cli), timeout: 60_000 },
   () => {
-    const env = { ...process.env };
+    const projectDir = mkdtempSync(resolve(tmpdir(), "mcpx-v2-profile-"));
+    const env = { ...process.env, OPENCODE_CONFIG_DIR: profileDir };
     delete env.OPENCODE_CONFIG;
-    delete env.OPENCODE_CONFIG_DIR;
     delete env.OPENCODE_CONFIG_CONTENT;
 
-    const result = spawnSync(cli, ["debug", "info"], {
-      cwd: repoRoot,
-      env,
-      encoding: "utf8",
-      timeout: 55_000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    assert.equal(result.status, 0, "OpenCode v2 debug info must load successfully");
+    let result;
+    try {
+      result = spawnSync(cli, ["--print-logs", "--log-level", "DEBUG", "debug", "info"], {
+        cwd: projectDir,
+        env,
+        encoding: "utf8",
+        timeout: 55_000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+    } finally {
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+    assert.equal(result?.status, 0, "OpenCode v2 debug info must load the isolated profile");
     assert.match(
-      (result.stdout ?? "") + (result.stderr ?? ""),
-      /mcpx/i,
-      "OpenCode v2 startup should report the configured mcpx adapter",
+      (result?.stdout ?? "") + (result?.stderr ?? ""),
+      /mcpx-session-v2|mcpx/i,
+      "OpenCode v2 startup should report the isolated mcpx adapter",
     );
   },
 );
