@@ -93,7 +93,7 @@ let
         fi
       }
 
-      source ${./agent-rebuild-switch-gates.sh}
+      ${builtins.readFile ./agent-rebuild-switch-gates.sh}
 
       # Send command output to the run log and journal/terminal. The
       # command's status, never tee's status, decides the gate.
