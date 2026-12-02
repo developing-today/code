@@ -105,10 +105,24 @@ pub struct RemoteView {
     pub surface: Option<Value>,
 }
 
+/// The value a recorded join frame carries in place of the real join
+/// capability (#18570): a capability is a secret, so a recording made
+/// for the shell conformance suite redacts it. The frame's shape —
+/// the only thing the suite checks — is the one `join_world_session`
+/// actually sent.
+pub const RECORDED_CAPABILITY_PLACEHOLDER: &str = "recorded-capability";
+
 /// A connected `/id-world/1` client stream that can read subsequent views.
+///
+/// Every frame the session sends or receives is recorded in shell
+/// suite transcript shape (`{"from": "client"|"server", "frame": …}`),
+/// so a session driven through [`join_world_session`] can be replayed
+/// against the shell conformance suite (#18570). The recording is the
+/// app's actual join and view path, not a hand-written transcript.
 #[derive(Debug)]
 pub struct RemoteWorldSession {
     client: WorldClient,
+    recorded: Vec<Value>,
 }
 
 impl RemoteWorldSession {
@@ -138,7 +152,40 @@ impl RemoteWorldSession {
         self.client
             .send_json(frame)
             .await
-            .context("send pointer frame to world host")
+            .context("send pointer frame to world host")?;
+        self.record("client", frame);
+        Ok(())
+    }
+
+    /// Record one frame in suite transcript shape. A join frame's
+    /// capability is redacted to [`RECORDED_CAPABILITY_PLACEHOLDER`]:
+    /// recordings are committed artifacts and must not carry a secret.
+    fn record(&mut self, from: &str, frame: &Value) {
+        let mut frame = frame.clone();
+        if frame.get("type").and_then(Value::as_str) == Some("join") {
+            frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
+        }
+        self.recorded.push(json!({ "from": from, "frame": frame }));
+    }
+
+    /// The frames this session has sent and received so far, in order,
+    /// in shell suite transcript shape.
+    #[must_use]
+    pub fn recorded_frames(&self) -> &[Value] {
+        &self.recorded
+    }
+
+    /// The recorded session as JSONL transcript text (one
+    /// `{"from":…,"frame":…}` line per frame), the shape the shell
+    /// conformance suite reads.
+    #[must_use]
+    pub fn recorded_session_jsonl(&self) -> String {
+        let mut out = String::new();
+        for line in &self.recorded {
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
+        out
     }
 
     /// Relay one Android tap at surface cell (`x`, `y`) through this
@@ -163,6 +210,7 @@ impl RemoteWorldSession {
                 .await
                 .context("receive world-session frame")?
                 .context("world host closed before sending a view")?;
+            self.record("server", &frame);
             if let Some(view) = parse_view_frame(&frame)? {
                 return Ok(view);
             }
@@ -246,16 +294,21 @@ pub async fn join_world_session(
         .await
         .context("connect to world host")?;
     client = client.with_world(world.filter(|name| !name.trim().is_empty()));
-    client
-        .send_json(&json!({
-            "type": "join",
-            "capability": capability,
-            "after": null,
-        }))
+    let join_frame = json!({
+        "type": "join",
+        "capability": capability,
+        "after": null,
+    });
+    let mut session = RemoteWorldSession {
+        client,
+        recorded: Vec::new(),
+    };
+    session
+        .client
+        .send_json(&join_frame)
         .await
         .context("send world-session join")?;
-
-    let mut session = RemoteWorldSession { client };
+    session.record("client", &join_frame);
     let first_view = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.next_view())
         .await
         .context("timed out waiting for the initial host view")??;
