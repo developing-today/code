@@ -702,28 +702,71 @@ fn unguarded_sensitive_update_refuses_and_weaker_mode_is_risk_labeled() {
     assert_eq!(target.update_count(), 0);
     assert!(journal.kinds().is_empty());
 
-    // A separate named weaker-mode approval for this exact plan lets
-    // it through, and the receipt carries the residual risk.
-    let weaker = WeakerModeApproval {
+    // A separate named weaker-mode approval for this exact plan gets
+    // past review, but a protected value still cannot ride an
+    // unguarded write: the port refuses before any effect.
+    let weaker_for = |plan: &Plan| WeakerModeApproval {
         plan_id: plan.plan_id().to_string(),
         plan_digest: plan.digest(),
-        policy_name: "weaker-unguarded-rotation".to_string(),
+        policy_name: "weaker-unguarded-metadata".to_string(),
         approver: "reviewer-2".to_string(),
         risk: AcknowledgedRisk::PossibleLostUpdate,
     };
+    let weaker = weaker_for(&plan);
     let outcome = applier.apply_update(
         &mut state,
         &target,
         update_input(&plan, &approval, &pre, &lease, Some(&weaker), Some(proof)),
+    );
+    assert!(
+        matches!(outcome, ApplyOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(target.update_count(), 0);
+    assert_eq!(target.item(&pre.binding.native_id).unwrap(), pre);
+
+    // A non-protected field under its own weaker-mode approval lands,
+    // and the receipt carries the residual risk, which never claims
+    // an unseen edit is recoverable.
+    let url_effect = PlannedEffect::UpdateNativeField {
+        binding: pre.binding.clone(),
+        field_id: "url".to_string(),
+    };
+    let (url_plan, url_approval) = make_plan(
+        vec![url_effect],
+        &["password", "url", "autofill"],
+        &["op", "bws"],
+    );
+    let url_weaker = weaker_for(&url_plan);
+    let outcome = applier.apply_update(
+        &mut state,
+        &target,
+        UpdateInput {
+            field_id: "url",
+            value: FieldValue::Empty,
+            ..update_input(
+                &url_plan,
+                &url_approval,
+                &pre,
+                &lease,
+                Some(&url_weaker),
+                Some(proof),
+            )
+        },
     );
     let receipt = match outcome {
         ApplyOutcome::Verified(r) => r,
         other => panic!("expected verified weaker-mode update, got {other:?}"),
     };
     let risk = receipt.residual_risk.unwrap();
-    assert_eq!(risk.policy_name, "weaker-unguarded-rotation");
+    assert_eq!(risk.policy_name, "weaker-unguarded-metadata");
+    assert_eq!(risk.plan_digest, url_plan.digest());
     assert!(!risk.recovers_unseen_edit());
     assert_eq!(target.update_count(), 1);
+    assert_eq!(
+        target.item(&pre.binding.native_id).unwrap().fields,
+        expected_after(&pre, "url", FieldValue::Empty)
+    );
 }
 
 #[test]

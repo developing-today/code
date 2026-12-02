@@ -31,10 +31,13 @@
 //!
 //! Every write is preceded by a durable `write_intent` journal event
 //! (P01); a journal failure refuses the write. The default for an
-//! unguarded provider refuses a protected write; only a separate
-//! named [`WeakerModeApproval`] for the exact plan digest lets it
-//! through, and its [`ResidualRiskReceipt`] travels with the result
-//! and never claims an unseen edit can be recovered (P04).
+//! unguarded provider holds every write for review; only a separate
+//! named [`WeakerModeApproval`] for the exact plan digest gets past
+//! review, and its [`ResidualRiskReceipt`] travels with the result
+//! and never claims an unseen edit can be recovered (P04). Even then
+//! the step-1 port refuses a protected value without a proven guard,
+//! before any effect, so weaker mode only ever carries non-protected
+//! fields.
 //!
 //! **Accepted is not verified.** After the provider accepts, the item
 //! is read back by its exact native ID and its *whole* projection is
@@ -73,9 +76,9 @@ use crate::reconcile::contract::{
 use crate::reconcile::deletion::Disposition;
 use crate::reconcile::guards::{
     BeginDecision, GuardDecision, GuardEvidence, HoldReason, LedgerState, LookupCapabilities,
-    LookupResult, OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt, Resolution,
-    ReviewReason, WeakerModeApproval, WriteOutcome, apply_guarded_update, effective_guard,
-    guard_check,
+    LookupKind, LookupResult, OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt,
+    Resolution, ReviewReason, WeakerModeApproval, WriteOutcome, apply_guarded_update,
+    effective_guard, guard_check,
 };
 use crate::reconcile::history::{HistoryReason, HistoryRecord, VerifiedHistory};
 
@@ -1309,6 +1312,12 @@ impl CounterpartCreatePort for FakeApplyProvider {
         inner.calls.push(ApplyCall::Lookup {
             operation_key: key.as_str().to_string(),
         });
+        // A provider without a lookup primitive cannot answer.
+        if self.caps.lookup == LookupKind::None {
+            return Err(ProviderError::Unsupported {
+                operation: "lookup_created",
+            });
+        }
         let found = inner.created.get(key).cloned();
         Ok(found.map(|b| {
             let revision = inner
