@@ -27,6 +27,9 @@ import { heldTokens, jwtExpiry, type TokenExpiry, tokenExpiry } from "./tokens.t
 import { TURSO_ADMIN_WORKFLOW, tursoAdminInputs, tursoAdminRequest, tursoAdminRun } from "./turso-admin.ts";
 import { timed, unread } from "./timed.ts";
 
+/** The secret the dashboard's intake checks its bearer against (#14084 S3). */
+export const ALERTS_INTAKE_TOKEN_NAME = "pm-aggregator.alerts-intake-token";
+
 export interface RunResult {
   code: number;
   stdout: string;
@@ -329,6 +332,9 @@ export function latestApply(got: unknown): ApplyProvenance | null {
 
 export class Ops {
   private queueToken: string | null = null;
+  /** The dashboard's alerts-intake bearer (#14084 S3), fetched by name
+   * when first needed and forgotten when the dashboard refuses it. */
+  private alertsIntakeBearer: string | null = null;
   /** What each token said of when it runs out, by its name, and when
    * that was read. Never the token itself. */
   private expiries = new Map<string, { at: number; expiresAt: number | null | undefined }>();
@@ -347,6 +353,19 @@ export class Ops {
     fetchImpl: Fetch = fetch as unknown as Fetch,
   ) {
     this.fetchImpl = plain(fetchImpl);
+  }
+
+  /** The bearer the console presents to the dashboard's intake, by the
+   * name the dashboard itself resolves; its value is never logged. */
+  async alertsIntakeToken(): Promise<string> {
+    if (this.alertsIntakeBearer === null) {
+      this.alertsIntakeBearer = (await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])).trim();
+    }
+    return this.alertsIntakeBearer;
+  }
+
+  forgetAlertsIntakeToken(): void {
+    this.alertsIntakeBearer = null;
   }
 
   async must(argv: string[], opts?: { stdin?: string; timeoutMs?: number }): Promise<string> {
