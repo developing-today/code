@@ -17,7 +17,7 @@ use crate::embed::QueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, Sensitivity};
 use crate::fusion::{FusedEntry, fts_match_expr, fuse_with_parameters};
-use crate::trace::{TraceContext, TraceSink, build_trace_record, new_query_id};
+use crate::trace::{Provenance, TraceContext, TraceSink, build_trace_record, new_query_id};
 use crate::types::{
     BranchPools, BranchQuery, ChunkDetail, DEFAULT_MODEL, NeighborRow, VectorBackend, round6,
 };
@@ -546,6 +546,15 @@ fn run_search_impl(
             .expect("envelope is an object")
             .insert("vector".into(), Json::Object(v));
     }
+    // Query-as-data (#18607, design section 6.3): every response
+    // envelope carries the `versions` short form next to
+    // `query_id`, gathered once from the same provenance the
+    // trace record carries, so a caller can cite the versions
+    // that produced an answer without fetching the record.
+    let provenance = Provenance::gather(opts, &pools);
+    out.as_object_mut()
+        .expect("envelope is an object")
+        .insert("versions".into(), provenance.versions_short_form());
     if let (Some(job), Some((instant, started_ms))) = (trace, trace_started) {
         // Trace capture (issue #9973): resolve details for EVERY
         // pool entrant (not only the served top-k), build the
@@ -571,6 +580,7 @@ fn run_search_impl(
             &vec_dist,
             details,
             &served,
+            &provenance,
         );
         job.sink.write_trace(&record)?;
         out.as_object_mut()
