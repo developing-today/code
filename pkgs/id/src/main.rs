@@ -503,6 +503,7 @@ async fn main() -> Result<()> {
         }
         Some(Command::Publications) => id::commands::cmd_publications().await,
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
+        Some(Command::Registry(args)) => id::commands::cmd_registry(args),
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
         #[cfg(feature = "sandbox")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),

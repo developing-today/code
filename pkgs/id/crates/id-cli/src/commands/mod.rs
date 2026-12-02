@@ -77,6 +77,7 @@ pub mod peers;
 pub mod petname;
 pub mod publish;
 pub mod put;
+pub mod registry;
 pub mod repl;
 pub mod send;
 pub mod serve;
@@ -98,6 +99,7 @@ pub use find::{
     PeekOptions, SearchOptions, cmd_find, cmd_find_matches, cmd_peek, cmd_search, cmd_show,
 };
 pub use gallery::cmd_gallery;
+pub use registry::cmd_registry;
 pub use get::{cmd_get_local, cmd_get_multi, cmd_get_one, cmd_get_one_remote, cmd_gethash};
 pub use group::{cmd_delegate, cmd_group, cmd_revoke};
 pub use host::cmd_host;
