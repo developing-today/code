@@ -32,11 +32,25 @@ OLD_SYSTEM=/nix/store/old-system
 
 say() { MESSAGES+=("$*"); }
 run_logged() { "$@"; }
+# Fail the first $(cat $METADATA_FAILURES_FILE) resolves, then answer.
+# A file, not a variable: nix runs in a pipeline subshell.
+METADATA_FAILURES_FILE="$(mktemp)"
+trap 'rm -f "$METADATA_FAILURES_FILE" "$METADATA_FAILURES_FILE.calls"' EXIT
+echo 0 >"$METADATA_FAILURES_FILE"
 nix() {
   [[ $* == "flake metadata --json --refresh github:developing-today/code/main" ]] || return 2
+  local left
+  left="$(cat "$METADATA_FAILURES_FILE")"
+  echo resolve >>"$METADATA_FAILURES_FILE.calls"
+  if ((left > 0)); then
+    echo $((left - 1)) >"$METADATA_FAILURES_FILE"
+    return 1
+  fi
   printf '{"locked":{"rev":"%s"}}\n' "$LOCKED_REV"
   return "$METADATA_STATUS"
 }
+SLEEPS=0
+sleep() { SLEEPS=$((SLEEPS + 1)); }
 jq() {
   [[ $* == "-er .locked.rev" ]] || return 2
   while IFS= read -r _; do :; done
@@ -170,6 +184,29 @@ fi
 ! has_call build || fail 'build ran without a resolved revision'
 has_message 'could not resolve a full main revision' || fail 'revision failure was not reported'
 echo 'PASS: unresolved main revision leaves the running generation untouched'
+
+reset_case
+echo 2 >"$METADATA_FAILURES_FILE"
+rm -f "$METADATA_FAILURES_FILE.calls"
+SLEEPS=0
+agent_rebuild_run github:developing-today/code/main || fail 'two failed resolves then a good one should switch'
+[[ $(wc -l <"$METADATA_FAILURES_FILE.calls") == 3 ]] || fail 'expected three resolve attempts'
+((SLEEPS == 2)) || fail "expected two retry waits, got $SLEEPS"
+has_call build || fail 'build did not run after the resolve recovered'
+has_message 'attempt 2 of 3' || fail 'retry was not reported'
+echo 'PASS: a cut-off resolve of main is retried before the run gives up'
+
+reset_case
+echo 5 >"$METADATA_FAILURES_FILE"
+rm -f "$METADATA_FAILURES_FILE.calls"
+if agent_rebuild_run github:developing-today/code/main; then
+  fail 'three failed resolves should fail the run'
+fi
+[[ $(wc -l <"$METADATA_FAILURES_FILE.calls") == 3 ]] || fail 'resolve was attempted more than three times'
+! has_call build || fail 'build ran after resolve gave up'
+has_message 'could not resolve a full main revision' || fail 'give-up was not reported'
+echo 0 >"$METADATA_FAILURES_FILE"
+echo 'PASS: resolve gives up after three attempts without building'
 
 reset_case
 ACTIVE_SESSION=yes
