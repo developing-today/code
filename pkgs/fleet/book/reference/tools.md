@@ -94,18 +94,23 @@ own `[<tool>.subprograms]` table.
 each to a route of OpenCode's HTTP API, with the same endpoint
 resolution, remote opt-in, credentials and `--dry-run` as raw mode:
 
-| Command                                       | Request                                          |
-| --------------------------------------------- | ------------------------------------------------ |
-| `session list [--limit N] [--search T] …`     | `GET /api/session`                               |
-| `session get ID`                              | `GET /api/session/ID`                            |
-| `session active`                              | `GET /api/session/active`                        |
-| `session messages ID [--limit N] [--order …]` | `GET /api/session/ID/message`                    |
-| `session message ID MSG`                      | `GET /api/session/ID/message/MSG`                |
-| `session create [--title T] [--directory D]`  | `POST /api/session` with a JSON body             |
-| `session prompt ID --text T [--no-resume]`    | `POST /api/session/ID/prompt` with `{"text": …}` |
-| `session interrupt ID [--force] [--resume]`   | `POST /api/session/ID/interrupt`                 |
-| `model list [--directory D] [--type T]…`      | `GET /api/model`                                 |
-| `model default [--directory D]`               | `GET /api/model/default`                         |
+| Command                                       | Request                                              |
+| --------------------------------------------- | ---------------------------------------------------- |
+| `session list [--limit N] [--search T] …`     | `GET /api/session`                                   |
+| `session get ID`                              | `GET /api/session/ID`                                |
+| `session active`                              | `GET /api/session/active`                            |
+| `session messages ID [--limit N] [--order …]` | `GET /api/session/ID/message`                        |
+| `session message ID MSG`                      | `GET /api/session/ID/message/MSG`                    |
+| `session create [--title T] [--directory D]`  | `POST /api/session` with a JSON body                 |
+| `session prompt ID --text T [--no-resume]`    | `POST /api/session/ID/prompt` with `{"text": …}`     |
+| `session interrupt ID [--force] [--resume]`   | `POST /api/session/ID/interrupt`                     |
+| `session forms ID`                            | `GET /api/session/ID/form`                           |
+| `session form ID FORM`                        | `GET /api/session/ID/form/FORM`                      |
+| `session form-reply ID FORM --reply-file F`   | `POST /api/session/ID/form/FORM/reply` with F's JSON |
+| `session form-cancel ID FORM [--message M]`   | `DELETE /api/session/ID/form/FORM`                   |
+| `session log ID [--after SEQ]`                | `GET /api/experimental/session/ID/log`               |
+| `model list [--directory D] [--type T]…`      | `GET /api/model`                                     |
+| `model default [--directory D]`               | `GET /api/model/default`                             |
 
 `fleet opencode generate` and `fleet opencode media` reach OpenCode's
 experimental one-shot routes:

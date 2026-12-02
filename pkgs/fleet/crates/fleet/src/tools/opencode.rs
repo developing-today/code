@@ -58,6 +58,11 @@ pub fn usage() -> &'static str {
        fleet opencode session create [--title TEXT] [--directory DIR] [--id SESSION-ID]
        fleet opencode session prompt <session-id> --text TEXT [--no-resume]
        fleet opencode session interrupt <session-id> [--force] [--resume]
+       fleet opencode session forms <session-id>
+       fleet opencode session form <session-id> <form-id>
+       fleet opencode session form-reply <session-id> <form-id> --reply-file <file|->
+       fleet opencode session form-cancel <session-id> <form-id> [--message TEXT]
+       fleet opencode session log <session-id> [--after SEQ]
        fleet opencode model list [--directory DIR] [--type TYPE]...
        fleet opencode model default [--directory DIR]
        fleet opencode generate text --prompt TEXT [--model PROVIDER/MODEL[#VARIANT]]
@@ -224,6 +229,9 @@ fn takes_value(flag: &str) -> bool {
             | "--duration"
             | "--sound"
             | "--request-file"
+            | "--reply-file"
+            | "--message"
+            | "--after"
     )
 }
 
@@ -392,6 +400,73 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
                 body: Some(body),
             }
         }
+        ("session", "forms") => {
+            allow(&[], &[])?;
+            let p = positionals(1, "one session id")?;
+            get_route(format!(
+                "/api/session/{}/form",
+                check_id("session id", p[0])?
+            ))
+        }
+        ("session", "form") => {
+            allow(&[], &[])?;
+            let p = positionals(2, "a session id and a form id")?;
+            get_route(format!(
+                "/api/session/{}/form/{}",
+                check_id("session id", p[0])?,
+                check_id("form id", p[1])?
+            ))
+        }
+        ("session", "form-reply") => {
+            allow(&["--reply-file"], &[])?;
+            let p = positionals(2, "a session id and a form id")?;
+            let path = format!(
+                "/api/session/{}/form/{}/reply",
+                check_id("session id", p[0])?,
+                check_id("form id", p[1])?
+            );
+            let file = get("--reply-file").ok_or("'session form-reply' needs --reply-file")?;
+            post_json(
+                &path,
+                json_object_from(read, "--reply-file", file, "the form's answers")?,
+            )
+        }
+        ("session", "form-cancel") => {
+            allow(&["--message"], &[])?;
+            let p = positionals(2, "a session id and a form id")?;
+            if let Some(v) = get("--message") {
+                query.push(("message".into(), v.into()));
+            }
+            Planned {
+                method: "DELETE",
+                path: with_query(
+                    format!(
+                        "/api/session/{}/form/{}",
+                        check_id("session id", p[0])?,
+                        check_id("form id", p[1])?
+                    ),
+                    &query,
+                ),
+                body: None,
+            }
+        }
+        ("session", "log") => {
+            allow(&["--after"], &[])?;
+            let p = positionals(1, "one session id")?;
+            if let Some(v) = get("--after") {
+                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!("--after must be a sequence number, not '{v}'"));
+                }
+                query.push(("after".into(), v.into()));
+            }
+            get_route(with_query(
+                format!(
+                    "/api/experimental/session/{}/log",
+                    check_id("session id", p[0])?
+                ),
+                &query,
+            ))
+        }
         ("session", "interrupt") => {
             allow(&[], &["--force", "--resume"])?;
             let p = positionals(1, "one session id")?;
@@ -499,14 +574,7 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
             allow(&["--request-file"], &[])?;
             positionals(0, "no positional arguments")?;
             let file = get("--request-file").ok_or("'generate decisions' needs --request-file")?;
-            let text = read(file)?;
-            let body: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("--request-file {file} is not JSON: {e}"))?;
-            if !body.is_object() {
-                return Err(format!(
-                    "--request-file {file} must hold a JSON object (model, input, questions)"
-                ));
-            }
+            let body = json_object_from(read, "--request-file", file, "model, input, questions")?;
             post_json("/api/experimental/generate/decisions", body)
         }
         ("media", "get") => {
@@ -522,7 +590,9 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
         }
         _ => {
             let verbs = match family {
-                "session" => "list, get, active, messages, message, create, prompt, interrupt",
+                "session" => {
+                    "list, get, active, messages, message, create, prompt, interrupt, forms, form, form-reply, form-cancel, log"
+                }
                 "model" => "list, default",
                 "generate" => "text, image, video, video-get, decisions",
                 _ => "get",
@@ -533,6 +603,22 @@ pub fn plan(family: &str, words: &[&str], read: ReadRequest<'_>) -> Result<Plann
         }
     };
     Ok(planned)
+}
+
+/// Read `file` and require one JSON object (`what` names its fields).
+fn json_object_from(
+    read: ReadRequest<'_>,
+    flag: &str,
+    file: &str,
+    what: &str,
+) -> Result<serde_json::Value, String> {
+    let text = read(file)?;
+    let body: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{flag} {file} is not JSON: {e}"))?;
+    if !body.is_object() {
+        return Err(format!("{flag} {file} must hold a JSON object ({what})"));
+    }
+    Ok(body)
 }
 
 fn post_json(path: &str, body: serde_json::Value) -> Planned {
@@ -1030,6 +1116,70 @@ mod tests {
                 .unwrap_err()
                 .contains("must hold a JSON object")
         );
+    }
+
+    #[test]
+    fn form_and_log_routes() {
+        let cases: &[(&[&str], &str, &str)] = &[
+            (&["forms", "ses_1"], "GET", "/api/session/ses_1/form"),
+            (
+                &["form", "ses_1", "frm_2"],
+                "GET",
+                "/api/session/ses_1/form/frm_2",
+            ),
+            (
+                &["form-cancel", "ses_1", "frm_2", "--message", "not now"],
+                "DELETE",
+                "/api/session/ses_1/form/frm_2?message=not%20now",
+            ),
+            (
+                &["log", "ses_1"],
+                "GET",
+                "/api/experimental/session/ses_1/log",
+            ),
+            (
+                &["log", "ses_1", "--after", "42"],
+                "GET",
+                "/api/experimental/session/ses_1/log?after=42",
+            ),
+        ];
+        for (words, method, path) in cases {
+            let planned = p("session", words).unwrap_or_else(|e| panic!("{words:?}: {e}"));
+            assert_eq!((planned.method, planned.path.as_str()), (*method, *path));
+        }
+        let read = |f: &str| {
+            assert_eq!(f, "answers.json");
+            Ok(r#"{"answers":{"q1":"yes"}}"#.to_string())
+        };
+        let planned = plan(
+            "session",
+            &[
+                "form-reply",
+                "ses_1",
+                "frm_2",
+                "--reply-file",
+                "answers.json",
+            ],
+            &read,
+        )
+        .unwrap();
+        assert_eq!(
+            (planned.method, planned.path.as_str()),
+            ("POST", "/api/session/ses_1/form/frm_2/reply")
+        );
+        assert_eq!(
+            planned.body,
+            Some(serde_json::json!({"answers": {"q1": "yes"}}))
+        );
+        for (words, needle) in [
+            (&["form-reply", "ses_1", "frm_2"][..], "needs --reply-file"),
+            (&["form", "ses_1", "../x"][..], "form id must be"),
+            (&["log", "ses_1", "--after", "-1"][..], "--after must be"),
+            (&["forms"][..], "takes one session id"),
+        ] {
+            let err = p("session", words).unwrap_err();
+            assert!(err.contains(needle), "{words:?}: {err}");
+        }
     }
 
     #[test]
