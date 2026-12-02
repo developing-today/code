@@ -166,9 +166,10 @@ func TestSyntaxCheckUnsupportedPolicies(t *testing.T) {
 
 	t.Run("switch borrows deno as the parser", func(t *testing.T) {
 		bin := t.TempDir()
-		deno, argsFile, _ := fakeSyntaxRuntime(t, bin, "deno")
-		_ = deno
-		t.Setenv("PATH", bin)
+		_, argsFile, _ := fakeSyntaxRuntime(t, bin, "deno")
+		// First on PATH, ahead of any real deno; the rest of PATH stays,
+		// because the fake itself needs grep and cat.
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		bad := writeProgram(t, dir, "bad.ts", "const BAD = ;\n")
 		rep := preflight.SyntaxCheck(context.Background(), unknown, bad, 0, dir, "fail", "switch", true)
 		err := rep.Err()
