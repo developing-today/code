@@ -5,6 +5,10 @@
 //! statement this crate builds is a SELECT, and the token it holds
 //! is read-only by construction of the resolution chain.
 //!
+//! The one write-shaped item here is `write_batch_request`, a pure
+//! builder for the publish pass's request body (#6228 phase 5): this
+//! module never sends it, and the read-only token could not commit it.
+//!
 //! The read-only property rests on the chain's sources, not on
 //! the Turso Platform API: that API's mint endpoint ignores
 //! read-only request bodies (verified 2026-10-31 — it returns
@@ -86,6 +90,40 @@ fn hrana_val(v: &Json) -> Value {
             .unwrap_or(Value::Null),
         _ => Value::Null,
     }
+}
+
+/// The hrana `/v2/pipeline` body that commits `stmts` atomically
+/// (#6228 phase 5, design §3): one `batch` request whose first step is
+/// `BEGIN IMMEDIATE`, each later step runs only if the step before it
+/// succeeded, `COMMIT` runs only if every statement did, and
+/// `ROLLBACK` runs only if the commit didn't. A plain run of `execute`
+/// requests is not atomic — a failed statement does not stop the ones
+/// after it — so a publish pass sends this shape, the same one the
+/// libsql clients use for a write batch. Pure: building it touches no
+/// network, and this backend's read-only token never sends it.
+pub fn write_batch_request(stmts: &[Stmt]) -> Json {
+    let exec = |sql: &str, args: &[Value]| json!({"sql": sql, "args": args.iter().map(hrana_arg).collect::<Vec<_>>()});
+    let mut steps: Vec<Json> = vec![json!({"stmt": exec("BEGIN IMMEDIATE", &[])})];
+    for s in stmts {
+        let prev = steps.len() - 1;
+        steps.push(json!({
+            "stmt": exec(&s.sql, &s.args),
+            "condition": {"type": "ok", "step": prev},
+        }));
+    }
+    let commit = steps.len();
+    steps.push(json!({
+        "stmt": exec("COMMIT", &[]),
+        "condition": {"type": "ok", "step": commit - 1},
+    }));
+    steps.push(json!({
+        "stmt": exec("ROLLBACK", &[]),
+        "condition": {"type": "not", "cond": {"type": "ok", "step": commit}},
+    }));
+    json!({"requests": [
+        {"type": "batch", "batch": {"steps": steps}},
+        {"type": "close"},
+    ]})
 }
 
 /// The query-vector JSON the Python builds with

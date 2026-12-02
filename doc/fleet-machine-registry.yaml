@@ -41,6 +41,9 @@ machines:
     # Two names are file-held today, not broker-held: laptop-agent-token
     # (~/tools/laptop-agent-token) and ssh.operator-key (the operator's
     # ~/.ssh/id_ed25519).
+    # No iroh offer yet: one is added when this host joins the iroh
+    # pilot, publishing only its public NodeId under the custody
+    # contract in pkgs/deploy/iroh-nodeid.md (#14719).
     transports:
       - name: commander-door # Desktop Commander MCP door (#13404), tier T1
         kind: commander-door

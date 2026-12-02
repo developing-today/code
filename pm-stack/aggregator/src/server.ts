@@ -121,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { consoleCandidateStore } from "./console-candidates.ts";
 import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
@@ -2366,6 +2367,7 @@ startAlertEngine(
       stackHealthDown,
       stackHealthStates,
       opencodeConfigText,
+      consoleCandidates,
     ] = await Promise.all([
       attentionContext(),
       source.quota().catch(() => emptyQuotaView()),
@@ -2379,6 +2381,10 @@ startAlertEngine(
       // #8882: the section-risk join reads the deployed config's route
       // leaf sets; a missing/unreadable config yields no membership.
       readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+      // #14084 S3: console trouble candidates that currently stand.
+      consoleCandidateStore(cfg.notificationsFile)
+        .current()
+        .catch(() => []),
     ]);
     const drewActivity = [
       ...actions
@@ -2393,6 +2399,7 @@ startAlertEngine(
       quota,
       health,
       drewActivity,
+      consoleCandidates,
       soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
       sectionPools: sectionPoolIdsFromConfig(
         opencodeConfigText,
