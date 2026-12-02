@@ -109,6 +109,9 @@ fn forms_for_kind(kind: &str) -> &'static [&'static str] {
         "laptop-agent" | "tsnet" => &["T2", "T5"],
         // T3 ssh/fleet, T6 ssh/raw.
         "ssh" => &["T3", "T6"],
+        // I1 iroh/fleet, I2 iroh/raw. These direct-peer forms are
+        // separate from the T0–T7 laptop route matrix.
+        "iroh" => &["I1", "I2"],
         _ => &[],
     }
 }
@@ -265,7 +268,8 @@ members — one per (transport offer × invocation form), the #13717
 matrix as data — and select through the fleet-pool primitive.
 Every result names the serving offer and form. The name `laptop`
 resolves to the `amd` record. Agent classes: muse-seats (default),
-opencode-lanes, external-mcp-clients.";
+opencode-lanes, external-mcp-clients. Iroh offers yield I1 (fleet)
+and I2 (raw) candidates, separate from the T0–T7 laptop forms.";
 
 fn usage_error(message: &str) -> i32 {
     eprintln!("fleet host: {message}\n\n{HOST_USAGE}");
