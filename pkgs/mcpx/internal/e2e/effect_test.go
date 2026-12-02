@@ -687,8 +687,8 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 // TestScriptCheckSyntaxRefusesBeforeAnySideEffect shows script.check=syntax
 // (#1911 slice 3) stopping a program the selected runtime cannot parse
 // before anything the run does has happened. The oracle is Node's own
-// parser, and the side effect is a script.before phase that writes a
-// marker file: the phase runs inside the launcher before the program is
+// parser, and the side effect is a script.before phase that makes a
+// marker directory: the phase runs inside the launcher before the program is
 // imported, so with the check off it runs and only then does Node refuse
 // the program. With the check on and fatal, the marker never appears; warn
 // reports the error and runs; and a program with valid syntax but a type
@@ -700,7 +700,11 @@ func TestScriptCheckSyntaxRefusesBeforeAnySideEffect(t *testing.T) {
 	bad := filepath.Join(e.dir, "bad.ts")
 	mustWrite(t, bad, "const n: number = ;\nexport default function () { return n; }\n")
 	e.setenv("MCPX_SCRIPT_RUNTIME=node")
-	e.setenv(fmt.Sprintf(`MCPX_SCRIPT_BEFORE=(await import("node:fs")).writeFileSync(%q, "ran");`, marker))
+	// The import-graph stage parses the launcher too, and would refuse the
+	// program before this probe could see the phase run with the check off.
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	// One argument: a list setting splits on commas.
+	e.setenv(fmt.Sprintf(`MCPX_SCRIPT_BEFORE=(await import("node:fs")).mkdirSync(%q);`, marker))
 	markerExists := func() bool {
 		_, err := os.Stat(marker)
 		return err == nil
@@ -741,6 +745,9 @@ func TestScriptCheckSyntaxRefusesBeforeAnySideEffect(t *testing.T) {
 		"const n: number = \"not a number\";\n"+
 		"export default function () { return Color.Red + n; }\n")
 	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=fail")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
 	if out := e.run("run", good); !strings.Contains(out, "syntax-ok-marker") {
 		t.Fatalf("a program node parses should run under script.check=syntax, type error and all:\n%s", out)
 	}
