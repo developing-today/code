@@ -135,5 +135,5 @@ export async function sendPromptAnswer(
   if (status !== outcome.kind) {
     return { ok: false, error: `prompt ${id} reads ${JSON.stringify(status)} after the update, not ${outcome.kind}` };
   }
-  return { ok: true, status };
+  return { ok: true, status: outcome.kind };
 }
