@@ -19,7 +19,7 @@ agent_rebuild_has_property() {
 agent_rebuild_has_active_interactive_session() {
   local sessions session properties
   sessions="$(loginctl list-sessions --no-legend 2>/dev/null)" || return 2
-  while IFS= read -r session _; do
+  while read -r session _; do
     [[ $session =~ ^[0-9]+$ ]] || continue
     properties="$(loginctl show-session "$session" -p Active -p Remote -p Type -p Class 2>/dev/null)" || return 2
     agent_rebuild_has_property "$properties" 'Active=yes' || continue
