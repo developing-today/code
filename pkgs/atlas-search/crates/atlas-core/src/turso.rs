@@ -791,7 +791,11 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                             .collect();
                     }
                 }
-                pools.vector = self.index_branch(filters, qj, q.pool, q.vector_backend)?;
+                // #5774: shard_top_k / global_top_k bind the
+                // monolith's single-shard vector pool (see
+                // BranchQuery::vector_pool_limit).
+                pools.vector =
+                    self.index_branch(filters, qj, q.vector_pool_limit(), q.vector_backend)?;
             }
             // Scan (and FTS-only): both branch statements in ONE
             // pipeline call, results consumed in statement order.
@@ -835,6 +839,13 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                 }
             }
         }
+        // #5774: the scan statement's LIMIT is `pool`, shared with
+        // the FTS statement in the same pipeline call; the vector
+        // rows arrive distance-ordered, so truncating here keeps
+        // exactly the top-`vector_pool_limit` prefix — the same
+        // hits a LIMIT at that value would have returned. (The
+        // index arm above already fetched at the limit.)
+        pools.vector.truncate(q.vector_pool_limit());
         Ok(pools)
     }
 
@@ -912,6 +923,78 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scan stub for the #5774 top-k wiring tests: manifest absent,
+    /// FTS returns 4 rows, the vector scan returns 5 distance-ordered
+    /// rows. Anything else is a test bug.
+    struct ScanStub;
+
+    impl PipelineTransport for ScanStub {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            let mut out = Vec::new();
+            for s in stmts {
+                if s.sql.contains("sqlite_master") || s.sql.contains("classification_manifest") {
+                    out.push(Vec::new());
+                } else if s.sql.contains("chunks_fts MATCH") {
+                    out.push(
+                        (1..=4)
+                            .map(|i| {
+                                Row::new(vec![("cid".to_string(), Value::Integer(i))])
+                            })
+                            .collect(),
+                    );
+                } else if s.sql.contains("vector_distance_cos") {
+                    out.push(
+                        (1..=5)
+                            .map(|i| {
+                                Row::new(vec![
+                                    ("cid".to_string(), Value::Integer(i)),
+                                    ("dist".to_string(), Value::Float(f64::from(i) / 10.0)),
+                                ])
+                            })
+                            .collect(),
+                    );
+                } else {
+                    panic!("unexpected SQL in scan stub: {}", s.sql);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Oracle: the #5774 knob inventory applied to the monolith —
+    /// `shard_top_k` / `global_top_k` shrink the turso vector pool
+    /// (the top hits, in distance order) while the FTS pool, which
+    /// the knobs do not govern on any backend, keeps `pool` rows.
+    #[test]
+    fn branch_pools_topk_knobs_bind_turso_vector_pool_only() {
+        let be = TursoBackend::with_transport(ScanStub, "chunk_vec");
+        let filters =
+            Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let q = |shard_top_k, global_top_k| BranchQuery {
+            match_expr: Some("\"backup\"".to_string()),
+            query_vector: Some(vec![0.5, 0.25]),
+            pool: 100,
+            shard_top_k,
+            global_top_k,
+            vector_backend: VectorBackend::Scan,
+        };
+        let pools = be.branch_pools(&q(100, 100), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 5, "defaults: full vector pool");
+        assert_eq!(pools.fts.len(), 4, "defaults: full FTS pool");
+
+        let pools = be.branch_pools(&q(2, 100), &filters).unwrap();
+        assert_eq!(
+            pools.vector.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "shard_top_k=2 keeps the two nearest vector hits"
+        );
+        assert_eq!(pools.fts.len(), 4, "shard_top_k does not bind FTS");
+
+        let pools = be.branch_pools(&q(100, 3), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 3, "global_top_k=3 caps the pool");
+        assert_eq!(pools.fts.len(), 4, "global_top_k does not bind FTS");
+    }
 
     #[test]
     fn depths_fixed_and_fill() {

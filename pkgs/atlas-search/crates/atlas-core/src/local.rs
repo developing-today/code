@@ -653,7 +653,9 @@ impl SearchBackend for LocalBackend {
         if let Some(qvec) = &q.query_vector {
             let rows = self.execute(&local_allowed_stmt(LOCAL_SHAPE, filters))?;
             let allowed: HashSet<i64> = rows.iter().filter_map(|r| r.get_i64("cid")).collect();
-            let hits = self.vector_search(qvec, Some(&allowed), q.pool)?;
+            // #5774: shard_top_k / global_top_k bind the monolith's
+            // single-shard vector pool (see BranchQuery::vector_pool_limit).
+            let hits = self.vector_search(qvec, Some(&allowed), q.vector_pool_limit())?;
             pools.vector = hits
                 .into_iter()
                 .map(|(cid, sim)| BranchHit {
