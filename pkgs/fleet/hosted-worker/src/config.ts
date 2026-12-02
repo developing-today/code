@@ -182,6 +182,21 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
+  /** Actions-exec door configuration (#18230): all optional, each
+   *  absence degrading exactly as documented in
+   *  src/actions-exec.ts. The JWKS endpoint override is a plain
+   *  var (absent → GitHub's production JWKS). The apply key is a
+   *  Worker secret — the value of the by-name secret
+   *  pm-aggregator.actions-exec-apply-key, installed at deployment
+   *  (wrangler versions secret put); absent → signed decides
+   *  refuse as unavailable. The alerts intake pair (plain URL var
+   *  + Worker secret holding the by-name
+   *  pm-aggregator.alerts-intake-token) wires the extension-alert
+   *  raise; absent either → no raise. Values are never logged. */
+  ACTIONS_EXEC_JWKS_URL?: string;
+  ACTIONS_EXEC_APPLY_KEY?: string;
+  ACTIONS_EXEC_ALERTS_URL?: string;
+  ACTIONS_EXEC_ALERTS_TOKEN?: string;
   /** The kv blob bucket (#13318): an R2 binding for the blob upload
    * door. Absent → that door fails closed (503). */
   KV_BLOBS?: R2BucketLike;

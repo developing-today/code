@@ -57,6 +57,17 @@ import {
   type QueueStore,
   type TaskRow,
 } from "./queue-store.ts";
+import { executeActionsExecVerb, type ActionsExecEnv } from "./actions-exec.ts";
+import type { ActionsExecStore } from "./actions-exec-store.ts";
+
+/** The actions-exec family's wiring on the queue door (#18230):
+ * its own session store (D1 tables beside the queue's) plus the
+ * engine environment. Absent = the actions-exec seat verbs refuse
+ * with a named exit-4 envelope. */
+export interface QueueActionsExec {
+  store: ActionsExecStore;
+  env: ActionsExecEnv;
+}
 
 export interface QueueEnv {
   /** Service clock, epoch seconds (the native broker's clock). */
@@ -65,6 +76,8 @@ export interface QueueEnv {
   /** Credential-resolved tenancy binding; stamped into event
    * detail as claim provenance. Null for the native facade. */
   bindingId: string | null;
+  /** The actions-exec family (#18230), when this door serves it. */
+  actionsExec?: QueueActionsExec;
 }
 
 export function nativeQueueEnv(nowEpoch: () => number): QueueEnv {
@@ -5320,6 +5333,22 @@ export const QUEUE_VERBS = [
   "reprioritize",
   "quarantine-recheck",
   "time-recheck",
+  // #18230: the actions-exec seat family — the session verbs of
+  // the fleet Actions exec engine (#13774), ported in
+  // src/actions-exec.ts over the D1 session store. The agent verbs
+  // (register/poll/io/result) are NOT queue verbs: the runner
+  // calls them on the public door at the Worker root
+  // (src/routes/actions-exec.ts), where the seat pointed its
+  // broker_url at dispatch. Close is dual-sided and lives in both
+  // surfaces.
+  "actions-exec-open",
+  "actions-exec-bind",
+  "actions-exec-command",
+  "actions-exec-stream",
+  "actions-exec-renew",
+  "actions-exec-extend-request",
+  "actions-exec-extend-decide",
+  "actions-exec-close",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -5425,6 +5454,26 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbQuarantineRecheck(store, env, req);
       case "time-recheck":
         return await verbTimeRecheck(store, env, req);
+      case "actions-exec-open":
+      case "actions-exec-bind":
+      case "actions-exec-command":
+      case "actions-exec-stream":
+      case "actions-exec-renew":
+      case "actions-exec-extend-request":
+      case "actions-exec-extend-decide":
+      case "actions-exec-close": {
+        if (!env.actionsExec) {
+          return { ok: false, exit: 4, error: "actions-exec is not configured on this door" };
+        }
+        // Broker parity: `_oidc_jwt` is injected by the door from
+        // the agent's header on the public surface only; a seat
+        // body never carries one (the native broker strips it the
+        // same way), so a smuggled value cannot turn a seat close
+        // into an agent close or vice versa.
+        const clean: Req = { ...req };
+        delete clean["_oidc_jwt"];
+        return await executeActionsExecVerb(env.actionsExec.store, env.actionsExec.env, verb, clean);
+      }
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }
