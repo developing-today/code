@@ -208,7 +208,7 @@
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
+      "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
       "lastDeployedCommit": "ca2bac970c7793afed4f66a70ee1f05a4e5ee738"
     },
     {

@@ -22,6 +22,8 @@ class ColdStoreAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("workflow_call:", shared)
         self.assertIn("worker:\n        description:", shared)
         self.assertIn("        required: true\n        type: string", shared)
+        self.assertIn("inputs.worker || (github.event_name == 'push' && 'fleet-hosted')", shared)
+        self.assertIn("inputs.operation || (github.event_name == 'push' && 'deploy')", shared)
         self.assertIn('cold-store-rehydrator)', shared)
         self.assertIn('build="npm test && npm run build"', shared)
         self.assertIn('version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"', shared)
