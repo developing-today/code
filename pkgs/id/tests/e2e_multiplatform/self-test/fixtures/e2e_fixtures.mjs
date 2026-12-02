@@ -2400,7 +2400,16 @@ export async function startE2eServiceServer({
         sendJson(res, 400, { ok: false, error: 'verb_not_drawable' });
         return;
       }
-      if (focus === 'jira-priv-42' && json.viewer !== 'authorized-member') {
+      const focusDoc = coreGraphDocs.get(focus);
+      const isDeniedDoc = focus === 'jira-priv-42'
+        ? json.viewer !== 'authorized-member'
+        : Boolean(
+          focusDoc
+            && focusDoc.object_policy !== 'public'
+            && focusDoc.owner !== json.viewer
+            && !(Array.isArray(focusDoc.object_policy) && focusDoc.object_policy.includes(json.viewer)),
+        );
+      if (isDeniedDoc) {
         if (defects.distinguishD5NotFoundVsDenied) {
           sendJson(res, 403, { ok: false, error: 'private_access_denied' });
           return;
@@ -2506,6 +2515,9 @@ export async function startE2eServiceServer({
         sendJson(res, 409, { ok: false, error: 'dag_cycle_detected' });
         return;
       }
+      if (!jiraEdges.some(([u, v]) => u === from && v === to)) {
+        jiraEdges.push([from, to]);
+      }
       sendJson(res, 200, { ok: true, linked: [from, to] });
       return;
     }
@@ -2519,6 +2531,7 @@ export async function startE2eServiceServer({
         }
         cur = mindMapParent.get(cur) ?? null;
       }
+      mindMapParent.set(json.node, json.new_parent);
       sendJson(res, 200, { ok: true, node: json.node, parent: json.new_parent });
       return;
     }
@@ -2772,9 +2785,15 @@ export async function startE2eServiceServer({
       sendJson(res, 200, { ok: true, accepted: true, mime: claimed, byte_length: bytes.length });
       return;
     }
+    if (req.method === 'POST' && urlPath.startsWith('/api/media/captions/')) {
+      const capId = urlPath.slice('/api/media/captions/'.length);
+      const { json } = await readJsonBody(req);
+      sendJson(res, 201, { ok: true, id: capId, owner: String(json.owner || 'alice') });
+      return;
+    }
     if (req.method === 'GET' && urlPath.startsWith('/api/media/captions/')) {
-      const viewer = parsedUrl.searchParams.get('viewer') || 'authorized';
-      if (viewer === 'unauthorized') {
+      const viewer = parsedUrl.searchParams.get('viewer') || 'anon';
+      if (viewer === 'unauthorized' || viewer === 'anon') {
         sendJson(res, 403, { ok: false, error: 'transcript_unavailable' });
         return;
       }
@@ -2828,8 +2847,45 @@ export async function startE2eServiceServer({
       });
       return;
     }
+    if (req.method === 'POST' && urlPath === '/api/instagram/feed') {
+      const { json } = await readJsonBody(req);
+      const id = String(json.id || `ig-post-${instagramPosts.length + 1}`);
+      const post = {
+        id,
+        author: String(json.author || 'alice'),
+        album_nest: String(json.album_nest || ''),
+        media_ref: json.media_ref ?? null,
+        caption: String(json.caption || ''),
+        replies: Array.isArray(json.replies) ? json.replies : [],
+      };
+      const idx = instagramPosts.findIndex((p) => p.id === id);
+      if (idx >= 0) instagramPosts[idx] = post;
+      else instagramPosts.push(post);
+      sendJson(res, 200, { ok: true, post });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/instagram/feed/reply') {
+      const { json } = await readJsonBody(req);
+      const target = instagramPosts.find((p) => p.id === json.post_id);
+      if (!target) {
+        sendJson(res, 404, { ok: false, error: 'post_not_found' });
+        return;
+      }
+      const reply = {
+        id: String(json.id || `ig-reply-${(target.replies?.length || 0) + 1}`),
+        verb: 'reply',
+        source_app: String(json.source_app || 'instagram'),
+        author: String(json.author || 'anon'),
+        body: String(json.body || ''),
+      };
+      target.replies = Array.isArray(target.replies) ? [...target.replies, reply] : [reply];
+      sendJson(res, 200, { ok: true, post_id: json.post_id, reply });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/instagram/feed') {
-      sendJson(res, 200, { ok: true, posts: instagramPosts });
+      const nest = parsedUrl.searchParams.get('album_nest');
+      const posts = nest ? instagramPosts.filter((p) => p.album_nest === nest) : instagramPosts;
+      sendJson(res, 200, { ok: true, posts });
       return;
     }
     if (req.method === 'POST' && urlPath === '/api/instagram/attach') {

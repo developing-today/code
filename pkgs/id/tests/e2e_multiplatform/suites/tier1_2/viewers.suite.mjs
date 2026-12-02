@@ -7,6 +7,32 @@ import {
   requireEndpoint,
 } from '../../lib/targets.mjs';
 
+const D5_GRAPH_DATASET = {
+  objects: [
+    { id: 'obj-root', kind: 'note', label: 'Root Design Note', author: 'alice', created_claim: '2026-11-01T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-root-v2', kind: 'note', label: 'Root Design Note v2', author: 'alice', created_claim: '2026-11-02T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-hijack', kind: 'note', label: 'Unauthorized Supersede Attempt', author: 'mallory', created_claim: '2026-11-03T10:00:00Z', readable_by: ['alice', 'bob', 'mallory'] },
+    { id: 'obj-reply-1', kind: 'note', label: 'Peer Review Comment', author: 'bob', created_claim: '2026-11-04T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-quote-1', kind: 'note', label: 'Spec Excerpt', author: 'alice', created_claim: '2026-11-05T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-embed-1', kind: 'note', label: 'Embedded Diagram', author: 'bob', created_claim: '2026-11-06T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-child-2', kind: 'note', label: 'Second-Hop Detail', author: 'alice', created_claim: '2026-11-07T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-container', kind: 'folder', label: 'Workspace Container', author: 'alice', created_claim: '2026-10-20T10:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'obj-private', kind: 'note', label: 'Top Secret Private Note', author: 'alice', created_claim: '2026-11-08T10:00:00Z', readable_by: ['alice'] },
+  ],
+  links: [
+    { id: 'lnk-sup-valid', verb: 'supersede', source: 'obj-root-v2', target: 'obj-root', author: 'alice', created_claim: '2026-11-02T10:01:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-sup-bad', verb: 'supersede', source: 'obj-hijack', target: 'obj-root', author: 'mallory', created_claim: '2026-11-03T10:01:00Z', readable_by: ['alice', 'bob', 'mallory'] },
+    { id: 'lnk-reply', verb: 'reply', source: 'obj-reply-1', target: 'obj-root', author: 'bob', created_claim: '2026-11-04T10:01:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-quote', verb: 'quote', source: 'obj-root', target: 'obj-quote-1', author: 'alice', created_claim: '2026-11-05T10:01:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-embed', verb: 'embed', source: 'obj-root', target: 'obj-embed-1', author: 'bob', created_claim: '2026-11-06T10:01:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-mention-cross', verb: 'mention', source: 'obj-reply-1', target: 'obj-quote-1', author: 'bob', created_claim: '2026-11-06T12:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-hop2', verb: 'reply', source: 'obj-child-2', target: 'obj-reply-1', author: 'alice', created_claim: '2026-11-07T10:01:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-nest', verb: 'nest', source: 'obj-root', target: 'obj-container', author: 'alice', created_claim: '2026-11-01T10:05:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-unknown-verb', verb: 'teleport_future', source: 'obj-reply-1', target: 'obj-embed-1', author: 'alice', created_claim: '2026-11-07T11:00:00Z', readable_by: ['alice', 'bob'] },
+    { id: 'lnk-priv', verb: 'mention', source: 'obj-root', target: 'obj-private', author: 'alice', created_claim: '2026-11-08T10:01:00Z', readable_by: ['alice'] },
+  ],
+};
+
 function zipCrc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -609,6 +635,12 @@ export function getTests() {
         const baseUrl = requireEndpoint(ctx, 'viewersHttp');
         const tuiCmd = requireStdioCmd(ctx, 'viewers_graph_tui');
 
+        const seedRes = await safeHttp(ctx, `${baseUrl}/api/graph/dataset`, {
+          method: 'POST',
+          body: { ...D5_GRAPH_DATASET, replace: true },
+        });
+        ctx.assert.assertEqual(seedRes.status, 200, 'D5 dataset seed HTTP 200');
+
         const frameRes = await safeHttp(ctx, `${baseUrl}/api/graph/frame`, {
           method: 'POST',
           body: { viewer: 'bob', focus: 'obj-root', radius: 2, budget: 50 },
@@ -1196,6 +1228,12 @@ export function getTests() {
       async run(ctx) {
         requireAppTarget(ctx, 'graph-explorer');
         const baseUrl = requireEndpoint(ctx, 'viewersHttp');
+
+        const seedRes = await safeHttp(ctx, `${baseUrl}/api/graph/dataset`, {
+          method: 'POST',
+          body: { ...D5_GRAPH_DATASET, replace: true },
+        });
+        ctx.assert.assertEqual(seedRes.status, 200, 'D5 dataset seed HTTP 200');
 
         // 1. Unreadable private focus vs nonexistent focus MUST return BYTE-IDENTICAL focus_unavailable
         const rPriv = await safeHttp(ctx, `${baseUrl}/api/graph/frame`, {

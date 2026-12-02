@@ -541,11 +541,25 @@ export function getTests() {
         ctx.assert.assertEqual(syncedDraft.data.content, obs.data.body, 'J4 synced draft content must match Obsidian body');
 
         // 2. Jira Kanban blocks DAG cycle rejection & Mind Map reparent cycle rejection
-        const jiraCycle = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: 'JIRA-3', to: 'JIRA-1' });
+        const j4Jira1 = `JIRA-1-${j4Nonce}`;
+        const j4Jira2 = `JIRA-2-${j4Nonce}`;
+        const j4Jira3 = `JIRA-3-${j4Nonce}`;
+        const jl1 = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira1, to: j4Jira2 });
+        ctx.assert.assertEqual(jl1.status, 200, 'Jira edge 1->2 created');
+        const jl2 = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira2, to: j4Jira3 });
+        ctx.assert.assertEqual(jl2.status, 200, 'Jira edge 2->3 created');
+        const jiraCycle = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira3, to: j4Jira1 });
         ctx.assert.assertEqual(jiraCycle.status, 409, 'Jira blocks DAG cycle MUST be rejected');
         ctx.assert.assertEqual(jiraCycle.data.error, 'dag_cycle_detected', 'Expected dag_cycle_detected');
 
-        const mmCycle = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: 'node-a', new_parent: 'node-b' });
+        const j4Root = `root-${j4Nonce}`;
+        const j4NodeA = `node-a-${j4Nonce}`;
+        const j4NodeB = `node-b-${j4Nonce}`;
+        const mm1 = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeA, new_parent: j4Root });
+        ctx.assert.assertEqual(mm1.status, 200, 'Mind Map parent link nodeA->root created');
+        const mm2 = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeB, new_parent: j4NodeA });
+        ctx.assert.assertEqual(mm2.status, 200, 'Mind Map parent link nodeB->nodeA created');
+        const mmCycle = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeA, new_parent: j4NodeB });
         ctx.assert.assertEqual(mmCycle.status, 409, 'Mind Map cycle reparent MUST be rejected');
         ctx.assert.assertEqual(mmCycle.data.error, 'mindmap_cycle_detected', 'Expected mindmap_cycle_detected');
 
@@ -569,7 +583,7 @@ export function getTests() {
         });
         const d2Out = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(j4NoteId)}&viewer=outsider`);
         ctx.assert.assertDeepEqual(d2Out.data.transclusions[0], { state: 'unavailable' }, 'D2 private transclusion must leak zero metadata');
-        const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
+        const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: j4TargetId, viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
         ctx.assert.assertEqual(qPriv.status, qMiss.status, 'D5 HTTP status must coalesce identically');
         ctx.assert.assertEqual(qPriv.text, qMiss.text, 'D5 unreadable private vs nonexistent MUST coalesce byte-identically');
@@ -798,7 +812,14 @@ export function getTests() {
         ctx.assert.assertEqual(badPng.status, 415, 'Spoofed HTML-as-PNG must be rejected');
 
         // 4. WebVTT captions without audio device + unauthorized transcript withholding + real Kitty APC sanitization (EC-6)
-        const vtt = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?audioDevice=none`, { timeoutMs: 5000 });
+        const j6CapSeed = await postJson(ctx, baseUrl, '/api/media/captions/clip-1', {
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: ['alice', 'bob'],
+          webvtt: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nJ6 Caption Track\n\n00:00:02.000 --> 00:00:04.000\nGraceful degradation when audio device is unavailable.\n',
+        });
+        ctx.assert.assertEqual(j6CapSeed.status, 201, 'J6 WebVTT caption upload must return 201');
+        const vtt = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?viewer=alice&audioDevice=none`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(vtt.status, 200, 'Authorized WebVTT captions must succeed without audio device');
         ctx.assert.assertIncludes(vtt.text, '00:00:02.000 --> 00:00:04.000', 'WebVTT cue required');
         const unauthVtt = await getJson(ctx, baseUrl, '/api/media/captions/clip-1?viewer=unauthorized');
@@ -833,7 +854,22 @@ export function getTests() {
         ctx.assert.assertNotIncludes(ladder.data.rendered_text, '_Ga=T', 'J6 raw Kitty APC payload must be stripped');
 
         // 5. Instagram album + cross-app reply comments + D3 §5 unauthorized attach refusal (EC-6)
-        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed');
+        const j6Post = await postJson(ctx, baseUrl, '/api/instagram/feed', {
+          id: 'ig-post-j6',
+          author: 'alice',
+          album_nest: 'nest-travel-album',
+          media_ref: { mime: 'image/png', width: 1, height: 1 },
+          caption: 'Sunset over the lake',
+        });
+        ctx.assert.assertEqual(j6Post.status, 200, 'J6 Instagram feed post must succeed');
+        const j6Reply = await postJson(ctx, baseUrl, '/api/instagram/feed/reply', {
+          post_id: 'ig-post-j6',
+          source_app: 'irc',
+          author: 'bob',
+          body: 'Great shot from #general!',
+        });
+        ctx.assert.assertEqual(j6Reply.status, 200, 'J6 Instagram cross-app reply must succeed');
+        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed?album_nest=nest-travel-album');
         ctx.assert.assertEqual(feed.data.posts[0]?.album_nest, 'nest-travel-album', 'Instagram nest album present');
         ctx.assert.assert(feed.data.posts[0]?.replies?.length >= 1, 'Cross-app chat reply comment present');
         const attachDenied = await postJson(ctx, baseUrl, '/api/instagram/attach', {

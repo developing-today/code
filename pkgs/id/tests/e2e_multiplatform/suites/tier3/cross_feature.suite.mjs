@@ -571,6 +571,24 @@ export function getTests() {
         ctx.assert.assertEqual(authRes.data.embedder_revoked_unaffected, true, 'Server derives embedder_revoked_unaffected from real revocation state');
 
         // 2. D5 Graph Explorer focus_unavailable coalescence (unreadable private === nonexistent byte-for-byte)
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: 'jira-priv-42',
+          title: 'Private Security Incident #42',
+          body: 'Rotate keys.',
+          owner: 'security-ops',
+          actor: 'security-ops',
+          area: 'area:security-ops',
+          object_policy: ['authorized-member'],
+          managers: ['security-ops'],
+        });
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: 'pub-focus',
+          title: 'Root Note',
+          body: 'Public graph focus note',
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: 'public',
+        });
         const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
         ctx.assert.assertEqual(qPriv.status, qMiss.status, 'Private and nonexistent focus must return identical HTTP status');
@@ -1348,7 +1366,16 @@ export function getTests() {
         ctx.assert.assertEqual(spoofUp.data.error, 'mime_magic_mismatch', 'Expected mime_magic_mismatch');
 
         // 3. WebVTT captions without audio device + unauthorized withholding
-        const vttResp = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?audioDevice=none`, { timeoutMs: 5000 });
+        const capSeed = await postJson(ctx, baseUrl, '/api/media/captions/clip-1', {
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: ['alice', 'bob'],
+          webvtt: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nID Media Caption Track\n\n00:00:02.000 --> 00:00:04.000\nGraceful degradation when audio device is unavailable.\n',
+        });
+        ctx.assert.assertEqual(capSeed.status, 201, 'WebVTT caption creation must return 201');
+        const anonVtt = await getJson(ctx, baseUrl, '/api/media/captions/clip-1?audioDevice=none');
+        ctx.assert.assertEqual(anonVtt.status, 403, 'Unauthenticated transcript must fail closed');
+        const vttResp = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?viewer=alice&audioDevice=none`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(vttResp.status, 200, 'WebVTT endpoint must succeed without audio device');
         ctx.assert.assert(vttResp.text.startsWith('WEBVTT'), 'WebVTT must start with WEBVTT header');
         ctx.assert.assertIncludes(vttResp.text, '00:00:02.000 --> 00:00:04.000', 'WebVTT cue timestamp formatting required');
@@ -1356,7 +1383,22 @@ export function getTests() {
         ctx.assert.assertEqual(unauthVtt.status, 403, 'Unauthorized transcript must be withheld');
 
         // 4. Instagram cross-app feed, D3 §5 anti-exfiltration & safe terminal ladder (real Kitty APC stripping)
-        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed');
+        const igPost = await postJson(ctx, baseUrl, '/api/instagram/feed', {
+          id: 'ig-post-1',
+          author: 'alice',
+          album_nest: 'nest-travel-album',
+          media_ref: { mime: 'image/png', width: 1, height: 1 },
+          caption: 'Sunset over the lake',
+        });
+        ctx.assert.assertEqual(igPost.status, 200, 'Instagram feed post creation must succeed');
+        const igReply = await postJson(ctx, baseUrl, '/api/instagram/feed/reply', {
+          post_id: 'ig-post-1',
+          source_app: 'irc',
+          author: 'bob',
+          body: 'Great shot from #general!',
+        });
+        ctx.assert.assertEqual(igReply.status, 200, 'Instagram cross-app reply creation must succeed');
+        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed?album_nest=nest-travel-album');
         ctx.assert.assertEqual(feed.status, 200, 'Instagram feed must return 200');
         ctx.assert.assertEqual(feed.data.posts[0]?.album_nest, 'nest-travel-album', 'Instagram album must use nest projection');
         ctx.assert.assertEqual(feed.data.posts[0]?.replies?.[0]?.source_app, 'irc', 'Cross-app reply badge preserved');
@@ -1695,7 +1737,20 @@ export function getTests() {
         const baseUrl = resolveHttpBase(ctx);
         const docId = `doc-t313-${crypto.randomUUID().slice(0, 8)}`;
 
-        // 1. Talk Page post pinned to v1 BEFORE document advances to v2
+        // 1. Create Core Graph doc with multi-parent nests + pinned snapshot, then Talk Page post pinned to v1 BEFORE advancing to v2
+        const cgCreate = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: docId,
+          title: 'Core Graph Document',
+          body: 'Initial Cobweb source paragraph',
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: 'public',
+          version: 'v1',
+          nests: ['nest-research', 'nest-inbox'],
+          pinned_snapshot_body: 'Initial Cobweb source paragraph',
+        });
+        ctx.assert.assertEqual(cgCreate.status, 200, 'Core Graph doc creation must succeed');
+
         const posted = await postJson(ctx, baseUrl, '/api/talk/post', {
           object_id: docId,
           pinned_version: 'v1',
@@ -1708,6 +1763,7 @@ export function getTests() {
         // Advance Core Graph doc to v2 -> Cobweb live updates, snapshot stays pinned, Talk post keeps v1 pin!
         await postJson(ctx, baseUrl, '/api/core-graph/edit', {
           id: docId,
+          actor: 'alice',
           version: 'v2',
           body: 'Updated Cobweb live paragraph v2',
         });
