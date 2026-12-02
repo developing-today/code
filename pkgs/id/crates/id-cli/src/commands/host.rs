@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use id_worlds::host::{
-    Census, HostFile, Supervisor, WakeMode, WorldInspection, census_of, inspect_world,
-    settings_body, snapshot_settings_body,
+    ArchiveProposal, Census, HostFile, Supervisor, WakeMode, WorldInspection, archive_proposals,
+    census_of, inspect_world, settings_body, snapshot_settings_body,
 };
 use id_worlds::host_snapshots::{SnapshotPolicy, parse_duration_secs};
 
@@ -144,6 +144,12 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             json,
         } => import_act(&root, &file, &source, actor, json).await,
         HostCommand::Drill { root, world, json } => drill_act(&root, &world, json).await,
+        HostCommand::DrillStatus {
+            root,
+            world,
+            max_age,
+            json,
+        } => drill_status_act(&root, world.as_deref(), &max_age, json),
         HostCommand::Snapshots {
             root,
             world,
@@ -165,6 +171,21 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&census)?);
             } else {
                 print!("{}", census_lines(&census, &file));
+            }
+            Ok(())
+        }
+        HostCommand::ProposeArchive {
+            root,
+            asleep_bytes,
+            json,
+        } => {
+            let file = HostFile::read_or_rebuild(&root)
+                .with_context(|| format!("reading data root {}", root.display()))?;
+            let proposals = archive_proposals(&census_of(&root, &file), &file, asleep_bytes);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&proposals)?);
+            } else {
+                print!("{}", proposal_lines(&proposals, asleep_bytes));
             }
             Ok(())
         }
@@ -451,6 +472,64 @@ fn drill_line(report: &id_worlds::host_drill::DrillReport) -> String {
     )
 }
 
+/// Print the missing-success alarm for `root` (one world, or every world
+/// the host file records) and fail when any of them is stale, naming the
+/// stale worlds. Reads only; never runs a drill.
+fn drill_status_act(
+    root: &std::path::Path,
+    world: Option<&str>,
+    max_age: &str,
+    json: bool,
+) -> Result<()> {
+    let max_age_secs = parse_duration_secs(max_age).context("--max-age")?;
+    let now = id_worlds::host_drill::now_secs();
+    let statuses = id_worlds::host_drill::drill_status(root, world, now, max_age_secs)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&statuses)?);
+    } else {
+        for status in &statuses {
+            print!("{}", drill_status_line(status, now));
+        }
+    }
+    let stale: Vec<&str> = statuses
+        .iter()
+        .filter(|status| !status.fresh)
+        .map(|status| status.world.as_str())
+        .collect();
+    if stale.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "no passing restore drill within {max_age} for: {}",
+            stale.join(", ")
+        )
+    }
+}
+
+/// `drill-status <world> <fresh|stale> last-pass=<age|never>
+/// last-attempt=<age|never>[ <pass|fail>]`, ages as whole seconds before
+/// `now` (`0s` for a record stamped after `now`).
+fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -> String {
+    let age = |at: Option<u64>| {
+        at.map_or_else(
+            || "never".to_owned(),
+            |at| format!("{}s", now.saturating_sub(at)),
+        )
+    };
+    let verdict = if status.fresh { "fresh" } else { "stale" };
+    let outcome = match status.last_attempt_outcome {
+        Some(id_worlds::host_drill::DrillOutcome::Pass) => " pass",
+        Some(id_worlds::host_drill::DrillOutcome::Fail) => " fail",
+        None => "",
+    };
+    format!(
+        "drill-status {} {verdict} last-pass={} last-attempt={}{outcome}\n",
+        status.world,
+        age(status.last_pass_at_secs),
+        age(status.last_attempt_at_secs),
+    )
+}
+
 /// A per-world setting an operator changes (#10694).
 #[derive(Clone, Copy, Debug)]
 enum Setting {
@@ -479,6 +558,46 @@ fn run_limits_line(seen: &WorldInspection) -> String {
         limits.native_memory_bytes,
         limits.total_memory_bytes
     )
+}
+
+/// What the world may send off the host (#13748): `egress none` when
+/// no fetch host is listed, as on a host-mode data root.
+fn egress_line(egress: &id_worlds::host::WorldEgress) -> String {
+    if egress.http_fetch_hosts.is_empty() {
+        return "egress none: no outbound fetch host".to_owned();
+    }
+    format!(
+        "egress hosts={} fetches-per-window={} window-ms={} request-url-bytes={} \
+         response-bytes={}",
+        egress.http_fetch_hosts.join(","),
+        egress.fetches_per_window,
+        egress.window_ms,
+        egress.request_url_bytes,
+        egress.response_bytes
+    )
+}
+
+/// One line per proposed archive, then what to do about them.
+fn proposal_lines(proposals: &[ArchiveProposal], budget: u64) -> String {
+    if proposals.is_empty() {
+        return format!("asleep storage is within {budget} bytes: nothing to propose\n");
+    }
+    let mut out = String::new();
+    for proposal in proposals {
+        let changed = proposal
+            .changed_at_secs
+            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+        let _ = writeln!(
+            out,
+            "propose archive {} bytes={} changed={changed}",
+            proposal.name, proposal.bytes
+        );
+    }
+    let _ = writeln!(
+        out,
+        "nothing is archived until you run `id host archive` for each"
+    );
+    out
 }
 
 /// `off`, or a whole number of bytes.
@@ -759,6 +878,7 @@ fn inspection_lines(seen: &WorldInspection) -> String {
         ceilings.total_memory_bytes
     );
     let _ = writeln!(out, "{}", run_limits_line(seen));
+    let _ = writeln!(out, "{}", egress_line(&seen.egress));
     let missing = if seen.storage.missing {
         " (directory missing)"
     } else {
@@ -899,6 +1019,34 @@ mod tests {
         );
         assert!(text.contains(" ops from asleep\n"), "{text}");
         assert!(text.contains("\nrun-limits unknown\n"), "{text}");
+        assert!(
+            text.contains("\negress none: no outbound fetch host\n"),
+            "{text}"
+        );
+        assert_eq!(
+            proposal_lines(&[], 10),
+            "asleep storage is within 10 bytes: nothing to propose\n"
+        );
+        let proposed = proposal_lines(
+            &[ArchiveProposal {
+                name: "old".to_owned(),
+                bytes: 40,
+                changed_at_secs: None,
+            }],
+            10,
+        );
+        assert_eq!(
+            proposed,
+            "propose archive old bytes=40 changed=never\n\
+             nothing is archived until you run `id host archive` for each\n"
+        );
+        let mut listed = seen.egress.clone();
+        listed.http_fetch_hosts = vec!["api.example".to_owned()];
+        assert_eq!(
+            egress_line(&listed),
+            "egress hosts=api.example fetches-per-window=10 window-ms=60000 \
+             request-url-bytes=2048 response-bytes=32768"
+        );
         let alpha = inspection_lines(&inspect_world(root.path(), &file, "alpha").unwrap());
         assert!(alpha.contains("history none\n"), "{alpha}");
         assert!(alpha.contains("\nrecovery none\n"), "{alpha}");
@@ -1229,6 +1377,31 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, vec![".drills.jsonl".to_owned(), "w".to_owned()]);
+
+        // The missing-success alarm (#13744 slice 2) reads that record:
+        // fresh inside the window, stale past it, and an unknown world is
+        // refused rather than reported.
+        let drilled_at = 1_700_000_001;
+        let fresh = host_drill::drill_status(root.path(), None, drilled_at + 60, 3_600).unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert!(fresh[0].fresh);
+        assert_eq!(fresh[0].last_pass_at_secs, Some(drilled_at));
+        let stale =
+            host_drill::drill_status(root.path(), Some("w"), drilled_at + 3_601, 3_600).unwrap();
+        assert!(!stale[0].fresh);
+        assert_eq!(
+            drill_status_line(&stale[0], drilled_at + 3_601),
+            "drill-status w stale last-pass=3601s last-attempt=3601s pass\n"
+        );
+        assert!(host_drill::drill_status(root.path(), Some("nope"), drilled_at, 60).is_err());
+
+        // The command fails on a stale world, naming it, and passes when
+        // the window covers the pass. It never adds a file.
+        let error = drill_status_act(root.path(), None, "7d", false).unwrap_err();
+        assert!(format!("{error:#}").contains(": w"), "got {error:#}");
+        drill_status_act(root.path(), Some("w"), "100000d", true).unwrap();
+        assert!(drill_status_act(root.path(), None, "soon", false).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
     #[test]

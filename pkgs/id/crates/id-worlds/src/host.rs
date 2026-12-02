@@ -693,6 +693,72 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     census
 }
 
+/// One asleep world an operator could archive to ease storage pressure
+/// (#13748). A proposal changes nothing: archiving stays an operator act.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ArchiveProposal {
+    /// World name.
+    pub name: String,
+    /// What the world holds against asleep capacity, snapshots included.
+    pub bytes: u64,
+    /// When its state last changed (Unix seconds), if it ever did.
+    pub changed_at_secs: Option<u64>,
+}
+
+/// Storage-pressure archive proposals (#13748).
+///
+/// The asleep worlds whose archiving would bring asleep storage within
+/// `asleep_budget_bytes`, least recently changed first. Under F1
+/// automation never archives, so these are only proposals for an
+/// operator to act on with `id host archive`; pinned worlds and worlds
+/// whose directory is missing are never proposed. Empty when asleep
+/// storage is within the budget.
+pub fn archive_proposals(
+    census: &Census,
+    file: &HostFile,
+    asleep_budget_bytes: u64,
+) -> Vec<ArchiveProposal> {
+    let held = |row: &WorldCensus| {
+        row.journal_bytes
+            .saturating_add(row.modules_bytes)
+            .saturating_add(row.other_bytes)
+            .saturating_add(row.snapshot_bytes)
+    };
+    let mut asleep: u64 = census
+        .worlds
+        .iter()
+        .filter(|row| row.state == LifecycleState::Asleep)
+        .map(held)
+        .fold(0, u64::saturating_add);
+    let mut candidates: Vec<ArchiveProposal> = census
+        .worlds
+        .iter()
+        .filter(|row| row.state == LifecycleState::Asleep && !row.missing)
+        .filter_map(|row| {
+            let record = file.worlds.get(&row.name)?;
+            (!record.pinned).then(|| ArchiveProposal {
+                name: row.name.clone(),
+                bytes: held(row),
+                changed_at_secs: record.history.last().map(|change| change.at_secs),
+            })
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        a.changed_at_secs
+            .cmp(&b.changed_at_secs)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let mut proposals = Vec::new();
+    for candidate in candidates {
+        if asleep <= asleep_budget_bytes {
+            break;
+        }
+        asleep = asleep.saturating_sub(candidate.bytes);
+        proposals.push(candidate);
+    }
+    proposals
+}
+
 /// The bytes `root/name` holds on disk, counted as the census counts
 /// them (journal, modules and every other file), or `None` when the
 /// directory cannot be read.
@@ -1313,6 +1379,45 @@ pub struct WorldInspection {
     /// when its journal does not parse or its requested profile cannot
     /// be resolved, which the open would refuse too.
     pub run_limits: Option<WorldRunLimits>,
+    /// What the world may send off the host (#13748).
+    pub egress: WorldEgress,
+}
+
+/// What one hosted world may send off the host (#13748).
+///
+/// A world's only outbound path is the `http.fetch` provider, and one
+/// authority bounds it: the host's fetch allowlist, which a host-mode
+/// data root leaves empty, so a hosted world makes no outbound fetch at
+/// all. Where a host lists hosts, each world is held to the fixed rate
+/// window and request and response caps that the world core checks
+/// before any connection; a fetch over them is refused, and the world
+/// stays live. Session traffic to a world's own clients is not egress.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorldEgress {
+    /// Hosts a fetch may reach; empty means no outbound fetch.
+    pub http_fetch_hosts: Vec<String>,
+    /// Most fetch attempts in one rate window.
+    pub fetches_per_window: u64,
+    /// The rate window, in milliseconds.
+    pub window_ms: u64,
+    /// Largest request URL, in bytes.
+    pub request_url_bytes: u64,
+    /// Largest response body read, in bytes.
+    pub response_bytes: u64,
+}
+
+impl WorldEgress {
+    /// The egress bounds `world` sets.
+    pub fn of(world: &WorldLimits) -> Self {
+        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        Self {
+            http_fetch_hosts: world.http_fetch_hosts.iter().cloned().collect(),
+            fetches_per_window: wide(crate::world_caps::MAX_HTTP_FETCH_BURST),
+            window_ms: crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS,
+            request_url_bytes: wide(crate::world_caps::MAX_HTTP_FETCH_URL_BYTES),
+            response_bytes: wide(crate::world_caps::MAX_HTTP_FETCH_RESPONSE_BYTES),
+        }
+    }
 }
 
 /// The CPU and memory bounds one world runs under (#13748).
@@ -1496,6 +1601,7 @@ pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldIn
         disk_limit_bytes: record.disk_limit_bytes,
         over_disk_limit: check_disk_limit(root, name, record).is_err(),
         run_limits,
+        egress: WorldEgress::of(&host_limits().0),
     })
 }
 
@@ -3125,6 +3231,50 @@ mod tests {
     }
 
     #[test]
+    fn storage_pressure_proposes_archives_and_archives_nothing() {
+        // #13748, F1: storage pressure only proposes archives, least
+        // recently changed first, never a pinned world, and changes nothing.
+        let root = data_root_with(&["old", "new", "pinned", "live"]);
+        for (name, size) in [("old", 40), ("new", 30), ("pinned", 50), ("live", 70)] {
+            std::fs::write(root.path().join(name).join("blob.bin"), vec![0u8; size]).unwrap();
+        }
+        let mut file = HostFile::rebuild(root.path()).unwrap();
+        for (name, at) in [("old", 5), ("new", 9)] {
+            file.worlds
+                .get_mut(name)
+                .unwrap()
+                .history
+                .push(StateChange {
+                    at_secs: at,
+                    actor: actor().to_owned(),
+                    prior: LifecycleState::Live,
+                });
+        }
+        file.set_pinned("pinned", true).unwrap();
+        file.worlds.get_mut("pinned").unwrap().state = LifecycleState::Asleep;
+        file.worlds.get_mut("live").unwrap().state = LifecycleState::Live;
+        let census = census_of(root.path(), &file);
+        let names = |proposals: Vec<ArchiveProposal>| {
+            proposals.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+
+        // Asleep holds 120 bytes; the pinned 50 can never be proposed.
+        assert_eq!(
+            names(archive_proposals(&census, &file, 120)),
+            Vec::<String>::new()
+        );
+        assert_eq!(names(archive_proposals(&census, &file, 100)), ["old"]);
+        let both = archive_proposals(&census, &file, 50);
+        assert_eq!(both[0].bytes, 40);
+        assert_eq!(both[0].changed_at_secs, Some(5));
+        assert_eq!(names(both), ["old", "new"]);
+        // A budget only the pinned world's archive could meet proposes
+        // every other asleep world, and still not the pinned one.
+        assert_eq!(names(archive_proposals(&census, &file, 0)), ["old", "new"]);
+        assert!(!HostFile::path_for(root.path()).exists());
+    }
+
+    #[test]
     fn inspect_reads_cpu_and_memory_limits_from_the_worlds_own_request() {
         // #13748: CPU and memory have one authority, the world's journaled
         // execution profile resolved under the host's ceilings, so inspect
@@ -3168,6 +3318,9 @@ mod tests {
 
         let plain = inspect_world(root.path(), &file, "plain").unwrap();
         assert_eq!(plain.journal.unwrap().execution_profile, None);
+        // A hosted world has no outbound fetch host, so no egress.
+        assert_eq!(plain.egress.http_fetch_hosts, Vec::<String>::new());
+        assert_eq!(plain.egress, WorldEgress::of(&WorldLimits::default()));
         let limits = plain.run_limits.unwrap();
         assert_eq!(limits.total_memory_bytes, hard.total_memory_bytes);
         assert_eq!(limits.native_cpu_seconds, hard.native.cpu_seconds);
