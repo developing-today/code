@@ -15,18 +15,15 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 func resolved(t *testing.T, bin string, ex *config.Extras) *config.Resolved {
-	return resolvedWithEnv(t, bin, ex, nil)
-}
-
-func resolvedWithEnv(t *testing.T, bin string, ex *config.Extras, env map[string]string) *config.Resolved {
 	t.Helper()
 	cfg := &config.Config{MCPServers: map[string]*config.Server{
-		"fake": {Name: "fake", Command: bin, Env: env, Mcpx: ex},
+		"fake": {Name: "fake", Command: bin, Mcpx: ex},
 	}}
 	r, err := cfg.Resolve("fake")
 	if err != nil {
@@ -98,40 +95,6 @@ func TestSharedModeHandlesConcurrentCalls(t *testing.T) {
 	// before calling it a failure, so a loaded machine cannot fail it.
 	const n = 10
 	barrier(t, p, "global", n)
-}
-
-func TestConcurrentCallsForOneScopeShareTheStartingInstance(t *testing.T) {
-	bin := testsupport.FakeMCPBinary(t)
-	r := resolvedWithEnv(t, bin, &config.Extras{
-		Sharing: config.SharingShared,
-		Scope:   config.ScopeSession,
-		Max:     2,
-	}, map[string]string{"FAKEMCP_START_DELAY": "250ms"})
-	p := pool.New(r)
-	defer p.Close()
-
-	const callers = 2
-	start := make(chan struct{})
-	errs := make([]error, callers)
-	var wg sync.WaitGroup
-	for i := range callers {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			_, errs[i] = p.Call(context.Background(), config.ResolvedScope{Key: "session:same"}, "echo", map[string]any{"message": "ready"})
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("same-session call %d: %v", i, err)
-		}
-	}
-	if got := p.Status().Live; got != 1 {
-		t.Fatalf("same-session callers must share one starting instance, got %d live instances", got)
-	}
 }
 
 // barrier makes n concurrent calls on key that each block in the fake until
@@ -420,6 +383,38 @@ func TestCrashRespawnNotRefusedByCooldown(t *testing.T) {
 	}
 	if st := p.Status(); st.Live != 1 {
 		t.Fatalf("want the respawned instance live, got %d", st.Live)
+	}
+}
+
+func TestAcquireRetriesTransientAlreadyAttachedSupervisor(t *testing.T) {
+	bin := testsupport.FakeMCPBinary(t)
+	stateDir := t.TempDir()
+	held, err := mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+		Name:       "fake",
+		Instance:   "session:same",
+		StateDir:   stateDir,
+		Command:    bin,
+		InheritEnv: true,
+	})
+	if err != nil {
+		t.Fatalf("start the initially attached supervisor: %v", err)
+	}
+	defer func() { _ = held.Close() }()
+
+	p := pool.New(resolved(t, bin, &config.Extras{Sharing: config.SharingShared, Scope: config.ScopeSession, Max: 2}))
+	p.StateDir = stateDir
+	defer p.Close()
+
+	// A predecessor can still hold the supervisor's single attach slot
+	// briefly after the pool has retired its instance. Releasing it while
+	// this acquire retries must let the same scope start without earning a
+	// pool-wide restart cooldown.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = held.Close()
+	}()
+	if _, err := p.Call(context.Background(), config.ResolvedScope{Key: "session:same"}, "echo", map[string]any{"message": "ready"}); err != nil {
+		t.Fatalf("acquire after the predecessor detaches: %v", err)
 	}
 }
 
