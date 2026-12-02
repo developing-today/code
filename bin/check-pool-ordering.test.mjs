@@ -148,6 +148,17 @@ test('parseArgs accepts --plans once, with a value, alongside --json and a confi
   assert.throws(() => parseArgs(['--plans', 'a.json', '--plans', 'b.json']), /--plans was given more than once/);
 });
 
+test('parseArgs accepts a single quota-current input', () => {
+  const parsed = parseArgs(['--plans', 'plans.json', '--quota-current', 'current.json']);
+  assert.equal(parsed.quotaCurrentPath, path.resolve('current.json'));
+  assert.throws(() => parseArgs(['--quota-current']), /--quota-current needs a quota-current\.json path/);
+  assert.throws(() => parseArgs(['--quota-current', '--json']), /--quota-current needs a quota-current\.json path/);
+  assert.throws(
+    () => parseArgs(['--quota-current', 'one.json', '--quota-current', 'two.json']),
+    /--quota-current was given more than once/,
+  );
+});
+
 // --- Burn-by-expiry (--plans) -------------------------------------------
 // Oracle: the decided derivation in the checker header — a "calendar"
 // quota window is the calendar period containing now, ending at the
@@ -316,6 +327,61 @@ test('--plans with the config order already matching expiry reports no inversion
     0,
   );
   assert.deepEqual(result.issues, []);
+});
+
+test('fresh quota-current reset instants override calendar estimates and cite their measurements', () => {
+  // Oracle: current readings carry the provider's reset instant. A calendar
+  // estimate must not win when the two disagree; ties use actual reset order.
+  const config = configWithCommandCode();
+  const quotaCurrent = {
+    version: 1,
+    providers: [
+      {
+        providerId: '_claude',
+        state: 'ok',
+        measuredAt: new Date(NOW - 2 * 60_000).toISOString(),
+        windows: [{ name: 'weekly', resetsAt: '2026-11-28T00:00:00.000Z' }],
+      },
+      {
+        providerId: 'command-code',
+        state: 'ok',
+        measuredAt: new Date(NOW - 3 * 60_000).toISOString(),
+        windows: [{ name: 'monthly', resetsAt: '2026-11-27T00:00:00.000Z' }],
+      },
+    ],
+  };
+  const result = inspectPoolOrdering(config, { plans: plansFixture(), quotaCurrent, now: NOW });
+  const summit = result.expiry.summit.passes[0];
+  assert.deepEqual(summit.expiry, {
+    'fable-plan': '2026-11-28T00:00:00.000Z',
+    'cc-plan': '2026-11-27T00:00:00.000Z',
+  });
+  assert.deepEqual(summit.expiryOrder, ['cc-plan', 'fable-plan']);
+  assert.equal(summit.source, 'quota-current');
+  assert.deepEqual(summit.planExpiry, {
+    'fable-plan': '2026-11-30T00:00:00.000Z',
+    'cc-plan': '2026-12-01T00:00:00.000Z',
+  });
+  assert.equal(summit.evidence['cc-plan'][0].measuredAt, new Date(NOW - 3 * 60_000).toISOString());
+  assert.match(result.issues.find((issue) => issue.includes('burn-by-expiry order differs')), /cc-plan/);
+  assert.match(result.notes.join('\n'), /different from plan-store calendar estimate/);
+});
+
+test('stale quota-current measurements remain unknown instead of falling back to a calendar estimate', () => {
+  const staleAt = new Date(NOW - 16 * 60_000).toISOString();
+  const quotaCurrent = {
+    version: 1,
+    providers: [
+      { providerId: '_claude', state: 'ok', measuredAt: staleAt, windows: [{ name: 'weekly', resetsAt: '2026-11-28T00:00:00.000Z' }] },
+      { providerId: 'command-code', state: 'ok', measuredAt: staleAt, windows: [{ name: 'monthly', resetsAt: '2026-11-27T00:00:00.000Z' }] },
+    ],
+  };
+  const result = inspectPoolOrdering(configWithCommandCode(), { plans: plansFixture(), quotaCurrent, now: NOW });
+  const summit = result.expiry.summit.passes[0];
+  assert.deepEqual(summit.expiry, { 'fable-plan': null, 'cc-plan': null });
+  assert.deepEqual(summit.unknown, ['fable-plan', 'cc-plan']);
+  assert.equal(summit.source, 'quota-current');
+  assert.match(result.notes.join('\n'), /no fresh quota-current reset for provider\(s\)/);
 });
 
 test('--plans marks pools with no covering plan unknown and notes the uncovered provider', () => {
