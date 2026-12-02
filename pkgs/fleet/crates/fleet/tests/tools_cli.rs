@@ -677,7 +677,7 @@ fn opencode_session_over_acp() {
     let log = dir.join("acp.log");
     fs::write(
         &agent,
-        "#!/usr/bin/env bash\n\
+        "#!/bin/sh\n\
          [ \"$1\" = acp ] || exit 9\n\
          read -r l1; echo \"$l1\" >> \"$FAKE_ACP_LOG\"\n\
          printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}'\n\
