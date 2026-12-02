@@ -85,12 +85,38 @@ on:
         required: false
         type: string
         default: ""
+  workflow_call:
+    inputs:
+      worker:
+        description: "Worker to release through the shared fail-closed path"
+        required: true
+        type: string
+      operation:
+        description: "deploy this commit, or roll back to an existing version"
+        required: false
+        type: string
+        default: deploy
+      version_id:
+        description: "Rollback only: existing Worker version id"
+        required: false
+        type: string
+        default: ""
+      record_workflow:
+        description: "Workflow filename to write into workers.json"
+        required: false
+        type: string
+        default: cf-worker-versions-release.yml
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: cf-worker-versions-release-${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
+  group: cf-worker-versions-release-${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
   cancel-in-progress: false
 
 jobs:
@@ -134,7 +160,7 @@ jobs:
           esac
 
   release:
-    name: release ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
+    name: release ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
     needs: request-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -166,7 +192,7 @@ jobs:
         id: row
         if: steps.secrets.outputs.ready == 'true'
         env:
-          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
+          WORKER: ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
         run: |
           set -euo pipefail
           # dir | bootstrap/rollback health URL | health marker | exact-version URL
@@ -182,7 +208,7 @@ jobs:
               health_marker='"ok"'
               version_url="https://fleet-hosted.developing-today.workers.dev/version" ;;
             cold-store-rehydrator)
-              dir="pkgs/cold-store-reaper/worker"; build="npm run build"
+              dir="pkgs/cold-store-reaper/worker"; build="npm test && npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"
               health_marker='"ok":true'
               version_url="https://cold-store-rehydrator.developing-today.workers.dev/version" ;;
@@ -245,6 +271,14 @@ jobs:
             chmod +x "$wrangler_bin"
           fi
           echo "WRANGLER_BIN=$wrangler_bin" >> "$GITHUB_ENV"
+      - name: Install cold-store local-proof tools
+        if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'cold-store-rehydrator'
+        run: |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y zstd
+          fi
       - name: Build the Worker bundle
         if: steps.secrets.outputs.ready == 'true' && steps.row.outputs.build != ''
         working-directory: ${{ steps.row.outputs.dir }}
@@ -255,6 +289,7 @@ jobs:
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
           python3 scripts/tests/test_fleet_hosted_auto_release.py
+          python3 scripts/tests/test_cold_store_auto_release.py
       - name: Upload, deploy, and health-gate the version
         id: deploy
         if: steps.secrets.outputs.ready == 'true'
@@ -262,8 +297,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
-          OPERATION: ${{ github.event_name == 'push' && 'deploy' || inputs.operation }}
+          WORKER: ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
+          OPERATION: ${{ inputs.operation || (github.event_name == 'push' && 'deploy') }}
           ROLLBACK_VERSION: ${{ inputs.version_id }}
           HEALTH_URL: ${{ steps.row.outputs.health_url }}
           HEALTH_MARKER: ${{ steps.row.outputs.health_marker }}
@@ -408,6 +443,7 @@ jobs:
           ref: main
       - name: Write, commit, and push the record (push-race retrying, #15041)
         env:
-          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
+          WORKER: ${{ inputs.worker || (github.event_name == 'push' && 'fleet-hosted') }}
           DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+          WORKFLOW: ${{ inputs.record_workflow || 'cf-worker-versions-release.yml' }}
         run: bash .github/scripts/record-worker-deploy.sh

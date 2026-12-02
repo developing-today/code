@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "d32b1da3c2fa36f932bc5a7a6a1a0c14973faef8"
+      "lastDeployedCommit": "6b5961cde6360896a27e0640daddd9824b70b75e"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "34793a5b0505d975b83a36b702a5b3c182c0d925"
+      "lastDeployedCommit": "473ade596a8f157ee70c0dfcef1b17913d5da9c3"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -208,7 +208,7 @@
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
+      "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
       "lastDeployedCommit": "ca2bac970c7793afed4f66a70ee1f05a4e5ee738"
     },
     {
