@@ -96,7 +96,10 @@ pub enum Capability {
     /// #10391 pass 2): session key lifecycle + stamping first
     /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
     /// as later slices of the same design. Full only.
-    Id,
+    Id,    /// The pass-1 tool adapters (design #10390 slice S1): the
+    /// `opencode`, `openchamber` and `mcpx` domains and the
+    /// `endpoint`/`raw` verbs of `id`. Full only.
+    Tools,
 }
 
 impl Capability {
