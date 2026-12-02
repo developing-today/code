@@ -238,8 +238,22 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// What the Jaccard rescore did to the fused pool, for the trace.
+///
+/// `fused` is the pool in fusion order with fusion scores, taken
+/// before the rescore reordered it; `depth` is how many of its
+/// leading entries were rescored.
+#[derive(Debug, Clone)]
+pub struct RescoreTrace {
+    /// The fused pool before the rescore, in fusion order.
+    pub fused: Vec<FusedEntry>,
+    /// The number of leading fused entries the rescore touched.
+    pub depth: usize,
+}
+
 /// Assemble one `atlas-query-trace/v1` record. `ranked` is the
-/// full fused pool (every entrant, in fusion order); `served`
+/// full pool in its final order (every entrant); `rescore` carries
+/// the pre-rescore fusion order when a rescore ran; `served`
 /// lists the chunk ids actually rendered, in rendered order —
 /// entrants not in `served` are recorded with `served: false`
 /// and no final rank. `shard_id` names the single logical shard
@@ -255,10 +269,21 @@ pub fn build_trace_record(
     shard_id: &str,
     pools: &BranchPools,
     ranked: &[FusedEntry],
+    rescore: Option<&RescoreTrace>,
     vec_dist: &HashMap<i64, Option<f64>>,
     details: &HashMap<i64, ChunkDetail>,
     served: &[i64],
 ) -> Json {
+    // Fusion rank and score per entrant. Without a rescore the
+    // final order is the fusion order; with one, the snapshot
+    // taken before the rescore is the fusion record.
+    let fusion: HashMap<i64, (usize, f64)> = rescore
+        .map_or(ranked, |r| r.fused.as_slice())
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.chunk_id, (i + 1, e.score)))
+        .collect();
+    let rescore_depth = rescore.map_or(0, |r| r.depth);
     let fts_rank: HashMap<i64, usize> = pools
         .fts
         .iter()
@@ -311,20 +336,30 @@ pub fn build_trace_record(
                 "score": shard_score.map(Json::from).unwrap_or(Json::Null),
             }),
         );
+        let (fusion_rank, fusion_score) =
+            fusion.get(&e.chunk_id).copied().unwrap_or((i + 1, e.score));
         stages.insert(
             "merge".into(),
             json!({
-                "rank_after_fusion": i + 1,
-                "fusion_score": round6(e.score),
+                "rank_after_fusion": fusion_rank,
+                "fusion_score": round6(fusion_score),
                 "rank_sources": e.rank_sources_json(),
             }),
         );
-        // No rescore stage exists in the pipeline yet (design
-        // weights.rescore is "none"); recorded explicitly.
-        stages.insert(
-            "rescore".into(),
-            json!({"applied": false, "kind": "none", "score": Json::Null}),
-        );
+        // The Jaccard rescore (#5733) touches only the first
+        // `depth` fused entrants; its final score is >= 1.0 exactly
+        // when the entrant landed in the near-exact tier.
+        let rescore_stage = if fusion_rank <= rescore_depth {
+            json!({
+                "applied": true,
+                "kind": "jaccard",
+                "score": round6(e.score),
+                "near_exact": e.score >= 1.0,
+            })
+        } else {
+            json!({"applied": false, "kind": "none", "score": Json::Null})
+        };
+        stages.insert("rescore".into(), rescore_stage);
         let final_rank = served_rank.get(&e.chunk_id);
         stages.insert(
             "final".into(),
@@ -395,7 +430,7 @@ pub fn build_trace_record(
         json!({
             "fts": opts.parameters.fts_weight,
             "vector": opts.parameters.vector_weight,
-            "rescore": "none",
+            "rescore": if opts.parameters.jaccard_depth > 0 { "jaccard" } else { "none" },
         }),
     );
     parameters.insert(
@@ -461,7 +496,7 @@ pub fn build_trace_record(
         json!({
             "per_shard": Json::Object(per_shard),
             "merged": ranked.len(),
-            "rescored": 0,
+            "rescored": rescore_depth,
             "served": served.len(),
         }),
     );
@@ -531,6 +566,7 @@ mod tests {
             "turso",
             &pools,
             &ranked,
+            None,
             &HashMap::new(),
             &HashMap::new(),
             &[1, 2],

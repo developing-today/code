@@ -10,7 +10,7 @@
   "fts_multiplier": 1.0,
   "vector_multiplier": 1.0,
   "jaccard_depth": 0,
-  "jaccard_threshold": 0.0,
+  "jaccard_threshold": 0.6,
   "rrf_k": 10,
   "planner_enabled": false,
   "spell_enabled": false,
