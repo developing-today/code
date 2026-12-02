@@ -2098,7 +2098,9 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             };
             let gallery = gallery.clone();
             let registry = (!registry_lists.is_empty()).then(|| {
-                Arc::new(id_web::registry::RegistryService::new(registry_lists.clone()))
+                Arc::new(id_web::registry::RegistryService::new(
+                    registry_lists.clone(),
+                ))
             });
             let (web_routers, surface) = id_web::web_routers_with_surface(
                 store_handle.clone(),
