@@ -454,3 +454,320 @@ fn subprograms_pick_a_path_and_leave_the_base_alone() {
     assert_eq!(v["subprogram"]["field"], "homepage");
     assert_eq!(v["subprogram"]["path"], "/");
 }
+
+#[test]
+fn opencode_typed_commands_plan_and_send_one_request() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let dir = scratch("typed");
+
+    let out = fleet(&dir, &["opencode", "session", "--help"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("fleet opencode session prompt"),
+        "{}",
+        stdout(&out)
+    );
+    let out = fleet(&dir, &["opencode", "--help"], &[]);
+    assert!(
+        stdout(&out).contains("Commands: endpoint, raw, session, model, generate, media"),
+        "{}",
+        stdout(&out)
+    );
+
+    // Dry run: standard-local base, typed path, no body.
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "session",
+            "list",
+            "--limit",
+            "3",
+            "--search",
+            "a b",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("GET http://127.0.0.1:13420/api/session?limit=3&search=a%20b\n"),
+        "{}",
+        stdout(&out)
+    );
+
+    // Refusals exit 2 before anything is read or sent.
+    for (args, needle) in [
+        (
+            &["opencode", "session", "get", "../x", "--dry-run"][..],
+            "session id must be",
+        ),
+        (
+            &["opencode", "session", "active", "--via", "acp"][..],
+            "not available over ACP",
+        ),
+        (
+            &[
+                "opencode",
+                "session",
+                "list",
+                "--endpoint",
+                "http://example.com",
+                "--no-auth",
+            ][..],
+            "--allow-remote",
+        ),
+        (&["opencode", "chat"][..], "endpoint, raw, session, model"),
+    ] {
+        let out = fleet(&dir, args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(stderr(&out).contains(needle), "{args:?}: {}", stderr(&out));
+    }
+
+    // Live: a prompt goes out as one JSON POST with the Basic credential.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut headers = Vec::new();
+        let mut length = 0usize;
+        loop {
+            let mut h = String::new();
+            reader.read_line(&mut h).unwrap();
+            if h == "\r\n" {
+                break;
+            }
+            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            headers.push(h.trim_end().to_ascii_lowercase());
+        }
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body).unwrap();
+        let reply = br#"{"data":{"id":"msg_1"}}"#;
+        let mut out = stream;
+        write!(
+            out,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            reply.len()
+        )
+        .unwrap();
+        out.write_all(reply).unwrap();
+        (line, headers, body)
+    });
+    fs::write(dir.join("oc.json"), r#"{"password":"pw"}"#).unwrap();
+    let base = format!("http://127.0.0.1:{port}");
+    let auth_file = dir.join("oc.json");
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "session",
+            "prompt",
+            "ses_1",
+            "--text",
+            "hello",
+            "--no-resume",
+            "--endpoint",
+            &base,
+        ],
+        &[("OPENCODE_AUTH_FILE", auth_file.to_str().unwrap())],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), r#"{"data":{"id":"msg_1"}}"#);
+    let (line, headers, body) = server.join().unwrap();
+    assert_eq!(line, "POST /api/session/ses_1/prompt HTTP/1.1\r\n");
+    assert!(
+        headers
+            .iter()
+            .any(|h| h == "content-type: application/json"),
+        "{headers:?}"
+    );
+    assert!(
+        headers
+            .iter()
+            .any(|h| h.starts_with("authorization: basic ")),
+        "{headers:?}"
+    );
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body, serde_json::json!({"text": "hello", "resume": false}));
+    assert!(!stderr(&out).contains("pw\""), "{}", stderr(&out));
+}
+
+#[test]
+fn opencode_generate_and_media_dry_runs() {
+    let dir = scratch("generate");
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "generate",
+            "text",
+            "--prompt",
+            "hi",
+            "--model",
+            "p/m",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with("POST http://127.0.0.1:13420/api/experimental/generate/text\n"),
+        "{text}"
+    );
+    assert!(text.contains("(application/json)"), "{text}");
+    assert!(!text.contains("hi"), "the body is never printed: {text}");
+
+    fs::write(
+        dir.join("q.json"),
+        r#"{"model":{"providerID":"p","id":"m"},"input":[],"questions":[]}"#,
+    )
+    .unwrap();
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "generate",
+            "decisions",
+            "--request-file",
+            "q.json",
+            "--no-auth",
+            "--dry-run",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out)
+            .starts_with("POST http://127.0.0.1:13420/api/experimental/generate/decisions\n")
+    );
+
+    let hash = "0".repeat(64);
+    let out = fleet(
+        &dir,
+        &["opencode", "media", "get", &hash, "--no-auth", "--dry-run"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with(&format!(
+        "GET http://127.0.0.1:13420/api/experimental/media/{hash}\n"
+    )));
+
+    let out = fleet(&dir, &["opencode", "media", "get", "abc"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("64 lowercase hex"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn opencode_session_over_acp() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("acp");
+    let agent = dir.join("fake-opencode");
+    let log = dir.join("acp.log");
+    fs::write(
+        &agent,
+        "#!/usr/bin/env bash\n\
+         [ \"$1\" = acp ] || exit 9\n\
+         read -r l1; echo \"$l1\" >> \"$FAKE_ACP_LOG\"\n\
+         printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}'\n\
+         read -r l2; echo \"$l2\" >> \"$FAKE_ACP_LOG\"\n\
+         printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"ses_fake\"}}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let agent_path = agent.to_str().unwrap().to_string();
+    let log_path = log.to_str().unwrap().to_string();
+    let envs = [
+        ("FLEET_OPENCODE_ACP_COMMAND", agent_path.as_str()),
+        ("FAKE_ACP_LOG", log_path.as_str()),
+    ];
+
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "session",
+            "create",
+            "--via",
+            "acp",
+            "--directory",
+            "/tmp/w",
+        ],
+        &envs,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "{\"sessionId\":\"ses_fake\"}\n");
+    let sent = fs::read_to_string(&log).unwrap();
+    let lines: Vec<serde_json::Value> = sent
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["method"], "initialize");
+    assert_eq!(lines[1]["method"], "session/new");
+    assert_eq!(lines[1]["params"]["cwd"], "/tmp/w");
+
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "session",
+            "prompt",
+            "ses_1",
+            "--text",
+            "private words",
+            "--via",
+            "acp",
+            "--dry-run",
+        ],
+        &envs,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with(&format!("ACP {agent_path} acp\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("session/prompt ses_1 text: 13 bytes"),
+        "{text}"
+    );
+    assert!(!text.contains("private"), "{text}");
+
+    for (args, needle) in [
+        (
+            &["opencode", "session", "list", "--via", "acp"][..],
+            "not available over ACP",
+        ),
+        (
+            &[
+                "opencode",
+                "session",
+                "create",
+                "--via",
+                "acp",
+                "--endpoint",
+                "http://127.0.0.1:1",
+            ][..],
+            "apply to --via rest",
+        ),
+        (
+            &["opencode", "session", "active", "--acp-command", "x"][..],
+            "applies to --via acp only",
+        ),
+    ] {
+        let out = fleet(&dir, args, &envs);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert!(stderr(&out).contains(needle), "{args:?}: {}", stderr(&out));
+    }
+}

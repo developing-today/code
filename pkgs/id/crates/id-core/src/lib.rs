@@ -89,6 +89,7 @@ pub mod tuple;
 pub mod typed_value;
 mod unicode;
 pub use unicode::is_format_char;
+pub mod vfs_location;
 pub mod waiting;
 pub mod world_definition;
 pub mod world_key_status;

@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
+pub mod federated_delete;
 pub mod feed_cursor;
 pub mod navigation;
 pub mod navigation_wire;

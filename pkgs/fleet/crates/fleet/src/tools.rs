@@ -49,6 +49,8 @@ use base64::Engine;
 
 use fleet_config::{Config, Pass1Tool, SubprogramField, ToolEndpointConfig};
 
+mod opencode;
+
 /// Exit code for a successful command.
 const EXIT_OK: i32 = 0;
 /// Exit code for a request that reached the target but did not succeed
@@ -223,6 +225,9 @@ pub struct RawRequest {
     pub url: String,
     pub body: Vec<u8>,
     pub auth: Option<AuthHeader>,
+    /// `Content-Type` for the body. Raw mode sends none (the body is
+    /// passed through as supplied); typed commands send JSON.
+    pub content_type: Option<&'static str>,
 }
 
 impl std::fmt::Debug for RawRequest {
@@ -232,6 +237,7 @@ impl std::fmt::Debug for RawRequest {
             .field("url", &self.url)
             .field("body_len", &self.body.len())
             .field("auth", &self.auth)
+            .field("content_type", &self.content_type)
             .finish()
     }
 }
@@ -433,6 +439,7 @@ pub fn build_raw_request(
         url: format!("{base}{path}"),
         body,
         auth: None,
+        content_type: None,
     })
 }
 
@@ -454,6 +461,11 @@ fn usage(tool: Pass1Tool) -> String {
         Pass1Tool::Mcpx => format!(
             "Bearer from {MCPX_BEARER_ENV} when it is set, nothing otherwise\n(the mcpx client's own rule; --no-auth skips it)."
         ),
+    };
+    let typed = if tool == Pass1Tool::OpenCode {
+        "\n\nTyped commands (#10390 S4): fleet opencode session|model|generate|media, see\n'fleet opencode session --help'."
+    } else {
+        ""
     };
     let admin = if tool == Pass1Tool::Id {
         " [--admin]"
@@ -483,7 +495,7 @@ fleet config: its path, or with --subprogram-field homepage or
 unique-id-path that field. A subprogram never changes the base endpoint,
 and --raw-path wins over it when both are given. A non-loopback target needs --allow-remote.
 The body is never printed or logged; --dry-run shows method, URL, the
-credential source and body length only.",
+credential source and body length only.{typed}",
         env = tool.endpoint_env(),
     )
 }
@@ -515,8 +527,13 @@ pub fn run(config: &Config, tool: Pass1Tool, args: &[String]) -> i32 {
         return EXIT_USAGE;
     };
     let rest = &args[1..];
+    let typed = tool == Pass1Tool::OpenCode && opencode::is_family(verb);
     if rest.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
-        println!("{}", usage(tool));
+        if typed {
+            println!("{}", opencode::usage());
+        } else {
+            println!("{}", usage(tool));
+        }
         return EXIT_OK;
     }
     let env = std::env::var(tool.endpoint_env()).ok();
@@ -524,6 +541,11 @@ pub fn run(config: &Config, tool: Pass1Tool, args: &[String]) -> i32 {
     let result = match verb {
         "endpoint" => cmd_endpoint(tool, rest, section, env.as_deref()),
         "raw" => cmd_raw(tool, rest, section, env.as_deref()),
+        family if typed => opencode::cmd(family, rest, section, env.as_deref()),
+        other if tool == Pass1Tool::OpenCode => Err(format!(
+            "unrecognized command '{other}' (endpoint, raw, {})",
+            opencode::FAMILIES.join(", ")
+        )),
         other => Err(format!("unrecognized command '{other}' (endpoint, raw)")),
     };
     match result {
@@ -654,8 +676,12 @@ pub fn describe(request: &RawRequest, source: Source) -> String {
         Some(a) => format!("{} ({})", a.name, a.source),
         None => "none".to_string(),
     };
+    let content_type = request
+        .content_type
+        .map(|c| format!(" ({c})"))
+        .unwrap_or_default();
     format!(
-        "{} {}\nsource: {}\nauth: {auth}\nbody: {} bytes",
+        "{} {}\nsource: {}\nauth: {auth}\nbody: {} bytes{content_type}",
         request.method,
         request.url,
         source.as_str(),
@@ -789,6 +815,9 @@ pub fn send_request(request: &RawRequest) -> Result<(u16, Vec<u8>), String> {
         .uri(request.url.as_str());
     if let Some(auth) = &request.auth {
         builder = builder.header(auth.name, auth.value.as_str());
+    }
+    if let Some(content_type) = request.content_type {
+        builder = builder.header("content-type", content_type);
     }
     let http_request = builder
         .body(request.body.clone())

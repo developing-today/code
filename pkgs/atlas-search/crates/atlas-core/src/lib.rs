@@ -165,8 +165,8 @@ pub use join::{
 };
 pub use local::LocalBackend;
 pub use manifest::{
-    LoadedManifest, Manifest, ManifestRow, ManifestSource, builtin_manifest, load_manifest,
-    parse_manifest_rows,
+    GenericLabel, LoadedManifest, Manifest, ManifestRow, ManifestSource, builtin_manifest,
+    load_manifest, manifest_publish_stmts, parse_manifest_rows, publish_manifest_local,
 };
 pub use occurrences::{ChunkOccurrence, lookup_by_hash};
 pub use owner_inventory::{
