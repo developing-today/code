@@ -98,6 +98,67 @@ checks cases that carry an `expected_kdl` file, so the case passes
 vacuously; the divergence is recorded here rather than hidden by
 removing the case.)
 
+## Fork changes (Packet B, #5753): canonical JSON
+
+`src/canonical.rs` (additive) converts between KDL 2.0 text and the
+canonical JSON fixed by the #5906 contract
+(`doc/2026-11-08_decision_id5906_kdl_json_contract.md`):
+`kdl_to_canonical_json`, `canonical_json_to_kdl`, `canonicalize_json`,
+and `KdlDocument::to_canonical_json` / `from_canonical_json`.
+
+- Envelope `{"kdl":2,"nodes":[...]}`; nodes `{name, type|types, args,
+  props, propTypes, children, childrenType|childrenTypes}` with empty
+  parts omitted; values plain where JSON is exact, `{"$int":"…"}` past
+  ±(2^53−1), `{"$float":"…"}` for `-0`, `inf`, `-inf`, `nan`; an
+  annotated value is `{"type"|"types":…, "value":…}`.
+- Canonical bytes per #5906 §3.6: compact, keys sorted by code point,
+  minimal string escaping (`"`, `\`, controls as `\u00XX`), integral
+  floats keep `.0`, one trailing newline. No serde_json dependency: a
+  small strict JSON reader and writer live in the module.
+- A leading `kdlx` declaration becomes `"$kdlx"` (#5753 decision
+  record Q2) and is written back as the first node. A document that
+  uses extensions without declaring them gets a synthesized
+  `"$kdlx"` (#5906 I11), so its KDL rendering gains the declaration
+  the lint asks for; that is the one structural normalisation.
+- Refusals, each a `CanonicalError`: KDL parse errors, malformed JSON
+  (including a repeated object key), any key or shape outside the
+  contract, `"kdl"` other than 2, a repeated property key, an
+  annotated empty children block, and a first node named `kdlx` that
+  is not a plain declaration.
+- Spelling choice: the property-key sidecar is #5906's `"propTypes"`.
+  The #5753 decision record (Q3) names `"@key-annotations"` for the
+  same slot in the document rendering; #5906 is the canonical JSON
+  contract, so its name is used. Renaming is a one-line change if the
+  records are reconciled the other way.
+
+`src/value.rs` fix: the string writer now escapes the code points the
+v2 grammar forbids literally (`U+0000–0008`, `U+000E–001F`, bidi
+controls, `U+FEFF`) and the newlines a single-line string cannot hold
+(`U+000B`, `U+0085`, `U+2028`, `U+2029`) as `\u{…}`. Upstream wrote
+them raw, producing text its own parser rejects.
+
+`src/v2_parser.rs` fixes: signed integers (decimal, hex, octal,
+binary) put the sign into the digit string before conversion, so the
+whole range parses; upstream parsed the magnitude then negated it, so
+`i128::MIN`, which the writer emits, did not read back. Floats check
+their digit runs as text instead of building an `i128`, so a mantissa,
+fraction or exponent longer than 39 digits is no longer refused.
+
+Tests: `tests/fork_canonical.rs` runs the #5906 §6 corpus in
+`tests/canonical/` (`round_trip/` with golden JSON, `normalise/`,
+`reject/` named by the expected error), the in-tree KDL files, and
+property tests over 1,500 seeded generated documents (fixed point,
+idempotence, Tier A facts through JSON and through KDL text, the
+extension marker).
+
+## Known Packet B limits
+
+- **KDL 2 only.** `"kdl":1` is refused and KDL input is parsed as
+  2.0; `pkgs/mappy/migrations/limit.kdl` predates 2.0 and is reported
+  as skipped by the in-tree test.
+- **Not yet here:** the YAML and XML renderings (#5906 §4) and the
+  triple stream (#5907) are later slices.
+
 ## Known Packet A limits
 
 - **v1 surface is spec-only.** v1 documents parse through the

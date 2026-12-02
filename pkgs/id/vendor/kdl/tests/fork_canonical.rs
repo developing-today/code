@@ -341,7 +341,7 @@ fn gen_value(r: &mut Rng) -> KdlValue {
 
 fn gen_annotations(r: &mut Rng) -> Vec<KdlIdentifier> {
     let n = match r.below(6) {
-        0 | 1 | 2 => 0,
+        0..=2 => 0,
         3 | 4 => 1,
         _ => 2 + r.below(2),
     };
