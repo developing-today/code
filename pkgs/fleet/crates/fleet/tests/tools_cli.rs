@@ -345,7 +345,7 @@ fn subprograms_pick_a_path_and_leave_the_base_alone() {
         dir.join("fleet.toml"),
         "[opencode]\nendpoint = \"http://127.0.0.1:4096\"\n\n\
          [opencode.subprograms.sessions]\npath = \"/session\"\n\
-         homepage = \"/\"\nunique-id-path = \"/session/{id}\"\n\n\
+         homepage = \"/\"\nunique_id_path = \"/session/{id}\"\n\n\
          [opencode.subprograms.bare]\nhomepage = \"/docs\"\n",
     )
     .unwrap();

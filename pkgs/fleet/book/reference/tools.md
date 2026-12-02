@@ -74,12 +74,12 @@ endpoint = "http://127.0.0.1:4096"
 [opencode.subprograms.sessions]
 path = "/session"
 homepage = "/"
-unique-id-path = "/session/{id}"
+unique_id_path = "/session/{id}"
 ```
 
 `fleet opencode raw --subprogram sessions` sends to the base followed
 by that subprogram's `path`. `--subprogram-field homepage` or
-`unique-id-path` picks the other field instead. The value is used
+`unique-id-path` picks the other field (`unique_id_path` in the file) instead. The value is used
 exactly as written; a placeholder such as `{id}` is not filled in.
 
 A subprogram never changes the base endpoint, which is resolved as
