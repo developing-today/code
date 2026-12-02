@@ -2015,6 +2015,162 @@ mod tests {
     }
 
     #[test]
+    fn broker_leaf_renews_locally_while_secret_serving_is_unavailable() {
+        // Oracle (BT-5, M4): a CSR-issued secrets-broker leaf renews
+        // through fleet-cert's explicit local signer path while this
+        // broker has never served a successful refresh. The broker's
+        // /health and /secret routes remain unavailable before and
+        // after the renewal; no broker HTTP or BWS path participates.
+        use fleet_cert::algorithm::AlgorithmId;
+        use fleet_cert::bundle::load_bundle;
+        use fleet_cert::engine;
+        use fleet_cert::graph::CrossSigningMode;
+        use fleet_cert::model::{
+            IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, LeafRenewRequest,
+            RootCreateRequest, SignerSource,
+        };
+        use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+
+        let ts = |s: &str| Rfc3339::parse(s).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!(
+            "fleet-secrets-bt5-m4-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // The empty state models the secret-serving leg being unavailable:
+        // no successful refresh has populated this broker.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = None;
+        assert_eq!(handle_request(&state, "tok", "GET", "/health", None).0, 503);
+        assert_eq!(
+            handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok")).0,
+            503
+        );
+
+        let root_dir = tmp.join("roots");
+        engine::create_root_set(
+            &RootCreateRequest {
+                organization: "Test Org A LLC".into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.join("base-issuer");
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr = rcgen::CertificateParams::new(Vec::<String>::new())
+            .unwrap()
+            .serialize_request(&host_key)
+            .unwrap();
+        let csr_path = tmp.join("secrets-broker.csr.pem");
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+        let leaf_dir = tmp.join("secrets-broker-leaf");
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts("2026-11-01T00:00:00Z"),
+                not_after: CalendarDuration::days(90)
+                    .add_to(ts("2026-11-01T00:00:00Z"))
+                    .unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+        let before = load_bundle(&leaf_dir).unwrap();
+        assert_eq!(before.manifest.key_location, "host-local");
+        assert!(
+            before
+                .manifest
+                .files
+                .iter()
+                .all(|f| f.visibility != "private")
+        );
+        assert!(!leaf_dir.join("private").exists());
+
+        // This is the same local fleet-cert operation the host invokes
+        // directly. The explicit signer is the local Base issuer bundle;
+        // the secrets broker has no serving state or credential input.
+        let renewed_dir = tmp.join("secrets-broker-leaf-r2");
+        let renewed = engine::renew_leaf(
+            &LeafRenewRequest {
+                leaf_bundle: leaf_dir,
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                not_before: ts("2026-12-01T00:00:00Z"),
+                not_after: ts("2027-03-01T00:00:00Z"),
+                allow_key_reuse: true,
+            },
+            &renewed_dir,
+        )
+        .unwrap();
+        assert_eq!(renewed.revision, 2);
+        assert_eq!(renewed.key_location, "host-local");
+        assert!(renewed.files.iter().all(|f| f.visibility != "private"));
+        assert_eq!(
+            renewed.predecessor.as_deref(),
+            Some(before.manifest.bundle_id.as_str())
+        );
+        assert!(!renewed_dir.join("private").exists());
+
+        // Renewal did not start or populate the secrets-serving path.
+        assert_eq!(handle_request(&state, "tok", "GET", "/health", None).0, 503);
+        assert_eq!(
+            handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok")).0,
+            503
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn health_reports_serving_only_after_a_successful_refresh() {
         // oracle (#10868): a live process whose refresh never
         // succeeded (stripped PATH, bws unspawnable) is not serving,
