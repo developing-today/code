@@ -463,7 +463,7 @@ fn usage(tool: Pass1Tool) -> String {
         ),
     };
     let typed = if tool == Pass1Tool::OpenCode {
-        "\n\nTyped commands (#10390 S4a): fleet opencode session|model, see\n'fleet opencode session --help'."
+        "\n\nTyped commands (#10390 S4): fleet opencode session|model|generate|media, see\n'fleet opencode session --help'."
     } else {
         ""
     };

@@ -94,18 +94,40 @@ own `[<tool>.subprograms]` table.
 each to a route of OpenCode's HTTP API, with the same endpoint
 resolution, remote opt-in, credentials and `--dry-run` as raw mode:
 
-| Command                                       | Request                                          |
-| --------------------------------------------- | ------------------------------------------------ |
-| `session list [--limit N] [--search T] …`     | `GET /api/session`                               |
-| `session get ID`                              | `GET /api/session/ID`                            |
-| `session active`                              | `GET /api/session/active`                        |
-| `session messages ID [--limit N] [--order …]` | `GET /api/session/ID/message`                    |
-| `session message ID MSG`                      | `GET /api/session/ID/message/MSG`                |
-| `session create [--title T] [--directory D]`  | `POST /api/session` with a JSON body             |
-| `session prompt ID --text T [--no-resume]`    | `POST /api/session/ID/prompt` with `{"text": …}` |
-| `session interrupt ID [--force] [--resume]`   | `POST /api/session/ID/interrupt`                 |
-| `model list [--directory D] [--type T]…`      | `GET /api/model`                                 |
-| `model default [--directory D]`               | `GET /api/model/default`                         |
+| Command                                       | Request                                              |
+| --------------------------------------------- | ---------------------------------------------------- |
+| `session list [--limit N] [--search T] …`     | `GET /api/session`                                   |
+| `session get ID`                              | `GET /api/session/ID`                                |
+| `session active`                              | `GET /api/session/active`                            |
+| `session messages ID [--limit N] [--order …]` | `GET /api/session/ID/message`                        |
+| `session message ID MSG`                      | `GET /api/session/ID/message/MSG`                    |
+| `session create [--title T] [--directory D]`  | `POST /api/session` with a JSON body                 |
+| `session prompt ID --text T [--no-resume]`    | `POST /api/session/ID/prompt` with `{"text": …}`     |
+| `session interrupt ID [--force] [--resume]`   | `POST /api/session/ID/interrupt`                     |
+| `session forms ID`                            | `GET /api/session/ID/form`                           |
+| `session form ID FORM`                        | `GET /api/session/ID/form/FORM`                      |
+| `session form-reply ID FORM --reply-file F`   | `POST /api/session/ID/form/FORM/reply` with F's JSON |
+| `session form-cancel ID FORM [--message M]`   | `DELETE /api/session/ID/form/FORM`                   |
+| `session log ID [--after SEQ]`                | `GET /api/experimental/session/ID/log`               |
+| `model list [--directory D] [--type T]…`      | `GET /api/model`                                     |
+| `model default [--directory D]`               | `GET /api/model/default`                             |
+
+`fleet opencode generate` and `fleet opencode media` reach OpenCode's
+experimental one-shot routes:
+
+| Command                                                  | Request                                                   |
+| -------------------------------------------------------- | --------------------------------------------------------- |
+| `generate text --prompt T [--model P/M]`                 | `POST /api/experimental/generate/text`                    |
+| `generate image --model P/M --prompt T [--n N] …`        | `POST /api/experimental/generate/image`                   |
+| `generate video --model P/M --prompt T [--duration S] …` | `POST /api/experimental/generate/video`                   |
+| `generate video-get ID`                                  | `GET /api/experimental/generate/video/ID`                 |
+| `generate decisions --request-file F`                    | `POST /api/experimental/generate/decisions` with F's JSON |
+| `media get SHA256`                                       | `GET /api/experimental/media/SHA256`, bytes to stdout     |
+
+`--model` takes `provider/model` or `provider/model#variant`, read as
+OpenCode reads a model reference. A decisions request has nested
+inputs and questions, so it comes from a file (`-` for stdin) that must
+hold a JSON object.
 
 The response body is printed exactly as received. Ids may contain only
 letters, digits, `_` and `-`, so an id can never add a path segment or
@@ -113,10 +135,28 @@ a query; query values are percent-encoded. `session prompt` returns
 once the message is queued, not when the agent replies; read the reply
 with `session messages`.
 
-`--via rest` is the default and only wired transport. ACP carries the
-same session family over another transport and comes in a later
-slice; `--via acp` is refused before anything is read or sent. Routes
-without a typed command stay reachable through `fleet opencode raw`.
+`--via rest` is the default. `--via acp` carries `session create` and
+`session prompt` over the Agent Client Protocol instead: fleet starts
+`opencode acp` locally (or `--acp-command PROGRAM`, or
+`FLEET_OPENCODE_ACP_COMMAND`, started as `PROGRAM acp`) and speaks
+JSON-RPC to it on stdin and stdout.
+
+- `session create --via acp [--directory DIR]` sends `initialize` and
+  `session/new` and prints the result, which holds the new session id.
+- `session prompt ID --text T --via acp` sends `initialize`,
+  `session/load` and `session/prompt`. Each `session/update` of the
+  turn is printed as one JSON line, then the result with its
+  `stopReason`. History replayed by the load is not printed.
+- Fleet offers the agent no file-system or terminal capability. It
+  answers a permission request with `cancelled` and any other agent
+  request with "method not found", noting each on stderr.
+- Every other command, `--endpoint`, `--allow-remote` and
+  `--no-resume` stay on `--via rest`, and are refused with `--via acp`.
+  `--dry-run` shows the child and the method sequence, never the
+  prompt text.
+
+Routes without a typed command stay reachable through
+`fleet opencode raw`.
 
 ## Credentials
 
