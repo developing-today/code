@@ -39,6 +39,7 @@ Full HTML pages in the main router:
 | GET    | `/settings`                               | Settings page.                                                                                                                |
 | GET    | `/peers`                                  | Discovered peers page.                                                                                                        |
 | GET    | `/blocks`                                 | Operator block-list page.                                                                                                     |
+| GET    | `/talk/threads`                           | A group's thread resolutions and change proposals, read-only (#7849).                                                         |
 | GET    | `/groups`                                 | Groups page.                                                                                                                  |
 | GET    | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                              |
 | GET    | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                               |

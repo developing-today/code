@@ -171,18 +171,30 @@ let
     echo "pm-wait-for-dns: region1.v2.argotunnel.com unresolvable after 180s; starting anyway" >&2
   '';
 
+  # The origin socket units the watchdog repairs when they enter the
+  # failed state (#17145): only the ones this host actually enables,
+  # mirroring the WantedBy gates on systemd.user.sockets below.
+  originSockets =
+    lib.optional cfg.projectorSocketActivation "pm-projector.socket"
+    ++ lib.optionals cfg.aggregatorSocketActivation [
+      "pm-aggregator.socket"
+      "pm-aggregator-freshness.socket"
+    ]
+    ++ lib.optional cfg.dispatchSocketActivation "pm-dispatch.socket";
+
   # The watchdog script and its rationale live in
   # pm-tunnel-watchdog.sh (#6992 /ready signal, #18494 end-to-end
   # signal); pm-tunnel-watchdog.test.sh exercises it with stubs.
   tunnelWatchdog = pkgs.writeShellScript "pm-tunnel-watchdog" (
     lib.replaceStrings
-      [ "@curl@" "@systemctl@" "@readyUrl@" "@edgeUrl@" "@edgeCurlConfig@" ]
+      [ "@curl@" "@systemctl@" "@readyUrl@" "@edgeUrl@" "@edgeCurlConfig@" "@originSockets@" ]
       [
         "${pkgs.curl}/bin/curl"
         "/run/current-system/sw/bin/systemctl"
         "http://127.0.0.1:${toString tunnelMetricsPort}/ready"
         cfg.tunnelWatchdogEdgeUrl
         cfg.tunnelWatchdogEdgeCurlConfig
+        (lib.concatStringsSep " " originSockets)
       ]
       (builtins.readFile ./pm-tunnel-watchdog.sh)
   );
@@ -776,7 +788,7 @@ in
 
         pm-tunnel-watchdog = {
           Unit = {
-            Description = "pm-tunnel watchdog — restart pm-tunnel when its edge connections stay down or unroutable (#6992, #18494)";
+            Description = "pm-tunnel watchdog — restart pm-tunnel when its edge connections stay down or unroutable, and restart a failed origin socket (#6992, #18494, #17145)";
             After = [ "pm-tunnel.service" ];
           };
           Service = {

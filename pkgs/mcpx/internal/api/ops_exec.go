@@ -136,7 +136,7 @@ const execOptionsSchema = `{"type":"object","properties":{
 "ns":{"type":"array","items":{"type":"string"},"description":"restrict the generated client to these namespaces"},
 "args":{"type":"array","items":{"type":"string"},"description":"arguments handed to the script"},
 "export":{"type":"string","description":"call this exported function instead of the default one"},
-"typecheck":{"type":"string","enum":["off","types","strict","on"],"description":"check the program before running it; on is a legacy alias for types; default from settings"},
+"typecheck":{"type":"string","enum":["off","syntax","types","strict","on"],"description":"check the program before running it: syntax parses it with the selected runtime and checks no types; on is a legacy alias for types; default from settings"},
 "checkOnError":{"type":"string","enum":["fail","warn","run"],"description":"what to do when script checking finds an error; default from settings"},
 "checkOnUnsupported":{"type":"string","enum":["skip","warn","switch"],"description":"what to do when the selected runtime cannot check; switch uses Deno only as the checker; default from settings"},
 "checkJs":{"type":"boolean","description":"validate JavaScript scripts with // @ts-check and their .d.ts declarations; false suppresses JavaScript checking; default true"},

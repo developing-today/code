@@ -13,6 +13,7 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check.py
     python3 -I apps/id-graph-poc/check_transclusion.py
     python3 -I apps/id-graph-poc/check_core_app.py
+    python3 -I apps/id-graph-poc/check_terminal.py
 
 ## What it shows
 
@@ -68,3 +69,29 @@ Gaps found, for the owning designs:
   shows an embedded note's thread as a D5 reply frame around it.
 - **Hosting:** local-only, as PoC 2 decided. The web view is a static page;
   WASM and the interactive renderer are later slices.
+
+## Slice 3b: the terminal renderer
+
+`terminal.py` draws the same thread in a terminal, on the surface D5 slice 3
+(`slice-3-kitty.md`) picks from what the terminal confirmed:
+
+- **No terminal** (a pipe, or no probe answered): the floor as plain lines,
+  with no escape bytes.
+- **A terminal without confirmed Kitty graphics** (tmux without passthrough,
+  a refused PNG query, no synchronized output, unknown cell size): the floor
+  on the alternate screen, with D5's named fallback reason.
+- **Kitty graphics confirmed:** one PNG at the pane's pixel size, drawn here
+  on D5's web projection, placed under the text, with labels in the cells
+  beside each dot. A mouse report goes through D5's SGR parser and hit test
+  on the same points, so a click names the node under it.
+
+Labels are sanitised with D5 slice 4's rule, so a title carrying escape
+sequences or bidi controls reaches the terminal as plain text. Every mode the
+renderer turns on is turned off by `teardown`, and the picture is freed.
+
+    python3 -I apps/id-graph-poc/terminal.py --profile kitty
+
+The profile names are D5 slice 3's. The renderer does not run the terminal
+probes itself; a profile stands in for their answers, and a pipe always gets
+lines. Running the probes, live hover overlays and focus transitions are
+later slices.

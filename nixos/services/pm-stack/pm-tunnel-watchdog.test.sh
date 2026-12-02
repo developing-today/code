@@ -62,9 +62,23 @@ esac
 exit 99
 STUB
 
+# The systemctl stub answers `is-failed` from $FAILED_UNITS_FILE (one
+# unit per line) and logs it to $ISFAILED_LOG; every other call
+# (restart, reset-failed) goes to $RESTART_LOG. A restart of a socket
+# also clears it from the failed list, like systemd would.
 cat >"$work/stubbin/systemctl" <<'STUB'
 #!/usr/bin/env bash
+if [[ $2 == is-failed ]]; then
+  unit="${*: -1}"
+  echo "$unit" >>"$ISFAILED_LOG"
+  grep -qxF "$unit" "$FAILED_UNITS_FILE" 2>/dev/null
+  exit $?
+fi
 echo "$@" >>"$RESTART_LOG"
+if [[ $2 == restart && -f $FAILED_UNITS_FILE ]]; then
+  grep -vxF "$3" "$FAILED_UNITS_FILE" >"$FAILED_UNITS_FILE.new" || true
+  mv "$FAILED_UNITS_FILE.new" "$FAILED_UNITS_FILE"
+fi
 exit 0
 STUB
 chmod +x "$work/stubbin/curl" "$work/stubbin/systemctl"
@@ -73,11 +87,14 @@ export READY_MODE_FILE="$work/ready-mode"
 export EDGE_MODE_FILE="$work/edge-mode"
 export EDGE_LOG="$work/edge.log"
 export RESTART_LOG="$work/restarts.log"
+export FAILED_UNITS_FILE="$work/failed-units"
+export ISFAILED_LOG="$work/is-failed.log"
 export HOME="$work/home"
 curlrc="$work/edge.curlrc"
 
-render() { # render <edgeUrl> -> watchdog.sh
+render() { # render <edgeUrl> [originSockets] -> watchdog.sh
   sed -e "s|@curl@|$work/stubbin/curl|g" \
+    -e "s|@originSockets@|${2:-}|g" \
     -e "s|@systemctl@|$work/stubbin/systemctl|g" \
     -e "s|@readyUrl@|http://127.0.0.1:9/ready|g" \
     -e "s|@edgeUrl@|$1|g" \
@@ -187,6 +204,46 @@ echo 502 >"$EDGE_MODE_FILE"
 run_watchdog
 check "empty edge URL sends no end-to-end probe" "0" "$(edge_calls)"
 check "empty edge URL with /ready 200 passes" "0" "$(counter)"
+
+# 8. Origin sockets (#17145): a failed socket is reset and restarted
+#    on the first run, even while the tunnel is healthy; healthy
+#    sockets are only inspected; the tunnel counter is untouched.
+reset_state
+rm -f "$ISFAILED_LOG"
+render "" "pm-dispatch.socket pm-aggregator.socket"
+echo ok >"$READY_MODE_FILE"
+printf 'pm-dispatch.socket\n' >"$FAILED_UNITS_FILE"
+run_watchdog
+check "both origin sockets are inspected" "2" "$(grep -c '' "$ISFAILED_LOG")"
+check "failed origin socket is reset then restarted" \
+  "--user reset-failed pm-dispatch.socket|--user restart pm-dispatch.socket" \
+  "$(paste -sd'|' "$RESTART_LOG")"
+grep -q "origin socket pm-dispatch.socket is failed" "$work/stderr"
+check "the repair is logged" "0" "$?"
+check "origin repair leaves the tunnel counter at 0" "0" "$(counter)"
+rm -f "$RESTART_LOG"
+run_watchdog
+check "a repaired socket is not restarted again" "0" "$(restarts)"
+
+# 9. A failed socket is repaired even when the tunnel check fails too,
+#    and the tunnel failure still counts.
+reset_state
+printf 'pm-aggregator.socket\n' >"$FAILED_UNITS_FILE"
+echo httpfail >"$READY_MODE_FILE"
+run_watchdog
+check "socket repaired during a tunnel failure" "1" \
+  "$(grep -c 'restart pm-aggregator.socket' "$RESTART_LOG")"
+check "tunnel failure still counts alongside the repair" "1" "$(counter)"
+
+# 10. No origin sockets configured: systemctl is never asked.
+reset_state
+rm -f "$ISFAILED_LOG"
+render ""
+printf 'pm-dispatch.socket\n' >"$FAILED_UNITS_FILE"
+echo ok >"$READY_MODE_FILE"
+run_watchdog
+check "empty socket list inspects nothing" "0" "$(grep -c '' "$ISFAILED_LOG" 2>/dev/null || echo 0)"
+check "empty socket list restarts nothing" "0" "$(restarts)"
 
 if [[ $failures -gt 0 ]]; then
   echo "pm-tunnel-watchdog.test.sh: $failures check(s) failed" >&2

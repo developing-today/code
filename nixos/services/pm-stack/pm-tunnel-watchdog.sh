@@ -21,13 +21,23 @@
 #      skipped (logged once per run) and the watchdog behaves exactly
 #      as the #6992 /ready-only version.
 #
+# Origin sockets (#17145). The tunnel can be fully healthy while the
+# socket unit it forwards to has entered the failed state: on
+# 2026-11-30 pm-dispatch.socket sat failed (service healthy, all
+# connectors ready) and the public path answered 502 until someone
+# restarted the socket by hand. A failed socket unit never recovers on
+# its own and restarting pm-tunnel cannot help, so every run first
+# looks at each enabled origin socket (@originSockets@, space
+# separated; empty disables this) and restarts a failed one at once,
+# after reset-failed. This repair is separate from the tunnel counter.
+#
 # A run passes only when every enabled check passes; a pass resets the
 # counter. A run where either check fails counts one failure. Three
 # consecutive failures (the timer runs every 2 minutes) restart
 # pm-tunnel and reset the counter, so a single blip never restarts it.
 #
-# Placeholders @curl@, @systemctl@, @readyUrl@, @edgeUrl@ and
-# @edgeCurlConfig@ are substituted by the NixOS module
+# Placeholders @curl@, @systemctl@, @readyUrl@, @edgeUrl@,
+# @edgeCurlConfig@ and @originSockets@ are substituted by the NixOS module
 # (nixos/services/pm-stack/default.nix, via lib.replaceStrings on this
 # file) and by pm-tunnel-watchdog.test.sh (with stub binaries) — keep
 # them intact. An empty @edgeUrl@ disables the end-to-end check.
@@ -38,6 +48,16 @@ count=0
 if [ -f "$countFile" ]; then
   count=$(cat "$countFile")
 fi
+
+originSockets="@originSockets@"
+for unit in $originSockets; do
+  if @systemctl@ --user is-failed --quiet "$unit"; then
+    echo "pm-tunnel-watchdog: origin socket $unit is failed; restarting it" >&2
+    @systemctl@ --user reset-failed "$unit"
+    @systemctl@ --user restart "$unit" ||
+      echo "pm-tunnel-watchdog: restarting $unit failed" >&2
+  fi
+done
 
 failed=""
 

@@ -1261,7 +1261,7 @@ fn entry_from_value(value: &Value) -> Result<LocationEntry, LocationIndexError> 
 /// Decodes the location assertions of one complete view. An
 /// absent [`LOCATIONS_VIEW_KEY`] is a complete view with no
 /// locations; a present one must be an array of assertion maps.
-fn decode_assertions(
+pub fn decode_assertions(
     view: &BTreeMap<String, Value>,
 ) -> Result<Vec<LocationAssertion>, LocationIndexError> {
     let Some(value) = view.get(LOCATIONS_VIEW_KEY) else {
