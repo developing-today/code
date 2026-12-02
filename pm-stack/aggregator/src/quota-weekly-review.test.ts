@@ -219,14 +219,19 @@ describe("buildWeeklyReview + renderWeeklyReview (oracle: design §7 report cont
       weekEndMs: WEEK_END,
       generatedAt: iso(WEEK_END),
       reweight: run,
-      proposalPrs: [{ key: proposal().key, url: "https://example.invalid/pr/1", disposition: "created" }],
+      proposalPrs: [{
+        key: proposal().key,
+        branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
+        url: "https://example.invalid/pr/1",
+        disposition: "opened",
+      }],
     });
     expect(review.noChangeFinding).toBeNull();
     const md = renderWeeklyReview(review);
     expect(md).toContain("# Quota forecast weekly review");
     expect(md).toContain("caution-margin/NEAR_PCT/80-to-85");
     expect(md).toContain("https://example.invalid/pr/1");
-    expect(review.proposals[0]?.prDisposition).toBe("created");
+    expect(review.proposals[0]?.prDisposition).toBe("opened");
     expect(md).toContain("burn spike one");
     // S4 is not live: the pace_hold section names the absence.
     expect(md).toContain("#12698");
