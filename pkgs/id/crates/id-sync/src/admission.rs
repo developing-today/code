@@ -99,6 +99,7 @@ use id_store::admission::{
     LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
 };
 use id_store::chain::{self, Event};
+use id_store::store_traits::{EventStoreBackend, SharedEventStore};
 
 use crate::federation::slices::b02_key_revocation::{Decision, DenyReason, RevocationRegistry};
 
@@ -202,6 +203,53 @@ impl SyncAdmission {
         context: &AdmissionContext,
         now_ms: u64,
     ) -> Result<SyncAdmissionOutcome, LifecycleRejection> {
+        self.admit_with_commit(
+            operation_id,
+            envelope,
+            context,
+            now_ms,
+            |payload, now_ms| {
+                store
+                    .ingest_with_body(payload, None, now_ms)
+                    .map_err(|error| error.to_string())
+            },
+        )
+    }
+
+    /// Admits one inbound sync event into a shared generic store. The
+    /// admission pipeline runs without holding the store lock; only its
+    /// commit step calls [`SharedEventStore::ingest`], which takes the
+    /// write lock for the actual event-store decision. This is the
+    /// receiver-side seam for `log_sync`'s `SharedEventStore<S>`.
+    pub fn admit_shared<S: EventStoreBackend>(
+        &self,
+        store: &SharedEventStore<S>,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<SyncAdmissionOutcome, LifecycleRejection> {
+        self.admit_with_commit(
+            operation_id,
+            envelope,
+            context,
+            now_ms,
+            |payload, now_ms| {
+                store
+                    .ingest(payload, None, now_ms)
+                    .map_err(|error| error.to_string())
+            },
+        )
+    }
+
+    fn admit_with_commit(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        now_ms: u64,
+        commit: impl FnOnce(&[u8], u64) -> Result<Ingest, String>,
+    ) -> Result<SyncAdmissionOutcome, LifecycleRejection> {
         // Carrier gate, part of the fixed gate: the carried
         // object's semantics, checked before any hook runs.
         let revocations = self
@@ -215,13 +263,10 @@ impl SyncAdmission {
         let outcome = self
             .pipeline
             .run(operation_id, envelope, context, |_commit| {
-                match store.ingest(&envelope.payload, now_ms) {
-                    Ok(ingest) => {
-                        ingest_slot = Some(ingest);
-                        Ok(())
-                    }
-                    Err(err) => Err(format!("receiving store ingest failed: {err}")),
-                }
+                let ingest = commit(&envelope.payload, now_ms)
+                    .map_err(|error| format!("receiving store ingest failed: {error}"))?;
+                ingest_slot = Some(ingest);
+                Ok(())
             })?;
         match outcome {
             PipelineOutcome::Committed {
