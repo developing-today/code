@@ -53,6 +53,6 @@ jobs:
       # The profile uses the pinned v2 SDK and an isolated config directory;
       # the v1 plugin mirror is checked separately by the mcpx workflow.
       - name: Install the pinned OpenCode v2 CLI and plugin SDK
-        run: npm ci --prefix .opencode --no-audit --no-fund
+        run: npm ci --prefix .opencode --ignore-scripts --no-audit --no-fund
       - name: Load the mcpx adapter with OpenCode v2
         run: node --test .opencode/scripts/mcpx-v2-cli.test.mjs

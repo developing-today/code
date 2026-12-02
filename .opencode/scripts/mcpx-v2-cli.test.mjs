@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const opencodeDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repoRoot = resolve(opencodeDir, "..");
 const profileDir = resolve(opencodeDir, "v2-profile");
-const profileConfigPath = resolve(profileDir, "opencode.jsonc");
-const profilePluginPath = resolve(profileDir, "plugins/mcpx-session-v2/index.ts");
+const profileConfig = readFileSync(resolve(profileDir, "opencode.jsonc"), "utf8");
+const profilePlugin = readFileSync(resolve(profileDir, "plugins/mcpx-session-v2/index.ts"), "utf8");
 const packageJson = JSON.parse(readFileSync(resolve(opencodeDir, "package.json"), "utf8"));
-const profileConfig = existsSync(profileConfigPath) ? readFileSync(profileConfigPath, "utf8") : "";
-const profilePlugin = existsSync(profilePluginPath) ? readFileSync(profilePluginPath, "utf8") : "";
 const v1Deployed = readFileSync(resolve(opencodeDir, "plugin/mcpx-session.ts"));
 const v1Packaged = readFileSync(resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-session.ts"));
 
@@ -22,7 +22,6 @@ test("pins the v2 plugin SDK directly", () => {
 });
 
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
-  assert.notEqual(profileConfig, "", "the v2 profile needs its own opencode.jsonc");
   assert.match(profileConfig, /"plugins"\s*:\s*\[/);
   assert.match(profileConfig, /"package"\s*:\s*"\.\/plugins\/mcpx-session-v2"/);
   assert.match(profilePlugin, /pkgs\/mcpx\/plugin\/opencode\/v2\/index\.ts/);
@@ -32,36 +31,97 @@ test("the v1 deployed plugin remains byte-identical to its package mirror", () =
   assert.deepEqual(v1Deployed, v1Packaged);
 });
 
-test(
-  "the pinned v2 CLI loads the isolated mcpx runtime profile",
-  { skip: profileConfig === "" || packageJson.dependencies?.["@opencode/plugin"] !== "2.1.4", timeout: 120_000 },
-  () => {
-    const projectDir = mkdtempSync(resolve(tmpdir(), "mcpx-v2-profile-"));
-    const env = { ...process.env, OPENCODE_CONFIG_DIR: profileDir };
-    delete env.OPENCODE_CONFIG;
-    delete env.OPENCODE_CONFIG_CONTENT;
+async function unusedLocalPort() {
+  const probe = createServer();
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  return address.port;
+}
 
-    let result;
-    try {
-      result = spawnSync(
-        "npm",
-        ["exec", "--yes", "--package=@opencode/cli@2.1.4", "--", "opencode", "--print-logs", "--log-level", "DEBUG", "debug", "info"],
-        {
-          cwd: projectDir,
-          env,
-          encoding: "utf8",
-          timeout: 110_000,
-          maxBuffer: 4 * 1024 * 1024,
-        },
-      );
-    } finally {
-      rmSync(projectDir, { recursive: true, force: true });
+test("the pinned v2 CLI loads the profile and reports mcpx as enabled", { timeout: 120_000 }, async () => {
+  const projectDir = mkdtempSync(resolve(tmpdir(), "mcpx-v2-profile-"));
+  const port = await unusedLocalPort();
+  const password = "mcpx-v2-profile-smoke";
+  const env = {
+    ...process.env,
+    OPENCODE_CONFIG_DIR: profileDir,
+    OPENCODE_PASSWORD: password,
+  };
+  delete env.OPENCODE_CONFIG;
+  delete env.OPENCODE_CONFIG_CONTENT;
+
+  const child = spawn(
+    "npm",
+    [
+      "exec",
+      "--yes",
+      "--package=@opencode/cli@2.1.4",
+      "--",
+      "opencode",
+      "serve",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ],
+    {
+      cwd: projectDir,
+      env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  child.stdout.setEncoding("utf8").on("data", () => {});
+  child.stderr.setEncoding("utf8").on("data", () => {});
+
+  try {
+    const auth = "Basic " + Buffer.from("opencode:" + password).toString("base64");
+    const deadline = Date.now() + 60_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) break;
+      try {
+        const response = await fetch("http://127.0.0.1:" + port + "/api/info", {
+          headers: { authorization: auth },
+          signal: AbortSignal.timeout(2_000),
+        });
+        if (response.ok) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // The foreground server has not finished loading its profile yet.
+      }
+      await delay(250);
     }
-    assert.equal(result?.status, 0, "OpenCode v2 debug info must load the isolated profile");
-    assert.match(
-      (result?.stdout ?? "") + (result?.stderr ?? ""),
-      /mcpx-session-v2|mcpx/i,
-      "OpenCode v2 startup should report the isolated mcpx adapter",
-    );
-  },
-);
+    assert.ok(ready, "OpenCode v2 server did not become ready; exit=" + child.exitCode);
+
+    const response = await fetch("http://127.0.0.1:" + port + "/api/plugin", {
+      headers: { authorization: auth },
+      signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal(response.status, 200, "the v2 plugin API should be available after startup");
+    const plugins = await response.json();
+    assert.match(JSON.stringify(plugins), /mcpx/, "the v2 server should report the mcpx plugin enabled");
+  } finally {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      child.kill("SIGTERM");
+    }
+    await new Promise((resolve) => {
+      if (child.exitCode !== null) return resolve();
+      const timer = setTimeout(() => {
+        try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+        resolve();
+      }, 5_000);
+      child.once("exit", () => { clearTimeout(timer); resolve(); });
+    });
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});

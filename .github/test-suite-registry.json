@@ -4692,7 +4692,7 @@
         ".opencode/v2-profile/opencode.jsonc",
         ".opencode/v2-profile/plugins/mcpx-session-v2/index.ts"
       ],
-      "invocation": "npm ci --prefix .opencode --no-audit --no-fund && node --test .opencode/scripts/mcpx-v2-cli.test.mjs",
+      "invocation": "npm ci --prefix .opencode --ignore-scripts --no-audit --no-fund && node --test .opencode/scripts/mcpx-v2-cli.test.mjs",
       "venue": {
         "workflow": ".github/workflows/opencode-config-guard.yml",
         "job_step": "Load the mcpx adapter with OpenCode v2",
