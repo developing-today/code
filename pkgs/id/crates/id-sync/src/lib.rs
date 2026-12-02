@@ -49,6 +49,7 @@ pub mod protocol;
 pub mod registry;
 pub mod registry_query;
 pub mod registry_signals;
+pub mod registry_view;
 pub mod relay_gate;
 pub mod relay_ingest;
 pub mod serving_limits;

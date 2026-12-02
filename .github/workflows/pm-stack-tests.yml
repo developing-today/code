@@ -243,6 +243,11 @@ jobs:
       - name: Test PM aggregator backend readiness gate
         run: bash nixos/services/pm-stack/pm-aggregator-backend-ready.test.sh
 
+      # pm-tunnel watchdog (#6992, #18494): /ready plus the end-to-end
+      # check through the public hostname, with stubbed curl/systemctl.
+      - name: Test pm-tunnel watchdog
+        run: bash nixos/services/pm-stack/pm-tunnel-watchdog.test.sh
+
       # Fencing and cutover suites for #6816: pm-stack/scripts/
       # fence-check.test.sh proves the fencing rule (old writer fenced
       # before promotion, fail closed when state is unreadable, per-store

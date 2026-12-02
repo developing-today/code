@@ -33,6 +33,7 @@
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
+//!   registry     Browse, search and show worlds in registry lists
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
@@ -120,6 +121,7 @@ pub mod hosted;
 pub mod match_audit;
 pub mod nav;
 pub mod petname;
+pub mod registry;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -135,6 +137,7 @@ pub use hosted::{HostedCommand, HostedTarget};
 pub use match_audit::MatchAuditCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
+pub use registry::{RegistryArgs, RegistryCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
@@ -1498,6 +1501,9 @@ pub enum Command {
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),
+    /// Browse, search and show one world over local copies of registry
+    /// lists, with every list's standing on every row.
+    Registry(RegistryArgs),
     /// List the petnames one owner gave, read-only, from a petnames journal.
     Petname {
         /// Print JSON instead of lines.

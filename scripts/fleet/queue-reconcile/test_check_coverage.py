@@ -19,6 +19,8 @@ Covers:
 - an open PR covers its issue with a merge-watch packet, not triage;
 - a recorded verdict with a resume condition covers an effort/l or
   effort/m issue (#12233 F2b), and an issue with no verdict does not.
+- a standing bot dashboard (Renovate's Dependency Dashboard) is
+  reported and never imported for triage.
 """
 
 import importlib.util
@@ -626,6 +628,38 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertIn("Verdict covered (#12233 F2b): 1", out)
         self.assertIn(f"{REPO}#3", out)
 
+    def test_standing_bot_dashboard_is_not_imported(self):
+        # #24: Renovate's Dependency Dashboard is kept open by the bot
+        # and rewritten on every refresh; it is reported, never
+        # imported for triage.
+        fx = self.vfixture(
+            {
+                24: {"title": "Dependency Dashboard", "author": "renovate[bot]"},
+                25: {"title": "Dependency Dashboard", "author": "someone"},
+            },
+            [24, 25],
+        )
+        code, out = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        calls = self.fleet.calls()
+        self.assertEqual(
+            [c["packet"]["payload"]["issue"]["number"] for c in calls], [25]
+        )
+        self.assertIn("Standing bot dashboards (never imported): 1", out)
+        self.assertIn(f"{REPO}#24 — Dependency Dashboard", out)
+
+    def test_is_standing_bot_issue_shapes(self):
+        f = check_coverage.is_standing_bot_issue
+        self.assertTrue(f({"title": "Dependency Dashboard", "author": "renovate[bot]"}))
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "user": {"login": "renovate[bot]"}})
+        )
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "author": {"login": "renovate[bot]"}})
+        )
+        self.assertFalse(f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"}))
+        self.assertFalse(f({"title": "Dependency Dashboard"}))
+
     def test_issue_with_no_verdict_is_still_uncovered(self):
         # The other half of the F2b done-test.
         fx = self.vfixture({4: {"labels": ["effort/l"]}}, [4])
@@ -1007,6 +1041,77 @@ class VerdictCoverageTest(unittest.TestCase):
         for bad in ("next week", "2027-01-01", "the owner", "slice_landed", None, ""):
             with self.subTest(bad=bad):
                 self.assertIsNone(parse(bad))
+
+    def owner_gated(self, number=3, target=3, **extra):
+        return {
+            number: {
+                "labels": ["effort/m"],
+                "verdict": "awaiting_owner",
+                "resume_condition": f"owner_decision:{target}",
+                **extra,
+            }
+        }
+
+    def test_owner_gated_issue_is_covered_without_a_triage_packet(self):
+        # #18499: the owner's decision on the issue itself parks it,
+        # with no resume target to read (an empty resume map would
+        # leave any other kind unknown).
+        fx = self.vfixture(self.owner_gated(), [3], resume_targets={})
+        code, out = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertIn("Total uncovered: 0", out)
+        self.assertIn("Verdict covered (#12233 F2b): 1", out)
+
+    def test_owner_decision_on_another_issue_does_not_cover(self):
+        fx = self.vfixture(self.owner_gated(target=539), [3])
+        code, _ = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.fleet.calls()), 1)
+
+    def test_change_after_owner_gated_verdict_releases_it(self):
+        for kind in ("label", "body"):
+            with self.subTest(kind=kind):
+                before = len(self.fleet.calls())
+                fx = self.vfixture(
+                    self.owner_gated(
+                        verdict_at="2026-11-08T12:00:00Z",
+                        timeline_changes=[{"kind": kind, "at": "2026-11-08T12:30:00Z"}],
+                    ),
+                    [3],
+                )
+                code, out = self.run_cli(fx, "--import")
+                self.assertEqual(code, 0)
+                self.assertEqual(len(self.fleet.calls()), before + 1)
+                self.assertIn("verdict stale", out)
+
+    def test_human_comment_after_owner_gated_verdict_releases_it(self):
+        note = (
+            "<!-- agent-note:v1 state=triaged task=33333 "
+            "resume=owner_decision:8873 verdict=awaiting_owner -->\nTriaged."
+        )
+        comments = [{"body": note, "user": {"type": "User"}}]
+        self.assertEqual(
+            check_coverage.verdict_from_comments(comments)["resume_condition"],
+            "owner_decision:8873",
+        )
+        comments.append({"body": "picking option 2", "user": {"type": "User"}})
+        self.assertEqual(check_coverage.verdict_from_comments(comments), {})
+
+    def test_owner_decision_is_never_fulfilled_by_live_state(self):
+        # No lookup runs: resolve_resume answers without the fixture
+        # map or a gh call.
+        self.assertIs(
+            check_coverage.resolve_resume(REPO, "owner_decision:3", None, gh="false"),
+            False,
+        )
+        self.assertIs(
+            check_coverage.resume_fulfilled("owner_decision:3", "closed"), False
+        )
+        self.assertEqual(
+            check_coverage.parse_resume_condition("owner decision #3"),
+            "owner_decision:3",
+        )
 
     def test_verdict_from_comments_reads_the_newest_note(self):
         note = (

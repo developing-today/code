@@ -222,6 +222,7 @@ func (a *App) localService(store *artifacts.Store, c *Client, cfg *config.Config
 	// The configured default model, for a prompt hook that names
 	// none of its own (see execsvc.Service.ModelDefault).
 	svc.ModelDefault = set.String("model.default")
+	svc.PromptModel = strings.TrimSpace(set.String("prompt.model"))
 	// Config-declared hooks apply to local runs exactly as they do
 	// to daemon runs: without this the service's Hooks stayed empty
 	// and a prompt (or script) entry in script.hooks was silently

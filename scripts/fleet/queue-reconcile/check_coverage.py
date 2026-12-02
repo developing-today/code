@@ -71,8 +71,8 @@ uncovered (the pre-#12280 fixture semantics).
 Verdict coverage (#12233 F2b, decision record on the issue): an open
 `effort/l` or `effort/m` issue whose newest agent note records a
 triage verdict with a valid resume condition
-(`resume=<slice_landed|dependency_closed>:<number>`) is parked by
-that verdict — the note is the park record for the triage
+(`resume=<slice_landed|dependency_closed|owner_decision>:<number>`)
+is parked by that verdict — the note is the park record for the triage
 disposition — so the broker calling it uncovered does not get it
 re-enqueued for triage. The lane-guard `coverage` check
 (`pm-stack/lane-guard/lane_guard.py`) applies the same rules to a
@@ -85,9 +85,18 @@ The coverage is released when the verdict stops parking the issue:
 the resume condition is evaluated against live state (a closed
 dependency, a merged slice), and a label, commit or body change
 after the verdict ends it — the same freshness rule the lane
-guard applies. A verdict that cannot be read (a failed comments
+guard applies. An owner-gated issue (#18499: its only remaining
+step is the owner's ratification, pick or park) parks on
+`resume=owner_decision:<its own number>`. Nothing outside the issue
+fulfils that condition, so only the freshness rules release it: a
+human comment, or a label, commit or body change after the verdict. A verdict that cannot be read (a failed comments
 fetch) is never treated as absent: the issue is skipped from the
 import, reported as an error, and the run exits 3.
+
+Standing bot dashboards: an issue a bot keeps open and rewrites
+itself (STANDING_BOT_ISSUES, matched on author and title; today
+Renovate's Dependency Dashboard) is reported as standing coverage and
+never imported for triage, because no verdict on it can last.
 
 Exit codes: 0 = run completed (uncovered may be > 0 in observe mode),
 2 = configuration/usage error, 3 = a fetch or broker call failed (the
@@ -154,7 +163,7 @@ def fetch_open_issues(repo: str, gh: str = "gh") -> list[dict]:
         f"repos/{repo}/issues?state=open&per_page=100",
         "--jq",
         '.[] | select(has("pull_request") | not) | '
-        "{number, title, labels: [.labels[].name]}",
+        "{number, title, author: .user.login, labels: [.labels[].name]}",
     ]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
@@ -259,7 +268,12 @@ def build_pr_coverage(prs: list[dict]) -> dict[int, list[dict]]:
 # or effort/m issue whose newest agent note is a triage verdict with
 # a recorded verdict token and a valid resume condition is covered.
 VERDICT_EFFORT_LABELS = frozenset({"effort/l", "effort/m"})
-RESUME_KINDS = frozenset({"slice_landed", "dependency_closed"})
+RESUME_KINDS = frozenset({"slice_landed", "dependency_closed", "owner_decision"})
+# #18499: the owner's decision on the issue itself. Its target must be
+# the parked issue, and no live state fulfils it: the owner acts on
+# the issue (comments, relabels, edits), which the freshness rules
+# already treat as the end of the verdict.
+OWNER_DECISION = "owner_decision"
 NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 
 _RESUME_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z_ -]*?)\s*(?::|#|\s)\s*#?(\d+)\b")
@@ -309,6 +323,27 @@ def parse_resume_condition(value) -> str | None:
     return f"{kind}:{m.group(2)}"
 
 
+# Standing bot-maintained issues (#24 triage, 2026-12-02): an issue a
+# bot keeps open on purpose and rewrites itself, such as Renovate's
+# Dependency Dashboard. It has no fix to land and no verdict that
+# lasts (each dashboard refresh is a body edit, which the freshness
+# rule reads as news), so importing it for triage only repeats the
+# same verdict. It is reported as standing coverage instead. Matched
+# on the exact author and title pair; the lane guard's `coverage`
+# check applies the same rule.
+STANDING_BOT_ISSUES = frozenset({("renovate[bot]", "Dependency Dashboard")})
+
+
+def is_standing_bot_issue(issue: dict) -> bool:
+    """True for an issue a bot keeps open as a standing dashboard."""
+    author = issue.get("author")
+    if isinstance(author, dict):
+        author = author.get("login")
+    if author is None:
+        author = (issue.get("user") or {}).get("login")
+    return (str(author or ""), str(issue.get("title") or "")) in STANDING_BOT_ISSUES
+
+
 def verdict_coverage(issue: dict) -> dict | None:
     """{"verdict", "resume"} when the issue's recorded verdict parks
     it under F2b, else None. The issue dict carries `labels`,
@@ -324,42 +359,11 @@ def verdict_coverage(issue: dict) -> dict | None:
     )
     if not resume:
         return None
+    kind, _, target = resume.partition(":")
+    if kind == OWNER_DECISION and str(issue.get("number") or target) != target:
+        # An owner decision parks only the issue that waits on it.
+        return None
     return {"verdict": verdict, "resume": resume}
-
-
-def verdict_from_comments(comments: list) -> dict:
-    """{"verdict", "resume_condition"} read from the newest agent
-    note, or {} when that note is not a recorded triage verdict.
-
-    Mirrors the lane-guard freshness rule: the scan stops at the
-    newest non-bot comment — a human comment or a newer agent note
-    of any other state means the verdict is no longer the newest
-    signal, so it does not cover.
-    """
-    for c in reversed(comments or []):
-        body = c.get("body") or ""
-        if not _AGENT_NOTE_MARKER.search(body):
-            user = c.get("user") or {}
-            if user.get("type") == "Bot":
-                continue  # bots (CI, sweepers) are not news
-            return {}
-        head = body[:600]
-        m_state = _NOTE_STATE_RE.search(head)
-        m_verdict = _NOTE_VERDICT_RE.search(head)
-        if (
-            not m_state
-            or m_state.group(1).lower().replace("-", "_") != "triaged"
-            or not m_verdict
-        ):
-            return {}
-        out = {"verdict": _norm_token(m_verdict.group(1))}
-        m_resume = _NOTE_RESUME_RE.search(head)
-        if m_resume:
-            resume = parse_resume_condition(m_resume.group(1))
-            if resume:
-                out["resume_condition"] = resume
-        return out
-    return {}
 
 
 def verdict_from_comments(comments: list) -> dict:
@@ -399,14 +403,6 @@ def verdict_from_comments(comments: list) -> dict:
             out["verdict_at"] = c["created_at"]
         return out
     return {}
-
-
-def _parse_ts(value) -> datetime | None:
-    """An ISO-8601 timestamp, or None when it cannot be read."""
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (ValueError, TypeError):
-        return None
 
 
 # Timeline event -> the kind of issue change it proves, kept in step
@@ -537,8 +533,12 @@ def fetch_issue_verdict(repo: str, number: int, gh: str = "gh") -> dict:
 
 def resume_fulfilled(resume: str, state: str | None) -> bool | None:
     """True/False when `state` settles the resume condition, None
-    when the state is unknown or unrecognised."""
+    when the state is unknown or unrecognised. An owner decision is
+    never fulfilled by live state: only the freshness rules (a human
+    comment, a label, commit or body change) release it."""
     kind, _, _ = resume.partition(":")
+    if kind == OWNER_DECISION:
+        return False
     if kind == "dependency_closed":
         if state == "closed":
             return True
@@ -608,7 +608,10 @@ def resolve_resume(
     to target state (`"closed"` / `"open"` for a dependency,
     `"merged"` / `"open"` / `"closed"` for a slice); with no map the
     target is read live. A resume condition absent from the map is
-    unknown, never assumed fulfilled."""
+    unknown, never assumed fulfilled. An owner decision needs no
+    lookup: it is never fulfilled by live state."""
+    if resume.partition(":")[0] == OWNER_DECISION:
+        return False
     if states is not None:
         if resume not in states:
             return None
@@ -1143,12 +1146,14 @@ def render_report(
     total_unread = sum(len(r.get("verdict_unread_issues", [])) for r in results)
     total_fulfilled = sum(len(r.get("resume_fulfilled_issues", [])) for r in results)
     total_stale = sum(len(r.get("stale_issues", [])) for r in results)
+    total_standing = sum(r.get("standing_covered", 0) for r in results)
     lines += [
         "",
         f"**Total uncovered: {total_uncovered}** · imported this run: {total_imported}",
         f"Open-PR covered (#4951): {total_pr} · merge-watch imported this run: {total_watch}",
         f"Ready-PR shepherd candidates (#12280): {total_shepherd} · shepherd imported this run: {total_shepherd_imported}",
         f"Verdict covered (#12233 F2b): {total_verdict}",
+        f"Standing bot dashboards (never imported): {total_standing}",
         f"Verdict unread (fetch failed — skipped from import): {total_unread} "
         f"· resume condition fulfilled (due for re-triage): {total_fulfilled} "
         f"· verdict stale (changed after the verdict): {total_stale}",
@@ -1218,6 +1223,12 @@ def render_report(
                 f"- {r['repo']}#{i['number']} — verdict {i.get('verdict')} "
                 f"(resume {i.get('resume')})"
             )
+        lines.append("")
+    standing_any = [(r, i) for r in results for i in r.get("standing_issues", [])]
+    if standing_any:
+        lines += ["## Standing bot dashboards — kept open by their bot, no triage packet", ""]
+        for r, i in standing_any:
+            lines.append(f"- {r['repo']}#{i['number']} — {i.get('title', '')}")
         lines.append("")
     uncovered_any = [(r, i) for r in results for i in r.get("uncovered_issues", [])]
     if uncovered_any:
@@ -1347,6 +1358,17 @@ def main(argv: list[str] | None = None) -> int:
         pr_coverage = build_pr_coverage(pulls)
         broker_uncovered = cov.get("uncovered_issues", [])
         uncovered = [i for i in broker_uncovered if i["number"] not in pr_coverage]
+
+        # Standing bot dashboards (STANDING_BOT_ISSUES) are reported,
+        # never imported for triage.
+        issue_by_number = {i["number"]: i for i in issues}
+        standing = [
+            {**i, "title": issue_by_number.get(i["number"], i).get("title", "")}
+            for i in uncovered
+            if is_standing_bot_issue(issue_by_number.get(i["number"], i))
+        ]
+        standing_numbers = {i["number"] for i in standing}
+        uncovered = [i for i in uncovered if i["number"] not in standing_numbers]
         pr_covered = [
             {**i, "prs": pr_coverage[i["number"]]}
             for i in broker_uncovered
@@ -1476,6 +1498,8 @@ def main(argv: list[str] | None = None) -> int:
                 "covered": cov.get("covered", 0),
                 "pr_covered": len(pr_covered),
                 "pr_covered_issues": pr_covered,
+                "standing_covered": len(standing),
+                "standing_issues": standing,
                 "verdict_covered": len(verdict_covered),
                 "verdict_covered_issues": verdict_covered,
                 "verdict_unread": len(verdict_unread),

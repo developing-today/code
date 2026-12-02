@@ -58,6 +58,7 @@ mod home;
 mod identity;
 mod markdown;
 pub mod presentation;
+pub mod registry;
 mod routes;
 pub mod runs;
 mod security;
@@ -660,6 +661,11 @@ pub struct AppState {
     /// this node serves under `/api/gallery` (#10003). `None` unless the
     /// serving process wires one in; every gallery route then answers 404.
     pub gallery: Option<gallery::SharedGallery>,
+    /// The registry lists whose read-only browse, search and detail
+    /// surface this node serves under `/api/registry` (#18467). `None`
+    /// unless the serving process wires lists in; every registry route
+    /// then answers 404.
+    pub registry: Option<registry::SharedRegistry>,
     /// The app manifests `POST /v1/runs` checks app runs against and
     /// `GET /v1/apps/{app}/manifest` serves (#10392 §4.5, #14226).
     /// Empty unless the serving process wires its apps in.
@@ -746,6 +752,7 @@ impl std::fmt::Debug for AppState {
             .field("default_home", &self.default_home)
             .field("transport_ad", &self.transport_ad.is_some())
             .field("gallery", &self.gallery.is_some())
+            .field("registry", &self.registry.is_some())
             .finish()
     }
 }
@@ -809,6 +816,7 @@ impl AppState {
             transfer_endpoint: None,
             transport_ad: None,
             gallery: None,
+            registry: None,
             run_apps: runs::RunApps::default(),
             collab: Arc::new(CollabState::new()),
             assets: load_asset_urls(),
@@ -857,6 +865,12 @@ impl AppState {
     /// (#10003); see [`AppState::gallery`].
     pub fn set_gallery(&mut self, gallery: Option<gallery::SharedGallery>) {
         self.gallery = gallery;
+    }
+
+    /// Serve these registry lists' read-only surface under
+    /// `/api/registry` (#18467); see [`AppState::registry`].
+    pub fn set_registry(&mut self, registry: Option<registry::SharedRegistry>) {
+        self.registry = registry;
     }
 
     /// Check app runs against, and serve, these app manifests; see

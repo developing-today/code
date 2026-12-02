@@ -207,8 +207,11 @@ pub fn cf_access_headers(json_text: &str) -> Option<Vec<(String, String)>> {
 /// laptop's daemon port. With a trust store configured
 /// (`LAPTOP_AGENT_TLS_TRUST_STORE`, BT-4 #14402) the tunnel carries
 /// TLS validated against the fleet trust bundle; a posture that
-/// cannot be built (unreadable store, misspelt break-glass) makes
-/// this leg absent rather than plaintext, so the ladder moves on.
+/// cannot be built (unreadable store, misspelt break-glass, a
+/// half-configured broker-client identity) makes this leg absent
+/// rather than plaintext, so the ladder moves on. With
+/// `LAPTOP_AGENT_TLS_CLIENT_CERT_FILE`/`_KEY_FILE` set the handshake
+/// also presents this host's broker-client leaf (BT-6, #14404).
 pub struct TailscaleLeg {
     pub token: String,
     pub tls: Result<AgentTls, String>,
