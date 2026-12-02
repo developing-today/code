@@ -152,6 +152,7 @@ var EffectProbes = map[string]string{
 	"model.apiKeyEnv":                    "TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment",
 	"model.budget":                       "TestModelBudgetCapsAHooksTokensFromTheEnvironment",
 	"prompt.maxTokens":                   "TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment",
+	"prompt.model":                       "TestPromptModelNamesAHooksModelFromTheEnvironment",
 	"model.providers":                    "TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment",
 	"model.profiles":                     "TestModelProfilesResolvesANamedChainFromTheEnvironment",
 	"model.timeout":                      "TestModelTimeoutBoundsAGenerationFromTheEnvironment",
