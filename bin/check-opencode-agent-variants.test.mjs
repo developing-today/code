@@ -39,7 +39,7 @@ const cleanConfig = `{
       }
     }
   },
-  "agent": {
+  "agents": {
     "classifier": {
       "model": "opencode-route/scout",
       "variant": "classifier",

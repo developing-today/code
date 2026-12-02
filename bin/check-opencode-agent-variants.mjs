@@ -44,7 +44,9 @@ function scalar(node) {
 export function inspectAgentVariants(source) {
   const { root } = parseJsoncTree(source);
   const issues = [];
-  const agents = property(root, 'agent');
+  // The canonical key is the v2 "agents"; accept the v1 "agent" spelling
+  // so the guard still reads a not-yet-normalised copy of the config.
+  const agents = property(root, 'agents') ?? property(root, 'agent');
   const routeModels = property(
     property(property(root, 'provider'), 'opencode-route'),
     'models',
