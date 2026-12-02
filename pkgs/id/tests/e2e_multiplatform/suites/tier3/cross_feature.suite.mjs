@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildValidPngBytes } from '../../lib/live_bootstrap.mjs';
 import {
   DEFAULT_DRIVE_ROOT_ID,
   normalizeBranchCandidate,
@@ -456,10 +457,45 @@ export function getTests() {
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
 
+        const d2Nonce = crypto.randomUUID().slice(0, 8);
+        const innerId = `t3-d2-inner-${d2Nonce}`;
+        const targetId = `t3-d2-target-${d2Nonce}`;
+        const noteId = `t3-d2-note-${d2Nonce}`;
+
+        // Create isolated CoreGraph objects for stateful D2 transclusion checks
+        const cInner = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: innerId,
+          title: 'Private Nested Secret',
+          body: 'Inner nested secret payload',
+          owner: 'security-ops',
+          object_policy: 'private',
+        });
+        ctx.assert.assertEqual(cInner.status, 200, 'Create inner private doc for D2');
+        const cTarget = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: targetId,
+          title: 'Private Security Incident #42',
+          body: 'Rotate keys immediately.',
+          owner: 'security-ops',
+          managers: ['security-ops'],
+          object_policy: ['authorized-member', 'alice'],
+          inner_embeds: [{ link_id: `in-${d2Nonce}`, target_id: innerId, kind: 'snapshot' }],
+        });
+        ctx.assert.assertEqual(cTarget.status, 200, 'Create private target doc for D2');
+        const cNote = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: noteId,
+          title: 'Public Architecture Summary',
+          body: `References ${targetId}`,
+          owner: 'alice',
+          object_policy: 'public',
+          inner_embeds: [{ link_id: `em-${d2Nonce}`, target_id: targetId, kind: 'snapshot' }],
+        });
+        ctx.assert.assertEqual(cNote.status, 200, 'Create public outer note for D2');
+
         // 1. D2 Transclusion A1: Outsider sees strictly {"state":"unavailable"} with zero metadata leak
-        const d2Out = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=outsider');
+        const d2Out = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=outsider`);
         ctx.assert.assertEqual(d2Out.status, 200, 'D2 render for outsider must return 200');
         ctx.assert.assertEqual(d2Out.data.grants_off_by_default, true, 'D2 grants must be off by default');
+        ctx.assert.assertEqual(d2Out.data.embedder_revoked_unaffected, false, 'Embedder has not been revoked yet');
         ctx.assert.assertEqual(d2Out.data.transclusions?.length, 1, 'Expected 1 transclusion slot');
         const slot = d2Out.data.transclusions[0];
         ctx.assert.assertDeepEqual(slot, { state: 'unavailable' }, 'D2 unavailable slot must leak ZERO title/body/author/mode/scope/hidden_count');
@@ -472,12 +508,67 @@ export function getTests() {
         ctx.assert.assertEqual(nonMgr.status, 403, 'Non-manager grant must be refused');
         const longWin = await postJson(ctx, baseUrl, '/api/d2/grant', { mode: 'snapshot', grantor_role: 'manager', window_days: 14 });
         ctx.assert.assertEqual(longWin.status, 400, 'Grant window > 7 days must be refused');
-        const nestedRes = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=authorized-member&nested=true');
+        const nestedRes = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=authorized-member&nested=true`);
         ctx.assert.assertDeepEqual(nestedRes.data.transclusions[0], { state: 'unavailable' }, '1-level nested private embed must stay unavailable');
 
-        // Authorized viewer still renders even when embedder loses read later (pointer, not credential)
-        const authRes = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=authorized-member&embedder_revoked=true');
-        ctx.assert.assertEqual(authRes.data.transclusions[0]?.state, 'available', 'Authorized viewer unaffected by embedder revocation');
+        // Stateful delegated snapshot grant: exact pin binding, wrong pin refusal, nested refusal, and revocation
+        const minted = await postJson(ctx, baseUrl, '/api/d2/grant', {
+          mode: 'snapshot',
+          grantor_role: 'manager',
+          grantor: 'security-ops',
+          window_days: 3,
+          note_id: noteId,
+          object_id: targetId,
+          embedder_id: 'alice',
+          recipient_id: 'guest-bob',
+        });
+        ctx.assert.assertEqual(minted.status, 200, 'Valid manager snapshot grant must succeed');
+        ctx.assert.assert(typeof minted.data.grant_id === 'string' && minted.data.grant_id.length > 0, 'Grant must mint grant_id');
+        ctx.assert.assertMatch(String(minted.data.pinned_hash || ''), /^[0-9a-f]{64}$/, 'Grant must bind exact 64-hex BLAKE3 pinned_hash');
+        ctx.assert.assertEqual(minted.data.exact_pin_only, true, 'Grant must be exact_pin_only');
+        ctx.assert.assertEqual(minted.data.nested_allowed, false, 'Grant must forbid nested transclusion');
+
+        const guestOk = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&pinned_hash=${encodeURIComponent(minted.data.pinned_hash)}`,
+        );
+        ctx.assert.assertEqual(guestOk.status, 200, 'Delegated grant render must succeed');
+        ctx.assert.assertEqual(guestOk.data.transclusions[0]?.state, 'available', 'Delegated recipient sees pinned snapshot');
+        ctx.assert.assertEqual(guestOk.data.transclusions[0]?.body, 'Rotate keys immediately.', 'Delegated recipient receives exact pinned body');
+
+        const guestWrongPin = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&pinned_hash=${'0'.repeat(64)}`,
+        );
+        ctx.assert.assertDeepEqual(guestWrongPin.data.transclusions[0], { state: 'unavailable' }, 'Mismatched pinned_hash MUST stay unavailable');
+
+        const guestNested = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&nested=true`,
+        );
+        ctx.assert.assertDeepEqual(guestNested.data.transclusions[0], { state: 'unavailable' }, 'Delegated grant MUST NOT enable nested transclusion');
+
+        const revGrant = await postJson(ctx, baseUrl, '/api/d2/revoke', { grant_id: minted.data.grant_id });
+        ctx.assert.assertEqual(revGrant.status, 200, 'Revoking delegated grant must succeed');
+        const guestAfterRev = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}`,
+        );
+        ctx.assert.assertDeepEqual(guestAfterRev.data.transclusions[0], { state: 'unavailable' }, 'Revoked delegated grant MUST immediately fail closed');
+
+        // Real server-side embedder revocation (NO ?embedder_revoked=true query param!):
+        // revoking embedder `alice` removes alice's access while independent `authorized-member` remains available!
+        const revEmbedder = await postJson(ctx, baseUrl, '/api/d2/revoke', { object_id: targetId, subject: 'alice' });
+        ctx.assert.assertEqual(revEmbedder.status, 200, 'Revoking embedder access must succeed');
+        const aliceAfterRev = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=alice`);
+        ctx.assert.assertDeepEqual(aliceAfterRev.data.transclusions[0], { state: 'unavailable' }, 'Revoked embedder loses direct access');
+        const authRes = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=authorized-member`);
+        ctx.assert.assertEqual(authRes.data.transclusions[0]?.state, 'available', 'Authorized viewer unaffected by real embedder revocation');
+        ctx.assert.assertEqual(authRes.data.embedder_revoked_unaffected, true, 'Server derives embedder_revoked_unaffected from real revocation state');
 
         // 2. D5 Graph Explorer focus_unavailable coalescence (unreadable private === nonexistent byte-for-byte)
         const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
@@ -1277,11 +1368,27 @@ export function getTests() {
         });
         ctx.assert.assertEqual(exfil.status, 403, 'D3 §5 anti-exfiltration: cannot attach unreadable private target');
 
+        const topBrightPng = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [255, 255, 255] : [0, 0, 0]),
+        });
+        const botBrightPng = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [0, 0, 0] : [255, 255, 255]),
+        });
         const ladder = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(topBrightPng).toString('base64'),
           guest_caption: 'photo \x1b_Ga=T,f=100;AAAA\x1b\\ ok',
         });
+        const ladderB = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(botBrightPng).toString('base64'),
+          guest_caption: 'inverted',
+        });
         ctx.assert.assertEqual(ladder.status, 200, 'Terminal ladder endpoint must return 200');
+        ctx.assert.assertEqual(ladderB.status, 200, 'Terminal ladder second image must return 200');
         ctx.assert.assertDeepEqual(ladder.data.ladder, ['kitty', 'sixel', 'halfblock', 'ascii'], 'Terminal media ladder mismatch');
+        ctx.assert.assert(typeof ladder.data.halfblock_preview === 'string' && ladder.data.halfblock_preview.length > 0, 'Pixel-derived halfblock preview must be non-empty');
+        ctx.assert.assert(typeof ladder.data.ascii_preview === 'string' && ladder.data.ascii_preview.length > 0, 'Pixel-derived ASCII preview must be non-empty');
+        ctx.assert.assertNotEqual(ladder.data.halfblock_preview, ladderB.data.halfblock_preview, 'Distinct PNGs MUST produce distinct halfblock previews');
+        ctx.assert.assertNotEqual(ladder.data.ascii_preview, ladderB.data.ascii_preview, 'Distinct PNGs MUST produce distinct ASCII previews');
         ctx.assert.assertZeroEscBytes(ladder.data.halfblock_preview, 'terminal ladder halfblock');
         ctx.assert.assertZeroEscBytes(ladder.data.ascii_preview, 'terminal ladder ascii');
         ctx.assert.assertZeroEscBytes(ladder.data.rendered_text, 'terminal ladder sanitized guest caption');
@@ -1433,24 +1540,41 @@ export function getTests() {
         ctx.assert.assertEqual(embedIpc.status, 403, 'Direct call across Embed boundary must return 403');
         ctx.assert.assertEqual(embedIpc.data.code, 'isolation_boundary_violation', 'Embed boundary must emit isolation_boundary_violation');
 
-        // 3. Tier 0 -> 1 -> 2 -> 3 escalation & immediate next-frame revocation
-        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [] });
+        // 3. Register real host sessions in SessionPool before Tier 0 -> 1 -> 2 -> 3 escalation & revocation
+        const t311Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `t311-obs-${t311Nonce}`, app_id: 'obsidian', slot_id: `slot-obs-${t311Nonce}`, page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 960, height: 900, focused: true },
+          { session_id: `t311-fe-${t311Nonce}`, app_id: 'file-explorer', slot_id: `slot-fe-${t311Nonce}`, page_id: 'workspace', status: 'foreground', x: 960, y: 0, width: 480, height: 900, focused: false },
+          { session_id: `t311-chess-${t311Nonce}`, app_id: 'chess', slot_id: `slot-chess-${t311Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `t311-irc-${t311Nonce}`, app_id: 'irc', slot_id: `slot-irc-${t311Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `Register host session ${sessSpec.session_id}`);
+        }
+
+        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [], slot_id: `slot-obs-${t311Nonce}` });
         ctx.assert.assertEqual(t0.status, 200, 'Tier 0 must succeed');
+        ctx.assert.assertDeepEqual(t0.data.own_rect, { x: 0, y: 0, w: 960, h: 900 }, 'Tier 0 must reflect real session geometry');
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'Tier 1 denied before grant');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `t311-obs-${t311Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'Tier 1 granted must succeed');
         ctx.assert.assert(t1Ok.data.slots.length >= 2, 'Tier 1 must return current page slots');
+        ctx.assert.assert(t1Ok.data.slots.some((s) => s.app_id === 'obsidian'), 'Tier 1 must include registered obsidian slot');
+        ctx.assert.assert(t1Ok.data.slots.some((s) => s.app_id === 'file-explorer'), 'Tier 1 must include registered file-explorer slot');
 
         const t2Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.pages'] });
         ctx.assert.assertEqual(t2Ok.status, 200, 'Tier 2 granted must succeed');
         ctx.assert.assert(t2Ok.data.pages.length >= 2, 'Tier 2 must return workspace pages');
+        ctx.assert.assert(t2Ok.data.pages.some((p) => p.page_id === 'workspace'), 'Tier 2 must include workspace page');
+        ctx.assert.assert(t2Ok.data.pages.some((p) => p.page_id === 'games'), 'Tier 2 must include games page');
 
         const t3Wild = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: ['*'] });
         ctx.assert.assertEqual(t3Wild.status, 403, 'Tier 3 MUST reject wildcard *');
         const t3Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: ['layout.inspect.background'] });
         ctx.assert.assertEqual(t3Ok.status, 200, 'Tier 3 explicit non-wildcard grant must succeed');
         ctx.assert.assert(t3Ok.data.background_sessions.length >= 1, 'Tier 3 must return background session metadata');
+        ctx.assert.assert(t3Ok.data.background_sessions.some((s) => s.session_id === `t311-irc-${t311Nonce}`), 'Tier 3 must include registered background irc session');
 
         // Immediate revocation on next frame
         const t3Revoked = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: [] });

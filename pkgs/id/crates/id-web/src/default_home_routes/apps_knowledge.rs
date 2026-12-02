@@ -816,15 +816,23 @@ impl KnowledgeState {
         (access, denied_ids)
     }
 
-    /// Evaluate D2 transclusion slots for `note_id` strictly using `viewer`'s own
-    /// `id_store::read_authority` rights (independent of embedder rights/revocation).
+    /// Look up a Core Graph object snapshot by ID for stateful D2 grant minting.
+    pub(crate) fn d2_lookup_object(&self, object_id: &str) -> Option<D2ObjectSnapshot> {
+        let cg = self
+            .core_graph
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        cg.objects.get(object_id).map(cg_object_to_d2_snapshot)
+    }
+
+    /// Inspect D2 transclusion slots for `note_id`, checking `viewer`'s read authority
+    /// on the outer note and each direct/nested embed target.
     /// Returns `None` when `note_id` does not exist OR is unreadable by `viewer`.
-    pub(crate) fn d2_render_slots(
+    pub(crate) fn d2_inspect_note_embeds(
         &self,
         note_id: &str,
         viewer: &str,
-        nested: bool,
-    ) -> Option<Vec<Value>> {
+    ) -> Option<(String, Vec<D2SlotContext>)> {
         let cg = self
             .core_graph
             .read()
@@ -833,49 +841,77 @@ impl KnowledgeState {
         if !can_read_cg_object(note, viewer) {
             return None;
         }
-
-        let mut slots = Vec::new();
+        let mut slots = Vec::with_capacity(note.inner_embeds.len());
         for embed in &note.inner_embeds {
-            let target_opt = cg.objects.get(&embed.target_id);
-            if !nested {
-                if let Some(target) = target_opt
-                    && can_read_cg_object(target, viewer)
-                {
-                    slots.push(json!({
-                        "state": "available",
-                        "target": target.id,
-                        "title": target.title,
-                        "body": target.body,
-                    }));
-                } else {
-                    slots.push(json!({ "state": "unavailable" }));
-                }
-            } else if let Some(target) = target_opt
-                && can_read_cg_object(target, viewer)
-            {
-                if target.inner_embeds.is_empty() {
-                    slots.push(json!({ "state": "unavailable" }));
-                } else {
-                    for inner in &target.inner_embeds {
-                        if let Some(inner_obj) = cg.objects.get(&inner.target_id)
-                            && can_read_cg_object(inner_obj, viewer)
-                        {
-                            slots.push(json!({
-                                "state": "available",
-                                "target": inner_obj.id,
-                                "title": inner_obj.title,
-                                "body": inner_obj.body,
-                            }));
-                        } else {
-                            slots.push(json!({ "state": "unavailable" }));
-                        }
-                    }
-                }
-            } else {
-                slots.push(json!({ "state": "unavailable" }));
-            }
+            let target_obj = cg.objects.get(&embed.target_id);
+            let target = target_obj.map(cg_object_to_d2_snapshot);
+            let viewer_can_read = target_obj.is_some_and(|t| can_read_cg_object(t, viewer));
+            let nested_targets = target_obj
+                .map(|t| {
+                    t.inner_embeds
+                        .iter()
+                        .map(|inner| {
+                            let inner_obj = cg.objects.get(&inner.target_id);
+                            let snap = inner_obj.map(cg_object_to_d2_snapshot);
+                            let can_read =
+                                inner_obj.is_some_and(|io| can_read_cg_object(io, viewer));
+                            (snap, can_read)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            slots.push(D2SlotContext {
+                target,
+                viewer_can_read,
+                nested_targets,
+            });
         }
-        Some(slots)
+        Some((note.owner.clone(), slots))
+    }
+}
+
+/// Core Graph object snapshot metadata used for stateful D2 transclusion grants.
+#[derive(Debug, Clone)]
+pub(crate) struct D2ObjectSnapshot {
+    /// Target object identifier.
+    pub id: String,
+    /// Target object title.
+    pub title: String,
+    /// Current live body.
+    pub body: String,
+    /// Immutable snapshot body captured at pin time.
+    pub pinned_snapshot_body: String,
+    /// Current version string.
+    pub version: String,
+    /// Object owner identity.
+    pub owner: String,
+    /// Manager identities authorized to mint delegated snapshot grants.
+    pub managers: Vec<String>,
+    /// Exact BLAKE3-256 hex digest of `pinned_snapshot_body`.
+    pub pinned_hash: String,
+}
+
+/// Per-embed-slot inspection context returned to the D2 transclusion route.
+#[derive(Debug, Clone)]
+pub(crate) struct D2SlotContext {
+    /// Resolved target object metadata, if present.
+    pub target: Option<D2ObjectSnapshot>,
+    /// Whether `viewer` has direct read authority on `target`.
+    pub viewer_can_read: bool,
+    /// Direct read evaluation of any 1-level nested embeds inside `target`.
+    pub nested_targets: Vec<(Option<D2ObjectSnapshot>, bool)>,
+}
+
+fn cg_object_to_d2_snapshot(obj: &CoreGraphObject) -> D2ObjectSnapshot {
+    D2ObjectSnapshot {
+        id: obj.id.clone(),
+        title: obj.title.clone(),
+        body: obj.body.clone(),
+        pinned_snapshot_body: obj.pinned_snapshot_body.clone(),
+        version: obj.version.clone(),
+        owner: obj.owner.clone(),
+        managers: obj.managers.clone(),
+        pinned_hash: blake3_hex(obj.pinned_snapshot_body.as_bytes()),
     }
 }
 

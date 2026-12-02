@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -1132,16 +1133,139 @@ export async function startE2eServiceServer({
     }
     return coreGraphDocs.get(key);
   }
+  const d2Grants = new Map();
+  let nextD2GrantSeq = 0;
+  const d2RevokedAccess = new Set();
+  const pagePresets = new Map([['workspace', 'id_default_home']]);
+  const PURE_APPS = new Set([
+    'layout', 'default-view', 'docs-viewer', 'decks', 'image-viewer', 'media-viewer',
+    'graph-explorer', 'mind-map', 'qotd', 'qr', 'recommendations', 'tic-tac-toe',
+    'burrow', 'cells', 'chip8', 'colony', 'orbit', 'sketch',
+  ]);
   const talkPosts = [];
   const talkChangelogs = new Map();
   const peerStores = new Map();
   const transportRevoked = new Set();
   const transportEnvelopes = new Map();
   const mediaStreams = new Map();
-  const layoutSessions = [
-    { session_id: 'sess-game-1', app_id: 'e2e-journey-game', state: 'background', ticks: 10, last_activity_ms: 1764500001000, unread_count: 2, granted_cap_classes: ['time.tick'], escalated: false },
-    { session_id: 'sess-net-2', app_id: 'gopher-viewer', state: 'background', ticks: 4, last_activity_ms: 1764500002000, unread_count: 1, granted_cap_classes: ['http.fetch'], escalated: true },
-  ];
+
+  function canReadCgDoc(obj, viewer) {
+    if (!obj) return false;
+    if (obj.owner && obj.owner === viewer) return true;
+    const pol = obj.object_policy;
+    if (pol === 'public' || pol === 'allow') return true;
+    if (pol === 'private' || pol === 'deny') return false;
+    if (Array.isArray(pol)) return pol.includes(viewer);
+    return false;
+  }
+
+  function decodePngToRgbGrid(raw) {
+    if (!raw || raw.length < 33 || !raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+      return null;
+    }
+    let pos = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 8;
+    let colorType = 2;
+    const idatParts = [];
+    while (pos + 12 <= raw.length) {
+      const len = raw.readUInt32BE(pos);
+      const tag = raw.subarray(pos + 4, pos + 8).toString('ascii');
+      const start = pos + 8;
+      if (start + len + 4 > raw.length) break;
+      const chunk = raw.subarray(start, start + len);
+      pos = start + len + 4;
+      if (tag === 'IHDR' && chunk.length === 13) {
+        width = chunk.readUInt32BE(0);
+        height = chunk.readUInt32BE(4);
+        bitDepth = chunk[8];
+        colorType = chunk[9];
+      } else if (tag === 'IDAT') {
+        idatParts.push(chunk);
+      } else if (tag === 'IEND') {
+        break;
+      }
+    }
+    if (width <= 0 || height <= 0 || bitDepth !== 8 || ![0, 2, 6].includes(colorType)) return null;
+    let inflated;
+    try {
+      inflated = zlib.inflateSync(Buffer.concat(idatParts));
+    } catch {
+      return null;
+    }
+    const bpp = colorType === 0 ? 1 : colorType === 2 ? 3 : 4;
+    const stride = width * bpp;
+    if (inflated.length < height * (1 + stride)) return null;
+    const recon = Buffer.alloc(height * stride);
+    for (let y = 0; y < height; y++) {
+      const filter = inflated[y * (1 + stride)];
+      const srcOff = y * (1 + stride) + 1;
+      const dstOff = y * stride;
+      for (let x = 0; x < stride; x++) {
+        const rawByte = inflated[srcOff + x];
+        const a = x >= bpp ? recon[dstOff + x - bpp] : 0;
+        const b = y > 0 ? recon[dstOff - stride + x] : 0;
+        const c = (x >= bpp && y > 0) ? recon[dstOff - stride + x - bpp] : 0;
+        let val = rawByte;
+        if (filter === 1) val = (rawByte + a) & 0xff;
+        else if (filter === 2) val = (rawByte + b) & 0xff;
+        else if (filter === 3) val = (rawByte + ((a + b) >> 1)) & 0xff;
+        else if (filter === 4) {
+          const p = a + b - c;
+          const pa = Math.abs(p - a);
+          const pb = Math.abs(p - b);
+          const pc = Math.abs(p - c);
+          const pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+          val = (rawByte + pr) & 0xff;
+        }
+        recon[dstOff + x] = val;
+      }
+    }
+    const rgb = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < width * height; i++) {
+      if (bpp === 1) {
+        rgb[i * 3] = recon[i];
+        rgb[i * 3 + 1] = recon[i];
+        rgb[i * 3 + 2] = recon[i];
+      } else {
+        rgb[i * 3] = recon[i * bpp];
+        rgb[i * 3 + 1] = recon[i * bpp + 1];
+        rgb[i * 3 + 2] = recon[i * bpp + 2];
+      }
+    }
+    return { width, height, rgb };
+  }
+
+  function renderRgbTerminalPreviews(grid) {
+    const lumaAt = (x, y) => {
+      const off = (y * grid.width + x) * 3;
+      return Math.floor((2126 * grid.rgb[off] + 7152 * grid.rgb[off + 1] + 722 * grid.rgb[off + 2]) / 10000);
+    };
+    const ramp = '@%#*+=-:. ';
+    const asciiLines = [];
+    for (let y = 0; y < grid.height; y++) {
+      let line = '';
+      for (let x = 0; x < grid.width; x++) {
+        const idx = Math.min(9, Math.floor((lumaAt(x, y) * 9) / 255));
+        line += ramp[idx];
+      }
+      asciiLines.push(line);
+    }
+    const hbLines = [];
+    for (let r = 0; r < Math.ceil(grid.height / 2); r++) {
+      const ty = r * 2;
+      const by = ty + 1;
+      let line = '';
+      for (let x = 0; x < grid.width; x++) {
+        const topOn = lumaAt(x, ty) >= 128;
+        const botOn = by < grid.height ? lumaAt(x, by) >= 128 : false;
+        line += (topOn && botOn) ? '█' : topOn ? '▀' : botOn ? '▄' : ' ';
+      }
+      hbLines.push(line);
+    }
+    return { halfblock: hbLines.join('\n'), ascii: asciiLines.join('\n') };
+  }
   const instagramPosts = [
     {
       id: 'ig-post-1',
@@ -1485,7 +1609,25 @@ export async function startE2eServiceServer({
   }
 
   const recoEdges = [];
-  const serverSessions = [];
+  const serverSessions = [
+    {
+      session_id: 'sess-initial-1',
+      app_id: 'docs-viewer',
+      slot_id: 'slot-1',
+      page_id: 'workspace',
+      status: 'foreground',
+      mode: 'embed',
+      rect: { x: 0, y: 0, width: 720, height: 640 },
+      focused: true,
+      is_pure: true,
+      ticks: 1,
+      last_activity_ms: Date.now(),
+      unread_count: 0,
+      granted_cap_classes: [],
+      escalated: false,
+    },
+  ];
+  let nextServerSessionSeq = 2;
 
   const srv = await startMockHttpServer(async (req, res) => {
     const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
@@ -1505,8 +1647,34 @@ export async function startE2eServiceServer({
     if (urlPath === '/api/sessions') {
       if (req.method === 'POST') {
         const { json } = await readJsonBody(req);
-        serverSessions.push(json);
-        sendJson(res, 201, { ok: true, session: json, count: serverSessions.length });
+        const sid = String(json?.session_id || '').trim() || `sess-live-${nextServerSessionSeq++}`;
+        const existingIdx = serverSessions.findIndex((s) => s.session_id === sid);
+        const prev = existingIdx >= 0 ? serverSessions[existingIdx] : null;
+        const appId = String(json?.app_id || prev?.app_id || 'default-view');
+        const desc = {
+          session_id: sid,
+          app_id: appId,
+          slot_id: json?.slot_id ?? prev?.slot_id ?? `slot-${sid}`,
+          page_id: String(json?.page_id || prev?.page_id || 'workspace'),
+          status: String(json?.status || prev?.status || 'foreground'),
+          mode: String(json?.mode || prev?.mode || 'embed'),
+          rect: {
+            x: Number(json?.x ?? prev?.rect?.x ?? 0),
+            y: Number(json?.y ?? prev?.rect?.y ?? 0),
+            width: Number(json?.width ?? prev?.rect?.width ?? 480),
+            height: Number(json?.height ?? prev?.rect?.height ?? 360),
+          },
+          focused: Boolean(json?.focused ?? prev?.focused ?? false),
+          is_pure: PURE_APPS.has(appId),
+          ticks: prev?.ticks ?? 1,
+          last_activity_ms: Date.now(),
+          unread_count: prev?.unread_count ?? 0,
+          granted_cap_classes: PURE_APPS.has(appId) ? [] : ['app.impure'],
+          escalated: Boolean(json?.escalated ?? prev?.escalated ?? false),
+        };
+        if (existingIdx >= 0) serverSessions[existingIdx] = desc;
+        else serverSessions.push(desc);
+        sendJson(res, 201, { ok: true, session: desc, count: serverSessions.length });
         return;
       }
       sendJson(res, 200, { ok: true, sessions: serverSessions, backgroundCount: serverSessions.length });
@@ -1851,50 +2019,64 @@ export async function startE2eServiceServer({
       return;
     }
 
-    // Layout Introspection (Tier 0-3), Geometry Solver & Workspace SessionPool
+    // Layout Introspection (Tier 0-3), Geometry Solver & Workspace SessionPool (backed by real serverSessions)
     if (req.method === 'POST' && urlPath === '/api/layout/introspect') {
       const { json } = await readJsonBody(req);
       const tier = Number(json.tier ?? 0);
       const grants = new Set(Array.isArray(json.grants) ? json.grants : []);
+      const requesterSess = (json.requester ? serverSessions.find((s) => s.session_id === json.requester) : null)
+        ?? (json.slot_id ? serverSessions.find((s) => s.slot_id === json.slot_id) : null)
+        ?? (tier === 0 && json.slot_id ? null : serverSessions.find((s) => s.status === 'foreground'));
       if (tier === 0) {
+        const ownRect = requesterSess
+          ? { x: requesterSess.rect.x, y: requesterSess.rect.y, w: requesterSess.rect.width, h: requesterSess.rect.height }
+          : (json.own_rect || { x: 0, y: 0, w: 0, h: 0 });
         sendJson(res, 200, {
           ok: true,
           tier: 0,
-          own_rect: json.own_rect || { x: 0, y: 0, w: 60, h: 20 },
-          own_tree: { kind: 'Leaf', slot_id: json.slot_id || 'self' },
+          own_rect: ownRect,
+          own_tree: { kind: 'Leaf', slot_id: json.slot_id || requesterSess?.slot_id || 'self' },
         });
         return;
       }
       if (tier === 1) {
-        const allowed = grants.has('layout.inspect.page') || grants.has('layout.inspect.pages');
+        const allowed = grants.has('layout.inspect.page') || grants.has('layout.inspect.pages') || grants.has('layout.inspect.background') || grants.has('*');
         if (!allowed) {
           sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.page' });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 1,
-          slots: [
-            { slot_id: 'master', app_id: 'obsidian', width: 960, height: 900, focused: true },
-            { slot_id: 's1', app_id: 'file-explorer', width: 480, height: 300, focused: false },
-          ],
-        });
+        const pageId = requesterSess?.page_id || 'workspace';
+        const slots = serverSessions
+          .filter((s) => s.status === 'foreground' && s.page_id === pageId)
+          .map((s) => ({
+            session_id: s.session_id,
+            slot_id: s.slot_id || s.session_id,
+            app_id: s.app_id,
+            width: s.rect.width,
+            height: s.rect.height,
+            focused: s.focused,
+          }));
+        sendJson(res, 200, { ok: true, tier: 1, page_id: pageId, slots });
         return;
       }
       if (tier === 2) {
-        const allowed = grants.has('layout.inspect.pages');
+        const allowed = grants.has('layout.inspect.pages') || grants.has('layout.inspect.background') || grants.has('*');
         if (!allowed) {
           sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.pages' });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 2,
-          pages: [
-            { page_id: 'page-work', preset: '1m3', slot_count: 4 },
-            { page_id: 'page-games', preset: 'quarters', slot_count: 4 },
-          ],
-        });
+        const byPage = new Map();
+        for (const s of serverSessions) {
+          if (s.status !== 'foreground') continue;
+          if (!byPage.has(s.page_id)) byPage.set(s.page_id, []);
+          byPage.get(s.page_id).push(s);
+        }
+        const pages = [...byPage.entries()].map(([pid, list]) => ({
+          page_id: pid,
+          preset: pagePresets.get(pid) || 'id_default_home',
+          slot_count: list.length,
+        }));
+        sendJson(res, 200, { ok: true, tier: 2, pages });
         return;
       }
       if (tier === 3) {
@@ -1910,19 +2092,19 @@ export async function startE2eServiceServer({
           });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 3,
-          background_sessions: layoutSessions.map((s) => ({
+        const bgSessions = serverSessions
+          .filter((s) => s.status === 'background' || s.status === 'detached')
+          .map((s) => ({
             session_id: s.session_id,
             app_id: s.app_id,
-            state: s.state,
+            state: s.status,
+            ticks: s.ticks,
             last_activity_ms: s.last_activity_ms,
             unread_count: s.unread_count,
             granted_cap_classes: s.granted_cap_classes,
             escalated: s.escalated,
-          })),
-        });
+          }));
+        sendJson(res, 200, { ok: true, tier: 3, background_sessions: bgSessions });
         return;
       }
       sendJson(res, 400, { ok: false, error: 'invalid_tier' });
@@ -1944,53 +2126,152 @@ export async function startE2eServiceServer({
 
     if (req.method === 'POST' && urlPath === '/api/layout/workspace') {
       const { json } = await readJsonBody(req);
-      // Advance live background sessions on every workspace transition
-      for (const s of layoutSessions) {
-        s.ticks += 1;
-        s.last_activity_ms += 50;
+      for (const s of serverSessions) {
+        if (s.status !== 'destroyed') {
+          s.ticks += 1;
+          s.last_activity_ms = Math.max(Date.now(), s.last_activity_ms + 1);
+        }
       }
       const preset = json.preset || '1m3';
+      const pageId = json.page_id || 'workspace';
+      pagePresets.set(pageId, preset);
       const tree = json.tree || buildPresetTree(preset);
       const solved = solveLayoutTree(tree, json.viewport || { x: 0, y: 0, w: 1200, h: 800 });
       const mode = json.mode || 'embed';
-      const hostPure = mode === 'embed' ? !defects.embedTaintsParent : false;
+      const hostApp = json.host_app || 'layout';
+      let hostedApps = [];
+      if (Array.isArray(json.child_apps) && json.child_apps.length > 0) {
+        hostedApps = json.child_apps.map(String);
+      } else {
+        const slotApps = solved.rects.map((r) => r.app_id).filter((a) => a && a !== 'app');
+        hostedApps = slotApps.length > 0
+          ? [...new Set(slotApps)]
+          : [...new Set(serverSessions.filter((s) => s.status !== 'destroyed').map((s) => s.app_id))];
+      }
+      const parentPure = PURE_APPS.has(hostApp);
+      const allChildrenPure = hostedApps.every((a) => PURE_APPS.has(a));
+      const hostPure = mode === 'embed'
+        ? (defects.embedTaintsParent ? (parentPure && allChildrenPure) : parentPure)
+        : (parentPure && allChildrenPure);
       sendJson(res, 200, {
         ok: solved.ok,
         preset,
         mode,
+        host_app: hostApp,
+        hosted_apps: hostedApps,
         host_pure: hostPure,
         rects: solved.rects,
-        sessions: layoutSessions.map((s) => ({ ...s })),
+        sessions: serverSessions.filter((s) => s.status !== 'destroyed').map((s) => ({
+          session_id: s.session_id,
+          app_id: s.app_id,
+          state: s.status,
+          ticks: s.ticks,
+          last_activity_ms: s.last_activity_ms,
+          page_id: s.page_id,
+          slot_id: s.slot_id,
+          is_pure: s.is_pure,
+          escalated: s.escalated,
+          granted_cap_classes: s.granted_cap_classes,
+        })),
       });
       return;
     }
 
-    // D2 Transclusion & D5 Graph Explorer
+    // Stateful D2 Transclusion & D5 Graph Explorer
     if (req.method === 'GET' && urlPath === '/api/d2/render') {
+      const noteId = parsedUrl.searchParams.get('note') || 'public-note-1';
       const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
-      const embedderRevoked = parsedUrl.searchParams.get('embedder_revoked') === 'true';
       const nested = parsedUrl.searchParams.get('nested') === 'true';
-      if (viewer === 'authorized-member' && !nested) {
-        sendJson(res, 200, {
-          ok: true,
-          note: 'public-note-1',
-          grants_off_by_default: true,
-          embedder_revoked_unaffected: embedderRevoked,
-          transclusions: [
-            { state: 'available', target: 'jira-priv-42', title: 'Private Security Incident #42', body: 'Rotate keys.' },
-          ],
-        });
+      const grantId = parsedUrl.searchParams.get('grant_id') || null;
+      const pinnedHashQuery = parsedUrl.searchParams.get('pinned_hash') || null;
+      const note = coreGraphDocs.get(noteId);
+      if (!note || !canReadCgDoc(note, viewer)) {
+        sendJson(res, 404, { ok: false, error: 'note_unavailable' });
         return;
       }
-      // Outsider or nested private embed -> D2 A1 strict zero metadata leak
-      const slot = defects.leakPrivateTitleInD2
-        ? { state: 'unavailable', title: 'Private Security Incident #42', hidden_count: 1 }
-        : { state: 'unavailable' };
+      const transclusions = [];
+      let embedderRevokedUnaffected = false;
+      const nowMs = Date.now();
+      for (const emb of note.inner_embeds || []) {
+        const target = coreGraphDocs.get(emb.target_id);
+        if (nested) {
+          const outerOk = target && canReadCgDoc(target, viewer) && !d2RevokedAccess.has(`${target.id}\0${viewer}`);
+          if (!outerOk || !target.inner_embeds?.length) {
+            transclusions.push(defects.leakPrivateTitleInD2 && target
+              ? { state: 'unavailable', title: target.title, hidden_count: 1 }
+              : { state: 'unavailable' });
+          } else {
+            for (const inn of target.inner_embeds) {
+              const innerObj = coreGraphDocs.get(inn.target_id);
+              if (innerObj && canReadCgDoc(innerObj, viewer) && !d2RevokedAccess.has(`${innerObj.id}\0${viewer}`)) {
+                transclusions.push({
+                  state: 'available',
+                  target: innerObj.id,
+                  title: innerObj.title,
+                  body: innerObj.body,
+                  pinned_hash: blake3Hex(innerObj.pinned_snapshot_body ?? innerObj.body ?? ''),
+                  access: 'direct',
+                });
+              } else {
+                transclusions.push({ state: 'unavailable' });
+              }
+            }
+          }
+          continue;
+        }
+        if (!target) {
+          transclusions.push({ state: 'unavailable' });
+          continue;
+        }
+        const viewerRevoked = d2RevokedAccess.has(`${target.id}\0${viewer}`);
+        const embedderRevoked = d2RevokedAccess.has(`${target.id}\0${note.owner}`);
+        const targetPinHash = blake3Hex(target.pinned_snapshot_body ?? target.body ?? '');
+        if (canReadCgDoc(target, viewer) && !viewerRevoked) {
+          if (embedderRevoked) embedderRevokedUnaffected = true;
+          transclusions.push({
+            state: 'available',
+            target: target.id,
+            title: target.title,
+            body: target.body,
+            pinned_hash: targetPinHash,
+            access: 'direct',
+          });
+          continue;
+        }
+        const grant = grantId ? d2Grants.get(grantId) : null;
+        if (
+          grant
+          && !grant.revoked
+          && nowMs <= grant.expires_at_ms
+          && !grant.nested_allowed
+          && grant.object_id === target.id
+          && (!grant.note_id || grant.note_id === noteId)
+          && grant.recipient_id === viewer
+          && !viewerRevoked
+          && (!pinnedHashQuery || pinnedHashQuery === grant.pinned_hash)
+        ) {
+          if (embedderRevoked) embedderRevokedUnaffected = true;
+          transclusions.push({
+            state: 'available',
+            target: grant.object_id,
+            title: grant.pinned_title,
+            body: grant.pinned_body,
+            pinned_hash: grant.pinned_hash,
+            grant_id: grant.grant_id,
+            access: 'delegated_snapshot',
+          });
+          continue;
+        }
+        transclusions.push(defects.leakPrivateTitleInD2
+          ? { state: 'unavailable', title: target.title, hidden_count: 1 }
+          : { state: 'unavailable' });
+      }
       sendJson(res, 200, {
         ok: true,
-        note: 'public-note-1',
+        note: noteId,
         grants_off_by_default: true,
-        transclusions: [slot],
+        embedder_revoked_unaffected: embedderRevokedUnaffected,
+        transclusions,
       });
       return;
     }
@@ -2000,15 +2281,108 @@ export async function startE2eServiceServer({
         sendJson(res, 403, { ok: false, error: 'live_embed_grant_forbidden' });
         return;
       }
+      if (json.mode !== 'snapshot') {
+        sendJson(res, 400, { ok: false, error: 'invalid_grant_mode' });
+        return;
+      }
       if (json.grantor_role !== 'manager') {
         sendJson(res, 403, { ok: false, error: 'grantor_not_manager' });
         return;
       }
-      if (Number(json.window_days || 0) > 7) {
+      const windowDays = Number(json.window_days ?? 0);
+      if (windowDays > 7) {
         sendJson(res, 400, { ok: false, error: 'grant_window_exceeds_7_days' });
         return;
       }
-      sendJson(res, 200, { ok: true, granted: true, exact_pin_only: true, nested_allowed: false });
+      if (windowDays < 1) {
+        sendJson(res, 400, { ok: false, error: 'grant_window_invalid' });
+        return;
+      }
+      const objectId = String(json.object_id || json.target_id || '').trim();
+      let pinnedHash = String(json.pinned_hash || '').trim();
+      let pinnedBody = '';
+      let pinnedTitle = '';
+      let pinnedVersion = String(json.pinned_version || 'v1');
+      if (objectId) {
+        const target = coreGraphDocs.get(objectId);
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: 'target_not_found' });
+          return;
+        }
+        const computed = blake3Hex(target.pinned_snapshot_body ?? target.body ?? '');
+        if (pinnedHash && pinnedHash !== computed) {
+          sendJson(res, 409, { ok: false, error: 'pin_hash_mismatch' });
+          return;
+        }
+        pinnedHash = computed;
+        pinnedBody = target.pinned_snapshot_body ?? target.body ?? '';
+        pinnedTitle = target.title ?? objectId;
+        pinnedVersion = json.pinned_version || target.version || 'v1';
+      } else if (!pinnedHash) {
+        pinnedHash = blake3Hex('');
+      }
+      const grantId = `d2g-${++nextD2GrantSeq}`;
+      const expiresAtMs = Date.now() + windowDays * 86_400_000;
+      const rec = {
+        grant_id: grantId,
+        note_id: String(json.note_id || '').trim(),
+        object_id: objectId,
+        pinned_hash: pinnedHash,
+        pinned_version: pinnedVersion,
+        pinned_body: pinnedBody,
+        pinned_title: pinnedTitle,
+        embedder_id: String(json.embedder_id || '').trim(),
+        recipient_id: String(json.recipient_id || json.viewer || '').trim(),
+        expires_at_ms: expiresAtMs,
+        nested_allowed: false,
+        revoked: false,
+      };
+      d2Grants.set(grantId, rec);
+      sendJson(res, 200, {
+        ok: true,
+        granted: true,
+        grant_id: grantId,
+        note_id: rec.note_id,
+        object_id: rec.object_id,
+        pinned_hash: rec.pinned_hash,
+        pinned_version: rec.pinned_version,
+        embedder_id: rec.embedder_id,
+        recipient_id: rec.recipient_id,
+        exact_pin_only: true,
+        nested_allowed: false,
+        expires_at_ms: expiresAtMs,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/d2/revoke') {
+      const { json } = await readJsonBody(req);
+      const gid = String(json.grant_id || '').trim();
+      const oid = String(json.object_id || '').trim();
+      const subj = String(json.subject || '').trim();
+      if (!gid && (!oid || !subj)) {
+        sendJson(res, 400, { ok: false, error: 'missing_revoke_target' });
+        return;
+      }
+      let revokedGrants = 0;
+      if (gid) {
+        const g = d2Grants.get(gid);
+        if (!g) {
+          sendJson(res, 404, { ok: false, error: 'grant_not_found' });
+          return;
+        }
+        g.revoked = true;
+        revokedGrants += 1;
+      }
+      if (oid && subj) {
+        d2RevokedAccess.add(`${oid}\0${subj}`);
+        for (const g of d2Grants.values()) {
+          if (g.object_id === oid && g.recipient_id === subj && !g.revoked) {
+            g.revoked = true;
+            revokedGrants += 1;
+          }
+        }
+      }
+      sendJson(res, 200, { ok: true, revoked: true, grant_id: gid || null, object_id: oid || null, subject: subj || null, revoked_grants: revokedGrants });
       return;
     }
     if (req.method === 'POST' && urlPath === '/api/d5/graph/query') {
@@ -2161,6 +2535,26 @@ export async function startE2eServiceServer({
     }
 
     // Core Graph + Per-Object Talk Page + Recommendations
+    if (req.method === 'POST' && urlPath === '/api/core-graph/object') {
+      const { json } = await readJsonBody(req);
+      const id = String(json.id || '').trim();
+      const body = String(json.body ?? '');
+      const owner = String(json.owner || 'alice');
+      coreGraphDocs.set(id, {
+        id,
+        title: String(json.title || id),
+        body,
+        owner,
+        managers: Array.isArray(json.managers) ? json.managers : [owner],
+        object_policy: json.object_policy ?? 'public',
+        inner_embeds: Array.isArray(json.inner_embeds) ? json.inner_embeds : [],
+        version: 'v1',
+        nests: ['nest-research', 'nest-inbox'],
+        pinned_snapshot_body: body,
+      });
+      sendJson(res, 200, { ok: true, id, uri: `id://${id}` });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/core-graph/object') {
       const id = parsedUrl.searchParams.get('id') || 'doc-1';
       const doc = ensureCoreDoc(id);
@@ -2397,15 +2791,39 @@ export async function startE2eServiceServer({
     }
     if ((req.method === 'POST' || req.method === 'GET') && urlPath === '/api/media/terminal-ladder') {
       let guestCaption = parsedUrl.searchParams.get('guest_caption') || '';
+      let imageB64 = parsedUrl.searchParams.get('image_b64') || '';
       if (req.method === 'POST') {
         const { json } = await readJsonBody(req);
         guestCaption = String(json?.guest_caption ?? '');
+        imageB64 = String(json?.image_b64 ?? json?.imageBase64 ?? json?.bytesBase64 ?? json?.bytes_b64 ?? '');
       }
+      if (!imageB64) {
+        sendJson(res, 200, {
+          ok: true,
+          ladder: ['kitty', 'sixel', 'halfblock', 'ascii'],
+          source: 'none',
+          pixel_width: 0,
+          pixel_height: 0,
+          halfblock_preview: '',
+          ascii_preview: '',
+          rendered_text: sanitizeGuestTerminalText(guestCaption),
+        });
+        return;
+      }
+      const grid = decodePngToRgbGrid(Buffer.from(imageB64, 'base64'));
+      if (!grid) {
+        sendJson(res, 422, { ok: false, error: 'invalid_image_payload', rendered_text: sanitizeGuestTerminalText(guestCaption) });
+        return;
+      }
+      const rendered = renderRgbTerminalPreviews(grid);
       sendJson(res, 200, {
         ok: true,
         ladder: ['kitty', 'sixel', 'halfblock', 'ascii'],
-        halfblock_preview: '▀▄█▀▄█\n▄▀█▄▀█',
-        ascii_preview: '##..##\n..##..',
+        source: 'image',
+        pixel_width: grid.width,
+        pixel_height: grid.height,
+        halfblock_preview: rendered.halfblock,
+        ascii_preview: rendered.ascii,
         rendered_text: sanitizeGuestTerminalText(guestCaption),
       });
       return;

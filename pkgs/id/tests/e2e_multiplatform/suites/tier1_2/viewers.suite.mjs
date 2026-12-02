@@ -1,9 +1,159 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { buildTiffExif, buildValidPngBytes } from '../../lib/live_bootstrap.mjs';
 import {
   requireAppTarget,
   requireEndpoint,
 } from '../../lib/targets.mjs';
+
+function zipCrc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZipArchive(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const { name, data, deflate = false } of entries) {
+    const rawBuf = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const nameBuf = Buffer.from(name, 'utf8');
+    const method = deflate ? 8 : 0;
+    const compBuf = deflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+    const crc = zipCrc32(rawBuf);
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(0, 10);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(rawBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+    localParts.push(lfh, nameBuf, compBuf);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0, 8);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt32LE(0, 12);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(rawBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt16LE(0, 30);
+    cdh.writeUInt16LE(0, 32);
+    cdh.writeUInt16LE(0, 34);
+    cdh.writeUInt16LE(0, 36);
+    cdh.writeUInt32LE(0, 38);
+    cdh.writeUInt32LE(offset, 42);
+    cdParts.push(cdh, nameBuf);
+
+    offset += lfh.length + nameBuf.length + compBuf.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function buildValidEpubZip({
+  title = 'ID Reference Book',
+  author = 'Ada Lovelace',
+  language = 'en',
+  chapters = ['Prologue: Genuine OCF Archive', 'Chapter Two: Real OPF Spine'],
+  deflate = false,
+  useEpub3Nav = false,
+} = {}) {
+  const entries = [
+    { name: 'mimetype', data: Buffer.from('application/epub+zip', 'ascii'), deflate: false },
+    {
+      name: 'META-INF/container.xml',
+      data: '<?xml version="1.0" encoding="UTF-8"?>'
+        + '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        + '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+        + '</container>',
+      deflate,
+    },
+  ];
+  const manifestItems = [];
+  const spineRefs = [];
+  chapters.forEach((ch, idx) => {
+    const num = idx + 1;
+    manifestItems.push(`<item id="ch${num}" href="ch${num}.xhtml" media-type="application/xhtml+xml"/>`);
+    spineRefs.push(`<itemref idref="ch${num}"/>`);
+    entries.push({
+      name: `OEBPS/ch${num}.xhtml`,
+      data: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${ch}</title></head><body><h1>${ch}</h1><p>Section ${num}</p></body></html>`,
+      deflate,
+    });
+  });
+  let spineAttr = '';
+  if (useEpub3Nav) {
+    manifestItems.push('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>');
+    const lis = chapters.map((ch, i) => `<li><a href="ch${i + 1}.xhtml">${ch}</a></li>`).join('');
+    entries.push({
+      name: 'OEBPS/nav.xhtml',
+      data: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${lis}</ol></nav></body></html>`,
+      deflate,
+    });
+  } else {
+    spineAttr = ' toc="ncx"';
+    manifestItems.push('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>');
+    const navPoints = chapters
+      .map((ch, i) => `<navPoint id="np${i + 1}" playOrder="${i + 1}"><navLabel><text>${ch}</text></navLabel><content src="ch${i + 1}.xhtml"/></navPoint>`)
+      .join('');
+    entries.push({
+      name: 'OEBPS/toc.ncx',
+      data: `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>${navPoints}</navMap></ncx>`,
+      deflate,
+    });
+  }
+  entries.push({
+    name: 'OEBPS/content.opf',
+    data: `<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator><dc:language>${language}</dc:language></metadata><manifest>${manifestItems.join('')}</manifest><spine${spineAttr}>${spineRefs.join('')}</spine></package>`,
+    deflate,
+  });
+  return buildZipArchive(entries);
+}
+
+function buildMinimalJpegWithExif({ width = 7, height = 5, orientation = 6, colorSpace = 0xffff, littleEndian = true } = {}) {
+  const tiff = buildTiffExif({ littleEndian, orientation, colorSpace });
+  const app1Payload = Buffer.concat([Buffer.from('Exif\0\0', 'ascii'), tiff]);
+  const app1Hdr = Buffer.alloc(4);
+  app1Hdr[0] = 0xff;
+  app1Hdr[1] = 0xe1;
+  app1Hdr.writeUInt16BE(app1Payload.length + 2, 2);
+  const sof0 = Buffer.from([
+    0xff, 0xc0, 0x00, 0x11, 8,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    3,
+    1, 0x11, 0,
+    2, 0x11, 1,
+    3, 0x11, 1,
+  ]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app1Hdr, app1Payload, sof0, Buffer.from([0xff, 0xd9])]);
+}
 
 export const suiteMeta = {
   name: 'viewers',
@@ -104,19 +254,42 @@ export function getTests() {
         ctx.assert.assert(startxrefMatch !== null, 'PDF must include startxref offset before %%EOF');
         ctx.assert.assertEqual(Number(startxrefMatch[1]), xrefPos, 'startxref byte offset must match exact xref offset');
 
-        // 3. Valid EPUB container parse check
-        const fakeEpubZip = Buffer.concat([
-          Buffer.from([0x50, 0x4b, 0x03, 0x04]),
-          Buffer.from('mimetypeapplication/epub+zip', 'ascii'),
-        ]);
+        // 3. Genuine EPUB container parse check (stored EPUB2 NCX + deflated EPUB3 Nav with distinct TOCs)
+        const epub1Chapters = ['Prologue: Genuine OCF Archive', 'Chapter Two: Real OPF Spine'];
+        const epub1Zip = buildValidEpubZip({
+          title: 'Genuine NCX Guide',
+          author: 'Ada Lovelace',
+          chapters: epub1Chapters,
+          deflate: false,
+          useEpub3Nav: false,
+        });
         const epubRes = await safeHttp(ctx, `${baseUrl}/api/docs/parse`, {
           method: 'POST',
-          body: { kind: 'epub', bytesBase64: fakeEpubZip.toString('base64') },
+          body: { kind: 'epub', bytesBase64: epub1Zip.toString('base64') },
         });
-        ctx.assert.assertEqual(epubRes.status, 200, 'Valid EPUB parse HTTP 200');
+        ctx.assert.assertEqual(epubRes.status, 200, 'Valid stored NCX EPUB parse HTTP 200');
         const epubJson = epubRes.json();
         ctx.assert.assertEqual(epubJson.ok, true, 'EPUB parse ok');
-        ctx.assert.assert(Array.isArray(epubJson.toc) && epubJson.toc.length >= 2, 'EPUB TOC chapters present');
+        ctx.assert.assertEqual(epubJson.title, 'Genuine NCX Guide', 'EPUB OPF dc:title parsed');
+        ctx.assert.assertDeepEqual(epubJson.toc, epub1Chapters, 'EPUB2 NCX TOC chapters extracted genuinely');
+
+        const epub2Chapters = ['Part Alpha: Deflated Nav', 'Part Beta: Spine Two', 'Part Gamma: Epilogue'];
+        const epub2Zip = buildValidEpubZip({
+          title: 'Deflated EPUB3 Guide',
+          author: 'Grace Hopper',
+          chapters: epub2Chapters,
+          deflate: true,
+          useEpub3Nav: true,
+        });
+        const epub2Res = await safeHttp(ctx, `${baseUrl}/api/docs/parse`, {
+          method: 'POST',
+          body: { kind: 'epub', bytesBase64: epub2Zip.toString('base64') },
+        });
+        ctx.assert.assertEqual(epub2Res.status, 200, 'Valid deflated EPUB3 parse HTTP 200');
+        const epub2Json = epub2Res.json();
+        ctx.assert.assertEqual(epub2Json.ok, true, 'Deflated EPUB3 parse ok');
+        ctx.assert.assertEqual(epub2Json.title, 'Deflated EPUB3 Guide', 'EPUB3 OPF dc:title parsed');
+        ctx.assert.assertDeepEqual(epub2Json.toc, epub2Chapters, 'EPUB3 Nav TOC chapters extracted genuinely');
       },
     },
 
@@ -183,8 +356,44 @@ export function getTests() {
         const meta = inspectRes.json();
         ctx.assert.assertEqual(meta.ok, true, 'PNG inspection succeeded');
         ctx.assert.assertMatch(meta.blake3, /^[0-9a-f]{64}$/, 'BLAKE3 digest 64 hex chars');
-        ctx.assert.assertEqual(meta.exif.colorSpace, 'sRGB', 'EXIF metadata extracted');
+        ctx.assert.assertEqual(meta.exif.present, true, 'Embedded PNG eXIf chunk detected');
+        ctx.assert.assertEqual(meta.exif.colorSpace, 'sRGB', 'PNG sRGB/eXIf colorSpace extracted');
+        ctx.assert.assertEqual(meta.exif.orientation, 1, 'PNG eXIf orientation extracted');
         ctx.assert.assert(meta.controls.pan && meta.controls.zoom, 'Pan & zoom controls active');
+
+        // Plain PNG without sRGB/eXIf MUST return null colorSpace & orientation (zero fabrication!)
+        const plainPng = buildValidPngBytes(3, 4);
+        const plainRes = await safeHttp(ctx, `${baseUrl}/api/image/inspect`, {
+          method: 'POST',
+          body: {
+            declaredMime: 'image/png',
+            bytesBase64: Buffer.from(plainPng).toString('base64'),
+          },
+        });
+        ctx.assert.assertEqual(plainRes.status, 200, 'Plain PNG inspect HTTP 200');
+        const plainMeta = plainRes.json();
+        ctx.assert.assertEqual(plainMeta.parsedWidth, 3, 'Plain PNG parsedWidth=3');
+        ctx.assert.assertEqual(plainMeta.parsedHeight, 4, 'Plain PNG parsedHeight=4');
+        ctx.assert.assertEqual(plainMeta.exif.present, false, 'Plain PNG has no EXIF');
+        ctx.assert.assertEqual(plainMeta.exif.colorSpace, null, 'Plain PNG colorSpace MUST be null');
+        ctx.assert.assertEqual(plainMeta.exif.orientation, null, 'Plain PNG orientation MUST be null');
+
+        // Minimal JPEG with SOF0 (7x5) + APP1 Exif (orientation=6, ColorSpace=0xFFFF Uncalibrated)
+        const jpegExif = buildMinimalJpegWithExif({ width: 7, height: 5, orientation: 6, colorSpace: 0xffff });
+        const jpgRes = await safeHttp(ctx, `${baseUrl}/api/image/inspect`, {
+          method: 'POST',
+          body: {
+            declaredMime: 'image/jpeg',
+            bytesBase64: jpegExif.toString('base64'),
+          },
+        });
+        ctx.assert.assertEqual(jpgRes.status, 200, 'JPEG with APP1 Exif inspect HTTP 200');
+        const jpgMeta = jpgRes.json();
+        ctx.assert.assertEqual(jpgMeta.parsedWidth, 7, 'JPEG SOF0 parsedWidth=7');
+        ctx.assert.assertEqual(jpgMeta.parsedHeight, 5, 'JPEG SOF0 parsedHeight=5');
+        ctx.assert.assertEqual(jpgMeta.exif.present, true, 'JPEG APP1 EXIF detected');
+        ctx.assert.assertEqual(jpgMeta.exif.orientation, 6, 'JPEG EXIF orientation=6 parsed');
+        ctx.assert.assertEqual(jpgMeta.exif.colorSpace, 'Uncalibrated', 'JPEG EXIF Uncalibrated colorSpace parsed');
 
         // Real stdio terminal ladder in ID_DISPLAY=text (strict 0-ESC)
         const textSession = await ctx.probes.stdio.runStdioSession({
@@ -677,6 +886,19 @@ export function getTests() {
         ctx.assert.assertEqual(badEpub.status, 422, 'Corrupt EPUB returns 422');
         ctx.assert.assertEqual(badEpub.json().ok, false, 'Corrupt EPUB ok=false');
         ctx.assert.assertEqual(badEpub.json().error, 'corrupt_epub', 'Structured corrupt_epub error');
+
+        // 32-byte fake ZIP header without EOCD/container.xml/OPF MUST be rejected as corrupt_epub
+        const stubEpub = Buffer.concat([
+          Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+          Buffer.from('mimetypeapplication/epub+zip', 'ascii'),
+        ]);
+        const badStub = await safeHttp(ctx, `${baseUrl}/api/docs/parse`, {
+          method: 'POST',
+          body: { kind: 'epub', bytesBase64: stubEpub.toString('base64') },
+        });
+        ctx.assert.assertEqual(badStub.status, 422, '32-byte stub fake EPUB MUST be rejected with 422');
+        ctx.assert.assertEqual(badStub.json().ok, false, '32-byte stub fake EPUB ok=false');
+        ctx.assert.assertEqual(badStub.json().error, 'corrupt_epub', '32-byte stub returns corrupt_epub');
       },
     },
 

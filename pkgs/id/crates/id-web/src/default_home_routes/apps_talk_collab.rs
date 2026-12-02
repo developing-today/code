@@ -2,7 +2,7 @@
 //! Collab helpers (`/api/collab/*`), D2 transclusion endpoints (`/api/d2/*`), and
 //! D5 graph query (`/api/d5/graph/query`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
@@ -146,12 +146,50 @@ impl Default for CollabState {
     }
 }
 
-/// Per-`AppState` mutable state for Talk Page engine and Collab DAG/tree checks.
+/// Stateful D2 delegated snapshot transclusion grant record.
+#[derive(Debug, Clone)]
+pub(crate) struct D2GrantRecord {
+    /// Unique server-minted grant identifier (`d2g-{n}`).
+    pub grant_id: String,
+    /// Source note ID holding the transclusion embed link (empty = any note embedding `object_id`).
+    pub note_id: String,
+    /// Target object ID pinned by this grant.
+    pub object_id: String,
+    /// Exact BLAKE3-256 hex digest of the pinned target snapshot body.
+    pub pinned_hash: String,
+    /// Exact pinned target version string (e.g. `"v1"`).
+    pub pinned_version: String,
+    /// Snapshot body captured at grant mint time (immutable even if live target is later edited).
+    pub pinned_body: String,
+    /// Snapshot title captured at grant mint time.
+    pub pinned_title: String,
+    /// Embedder identity (owner of the embedding note).
+    pub embedder_id: String,
+    /// Intended viewer/recipient identity bound to this grant.
+    pub recipient_id: String,
+    /// Manager who minted the grant.
+    pub grantor: String,
+    /// Grant creation timestamp (Unix ms).
+    pub issued_at_ms: u64,
+    /// Hard expiration timestamp (`issued_at_ms + window_days * 86_400_000`, max 7 days).
+    pub expires_at_ms: u64,
+    /// Always `false` (D2 A8: nested transclusion is strictly forbidden for delegated grants).
+    pub nested_allowed: bool,
+    /// Real server-side revocation state mutated by `POST /api/d2/revoke`.
+    pub revoked: bool,
+}
+
+/// Per-`AppState` mutable state for Talk Page engine, Collab DAG/tree checks,
+/// and stateful D2 transclusion grants & revocations.
 #[derive(Debug, Default)]
 pub(crate) struct TalkCollabState {
     talk_engine: RwLock<TalkPageEngine>,
     next_talk_id: AtomicU64,
     collab: RwLock<CollabState>,
+    d2_grants: RwLock<BTreeMap<String, D2GrantRecord>>,
+    next_d2_grant_seq: AtomicU64,
+    /// `(object_id, subject_id)` pairs whose access to `object_id` has been explicitly revoked.
+    d2_revoked_access: RwLock<BTreeSet<(String, String)>>,
 }
 
 /// Build the Talk Page, Collab, D2, and D5 router.
@@ -183,6 +221,7 @@ pub(crate) fn router() -> Router<AppState> {
         // D2 transclusion (`/api/d2/*`)
         .route("/api/d2/render", get(api_d2_render))
         .route("/api/d2/grant", post(api_d2_grant))
+        .route("/api/d2/revoke", post(api_d2_revoke))
         // D5 graph query (`/api/d5/graph/query`)
         .route("/api/d5/graph/query", post(api_d5_graph_query))
         // D5 frame over the core graph, built by the shared frame builder
@@ -1005,7 +1044,7 @@ async fn api_collab_crosspost(Json(req): Json<CollabCrosspostReq>) -> Response {
 }
 
 // =============================================================================
-// D2 Transclusion API (`/api/d2/render`, `/api/d2/grant`)
+// Stateful D2 Transclusion API (`/api/d2/render`, `/api/d2/grant`, `/api/d2/revoke`)
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
@@ -1013,7 +1052,8 @@ struct D2RenderQuery {
     note: Option<String>,
     viewer: Option<String>,
     nested: Option<String>,
-    embedder_revoked: Option<String>,
+    grant_id: Option<String>,
+    pinned_hash: Option<String>,
 }
 
 async fn api_d2_render(
@@ -1023,19 +1063,125 @@ async fn api_d2_render(
     let note = query.note.unwrap_or_else(|| "public-note-1".to_owned());
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let is_nested = query.nested.as_deref() == Some("true");
-    let embedder_revoked_unaffected = query.embedder_revoked.as_deref() == Some("true");
 
-    let Some(transclusions) = state
-        .default_home
-        .routes_state()
-        .knowledge
-        .d2_render_slots(&note, viewer, is_nested)
+    let routes = state.default_home.routes_state();
+    let Some((note_owner, slot_contexts)) = routes.knowledge.d2_inspect_note_embeds(&note, viewer)
     else {
         return json_nosniff(
             StatusCode::NOT_FOUND,
             json!({ "ok": false, "error": "note_unavailable" }),
         );
     };
+
+    let tc = &routes.talk_collab;
+    let grants = tc
+        .d2_grants
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    let revoked_access = tc
+        .d2_revoked_access
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    let now_ms = unix_now_ms();
+    let mut transclusions = Vec::with_capacity(slot_contexts.len());
+    let mut embedder_revoked_unaffected = false;
+
+    for slot in &slot_contexts {
+        if is_nested {
+            // D2 A8: delegated grants are NEVER honored for nested transclusions.
+            let outer_readable = slot.target.as_ref().is_some_and(|t| {
+                slot.viewer_can_read
+                    && !revoked_access.contains(&(t.id.clone(), viewer.to_owned()))
+            });
+            if !outer_readable || slot.nested_targets.is_empty() {
+                transclusions.push(json!({ "state": "unavailable" }));
+                continue;
+            }
+            for (inner_opt, inner_can_read) in &slot.nested_targets {
+                if let Some(inner) = inner_opt
+                    && *inner_can_read
+                    && !revoked_access.contains(&(inner.id.clone(), viewer.to_owned()))
+                {
+                    transclusions.push(json!({
+                        "state": "available",
+                        "target": inner.id,
+                        "title": inner.title,
+                        "body": inner.body,
+                        "pinned_hash": inner.pinned_hash,
+                        "access": "direct",
+                    }));
+                } else {
+                    transclusions.push(json!({ "state": "unavailable" }));
+                }
+            }
+            continue;
+        }
+
+        let Some(ref target) = slot.target else {
+            transclusions.push(json!({ "state": "unavailable" }));
+            continue;
+        };
+
+        let viewer_revoked_on_target =
+            revoked_access.contains(&(target.id.clone(), viewer.to_owned()));
+        let embedder_revoked_on_target = revoked_access
+            .contains(&(target.id.clone(), note_owner.clone()))
+            || grants.values().any(|g| {
+                g.object_id == target.id
+                    && g.embedder_id == note_owner
+                    && g.recipient_id == note_owner
+                    && g.revoked
+            });
+
+        if slot.viewer_can_read && !viewer_revoked_on_target {
+            if embedder_revoked_on_target {
+                embedder_revoked_unaffected = true;
+            }
+            transclusions.push(json!({
+                "state": "available",
+                "target": target.id,
+                "title": target.title,
+                "body": target.body,
+                "pinned_hash": target.pinned_hash,
+                "access": "direct",
+            }));
+            continue;
+        }
+
+        if let Some(gid) = query.grant_id.as_deref()
+            && let Some(grant) = grants.get(gid)
+            && !grant.revoked
+            && now_ms <= grant.expires_at_ms
+            && !grant.nested_allowed
+            && grant.object_id == target.id
+            && (grant.note_id.is_empty() || grant.note_id == note)
+            && grant.recipient_id == viewer
+            && !viewer_revoked_on_target
+            && query
+                .pinned_hash
+                .as_deref()
+                .is_none_or(|ph| ph == grant.pinned_hash)
+        {
+            if embedder_revoked_on_target {
+                embedder_revoked_unaffected = true;
+            }
+            transclusions.push(json!({
+                "state": "available",
+                "target": grant.object_id,
+                "title": grant.pinned_title,
+                "body": grant.pinned_body,
+                "pinned_hash": grant.pinned_hash,
+                "pinned_version": grant.pinned_version,
+                "grant_id": grant.grant_id,
+                "grantor": grant.grantor,
+                "issued_at_ms": grant.issued_at_ms,
+                "access": "delegated_snapshot",
+            }));
+            continue;
+        }
+
+        transclusions.push(json!({ "state": "unavailable" }));
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1054,13 +1200,28 @@ struct D2GrantReq {
     mode: String,
     grantor_role: String,
     window_days: i64,
+    note_id: Option<String>,
+    #[serde(alias = "target_id")]
+    object_id: Option<String>,
+    pinned_hash: Option<String>,
+    pinned_version: Option<String>,
+    embedder_id: Option<String>,
+    #[serde(alias = "viewer")]
+    recipient_id: Option<String>,
+    grantor: Option<String>,
 }
 
-async fn api_d2_grant(Json(req): Json<D2GrantReq>) -> Response {
+async fn api_d2_grant(State(state): State<AppState>, Json(req): Json<D2GrantReq>) -> Response {
     if req.mode == "live" {
         return json_nosniff(
             StatusCode::FORBIDDEN,
             json!({ "ok": false, "error": "live_embed_grant_forbidden" }),
+        );
+    }
+    if req.mode != "snapshot" {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_grant_mode" }),
         );
     }
     if req.grantor_role != "manager" {
@@ -1081,13 +1242,207 @@ async fn api_d2_grant(Json(req): Json<D2GrantReq>) -> Response {
             json!({ "ok": false, "error": "grant_window_invalid" }),
         );
     }
+
+    let routes = state.default_home.routes_state();
+    let req_object_id = req
+        .object_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let req_grantor = req
+        .grantor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let req_pinned_hash = req
+        .pinned_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (object_id, pinned_hash, pinned_version, pinned_body, pinned_title, grantor) =
+        if let Some(oid) = req_object_id {
+            let Some(target) = routes.knowledge.d2_lookup_object(oid) else {
+                return json_nosniff(
+                    StatusCode::NOT_FOUND,
+                    json!({ "ok": false, "error": "target_not_found" }),
+                );
+            };
+            if let Some(g) = req_grantor
+                && g != target.owner
+                && !target.managers.iter().any(|m| m == g)
+            {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "grantor_not_manager" }),
+                );
+            }
+            if let Some(ph) = req_pinned_hash
+                && ph != target.pinned_hash
+            {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "pin_hash_mismatch" }),
+                );
+            }
+            let version = req
+                .pinned_version
+                .clone()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or(target.version);
+            let grantor_name = req_grantor.map_or(target.owner, str::to_owned);
+            (
+                target.id,
+                target.pinned_hash,
+                version,
+                target.pinned_snapshot_body,
+                target.title,
+                grantor_name,
+            )
+        } else {
+            let ph = req_pinned_hash.map_or_else(|| blake3_hex(b""), str::to_owned);
+            let version = req
+                .pinned_version
+                .clone()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| "v1".to_owned());
+            let grantor_name = req_grantor.unwrap_or("manager").to_owned();
+            (
+                String::new(),
+                ph,
+                version,
+                String::new(),
+                String::new(),
+                grantor_name,
+            )
+        };
+
+    let tc = &routes.talk_collab;
+    let seq = tc.next_d2_grant_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    let grant_id = format!("d2g-{seq}");
+    let issued_at_ms = unix_now_ms();
+    let window_ms = u64::try_from(req.window_days)
+        .unwrap_or(1)
+        .saturating_mul(86_400_000);
+    let expires_at_ms = issued_at_ms.saturating_add(window_ms);
+    let note_id = req.note_id.unwrap_or_default().trim().to_owned();
+    let embedder_id = req.embedder_id.unwrap_or_default().trim().to_owned();
+    let recipient_id = req.recipient_id.unwrap_or_default().trim().to_owned();
+
+    let record = D2GrantRecord {
+        grant_id: grant_id.clone(),
+        note_id: note_id.clone(),
+        object_id: object_id.clone(),
+        pinned_hash: pinned_hash.clone(),
+        pinned_version: pinned_version.clone(),
+        pinned_body,
+        pinned_title,
+        embedder_id: embedder_id.clone(),
+        recipient_id: recipient_id.clone(),
+        grantor,
+        issued_at_ms,
+        expires_at_ms,
+        nested_allowed: false,
+        revoked: false,
+    };
+
+    tc.d2_grants
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(grant_id.clone(), record);
+
     json_nosniff(
         StatusCode::OK,
         json!({
             "ok": true,
             "granted": true,
+            "grant_id": grant_id,
+            "note_id": note_id,
+            "object_id": object_id,
+            "pinned_hash": pinned_hash,
+            "pinned_version": pinned_version,
+            "embedder_id": embedder_id,
+            "recipient_id": recipient_id,
             "exact_pin_only": true,
             "nested_allowed": false,
+            "expires_at_ms": expires_at_ms,
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct D2RevokeReq {
+    grant_id: Option<String>,
+    object_id: Option<String>,
+    subject: Option<String>,
+}
+
+async fn api_d2_revoke(State(state): State<AppState>, Json(req): Json<D2RevokeReq>) -> Response {
+    let tc = &state.default_home.routes_state().talk_collab;
+    let gid_opt = req
+        .grant_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let oid_opt = req
+        .object_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let subj_opt = req
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if gid_opt.is_none() && (oid_opt.is_none() || subj_opt.is_none()) {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "missing_revoke_target" }),
+        );
+    }
+
+    let mut revoked_grants = 0usize;
+    {
+        let mut grants = tc
+            .d2_grants
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(gid) = gid_opt {
+            let Some(record) = grants.get_mut(gid) else {
+                return json_nosniff(
+                    StatusCode::NOT_FOUND,
+                    json!({ "ok": false, "error": "grant_not_found" }),
+                );
+            };
+            record.revoked = true;
+            revoked_grants += 1;
+        }
+        if let (Some(oid), Some(subj)) = (oid_opt, subj_opt) {
+            for record in grants.values_mut() {
+                if record.object_id == oid && record.recipient_id == subj && !record.revoked {
+                    record.revoked = true;
+                    revoked_grants += 1;
+                }
+            }
+        }
+    }
+    if let (Some(oid), Some(subj)) = (oid_opt, subj_opt) {
+        tc.d2_revoked_access
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((oid.to_owned(), subj.to_owned()));
+    }
+
+    json_nosniff(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "revoked": true,
+            "grant_id": gid_opt,
+            "object_id": oid_opt,
+            "subject": subj_opt,
+            "revoked_grants": revoked_grants,
         }),
     )
 }

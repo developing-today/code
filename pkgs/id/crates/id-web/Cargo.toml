@@ -28,6 +28,10 @@ default = []
 anyhow = "1"
 base64 = "0.23"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
+flate2 = { version = "1", default-features = false, features = [
+  "rust_backend",
+] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false, features = [
   "web",
