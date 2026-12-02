@@ -1,13 +1,13 @@
 # fleet mcp
 
 `fleet mcp serve --standalone` runs fleet itself as a basic MCP server
-over stdio (design #10405, slice S1). It is in the full build only;
+over stdio (design #10405, slices S1 and S2). It is in the full build only;
 `fleet-serve` and `fleet-connect` answer with the usual stub (exit 69).
 
 ## fleet mcp serve
 
 ```
-fleet mcp serve --standalone
+fleet mcp serve --standalone [--attach-id <endpoint>] [--attach-mcpx <endpoint>]
 ```
 
 **Transport.** Newline-delimited JSON-RPC 2.0 on stdin and stdout: one
@@ -24,8 +24,9 @@ available, except `mcp` itself, contributes one tool per command in its
 inventory, named `fleet_<domain>_<verb>` with hyphens folded to
 underscores (`fleet_dispatch_test_scan`). A domain with no command list
 is one tool, `fleet_<domain>`. A domain the build, the invocation name
-or config rules out is never listed. The list does not change while the
-server runs, so it never sends `notifications/tools/list_changed`.
+or config rules out is never listed. Without an attach the list does not
+change while the server runs, so it never sends
+`notifications/tools/list_changed`.
 
 **Calls.** Every tool takes `{"args": [string, ...]}` — the arguments
 after `fleet <domain> <verb>`. A call runs the same binary under the
@@ -40,5 +41,30 @@ mode that registers fleet into mcpx and forwards. That mode is a later
 slice, so today it exits 69 with a message naming `--standalone`; there
 is no silent fallback to the standalone server.
 
-**Not yet.** `--attach-id`, `--attach-mcpx`, the `fleet_mcp_refresh`
-tool and SIGHUP refresh (slice S2), and a loopback HTTP transport.
+**Attach at start.** `--attach-id <endpoint>` and `--attach-mcpx
+<endpoint>` each connect once at start to another MCP server and add its
+tools to the list as `id_<tool>` and `mcpx_<tool>`. The endpoint is a
+command that speaks MCP on its stdin and stdout, such as `mcpx serve`;
+it runs under `sh -c`, and its stderr goes to the server's stderr. Each
+flag may repeat: a second attach under an alias in use becomes `mcpx_1`,
+then `mcpx_2`. A call to an attached tool is forwarded with its
+arguments as given, and the upstream's result or JSON-RPC error comes
+back unchanged. An attach that fails at start (the command exits, or
+`initialize` is refused or takes more than 30 seconds) stops the server
+with exit 69 naming the alias. An `http://` or `https://` endpoint is a
+usage error for now.
+
+**Refresh.** With an attach, three things re-read `tools/list` from the
+upstreams attached at start: an upstream's own
+`notifications/tools/list_changed`, a call to the `fleet_mcp_refresh`
+tool (listed only when something is attached; it answers with a line
+per upstream and `list changed` or `list unchanged`), and SIGHUP. The
+merged list is compared with the last one, and the client gets one
+`notifications/tools/list_changed` only when it changed, never before
+it has sent `notifications/initialized`. Refresh never attaches a new
+server, whatever config says by then. An upstream whose list cannot be
+read keeps its previous tools; one that exits loses them, and the
+client is told.
+
+**Not yet.** Registering fleet on an attached upstream, HTTP endpoints
+for `--attach-*`, and a loopback HTTP transport.

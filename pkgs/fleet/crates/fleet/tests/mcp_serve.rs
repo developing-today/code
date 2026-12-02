@@ -171,3 +171,248 @@ fn serve_profile_narrows_the_mcp_domain_out() {
         .unwrap();
     assert_eq!(output.status.code(), Some(69));
 }
+
+// ---- S2: start-time attach, refresh, list_changed relay ----
+
+/// A fake upstream MCP server in POSIX sh. Its tools/list answers go
+/// [a], then [a, b] from the second list on; after the first and
+/// second list it announces `tools/list_changed`. So it sends two
+/// notifications and only one of them is a real change.
+const FAKE_UPSTREAM: &str = r#"
+n=0
+while read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$id" ] || continue
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fake","version":"0"}}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      n=$((n + 1))
+      if [ "$n" -eq 1 ]; then
+        tools='{"name":"a","inputSchema":{"type":"object"}}'
+      else
+        tools='{"name":"a","inputSchema":{"type":"object"}},{"name":"b","inputSchema":{"type":"object"}}'
+      fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[%s]}}\n' "$id" "$tools"
+      if [ "$n" -le 2 ]; then
+        printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
+      fi
+      ;;
+    *'"method":"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"fake ran"}]}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no"}}\n' "$id"
+      ;;
+  esac
+done
+"#;
+
+/// A running `fleet mcp serve --standalone` with its output read on a
+/// thread, so a test can wait with a deadline and count notifications.
+struct Session {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<Value>,
+    notifications: usize,
+}
+
+impl Session {
+    fn start(dir: &Path, extra: &[&str]) -> Session {
+        let script = dir.join("fake-upstream.sh");
+        fs::write(&script, FAKE_UPSTREAM).unwrap();
+        let endpoint = format!("sh {}", script.display());
+        let mut child = fleet(dir)
+            .args(["mcp", "serve", "--standalone", "--attach-mcpx", &endpoint])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let value: Value = serde_json::from_str(&line).unwrap();
+                if tx.send(value).is_err() {
+                    break;
+                }
+            }
+        });
+        Session {
+            child,
+            stdin,
+            lines,
+            notifications: 0,
+        }
+    }
+
+    fn send(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    /// The next message that is not a list_changed notification;
+    /// notifications seen on the way are counted.
+    fn reply(&mut self) -> Value {
+        loop {
+            let value = self
+                .lines
+                .recv_timeout(Duration::from_secs(20))
+                .expect("server answered in time");
+            if value["method"] == "notifications/tools/list_changed" {
+                self.notifications += 1;
+                continue;
+            }
+            return value;
+        }
+    }
+
+    /// Count notifications that arrive within `quiet`.
+    fn drain(&mut self, quiet: Duration) {
+        let deadline = Instant::now() + quiet;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(value) => {
+                    assert_eq!(
+                        value["method"], "notifications/tools/list_changed",
+                        "unexpected message: {value}"
+                    );
+                    self.notifications += 1;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn handshake(&mut self) {
+        self.send(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        );
+        assert_eq!(self.reply()["id"], 1);
+        self.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    }
+
+    fn tool_names(&mut self, id: u64) -> BTreeSet<String> {
+        self.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/list"}}"#
+        ));
+        let list = self.reply();
+        assert_eq!(list["id"], id);
+        list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn finish(mut self) {
+        drop(self.stdin);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "server exit at end of input: {status}");
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "server did not exit at end of input"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[test]
+fn upstream_list_changed_relays_once() {
+    let dir = scratch("relay");
+    let mut session = Session::start(&dir, &[]);
+    session.handshake();
+    // The upstream sends two list_changed notifications; only the first
+    // changes the merged list, so the client is told exactly once.
+    session.drain(Duration::from_secs(3));
+    assert_eq!(
+        session.notifications, 1,
+        "one real change, one notification"
+    );
+
+    let names = session.tool_names(2);
+    assert!(names.contains("mcpx_a"), "{names:?}");
+    assert!(names.contains("mcpx_b"), "{names:?}");
+    assert!(names.contains("fleet_mcp_refresh"), "{names:?}");
+    assert!(names.contains("fleet_kv_get"), "{names:?}");
+
+    session.send(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mcpx_b","arguments":{}}}"#,
+    );
+    let call = session.reply();
+    assert_eq!(call["id"], 3);
+    assert_eq!(call["result"]["content"][0]["text"], "fake ran", "{call}");
+
+    // A refresh with nothing new announces nothing.
+    session.send(
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fleet_mcp_refresh","arguments":{}}}"#,
+    );
+    let refresh = session.reply();
+    assert_eq!(refresh["id"], 4);
+    let text = refresh["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("list unchanged"), "{text}");
+    session.drain(Duration::from_millis(500));
+    assert_eq!(session.notifications, 1);
+    session.finish();
+}
+
+#[test]
+fn refresh_never_attaches_new_provider() {
+    let dir = scratch("refresh");
+    let mut session = Session::start(&dir, &[]);
+    session.handshake();
+    let before = session.tool_names(2);
+    // A new ID endpoint appears in config after start; refresh re-reads
+    // only what was attached at start.
+    let config = dir.join("config").join("fleet");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("fleet.toml"),
+        "[id]\nendpoint = \"sh -c 'exit 1'\"\n",
+    )
+    .unwrap();
+    session.send(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fleet_mcp_refresh","arguments":{}}}"#,
+    );
+    let refresh = session.reply();
+    assert_eq!(refresh["id"], 3);
+    let text = refresh["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("mcpx:"), "{text}");
+    assert!(!text.contains("id:"), "refresh attached a provider: {text}");
+    let after = session.tool_names(4);
+    let prefixes = |names: &BTreeSet<String>| -> BTreeSet<String> {
+        names
+            .iter()
+            .filter(|n| !n.starts_with("fleet_"))
+            .map(|n| n.split('_').next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(prefixes(&after), prefixes(&before));
+    assert_eq!(prefixes(&after), BTreeSet::from(["mcpx".to_string()]));
+    session.finish();
+}
+
+#[test]
+fn attach_failure_names_the_alias_and_starts_nothing() {
+    let dir = scratch("attach-fail");
+    let output = fleet(&dir)
+        .args(["mcp", "serve", "--standalone", "--attach-id", "exit 3"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot attach id"), "stderr: {stderr}");
+    assert!(output.stdout.is_empty());
+}
