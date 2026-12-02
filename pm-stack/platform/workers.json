@@ -89,10 +89,10 @@
       "does": "The OAuth-fronted MCP door at mcpx.security.cab that proxies to the mcpx bridge on the laptop.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "mcpx-worker-publish.yml",
+      "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Publishes a version from Actions; promotion to live is its own workflow.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "1ad8dc675ff2739fe66d944828766a94972cb4f0"
     },
     {
       "name": "github-ci",
