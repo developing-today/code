@@ -122,6 +122,57 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(report["rows"][0]["state"], "converged")
         self.assertTrue(report["silent"])
 
+
+class VendorExceptionTests(unittest.TestCase):
+    """U7 vendor exceptions stay on their update channels and report lag."""
+
+    def test_exception_manifest_names_owned_read_only_vendor_probes(self):
+        exceptions = census.load_vendor_exceptions(HERE.parent)
+        by_name = {entry["service"]: entry for entry in exceptions}
+        self.assertEqual(set(by_name), {"claude", "codex"})
+        for entry in by_name.values():
+            self.assertTrue(entry["owner"])
+            self.assertTrue(entry["reason"])
+            self.assertEqual(entry["update_channel"], "vendor-self-update")
+            self.assertIs(entry["force_converge"], False)
+            self.assertIsInstance(entry["installed_probe"], list)
+            self.assertEqual(entry["latest_probe"]["kind"], "npm-registry")
+            self.assertTrue(entry["latest_probe"]["package"])
+
+    def test_laptop_census_reports_vendor_version_lag_without_forcing_convergence(self):
+        fixture = {
+            "laptop": {"pinned": "system-1", "running": "system-1", "lag_s": 0},
+            "vendor_versions": {
+                "claude": {"installed": "2.1.306 (Claude Code)", "latest": "2.1.334"},
+                "codex": {"installed": "codex-cli 0.163.0", "latest": "0.173.0"},
+            },
+        }
+        report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
+        rows = {row["service"]: row for row in report["rows"]}
+        for name, installed, latest in (
+            ("claude", "2.1.306", "2.1.334"),
+            ("codex", "0.163.0", "0.173.0"),
+        ):
+            self.assertEqual(rows[name]["pinned"], latest)
+            self.assertEqual(rows[name]["running"], installed)
+            self.assertEqual(rows[name]["state"], "drifted")
+            self.assertIn("no forced convergence", rows[name]["reason"].lower())
+            self.assertIn(name, report["needs_you"])
+
+    def test_current_vendor_versions_keep_the_census_silent(self):
+        fixture = {
+            "laptop": {"pinned": "system-1", "running": "system-1", "lag_s": 0},
+            "vendor_versions": {
+                "claude": {"installed": "2.1.334 (Claude Code)", "latest": "2.1.334"},
+                "codex": {"installed": "codex-cli 0.173.0", "latest": "0.173.0"},
+            },
+        }
+        report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
+        rows = {row["service"]: row for row in report["rows"]}
+        self.assertEqual(rows["claude"]["state"], "converged")
+        self.assertEqual(rows["codex"]["state"], "converged")
+        self.assertTrue(report["silent"])
+
     def test_no_cloudflare_snapshot_reports_no_rows(self):
         report = census.build(["cloudflare"], HERE.parent, None, NOW, WINDOW)
         self.assertEqual(report["total"], 0)
