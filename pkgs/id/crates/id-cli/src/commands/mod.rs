@@ -99,7 +99,6 @@ pub use find::{
     PeekOptions, SearchOptions, cmd_find, cmd_find_matches, cmd_peek, cmd_search, cmd_show,
 };
 pub use gallery::cmd_gallery;
-pub use registry::cmd_registry;
 pub use get::{cmd_get_local, cmd_get_multi, cmd_get_one, cmd_get_one_remote, cmd_gethash};
 pub use group::{cmd_delegate, cmd_group, cmd_revoke};
 pub use host::cmd_host;
@@ -118,6 +117,7 @@ pub use put::{
     cmd_put_hash, cmd_put_local_file, cmd_put_local_stdin, cmd_put_multi, cmd_put_one,
     cmd_put_one_remote,
 };
+pub use registry::cmd_registry;
 pub use repl::{ReplContext, ReplContextInner};
 pub use send::cmd_send;
 pub use serve::{

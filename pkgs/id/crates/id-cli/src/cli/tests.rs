@@ -3612,8 +3612,16 @@ fn test_cli_parse_registry_commands() {
     }
     assert!(Cli::try_parse_from(["id", "registry", "browse"]).is_err());
     assert!(
-        Cli::try_parse_from(["id", "registry", "--list", "/l", "browse", "--occupancy", "busy"])
-            .is_err()
+        Cli::try_parse_from([
+            "id",
+            "registry",
+            "--list",
+            "/l",
+            "browse",
+            "--occupancy",
+            "busy"
+        ])
+        .is_err()
     );
 }
 

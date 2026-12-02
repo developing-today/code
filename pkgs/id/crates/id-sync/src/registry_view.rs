@@ -1,5 +1,6 @@
-//! The registry view every surface renders (#18468, #18467): one
-//! browse, search and detail model over local copies of subscribed
+//! The registry view every surface renders (#18468, #18467).
+//!
+//! One browse, search and detail model over local copies of subscribed
 //! registry lists, built once here so the CLI, the JSON answer and the
 //! endpoint page cannot drift apart.
 //!
@@ -33,7 +34,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::announcement::Occupancy;
 use crate::hex::hex_encode;
 use crate::registry::{RegistryEntry, SignedRegistryList};
-use crate::registry_query::{AttributedRow, Standing, split_fresh, search_where};
+use crate::registry_query::{AttributedRow, Standing, search_where, split_fresh};
 
 /// Hex characters of a `world_id` shown where space is short; the full
 /// key is always in the same row.
@@ -458,8 +459,11 @@ mod tests {
 
     fn lists() -> Vec<SignedRegistryList> {
         let mut a = Registry::new(SigningKey::from_bytes(&[100; 32]), "calm worlds only").unwrap();
-        a.include(world(1, "Harbor", &["Sailing"], Occupancy::HasRoom), NOW - 30)
-            .unwrap();
+        a.include(
+            world(1, "Harbor", &["Sailing"], Occupancy::HasRoom),
+            NOW - 30,
+        )
+        .unwrap();
         a.include(world(2, "HARBOR", &["fishing"], Occupancy::Full), NOW - 30)
             .unwrap();
         a.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 30)
@@ -467,10 +471,16 @@ mod tests {
         let mut b = Registry::new(SigningKey::from_bytes(&[101; 32]), "anything legal").unwrap();
         b.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 20)
             .unwrap();
-        b.include(world(4, "Quarry", &["sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
-        b.include(world(1, "Harbor", &["Sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
+        b.include(
+            world(4, "Quarry", &["sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
+        b.include(
+            world(1, "Harbor", &["Sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
         b.delist(id_bytes(1), "spam", NOW - 10).unwrap();
         vec![a.publish(NOW - 5).unwrap(), b.publish(NOW - 5).unwrap()]
     }
@@ -528,7 +538,7 @@ mod tests {
             },
             NOW,
         );
-        assert!(tag_as_text.rows.is_empty());
+        assert_eq!(tag_as_text.rows, Vec::<RowView>::new());
     }
 
     #[test]
@@ -542,10 +552,11 @@ mod tests {
             NOW,
         );
         assert_eq!(names(&view), ["Harbor", "Quarry"]);
-        assert!(view
-            .rows
-            .iter()
-            .all(|row| row.tag_hint.as_deref() == Some("sailing")));
+        assert!(
+            view.rows
+                .iter()
+                .all(|row| row.tag_hint.as_deref() == Some("sailing"))
+        );
         let partial = query(
             &lists(),
             &RegistryFilter {
@@ -554,7 +565,7 @@ mod tests {
             },
             NOW,
         );
-        assert!(partial.rows.is_empty());
+        assert_eq!(partial.rows, Vec::<RowView>::new());
         let untagged = query(&lists(), &RegistryFilter::default(), NOW);
         assert!(untagged.rows.iter().all(|row| row.tag_hint.is_none()));
     }
@@ -587,7 +598,7 @@ mod tests {
         let harbor = view.rows.iter().find(|row| row.world_id == id(1)).unwrap();
         assert_eq!(harbor.lookalikes, [id(2)]);
         let quarry = view.rows.iter().find(|row| row.world_id == id(4)).unwrap();
-        assert!(quarry.lookalikes.is_empty());
+        assert_eq!(quarry.lookalikes, Vec::<String>::new());
     }
 
     #[test]
@@ -640,9 +651,13 @@ mod tests {
         let lists = lists();
         let later = NOW + 30 * 24 * 60 * 60;
         let view = query(&lists, &RegistryFilter::default(), later);
-        assert!(view.rows.is_empty());
+        assert_eq!(view.rows, Vec::<RowView>::new());
         assert_eq!(view.refused.len(), 2);
-        assert!(view.refused[0].reason.contains("refusing to serve a stale copy"));
+        assert!(
+            view.refused[0]
+                .reason
+                .contains("refusing to serve a stale copy")
+        );
     }
 
     #[test]

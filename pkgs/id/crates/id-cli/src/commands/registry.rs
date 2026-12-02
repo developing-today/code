@@ -102,10 +102,7 @@ pub fn load_lists(paths: &[PathBuf], registry_keys: &[String]) -> Result<Vec<Sig
             files.push(path.clone());
         }
     }
-    files
-        .iter()
-        .map(|file| load_list(file, &wanted))
-        .collect()
+    files.iter().map(|file| load_list(file, &wanted)).collect()
 }
 
 fn load_list(file: &Path, wanted: &[String]) -> Result<SignedRegistryList> {
@@ -195,7 +192,11 @@ pub fn render(view: &RegistryView) -> String {
         let _ = writeln!(out, "  policy: {}", list.policy);
     }
     for refused in &view.refused {
-        let _ = writeln!(out, "refused registry {}: {}", refused.registry_key, refused.reason);
+        let _ = writeln!(
+            out,
+            "refused registry {}: {}",
+            refused.registry_key, refused.reason
+        );
     }
     out
 }
@@ -257,8 +258,11 @@ mod tests {
 
     fn lists() -> Vec<SignedRegistryList> {
         let mut a = Registry::new(SigningKey::from_bytes(&[100; 32]), "calm worlds only").unwrap();
-        a.include(world(1, "Harbor", &["sailing"], Occupancy::HasRoom), NOW - 30)
-            .unwrap();
+        a.include(
+            world(1, "Harbor", &["sailing"], Occupancy::HasRoom),
+            NOW - 30,
+        )
+        .unwrap();
         a.include(world(2, "HARBOR", &["fishing"], Occupancy::Full), NOW - 30)
             .unwrap();
         a.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 30)
@@ -266,10 +270,16 @@ mod tests {
         let mut b = Registry::new(SigningKey::from_bytes(&[101; 32]), "anything legal").unwrap();
         b.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 20)
             .unwrap();
-        b.include(world(4, "Quarry", &["sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
-        b.include(world(1, "Harbor", &["sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
+        b.include(
+            world(4, "Quarry", &["sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
+        b.include(
+            world(1, "Harbor", &["sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
         b.delist(key(1), "spam", NOW - 10).unwrap();
         vec![a.publish(NOW - 5).unwrap(), b.publish(NOW - 5).unwrap()]
     }
@@ -351,8 +361,12 @@ mod tests {
         let json = serde_json::to_value(&browse).unwrap();
         assert_eq!(
             json,
-            serde_json::to_value(registry_view::query(&lists, &RegistryFilter::default(), NOW))
-                .unwrap()
+            serde_json::to_value(registry_view::query(
+                &lists,
+                &RegistryFilter::default(),
+                NOW
+            ))
+            .unwrap()
         );
     }
 
@@ -391,7 +405,11 @@ mod tests {
         let dir = written(&lists);
         let only_a = vec![hex_encode(&key(100)).to_uppercase()];
         let error = load_lists(&[dir.path().to_path_buf()], &only_a).unwrap_err();
-        assert!(error.to_string().contains("not one of the --registry-key keys"));
+        assert!(
+            error
+                .to_string()
+                .contains("not one of the --registry-key keys")
+        );
         let a_file = dir.path().join("00.registry");
         let loaded = load_lists(&[a_file], &only_a).unwrap();
         assert_eq!(loaded, lists[..1]);
