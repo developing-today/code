@@ -39,6 +39,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fleet_secrets::{Resolver, SecretError, SecretSource, SecretValue};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 struct State {
     secrets_url: String,
@@ -1729,6 +1730,39 @@ fn token_matches(provided: Option<&str>, expected: &str) -> bool {
     provided.map(|v| v == expected).unwrap_or(false)
 }
 
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    hex_identity(&Sha256::digest(bytes))
+}
+
+fn phase2_pairing_log_line(request: &crate::uds_http::HttpRequest) -> Option<String> {
+    if request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity}"
+    ))
+}
+
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest) {
+    if let Some(line) = phase2_pairing_log_line(request) {
+        let _ = crate::log::info("queue-broker", &line);
+    }
+}
+
 /// Pre-body gate for the broker transports (#6515, PR #6514 thread
 /// 4492609604). Oracle: an unauthorized or oversized request is
 /// refused from its headers alone, before a single body byte is
@@ -2029,6 +2063,7 @@ pub fn run() -> i32 {
                 crate::uds_http::serve_with_precheck(
                     listener,
                     move |head| {
+                        log_phase2_pairing(head);
                         // #6515: same pre-body gate as the TCP loop.
                         let content_length = head
                             .header("Content-Length")
@@ -2091,9 +2126,28 @@ pub fn run() -> i32 {
              still accepted on the same port and logged",
         );
     }
+    if broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional())
+    {
+        crate::log::info(
+            "queue-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
+    if broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional())
+    {
+        crate::log::info(
+            "queue-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
 
     let pre_token = token.clone();
     let precheck = move |head: &crate::uds_http::HttpRequest| {
+        log_phase2_pairing(head);
         pre_body_refusal(
             &head.method,
             &head.target,
@@ -2146,6 +2200,40 @@ mod tests {
             coord_sweep_running: Mutex::new(false),
             live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
         }
+    }
+
+    #[test]
+    fn bt6_pairing_log_correlates_certificate_and_token_without_logging_tokens() {
+        // Oracle: TLS pairing telemetry contains stable SHA-256 identities
+        // for both the verified certificate and presented token, never the
+        // raw token; plaintext and UDS do not claim a certificate identity.
+        let token = "service-token-never-log";
+        let fingerprint = [0x5au8; 32];
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".into(),
+            target: "/test".into(),
+            headers: vec![("X-Agent-Token".into(), token.into())],
+            body: vec![],
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpTls,
+                peer_ip: Some("127.0.0.1".parse().unwrap()),
+                client_cert_fingerprint: Some(fingerprint),
+            },
+        };
+        let line = phase2_pairing_log_line(&request).unwrap();
+        assert!(line.contains(&sha256_identity(&fingerprint)));
+        assert!(line.contains(&sha256_identity(token.as_bytes())));
+        assert!(!line.contains(token));
+
+        let plaintext = crate::uds_http::HttpRequest {
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpPlain,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+            ..request
+        };
+        assert_eq!(phase2_pairing_log_line(&plaintext), None);
     }
 
     // Oracle (#14716 acceptance, criterion 1): the overlay is

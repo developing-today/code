@@ -1,7 +1,9 @@
-//! Broker TLS Phase 1 (BT-3, #14401; design of record
+//! Broker TLS (BT-3 Phase 1, #14401; design of record
 //! doc/2026-11-24T13-59-26Z_design_broker-tls §§4–6): TLS server
 //! authentication on the queue broker's TCP leg, and trust-bundle
-//! validation on the queue client's direct TCP leg.
+//! validation on the queue client's direct TCP leg. BT-6 adds an
+//! opt-in Phase 2 verifier that requests, validates, and records an
+//! optional broker-client leaf while leaving bearer-token auth intact.
 //!
 //! Posture, per the design's migration rules:
 //! - **Certificates are component identity; the token is still
@@ -12,6 +14,9 @@
 //!   `QUEUE_BROKER_TLS_KEY_FILE` name a BT-1 `broker-server`
 //!   leaf and its on-host key. The client validates only when
 //!   `REPO_QUEUE_TLS_TRUST_STORE` names a BT-2 trust store.
+//!   When `QUEUE_BROKER_TLS_CLIENT_TRUST_STORE` names an active
+//!   BT-2 trust store, the queue broker additionally requests an
+//!   optional `broker-client` leaf on TLS connections.
 //!   With neither set, both sides behave exactly as Phase 0.
 //!   The secrets broker's leg carries the same posture under
 //!   its own knobs (`SECRETS_BROKER_TLS_TRUST_STORE`,
@@ -55,6 +60,7 @@ mod server {
     use rustls::StreamOwned;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use rustls::server::ServerConnection;
+    use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::sync::Arc;
@@ -66,6 +72,7 @@ mod server {
     /// and the host's own key file holds).
     pub struct BrokerTlsServer {
         config: Arc<ServerConfig>,
+        client_auth_optional: bool,
     }
 
     /// One accepted TCP connection after the Phase 1 sniff: TLS
@@ -78,23 +85,30 @@ mod server {
 
     impl BrokerStream {
         /// Server-observed transport metadata for the HTTP adapter.
-        /// The peer address comes from the accepted socket; clients cannot
-        /// supply or override either the TLS classification or peer IP.
+        /// The peer address and certificate fingerprint come from the
+        /// accepted socket and TLS handshake; clients cannot supply or
+        /// override any of this transport metadata with HTTP headers.
         pub(crate) fn request_transport(&self) -> crate::uds_http::RequestTransport {
-            let (kind, peer) = match self {
+            let (kind, peer, client_cert_fingerprint) = match self {
                 Self::Plain(stream) => (
                     crate::uds_http::RequestTransportKind::TcpPlain,
                     stream.peer_addr(),
+                    None,
                 ),
                 Self::Tls(stream) => (
                     crate::uds_http::RequestTransportKind::TcpTls,
                     stream.sock.peer_addr(),
+                    stream
+                        .conn
+                        .peer_certificates()
+                        .and_then(|certs| certs.first())
+                        .map(|cert| Sha256::digest(cert.as_ref()).into()),
                 ),
             };
             crate::uds_http::RequestTransport {
                 kind,
                 peer_ip: peer.ok().map(|address| address.ip()),
-                client_cert_fingerprint: None,
+                client_cert_fingerprint,
             }
         }
     }
@@ -141,40 +155,87 @@ mod server {
     }
 
     impl BrokerTlsServer {
-        /// From the broker's environment: both
+        /// From the queue broker's environment: both
         /// `QUEUE_BROKER_TLS_CERT_FILE` and
         /// `QUEUE_BROKER_TLS_KEY_FILE` set → TLS on; neither →
         /// `Ok(None)` (Phase 0); exactly one, an unreadable
         /// file, or an unusable pair → a startup config error,
         /// named, so the broker refuses to start half-configured
-        /// rather than silently serving plaintext.
+        /// rather than silently serving plaintext. BT-6 client
+        /// verification is additive and default-off; set
+        /// `QUEUE_BROKER_TLS_CLIENT_TRUST_STORE` to the active BT-2
+        /// store to request and optionally verify broker-client leaves.
+        #[cfg(feature = "queue-broker")]
         pub fn from_env() -> Result<Option<Arc<Self>>, String> {
-            Self::from_env_prefix("QUEUE_BROKER")
+            let client_store = std::env::var("QUEUE_BROKER_TLS_CLIENT_TRUST_STORE")
+                .ok()
+                .filter(|value| !value.trim().is_empty());
+            let Some(client_store) = client_store else {
+                return Self::from_env_prefix("QUEUE_BROKER");
+            };
+            let Some((cert_name, key_name, cert_file, key_file, cert_pem, key_pem)) =
+                Self::server_pair_from_env("QUEUE_BROKER")?
+            else {
+                return Err(
+                    "QUEUE_BROKER_TLS_CLIENT_TRUST_STORE is set without QUEUE_BROKER_TLS_CERT_FILE and QUEUE_BROKER_TLS_KEY_FILE".into(),
+                );
+            };
+            let (_bundle, client_roots_pem) = fleet_cert::trust::active_anchors(
+                std::path::Path::new(client_store.trim()),
+                fleet_cert::chain::TrustSelection::Classical,
+            )
+            .map_err(|error| {
+                format!(
+                    "QUEUE_BROKER_TLS_CLIENT_TRUST_STORE {}: {error}",
+                    client_store.trim()
+                )
+            })?;
+            let server = Self::from_pem_with_client_roots(&cert_pem, &key_pem, &client_roots_pem)
+                .map_err(|error| {
+                    format!(
+                        "queue-broker TLS config ({cert_name} {cert_file}, {key_name} {key_file}): {error}"
+                    )
+                })?;
+            Ok(Some(Arc::new(server)))
         }
 
         /// Broker-specific additive configuration; no process environment mutation.
         pub fn from_env_prefix(prefix: &str) -> Result<Option<Arc<Self>>, String> {
+            let Some((cert_name, key_name, cert_file, key_file, cert_pem, key_pem)) =
+                Self::server_pair_from_env(prefix)?
+            else {
+                return Ok(None);
+            };
+            let server = Self::from_pem(&cert_pem, &key_pem).map_err(|error| {
+                format!(
+                    "broker TLS config ({cert_name} {cert_file}, {key_name} {key_file}): {error}"
+                )
+            })?;
+            Ok(Some(Arc::new(server)))
+        }
+
+        fn server_pair_from_env(
+            prefix: &str,
+        ) -> Result<Option<(String, String, String, String, Vec<u8>, Vec<u8>)>, String> {
             let cert_name = format!("{prefix}_TLS_CERT_FILE");
             let key_name = format!("{prefix}_TLS_KEY_FILE");
-            let cert = std::env::var(&cert_name)
+            let cert_file = std::env::var(&cert_name)
                 .ok()
-                .filter(|v| !v.trim().is_empty());
-            let key = std::env::var(&key_name)
+                .filter(|value| !value.trim().is_empty());
+            let key_file = std::env::var(&key_name)
                 .ok()
-                .filter(|v| !v.trim().is_empty());
-            match (cert, key) {
+                .filter(|value| !value.trim().is_empty());
+            match (cert_file, key_file) {
                 (None, None) => Ok(None),
                 (Some(cert_file), Some(key_file)) => {
-                    let cert_pem = std::fs::read(&cert_file)
-                        .map_err(|e| format!("{cert_name} {cert_file}: cannot read: {e}"))?;
-                    let key_pem = std::fs::read(&key_file)
-                        .map_err(|e| format!("{key_name} {key_file}: cannot read: {e}"))?;
-                    let server = Self::from_pem(&cert_pem, &key_pem).map_err(|e| {
-                        format!(
-                            "queue-broker TLS config ({cert_name} {cert_file}, {key_name} {key_file}): {e}"
-                        )
+                    let cert_pem = std::fs::read(&cert_file).map_err(|error| {
+                        format!("{cert_name} {cert_file}: cannot read: {error}")
                     })?;
-                    Ok(Some(Arc::new(server)))
+                    let key_pem = std::fs::read(&key_file)
+                        .map_err(|error| format!("{key_name} {key_file}: cannot read: {error}"))?;
+                    Ok(Some((
+                        cert_name, key_name, cert_file, key_file, cert_pem, key_pem,
+                    )))
                 }
                 (Some(_), None) => Err(format!(
                     "{cert_name} is set but {key_name} is not; broker TLS needs the leaf chain and its on-host key together"
@@ -188,6 +249,23 @@ mod server {
         /// Build the server configuration from a PEM leaf chain
         /// (leaf first, then its issuers) and a PEM PKCS#8 key.
         pub fn from_pem(cert_chain_pem: &[u8], key_pem: &[u8]) -> Result<Self, String> {
+            Self::from_pem_with_roots(cert_chain_pem, key_pem, None)
+        }
+
+        #[cfg(feature = "queue-broker")]
+        pub fn from_pem_with_client_roots(
+            cert_chain_pem: &[u8],
+            key_pem: &[u8],
+            client_roots_pem: &[u8],
+        ) -> Result<Self, String> {
+            Self::from_pem_with_roots(cert_chain_pem, key_pem, Some(client_roots_pem))
+        }
+
+        fn from_pem_with_roots(
+            cert_chain_pem: &[u8],
+            key_pem: &[u8],
+            client_roots_pem: Option<&[u8]>,
+        ) -> Result<Self, String> {
             let certs: Vec<CertificateDer<'static>> =
                 CertificateDer::pem_slice_iter(cert_chain_pem)
                     .collect::<Result<_, _>>()
@@ -198,15 +276,45 @@ mod server {
             let key = PrivateKeyDer::from_pem_slice(key_pem)
                 .map_err(|e| format!("cannot parse private key PEM: {e}"))?;
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = ServerConfig::builder_with_provider(provider)
+            let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
                 .with_safe_default_protocol_versions()
-                .map_err(|e| format!("TLS protocol versions: {e}"))?
-                .with_no_client_auth()
+                .map_err(|error| format!("TLS protocol versions: {error}"))?;
+            let (builder, client_auth_optional) = if let Some(client_roots_pem) = client_roots_pem {
+                let mut roots = rustls::RootCertStore::empty();
+                for root in CertificateDer::pem_slice_iter(client_roots_pem) {
+                    roots
+                        .add(root.map_err(|error| {
+                            format!("cannot parse client trust root PEM: {error}")
+                        })?)
+                        .map_err(|error| format!("client trust root is not usable: {error}"))?;
+                }
+                if roots.is_empty() {
+                    return Err("client trust bundle holds no usable roots".into());
+                }
+                let verifier = WebPkiClientVerifier::builder_with_provider(
+                    Arc::new(roots),
+                    Arc::clone(&provider),
+                )
+                .allow_unauthenticated()
+                .build()
+                .map_err(|error| {
+                    format!("cannot build optional client certificate verifier: {error}")
+                })?;
+                (builder.with_client_cert_verifier(verifier), true)
+            } else {
+                (builder.with_no_client_auth(), false)
+            };
+            let config = builder
                 .with_single_cert(certs, key)
                 .map_err(|e| format!("leaf chain + key do not form a server identity: {e}"))?;
             Ok(Self {
                 config: Arc::new(config),
+                client_auth_optional,
             })
+        }
+
+        pub fn client_auth_optional(&self) -> bool {
+            self.client_auth_optional
         }
 
         /// Accept one connection: sniff the first byte (a TLS
@@ -780,13 +888,22 @@ mod tests {
     /// not evidence that the TLS adapter propagated the handshake).
     fn serve_estate_observing_transport(
         estate: &Estate,
+        client_roots_pem: Option<&[u8]>,
         observed: std::sync::mpsc::Sender<(crate::uds_http::RequestTransport, Option<String>)>,
     ) -> std::net::SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = Arc::new(
-            BrokerTlsServer::from_pem(&estate.chain_pem, estate.key_pem.as_bytes()).unwrap(),
-        );
+        let server = Arc::new(match client_roots_pem {
+            Some(roots) => BrokerTlsServer::from_pem_with_client_roots(
+                &estate.chain_pem,
+                estate.key_pem.as_bytes(),
+                roots,
+            )
+            .unwrap(),
+            None => {
+                BrokerTlsServer::from_pem(&estate.chain_pem, estate.key_pem.as_bytes()).unwrap()
+            }
+        });
         std::thread::spawn(move || {
             tcp_http::serve_tls(
                 listener,
@@ -952,7 +1069,7 @@ mod tests {
         let tmp = TempDir::new("transport-metadata");
         let estate = build_estate(&tmp, "a", "Test Org A LLC");
         let (tx, rx) = std::sync::mpsc::channel();
-        let addr = serve_estate_observing_transport(&estate, tx);
+        let addr = serve_estate_observing_transport(&estate, None, tx);
         let mode = BrokerTlsClient::validate_from_store(&estate.store).unwrap();
 
         let response = roundtrip(addr, &mode, TOKEN).unwrap();
@@ -976,10 +1093,21 @@ mod tests {
         // certificate without the required token is refused.
         let tmp = TempDir::new("phase2-client-identity");
         let estate = build_estate(&tmp, "server", "Test Org A LLC");
-        let (client_chain, client_key, _client_roots, expected_fingerprint) =
+        let (client_chain, client_key, client_roots, expected_fingerprint) =
             client_identity_material();
         let (tx, rx) = std::sync::mpsc::channel();
-        let addr = serve_estate_observing_transport(&estate, tx);
+        let addr = serve_estate_observing_transport(&estate, Some(&client_roots), tx);
+
+        // Anonymous TLS stays accepted by the Phase 2 verifier; a client
+        // leaf augments the bearer token rather than replacing it.
+        let no_client_cert = BrokerTlsClient::validate_from_store(&estate.store).unwrap();
+        let anonymous = roundtrip(addr, &no_client_cert, TOKEN).unwrap();
+        assert!(anonymous.starts_with("HTTP/1.1 200"), "{anonymous}");
+        let (anonymous_transport, _) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("handler observes the anonymous TLS request");
+        assert_eq!(anonymous_transport.client_cert_fingerprint, None);
+
         let config = client_config_with_identity(&estate, client_chain, &client_key);
 
         let accepted = roundtrip_with_client_config(addr, Arc::clone(&config), TOKEN);
@@ -1003,7 +1131,7 @@ mod tests {
         let tmp = TempDir::new("breakglass-version");
         let estate = build_estate(&tmp, "a", "Test Org A LLC");
         let (tx, rx) = std::sync::mpsc::channel();
-        let addr = serve_estate_observing_transport(&estate, tx);
+        let addr = serve_estate_observing_transport(&estate, None, tx);
         let mode = BrokerTlsClient::break_glass();
         assert_eq!(mode.bundle_version(), None);
 
@@ -1053,7 +1181,7 @@ mod tests {
         let tmp = TempDir::new("dual");
         let estate = build_estate(&tmp, "a", "Test Org A LLC");
         let (tx, rx) = std::sync::mpsc::channel();
-        let addr = serve_estate_observing_transport(&estate, tx);
+        let addr = serve_estate_observing_transport(&estate, None, tx);
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
