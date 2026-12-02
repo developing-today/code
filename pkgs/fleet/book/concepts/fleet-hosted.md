@@ -260,10 +260,15 @@ the `QUEUE_D1` binding's database when declared (the #15456
 precedent — no new binding), else the fixture store (local/dev
 semantics); with no store wired the door answers 503. The seat-side
 client is `decisions-cli.ts` in the package, with resolution order
-local aggregator → this door → laptop. Wiring the pending-questions
-job's submit step through the client, and publishing door-set
-definitions to the decision-events pipeline, are follow-ups recorded
-on #18224.
+local aggregator → this door → laptop. The pending-questions job's
+submit step is wired through the client as its fallback (the laptop
+submit stays primary), and the door publishes door-set definitions
+and their `set.created` events to the decision-events pipeline —
+both landed as the #18231 follow-ups to #18224. The publishing
+leg's webhook URL is a plain var and its shared secret a Worker
+secret; the calls ride the `DECISION_EVENTS` service binding,
+because a Worker's public fetch to another Worker's workers.dev
+URL in the same account never reaches it.
 
 ## The actions-exec door
 
