@@ -1,0 +1,216 @@
+name: desktop-commander automatic Worker release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/desktop-commander/worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/scripts/record-worker-deploy.sh"
+      - ".github/workflows/desktop-commander-auto-release.yml"
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy main through the exact-SHA gate or roll back to one verified version
+        required: true
+        type: choice
+        options: [deploy, rollback]
+        default: rollback
+      version_id:
+        description: Required for rollback; leave blank for deploy
+        required: false
+        type: string
+        default: ""
+      confirm_action:
+        description: Confirm this exact desktop-commander deploy or rollback
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-commander-worker-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  request-check:
+    name: Validate main release or rollback request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require main and validate rollback input
+        env:
+          GH_EVENT: ${{ github.event_name }}
+          GH_REF: ${{ github.ref }}
+          OPERATION: ${{ inputs.operation }}
+          VERSION_ID: ${{ inputs.version_id }}
+          CONFIRM_ACTION: ${{ inputs.confirm_action }}
+        run: |
+          set -euo pipefail
+          if [[ "$GH_REF" != "refs/heads/main" ]]; then
+            echo "desktop-commander release requests must run from main (got $GH_REF)." >&2
+            exit 1
+          fi
+          if [[ "$GH_EVENT" == "push" ]]; then
+            exit 0
+          fi
+          [[ "$GH_EVENT" == "workflow_dispatch" && "$CONFIRM_ACTION" == "true" ]] || {
+            echo "Manual desktop-commander actions require explicit confirmation." >&2; exit 1;
+          }
+          case "$OPERATION" in
+            deploy)
+              [[ -z "$VERSION_ID" ]] || { echo "Leave version_id blank for deploy." >&2; exit 1; } ;;
+            rollback)
+              [[ "$VERSION_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || {
+                echo "Rollback requires a full version UUID." >&2; exit 1;
+              } ;;
+            *) echo "Unsupported desktop-commander operation: $OPERATION" >&2; exit 1 ;;
+          esac
+
+  release:
+    name: Test, stage and promote the exact desktop-commander commit
+    needs: request-check
+    if: needs.request-check.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: desktop-commander-production
+    outputs:
+      deployed_commit: ${{ steps.deploy.outputs.deployed_commit || steps.rollback.outputs.deployed_commit }}
+    defaults:
+      run:
+        working-directory: pkgs/desktop-commander/worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.0
+          cache: npm
+          cache-dependency-path: pkgs/desktop-commander/worker/package-lock.json
+      - name: Install the pinned Worker toolchain
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and test the Worker and release binding checker
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm test
+      - name: Check release wiring and shared fail-closed fixtures
+        if: github.event_name == 'push'
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_desktop_commander_auto_release.py
+          python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_record_worker_deploy.py
+      - name: Install the Wrangler binary path
+        run: echo "WRANGLER_BIN=$PWD/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+      - name: Upload secrets, verify candidate bindings, and promote exact SHA
+        id: deploy
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DESKTOP_COMMANDER_WORKER_CF_TOKEN }}
+          ACCESS_CLIENT_ID_VALUE: ${{ secrets.BRIDGE_ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET_VALUE: ${{ secrets.BRIDGE_ACCESS_CLIENT_SECRET }}
+          MACHINE_BEARER_VALUE: ${{ secrets.MACHINE_BEARER }}
+          GITHUB_SHA: ${{ github.sha }}
+          WRANGLER_WRITE_LOGS: "false"
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$ACCESS_CLIENT_ID_VALUE"
+          test -n "$ACCESS_CLIENT_SECRET_VALUE"
+          test -n "$MACHINE_BEARER_VALUE"
+          secrets_file="$RUNNER_TEMP/desktop-commander-worker-secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            writeFileSync(process.argv[1], JSON.stringify({
+              ACCESS_CLIENT_ID: process.env.ACCESS_CLIENT_ID_VALUE,
+              ACCESS_CLIENT_SECRET: process.env.ACCESS_CLIENT_SECRET_VALUE,
+              MACHINE_BEARER: process.env.MACHINE_BEARER_VALUE,
+            }), { mode: 0o600 });
+          ' "$secrets_file"
+          bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+            --worker desktop-commander \
+            --commit "$GITHUB_SHA" \
+            --health-url https://commander.security.cab/version \
+            --wrangler-bin "$WRANGLER_BIN" \
+            --curl-bin "$(command -v curl)" \
+            --github-output "$GITHUB_OUTPUT" \
+            --secrets-file "$secrets_file" \
+            --version-checker "$GITHUB_WORKSPACE/pkgs/desktop-commander/worker/release-version.mjs"
+      - name: Roll back to a verified desktop-commander Worker version
+        id: rollback
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DESKTOP_COMMANDER_WORKER_CF_TOKEN }}
+          VERSION_ID: ${{ inputs.version_id }}
+          WRANGLER_WRITE_LOGS: "false"
+        run: |
+          set -euo pipefail
+          version_file="$RUNNER_TEMP/desktop-commander-rollback-version.json"
+          deployment_file="$RUNNER_TEMP/desktop-commander-rollback-deployments.json"
+          trap 'rm -f "$version_file" "$deployment_file"' EXIT
+          "$WRANGLER_BIN" versions view "$VERSION_ID" --json > "$version_file"
+          node release-version.mjs verify-version "$version_file" "$VERSION_ID"
+          "$WRANGLER_BIN" deployments list > "$deployment_file"
+          previous="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deployment_file" | head -n 1 || true)"
+          if [[ "$previous" != "$VERSION_ID" ]]; then
+            test -n "$previous"
+            "$WRANGLER_BIN" versions deploy "${VERSION_ID}@100" --yes \
+              --message "manual rollback to verified desktop-commander version $VERSION_ID"
+          fi
+          healthy=false
+          deployed_commit=""
+          for _ in $(seq 1 20); do
+            body="$(curl -fsS --max-time 10 https://commander.security.cab/version 2>/dev/null || true)"
+            deployed_commit="$(printf '%s' "$body" | node --input-type=module -e '
+              let body = "";
+              for await (const chunk of process.stdin) body += chunk;
+              try {
+                const value = JSON.parse(body);
+                if (value.service === "desktop-commander" && /^[0-9a-f]{40}$/i.test(value.version)) process.stdout.write(value.version);
+              } catch {}
+            ' 2>/dev/null || true)"
+            health="$(curl -fsS --max-time 10 https://commander.security.cab/healthz 2>/dev/null || true)"
+            if [[ -n "$deployed_commit" ]] && printf '%s' "$health" | grep -q '"service":"desktop-commander"'; then
+              healthy=true
+              break
+            fi
+            sleep 6
+          done
+          if [[ "$healthy" != true ]]; then
+            if [[ -n "$previous" && "$previous" != "$VERSION_ID" ]]; then
+              "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
+                --message "restore prior desktop-commander deployment after failed rollback health gate" || true
+            fi
+            echo "desktop-commander rollback health gate failed; restored the prior version when available" >&2
+            exit 1
+          fi
+          echo "deployed_commit=$deployed_commit" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Record the deployed commit in workers.json
+    needs: release
+    if: needs.release.outputs.deployed_commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - name: Write, commit, and push the deploy record
+        env:
+          WORKER: desktop-commander
+          DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+          WORKFLOW: desktop-commander-auto-release.yml
+        run: bash .github/scripts/record-worker-deploy.sh
