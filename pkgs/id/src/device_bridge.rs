@@ -451,6 +451,7 @@ pub fn example_manifest() -> DeviceManifest {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn provisioned() -> (Authenticator, Credential) {
         let mut auth = Authenticator::new();
@@ -611,6 +612,20 @@ mod tests {
         assert!(device.tick(1_000 + MIN_TIME_TICK_MS - 1).is_err());
         device.tick(1_000 + MIN_TIME_TICK_MS).unwrap();
         assert_eq!(device.journal.len(), 2);
+    }
+
+    proptest! {
+        // Oracle: I-5 in #5783 requires a bounded store-and-forward journal.
+        // The 64-record bound is the FakeDevice model default for this slice,
+        // not an ESP32 firmware byte budget or battery-life claim.
+        #[test]
+        fn fake_device_journal_never_exceeds_default_capacity(tick_count in 0usize..=128) {
+            let mut device = FakeDevice::new("device-1", "worlds/abc", example_manifest());
+            for tick in 0..tick_count {
+                device.tick((tick as u64 + 1) * MIN_TIME_TICK_MS).unwrap();
+            }
+            prop_assert!(device.journal.len() <= 64, "{} ticks retained {} entries", tick_count, device.journal.len());
+        }
     }
 
     #[test]
