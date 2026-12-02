@@ -70,26 +70,37 @@ here anymore). The bridge door's service token is unchanged.
 | fleet secrets (Bitwarden)                         | `cloudflare.api-token-desktop-commander-worker` — scoped deploy token                                                                    |
 | fleet secrets (Bitwarden)                         | `desktop-commander.machine-bearer` — the /mcp machine bearer                                                                             |
 | GitHub environment `desktop-commander-production` | `DESKTOP_COMMANDER_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`      |
-| Worker version secrets                            | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by the publish workflow from the environment secrets |
+| Worker version secrets                            | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `desktop-commander-auto-release.yml` from the environment secrets |
 
-## Deploys — cf version deployments via GitHub Actions
+## Deploys and rollback
 
-Modeled on the id-mail publisher/promoter pair:
+Changes under `pkgs/desktop-commander/worker/` on `main` trigger
+`desktop-commander-auto-release.yml`. It runs typecheck and Worker
+tests, uploads the exact merge SHA with the existing
+`desktop-commander-production` environment secrets, verifies the
+candidate retains `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`,
+`MACHINE_BEARER`, and the existing `OAUTH_KV` namespace, stages at 0%,
+requires the version-overridden `/version` response to equal the merge
+SHA, then promotes and records the deployed commit. Production run
+[46966200566](https://github.com/developing-today/code/actions/runs/46966200566)
+deployed `45b22063b942ecfb5e00a58c23e3a48f39f3102f`; live `/version`,
+`/healthz`, and `workers.json.lastDeployedCommit` agree.
 
-1. **Publish** (`desktop-commander-worker-publish.yml`, manual dispatch
-   on main, `confirm_upload`): tests, a credential-free dry run, then
-   `upload-version.mjs` runs `cf workers versions create` with the
-   Worker secrets file. Uploading changes no traffic. The run emits a
-   provenance artifact naming the exact version, tag, and baseline.
-2. **Promote** (`desktop-commander-worker-promote.yml`, manual dispatch
-   with the publish run id + attempt, `confirm_promotion`):
-   `verify-upload-run.mjs` vouches the run was a successful manual
-   publish on main, then `promote.mjs` checks the live deployment
-   still matches the manifest baseline and creates a deployment with
-   exactly that version at 100%.
+For rollback, dispatch `desktop-commander-auto-release.yml` from
+`main`, choose `rollback`, provide the full version UUID, and confirm
+the action. The workflow validates the selected version's secrets and
+KV namespace before switching traffic, checks `/version` and
+`/healthz`, restores the prior version if the health gate fails, and
+records the commit that serves afterward. The old separate
+publish/promote workflows are retired.
 
-Tests (`desktop-commander-worker-tests.yml`) run on pushes and PRs
-touching this directory.
+To deploy new values after rotating the environment secrets, dispatch
+the same workflow from `main`, choose `deploy`, and set
+`confirm_action`; this uses the same exact-SHA gate as a main push.
+
+`desktop-commander-worker-tests.yml` runs the Worker tests on main
+pushes, and the automatic release workflow repeats typecheck and tests
+before upload.
 
 ## Laptop side
 
