@@ -47,6 +47,7 @@ import {
   keptGroups,
   keptSaid,
   heldWaitsSaid,
+  enrollSaid,
   levelHeadings,
   listed,
   liveDelay,
@@ -1915,4 +1916,18 @@ test("a machine that has not taken the owner's latest change to the settings is 
   expect(settingsTakenSaid(undefined, 1)).toBe(
     "Its console is older than changing the settings from here: it runs with its own.",
   );
+});
+
+test("enrollSaid: a minted code while it lasts, with the settings for the other machine (#13492)", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const minted = { code: "ABCD2345", expiresAt: "2026-12-02T12:14:30Z" };
+  expect(enrollSaid(minted, "https://pm.example", now)).toEqual({
+    code: "ABCD2345",
+    minutes: 15,
+    settings: "PM_CONSOLE_EDGE_URL=https://pm.example PM_CONSOLE_ENROLL_CODE=ABCD2345",
+  });
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:10Z"))?.minutes).toBe(1);
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:30Z"))).toBeNull();
+  expect(enrollSaid(null, "https://pm.example", now)).toBeNull();
+  expect(enrollSaid({ code: "X", expiresAt: "never" }, "https://pm.example", now)).toBeNull();
 });
