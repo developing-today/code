@@ -19,7 +19,7 @@
 
 use std::future::Future;
 
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 
 use crate::swarm::{ByteRange, SchedEvent, Scheduler};
 
@@ -127,18 +127,9 @@ where
             for (range, (outcome, delivered)) in completed {
                 seen_bytes += delivered;
                 let event = match outcome {
-                    FetchOutcome::Verified => SchedEvent::Verified {
-                        holder,
-                        range,
-                    },
-                    FetchOutcome::BadGroup => SchedEvent::BadGroup {
-                        holder,
-                        range,
-                    },
-                    FetchOutcome::Unavailable => SchedEvent::Missing {
-                        holder,
-                        range,
-                    },
+                    FetchOutcome::Verified => SchedEvent::Verified { holder, range },
+                    FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
+                    FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
                 };
                 sched.apply(event);
             }
