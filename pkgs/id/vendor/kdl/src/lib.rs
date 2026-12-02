@@ -197,6 +197,7 @@
 #![doc(html_favicon_url = "https://kdl.dev/favicon.ico")]
 #![doc(html_logo_url = "https://kdl.dev/logo.svg")]
 
+pub use canonical::*;
 pub use document::*;
 pub use entry::*;
 pub use error::*;
@@ -207,6 +208,7 @@ pub use node::*;
 // pub use query::*;
 pub use value::*;
 
+mod canonical;
 mod document;
 mod entry;
 mod error;
