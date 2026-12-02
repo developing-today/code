@@ -111,6 +111,20 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             mode,
             json,
         } => settings_act(&root, Setting::Wake(mode.parse()?), world, json).await,
+        HostCommand::DiskLimit {
+            root,
+            world,
+            limit,
+            json,
+        } => {
+            settings_act(
+                &root,
+                Setting::DiskLimit(parse_disk_limit(&limit)?),
+                world,
+                json,
+            )
+            .await
+        }
         HostCommand::Key { root } => {
             let key = host_key(&root).await?;
             println!("{}", hex_of(key.verifying_key().as_bytes()));
@@ -506,6 +520,39 @@ fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -
 enum Setting {
     Pinned(bool),
     Wake(WakeMode),
+    DiskLimit(Option<u64>),
+}
+
+/// The CPU and memory bounds the world runs under, marked as its own
+/// request when its journal asked for any (#13748).
+fn run_limits_line(seen: &WorldInspection) -> String {
+    let Some(limits) = seen.run_limits else {
+        return "run-limits unknown".to_owned();
+    };
+    let shown = |value: Option<u64>| value.map_or_else(|| "none".to_owned(), |n| n.to_string());
+    let requested = seen
+        .journal
+        .is_some_and(|journal| journal.execution_profile.is_some());
+    format!(
+        "run-limits{} wasm-fuel={} wasm-memory-bytes={} native-cpu-seconds={} \
+         native-memory-bytes={} memory-bytes={}",
+        if requested { " (world request)" } else { "" },
+        shown(limits.wasm_fuel),
+        shown(limits.wasm_memory_bytes),
+        limits.native_cpu_seconds,
+        limits.native_memory_bytes,
+        limits.total_memory_bytes
+    )
+}
+
+/// `off`, or a whole number of bytes.
+fn parse_disk_limit(text: &str) -> Result<Option<u64>> {
+    if text == "off" {
+        return Ok(None);
+    }
+    text.parse::<u64>().map(Some).map_err(|error| {
+        anyhow::anyhow!("disk limit {text:?} is not a number of bytes or `off`: {error}")
+    })
 }
 
 /// Change one world's setting on the host running on `root`, or in its
@@ -529,6 +576,10 @@ async fn settings_act(
                 world: world.clone(),
                 wake,
             },
+            Setting::DiskLimit(bytes) => ControlRequest::SetDiskLimit {
+                world: world.clone(),
+                bytes,
+            },
         };
         try_request(root, &message).await?.map(|answer| {
             if answer.ok {
@@ -551,6 +602,7 @@ async fn settings_act(
             match setting {
                 Setting::Pinned(pinned) => file.set_pinned(&world, pinned)?,
                 Setting::Wake(wake) => file.set_wake(&world, wake)?,
+                Setting::DiskLimit(limit) => file.set_disk_limit(&world, limit)?,
             }
             file.save(root)?;
             settings_body(&file, &world)?
@@ -686,16 +738,22 @@ fn snapshot_lines(body: &serde_json::Value) -> String {
     out
 }
 
-/// `<world> <state> pinned=<bool> wake=<mode>`.
+/// `<world> <state> pinned=<bool> wake=<mode>`, then
+/// ` disk-limit=<bytes>` when the world has one.
 fn settings_line(body: &serde_json::Value) -> String {
     let text = |key: &str| body[key].as_str().unwrap_or("?").to_owned();
-    format!(
-        "{} {} pinned={} wake={}\n",
+    let mut line = format!(
+        "{} {} pinned={} wake={}",
         text("world"),
         text("state"),
         body["pinned"].as_bool().unwrap_or(false),
         text("wake")
-    )
+    );
+    if let Some(limit) = body["disk_limit_bytes"].as_u64() {
+        let _ = write!(line, " disk-limit={limit}");
+    }
+    line.push('\n');
+    line
 }
 
 /// `<world> <state>`, plus the replay result when the act was a start.
@@ -724,6 +782,14 @@ fn inspection_lines(seen: &WorldInspection) -> String {
     let _ = writeln!(out, "state {}", seen.state);
     let _ = writeln!(out, "pinned {}", seen.pinned);
     let _ = writeln!(out, "wake {}", seen.wake);
+    if let Some(limit) = seen.disk_limit_bytes {
+        let over = if seen.over_disk_limit {
+            " over: may not wake"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "disk-limit {limit}{over}");
+    }
     let _ = writeln!(out, "data-root {}", seen.data_root.display());
     let _ = writeln!(out, "dir {}", seen.dir.display());
     match (&seen.journal, &seen.journal_error) {
@@ -756,6 +822,7 @@ fn inspection_lines(seen: &WorldInspection) -> String {
         ceilings.checkpoint_every,
         ceilings.total_memory_bytes
     );
+    let _ = writeln!(out, "{}", run_limits_line(seen));
     let missing = if seen.storage.missing {
         " (directory missing)"
     } else {
@@ -895,6 +962,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(" ops from asleep\n"), "{text}");
+        assert!(text.contains("\nrun-limits unknown\n"), "{text}");
         let alpha = inspection_lines(&inspect_world(root.path(), &file, "alpha").unwrap());
         assert!(alpha.contains("history none\n"), "{alpha}");
         assert!(alpha.contains("\nrecovery none\n"), "{alpha}");
@@ -1033,6 +1101,41 @@ mod tests {
             settings_line(&settings_body(&file, "w").unwrap()),
             "w asleep pinned=true wake=operator\n"
         );
+
+        // A disk limit (#13748) is set, shown, and lifted the same way.
+        std::fs::write(dir.join("blob.bin"), [7u8; 10]).unwrap();
+        settings_act(
+            root.path(),
+            Setting::DiskLimit(parse_disk_limit("4").unwrap()),
+            "w".to_owned(),
+            false,
+        )
+        .await
+        .unwrap();
+        let file = HostFile::load(root.path()).unwrap();
+        assert_eq!(file.worlds["w"].disk_limit_bytes, Some(4));
+        assert_eq!(
+            settings_line(&settings_body(&file, "w").unwrap()),
+            "w asleep pinned=false wake=operator disk-limit=4\n"
+        );
+        let text = inspection_lines(&inspect_world(root.path(), &file, "w").unwrap());
+        assert!(
+            text.contains("\ndisk-limit 4 over: may not wake\n"),
+            "{text}"
+        );
+        settings_act(
+            root.path(),
+            Setting::DiskLimit(parse_disk_limit("off").unwrap()),
+            "w".to_owned(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().worlds["w"].disk_limit_bytes,
+            None
+        );
+        assert!(parse_disk_limit("lots").is_err());
     }
 
     #[tokio::test]

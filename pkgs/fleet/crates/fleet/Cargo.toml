@@ -150,6 +150,7 @@ full = [
   "orgs",
   "kv",
   "id",
+  "tools",
   "opencode-probe",
 ]
 # The serve variant's set, as one feature for the nix build.
@@ -254,6 +255,10 @@ id = [
   "dep:sha1",
   "dep:base64",
 ]
+# The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
+# `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
+# A working-seat client surface, so full only.
+tools = ["dep:ureq"]
 
 [dev-dependencies]
 # Property tests for the gh read classifier (AGENTS.md testing

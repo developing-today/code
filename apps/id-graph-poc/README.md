@@ -5,10 +5,14 @@ Slices 1–2 of #14037. Slice 1 is built on the D3 record
 Slice 2 is a fixture-backed live-transclusion host renderer using the D2
 record (`doc/2026-11-25T01-40-00Z_design_id-apps_d2_transclusion/`).
 
+Slice 3a starts the live core app (`core_app.py`): both halves on one local
+graph, displayed through D5 and carried through D4.
+
 Run the done checks from the repo root:
 
     python3 -I apps/id-graph-poc/check.py
     python3 -I apps/id-graph-poc/check_transclusion.py
+    python3 -I apps/id-graph-poc/check_core_app.py
 
 ## What it shows
 
@@ -24,4 +28,43 @@ provisionally so that organising has a link to carry it. It is not an
 admission under D3 §5: it has no create/traverse rule, rendering hint, or
 second implementation yet. Per the build-on-system principle the gap is
 recorded for D3 (#13885) to decide, not patched app-locally. PoC 2 and the
-live app are out of scope here.
+live app are out of scope for slice 1.
+
+## Slice 3a: the core app on one graph
+
+`core_app.py` is one local graph that the app writes to and saves as a JSON
+file. It holds D5's Zettelkasten/reply-thread case: a note, replies to it from
+a chat message and a forum post, a reply to the chat message, and a private
+reply only its author can read. A curator who wrote none of it collects the
+note and the forum post, and composes a page that embeds the note live.
+
+- **Organising:** a collection is an object and membership is a D3 `nest`
+  link by the curator, the shape D2 and D5 already use for collections.
+  Discovery is backlinks over D5's view and recent changes.
+- **Composition:** a page embeds objects with D2 live embeds. Editing the
+  note changes the page without recomposing it; a wrong-author supersede is
+  ignored; an embed the viewer cannot read says only `unavailable`.
+- **Display:** every view is a D5 frame from `view_reference.py`, shown as the
+  list/tree floor or as a static web page (`core_app.py html PATH`) whose
+  node positions come from `web_reference.py`.
+- **Carrying:** `export_bundle` writes what one viewer sees around a focus as
+  a signed D4 bundle with `bundle_reference.py`; `import_bundle` verifies it
+  with D4's reader and adds it to another local graph, where the thread
+  renders the same. Private objects and forged edits are not carried.
+
+The app calls the designs' reference code rather than re-implementing it.
+
+Gaps found, for the owning designs:
+
+- **D4:** neither reference reader returns the verified objects, so the app
+  slices them out after `read_a` passes. A reader that yields verified
+  payloads belongs in D4.
+- **D4:** a bundle carries objects, not area membership, so the receiver
+  must already know each object's area; an unknown area is refused. Read
+  access across graphs is D4 grants (slice 2), not wired here.
+- **D3/D4:** objects are carried as D5-shaped JSON with short ids, not D3
+  canonical objects addressed by digest.
+- **D2/D5:** D2 embeds an object or a collection, not a thread. The page
+  shows an embedded note's thread as a D5 reply frame around it.
+- **Hosting:** local-only, as PoC 2 decided. The web view is a static page;
+  WASM and the interactive renderer are later slices.

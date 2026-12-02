@@ -622,6 +622,29 @@ in
           };
         };
 
+        # #13983: hourly mirror of the pending-questions ledger into the
+        # standing open-questions decision set (the #9360 refresh path).
+        # Reads the ledger, writes only the aggregator's decisions store.
+        pm-standing-refresh = {
+          Unit = {
+            Description = "Standing decision-set refresh: mirror the pending-questions ledger hourly (NixOS; packaged pm-aggregator, #13983)";
+            After = [
+              "network-online.target"
+              "pm-aggregator.service"
+            ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 300;
+            WorkingDirectory = aggState;
+            Environment = [
+              "PM_AGG_DECISIONS_FILE=${aggState}/decisions.json"
+              "PM_AGG_PENDING_QUESTIONS_FILE=${home}/hatch-personal/workspace/goals/pending-decisions-hourly-questions-for-drew/hidden_files/pending-questions.json"
+            ];
+            ExecStart = "${pmAggregator}/bin/pm-aggregator-refresh-standing-decision-sets";
+          };
+        };
+
         quota-weekly-review = {
           Unit = {
             Description = "Quota weekly review — Stage-3 S7 forecast-accuracy report to epic #12694 (NixOS; packaged pm-aggregator, #12701)";
@@ -851,6 +874,17 @@ in
             RandomizedDelaySec = 60;
             Persistent = true;
             Unit = "pm-digest-weekly.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+
+        pm-standing-refresh = {
+          Unit.Description = "Run the standing decision-set refresh every hour (pm-stack, #13983)";
+          Timer = {
+            OnCalendar = "hourly";
+            RandomizedDelaySec = 120;
+            Persistent = true;
+            Unit = "pm-standing-refresh.service";
           };
           Install.WantedBy = [ "timers.target" ];
         };

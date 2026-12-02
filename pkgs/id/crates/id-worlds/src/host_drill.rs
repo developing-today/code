@@ -688,4 +688,79 @@ mod tests {
 
         assert!(!drill_freshness(&records, "third", 1_000, 100).fresh);
     }
+
+    /// Every file under `dir` with its bytes, sorted by path, leaving out
+    /// the empty journal lock any open creates beside the journal.
+    fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(entry.path());
+                } else if !entry.file_name().to_string_lossy().ends_with(".lock") {
+                    out.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    // A world whose journal does not replay fails the drill at its first
+    // stage: the attempt is recorded as a failure naming the stage, the
+    // caller gets an error, and the damaged world is left byte for byte as
+    // it was, so a failed drill never makes a bad backup worse.
+    #[tokio::test]
+    async fn a_drill_of_a_damaged_world_is_recorded_as_failed_and_touches_nothing() {
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+        service.world().shutdown().await.unwrap();
+        let journal = dir.join(JOURNAL_FILE);
+        let mut bytes = b"not a journal entry\n".to_vec();
+        bytes.extend(std::fs::read(&journal).unwrap());
+        std::fs::write(&journal, &bytes).unwrap();
+        let world_before = tree(&dir);
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let error = run_restore_drill(root.path(), "w", &key, 1_700_000_002)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("failed at stage open-source"),
+            "{error:#}"
+        );
+
+        let records = read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = &records[0];
+        assert_eq!(record.outcome, DrillOutcome::Fail);
+        assert_eq!(record.stage, "open-source");
+        assert_eq!(record.at_secs, 1_700_000_002);
+        assert_eq!(record.source, None);
+        assert_eq!(record.restored, None);
+        assert_eq!(record.export_entries, None);
+        assert!(!record.journal_identical);
+        assert!(record.error.is_some());
+
+        assert_eq!(tree(&dir), world_before);
+    }
 }

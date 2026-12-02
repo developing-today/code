@@ -22,25 +22,34 @@ class ColdStoreAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("workflow_call:", shared)
         self.assertIn("worker:\n        description:", shared)
         self.assertIn("        required: true\n        type: string", shared)
-        self.assertIn("inputs.worker || (github.event_name == 'push' && 'fleet-hosted')", shared)
-        self.assertIn("inputs.operation || (github.event_name == 'push' && 'deploy')", shared)
-        self.assertIn('cold-store-rehydrator)', shared)
+        self.assertIn(
+            "inputs.worker || (github.event_name == 'push' && 'fleet-hosted')", shared
+        )
+        self.assertIn(
+            "inputs.operation || (github.event_name == 'push' && 'deploy')", shared
+        )
+        self.assertIn("cold-store-rehydrator)", shared)
         self.assertIn('build="npm test && npm run build"', shared)
-        self.assertIn('version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"', shared)
+        self.assertIn(
+            'version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"',
+            shared,
+        )
         self.assertIn("sudo apt-get install -y zstd", shared)
         self.assertIn("record_workflow:", shared)
-        self.assertIn("inputs.record_workflow || 'cf-worker-versions-release.yml'", shared)
+        self.assertIn(
+            "inputs.record_workflow || 'cf-worker-versions-release.yml'", shared
+        )
 
     def test_main_push_wrapper_is_worker_scoped_and_records_through_shared_gate(self):
         auto = AUTO.read_text()
-        self.assertIn('branches: [main]', auto)
+        self.assertIn("branches: [main]", auto)
         self.assertIn('"pkgs/cold-store-reaper/worker/**"', auto)
         self.assertIn('".github/workflows/cold-store-rehydrator-deploy.yml"', auto)
-        self.assertIn('./.github/workflows/cf-worker-versions-release.yml', auto)
-        self.assertIn('worker: cold-store-rehydrator', auto)
-        self.assertIn('operation: deploy', auto)
-        self.assertIn('record_workflow: cold-store-rehydrator-deploy.yml', auto)
-        self.assertIn('secrets: inherit', auto)
+        self.assertIn("./.github/workflows/cf-worker-versions-release.yml", auto)
+        self.assertIn("worker: cold-store-rehydrator", auto)
+        self.assertIn("operation: deploy", auto)
+        self.assertIn("record_workflow: cold-store-rehydrator-deploy.yml", auto)
+        self.assertIn("secrets: inherit", auto)
 
     def test_shared_manual_rollback_surface_and_pm_boundary_remain(self):
         shared = SHARED.read_text()
