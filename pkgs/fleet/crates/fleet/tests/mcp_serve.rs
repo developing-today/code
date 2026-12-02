@@ -222,7 +222,10 @@ impl Session {
     fn start(dir: &Path, extra: &[&str]) -> Session {
         let script = dir.join("fake-upstream.sh");
         fs::write(&script, FAKE_UPSTREAM).unwrap();
-        let endpoint = format!("sh {}", script.display());
+        let endpoint = format!(
+            "sh '{}'",
+            script.display().to_string().replace('\'', "'\\''")
+        );
         let mut child = fleet(dir)
             .args(["mcp", "serve", "--standalone", "--attach-mcpx", &endpoint])
             .args(extra)
@@ -319,10 +322,11 @@ impl Session {
                 assert!(status.success(), "server exit at end of input: {status}");
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "server did not exit at end of input"
-            );
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                panic!("server did not exit at end of input");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -377,9 +381,13 @@ fn refresh_never_attaches_new_provider() {
     // only what was attached at start.
     let config = dir.join("config").join("fleet");
     fs::create_dir_all(&config).unwrap();
+    let marker = dir.join("id-attached");
     fs::write(
         config.join("fleet.toml"),
-        "[id]\nendpoint = \"sh -c 'exit 1'\"\n",
+        format!(
+            "[id]\nendpoint = \"touch '{}'; exit 1\"\n",
+            marker.display()
+        ),
     )
     .unwrap();
     session.send(
@@ -400,6 +408,7 @@ fn refresh_never_attaches_new_provider() {
     };
     assert_eq!(prefixes(&after), prefixes(&before));
     assert_eq!(prefixes(&after), BTreeSet::from(["mcpx".to_string()]));
+    assert!(!marker.exists(), "refresh ran the new provider's endpoint");
     session.finish();
 }
 

@@ -38,7 +38,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fleet_registry::Domain;
 use serde_json::{Value, json};
@@ -58,6 +58,8 @@ pub const REFRESH_TOOL: &str = "fleet_mcp_refresh";
 
 /// How long an upstream gets to answer `initialize` and `tools/list`.
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most `tools/list` pages one refresh reads from one upstream.
+const MAX_LIST_PAGES: usize = 1000;
 /// How long a forwarded `tools/call` may run.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -165,10 +167,13 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
                 let alias = if flag == "--attach-id" { "id" } else { "mcpx" };
                 let endpoint = match inline {
                     Some(value) => value.to_string(),
-                    None => rest
-                        .next()
-                        .ok_or_else(|| format!("{flag} needs an endpoint"))?
-                        .to_string(),
+                    None => match rest.next() {
+                        Some(next) if next.starts_with('-') => {
+                            return Err(format!("{flag} needs an endpoint; got the option {next}"));
+                        }
+                        Some(next) => next.to_string(),
+                        None => return Err(format!("{flag} needs an endpoint")),
+                    },
                 };
                 if endpoint.trim().is_empty() {
                     return Err(format!("{flag} needs a non-empty endpoint"));
@@ -256,7 +261,17 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str) -> i32 {
             }
         }
     }
-    let server = Server::with_upstreams(tools, upstreams);
+    let (server, baseline) = Server::build(tools, upstreams);
+    if !baseline.failed.is_empty() {
+        for line in &baseline.lines {
+            eprintln!("fleet mcp serve: {line}");
+        }
+        eprintln!(
+            "fleet mcp serve: cannot attach {}: the first tools/list failed",
+            baseline.failed.join(", ")
+        );
+        return EXIT_UNAVAILABLE;
+    }
     let child_name = invoked_as.to_string();
     serve(
         server,
@@ -437,6 +452,7 @@ pub trait Upstream {
 }
 
 /// One upstream tool on the merged list.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Remote {
     upstream: usize,
     original: String,
@@ -446,11 +462,14 @@ pub struct Server {
     tools: Vec<Tool>,
     by_name: BTreeMap<String, usize>,
     upstreams: Vec<Box<dyn Upstream>>,
-    /// Upstream tools as listed, renamed to `<alias>_<tool>`.
+    /// Each upstream's last successful `tools/list`, as it sent it.
+    inventories: Vec<Vec<Value>>,
+    /// Upstream tools as listed, renamed to `<alias>_<tool>`, sorted
+    /// by name.
     remote_list: Vec<Value>,
     remote: BTreeMap<String, Remote>,
-    /// The client sent `notifications/initialized` (or made a real
-    /// request), so notifications may go out.
+    /// The client sent `notifications/initialized`, so notifications
+    /// may go out.
     client_ready: bool,
     /// The merged list changed and the client has not been told.
     changed_unsent: bool,
@@ -461,6 +480,8 @@ pub struct Server {
 pub struct RefreshReport {
     pub lines: Vec<String>,
     pub changed: bool,
+    /// Aliases whose list could not be read this time.
+    pub failed: Vec<String>,
 }
 
 impl Server {
@@ -471,23 +492,32 @@ impl Server {
     /// A server with upstreams attached at start. Their first lists
     /// are the baseline: nothing is announced for them.
     pub fn with_upstreams(tools: Vec<Tool>, upstreams: Vec<Box<dyn Upstream>>) -> Server {
+        Server::build(tools, upstreams).0
+    }
+
+    /// As [`Server::with_upstreams`], also returning the baseline
+    /// refresh, so a start can refuse an upstream whose first list
+    /// failed.
+    pub fn build(tools: Vec<Tool>, upstreams: Vec<Box<dyn Upstream>>) -> (Server, RefreshReport) {
         let by_name = tools
             .iter()
             .enumerate()
             .map(|(i, t)| (t.name.clone(), i))
             .collect();
+        let inventories = vec![Vec::new(); upstreams.len()];
         let mut server = Server {
             tools,
             by_name,
             upstreams,
+            inventories,
             remote_list: Vec::new(),
             remote: BTreeMap::new(),
             client_ready: false,
             changed_unsent: false,
         };
-        server.refresh();
+        let report = server.refresh();
         server.changed_unsent = false;
-        server
+        (server, report)
     }
 
     /// The aliases attached at start, in order. Refresh never changes
@@ -501,49 +531,38 @@ impl Server {
 
     /// Re-read `tools/list` from every attached, live upstream and
     /// rebuild the merged list. An upstream whose list cannot be read
-    /// keeps its previous tools; one that has exited loses them.
+    /// keeps its last successful list; one that has exited loses it.
+    /// The merged list is sorted by name, and a change is a change of
+    /// any published tool or of the upstream a name routes to.
     pub fn refresh(&mut self) -> RefreshReport {
         let mut lines = Vec::new();
+        let mut failed = Vec::new();
+        for (index, upstream) in self.upstreams.iter().enumerate() {
+            let alias = upstream.alias();
+            if !upstream.alive() {
+                if !self.inventories[index].is_empty() {
+                    lines.push(format!("{alias}: exited; tools withdrawn"));
+                }
+                self.inventories[index].clear();
+                continue;
+            }
+            match upstream.list_tools() {
+                Ok(tools) => self.inventories[index] = tools,
+                Err(e) => {
+                    lines.push(format!("{alias}: list failed ({e}); kept its last list"));
+                    failed.push(alias.to_string());
+                }
+            }
+        }
         let mut list = Vec::new();
         let mut remote = BTreeMap::new();
         for (index, upstream) in self.upstreams.iter().enumerate() {
             let alias = upstream.alias();
-            let fresh = if upstream.alive() {
-                match upstream.list_tools() {
-                    Ok(tools) => Some(tools),
-                    Err(e) => {
-                        lines.push(format!("{alias}: list failed ({e}); kept previous tools"));
-                        None
-                    }
-                }
-            } else {
-                lines.push(format!("{alias}: exited; tools withdrawn"));
-                Some(Vec::new())
-            };
-            let entries: Vec<(String, Value)> = match fresh {
-                Some(tools) => tools
-                    .into_iter()
-                    .filter_map(|tool| {
-                        let original = tool.get("name")?.as_str()?.to_string();
-                        Some((original, tool))
-                    })
-                    .collect(),
-                None => self
-                    .remote_list
-                    .iter()
-                    .filter_map(|tool| {
-                        let name = tool.get("name")?.as_str()?;
-                        let entry = self.remote.get(name)?;
-                        (entry.upstream == index).then(|| {
-                            let mut original = tool.clone();
-                            original["name"] = json!(entry.original);
-                            (entry.original.clone(), original)
-                        })
-                    })
-                    .collect(),
-            };
             let mut count = 0;
-            for (original, mut tool) in entries {
+            for tool in &self.inventories[index] {
+                let Some(original) = tool.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
                 let name = format!("{alias}_{original}");
                 if self.by_name.contains_key(&name)
                     || name == REFRESH_TOOL
@@ -554,6 +573,7 @@ impl Server {
                     ));
                     continue;
                 }
+                let mut tool = tool.clone();
                 tool["name"] = json!(name);
                 if tool.get("inputSchema").is_none() {
                     tool["inputSchema"] = json!({ "type": "object" });
@@ -562,7 +582,7 @@ impl Server {
                     name,
                     Remote {
                         upstream: index,
-                        original,
+                        original: original.to_string(),
                     },
                 );
                 list.push(tool);
@@ -570,13 +590,21 @@ impl Server {
             }
             lines.push(format!("{alias}: {count} tools"));
         }
-        let changed = list != self.remote_list;
+        list.sort_by(|a, b| {
+            let name = |t: &Value| t["name"].as_str().unwrap_or_default().to_string();
+            name(a).cmp(&name(b))
+        });
+        let changed = list != self.remote_list || remote != self.remote;
         if changed {
             self.changed_unsent = true;
         }
         self.remote_list = list;
         self.remote = remote;
-        RefreshReport { lines, changed }
+        RefreshReport {
+            lines,
+            changed,
+            failed,
+        }
     }
 
     /// The `list_changed` notification, once per change, and only after
@@ -621,11 +649,6 @@ impl Server {
         }
         // Notifications (no id) never get a reply.
         let id = id?;
-        if !matches!(method, "initialize" | "ping") {
-            // A client past the handshake is ready, even one that
-            // never sent `notifications/initialized`.
-            self.client_ready = true;
-        }
         let params = object.get("params").cloned().unwrap_or(Value::Null);
         Some(match method {
             "initialize" => success(id, self.initialize(&params)),
@@ -817,7 +840,15 @@ impl StdioUpstream {
         endpoint: &str,
         events: mpsc::Sender<Event>,
     ) -> Result<StdioUpstream, String> {
-        let mut child = Command::new("sh")
+        let mut command = Command::new("sh");
+        // Its own process group, so shutdown reaches whatever the
+        // shell started, not only the shell.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command
             .arg("-c")
             .arg(endpoint)
             .stdin(Stdio::piped())
@@ -862,8 +893,13 @@ impl StdioUpstream {
                 UpstreamError::Rpc(object) => format!("initialize refused: {object}"),
                 UpstreamError::Transport(message) => format!("initialize: {message}"),
             })?;
-        if !init.is_object() {
-            return Err(format!("initialize answered {init}, not an object"));
+        let spoken = init.get("protocolVersion").and_then(Value::as_str);
+        if !spoken.is_some_and(|v| PROTOCOL_VERSIONS.contains(&v)) {
+            return Err(format!(
+                "initialize answered protocol {}, and fleet speaks {}",
+                spoken.unwrap_or("(none)"),
+                PROTOCOL_VERSIONS.join(", ")
+            ));
         }
         upstream
             .send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
@@ -887,6 +923,12 @@ impl StdioUpstream {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (reply_to, reply) = mpsc::channel();
         lock(&self.pending).insert(id, reply_to);
+        // The reader marks the upstream dead before it clears pending,
+        // so a sender registered after that clear is caught here.
+        if !self.alive() {
+            lock(&self.pending).remove(&id);
+            return Err(UpstreamError::Transport("exited".to_string()));
+        }
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if let Err(e) = self.send(&message) {
             lock(&self.pending).remove(&id);
@@ -923,7 +965,8 @@ impl Upstream for StdioUpstream {
     fn list_tools(&self) -> Result<Vec<Value>, String> {
         let mut tools = Vec::new();
         let mut cursor: Option<String> = None;
-        loop {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..MAX_LIST_PAGES {
             let params = match &cursor {
                 Some(cursor) => json!({ "cursor": cursor }),
                 None => json!({}),
@@ -939,10 +982,16 @@ impl Upstream for StdioUpstream {
                 _ => return Err("tools/list answered without a tools array".to_string()),
             }
             match page.get("nextCursor").and_then(Value::as_str) {
-                Some(next) if !next.is_empty() => cursor = Some(next.to_string()),
+                Some(next) if !next.is_empty() => {
+                    if !seen.insert(next.to_string()) {
+                        return Err(format!("tools/list repeated the cursor {next}"));
+                    }
+                    cursor = Some(next.to_string());
+                }
                 _ => return Ok(tools),
             }
         }
+        Err(format!("tools/list ran past {MAX_LIST_PAGES} pages"))
     }
 
     fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, UpstreamError> {
@@ -956,10 +1005,38 @@ impl Upstream for StdioUpstream {
 
 impl Drop for StdioUpstream {
     fn drop(&mut self) {
-        // Closing stdin asks a well-behaved server to exit; the kill
-        // makes sure no attached child outlives the server.
+        // Closing stdin asks a well-behaved server to exit. Then the
+        // endpoint's process group gets SIGTERM, a second to go, and
+        // SIGKILL, so nothing the endpoint started outlives the server.
         lock(&self.stdin).take();
         let mut child = lock(&self.child);
+        let exited = |child: &mut Child, wait: Duration| -> bool {
+            let deadline = Instant::now() + wait;
+            loop {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let _ = exited(&mut child, Duration::from_millis(200));
+        #[cfg(unix)]
+        {
+            // The group id is the shell's pid; the kernel does not hand
+            // that pid out again while the group has members.
+            let group = -(child.id() as libc::pid_t);
+            // SAFETY: kill(2) on our own child's process group.
+            unsafe {
+                libc::kill(group, libc::SIGTERM);
+            }
+            let _ = exited(&mut child, Duration::from_secs(1));
+            unsafe {
+                libc::kill(group, libc::SIGKILL);
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }

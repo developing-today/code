@@ -28,7 +28,7 @@ or config rules out is never listed. Without an attach the list does not
 change while the server runs, so it never sends
 `notifications/tools/list_changed`.
 
-**Calls.** Every tool takes `{"args": [string, ...]}` — the arguments
+**Calls.** Every fleet tool takes `{"args": [string, ...]}` — the arguments
 after `fleet <domain> <verb>`. A call runs the same binary under the
 same invocation name as a child process with stdin closed and returns
 its stdout, then its stderr (prefixed `stderr:`), as text content. A
@@ -48,23 +48,29 @@ command that speaks MCP on its stdin and stdout, such as `mcpx serve`;
 it runs under `sh -c`, and its stderr goes to the server's stderr. Each
 flag may repeat: a second attach under an alias in use becomes `mcpx_1`,
 then `mcpx_2`. A call to an attached tool is forwarded with its
-arguments as given, and the upstream's result or JSON-RPC error comes
-back unchanged. An attach that fails at start (the command exits, or
-`initialize` is refused or takes more than 30 seconds) stops the server
-with exit 69 naming the alias. An `http://` or `https://` endpoint is a
-usage error for now.
+arguments as given (each attached tool keeps its own `inputSchema`), and
+the upstream's result or JSON-RPC error comes back unchanged. An attach
+that fails at start (the command exits, `initialize` is refused, answers
+a protocol revision fleet does not speak or takes more than 30 seconds,
+or the first `tools/list` fails) stops the server with exit 69 naming the
+alias. An `http://` or `https://` endpoint, or an option where the
+endpoint should be, is a usage error. Each endpoint runs in its own
+process group, which gets SIGTERM and then SIGKILL when the server
+exits. Requests are served one at a time, so a slow upstream call holds
+the next request until it answers or times out (30 minutes).
 
 **Refresh.** With an attach, three things re-read `tools/list` from the
 upstreams attached at start: an upstream's own
 `notifications/tools/list_changed`, a call to the `fleet_mcp_refresh`
-tool (listed only when something is attached; it answers with a line
+tool (listed only when something is attached; it takes no arguments and answers with a line
 per upstream and `list changed` or `list unchanged`), and SIGHUP. The
-merged list is compared with the last one, and the client gets one
-`notifications/tools/list_changed` only when it changed, never before
-it has sent `notifications/initialized`. Refresh never attaches a new
-server, whatever config says by then. An upstream whose list cannot be
-read keeps its previous tools; one that exits loses them, and the
-client is told.
+merged list, sorted by name, is compared with the last one, and the
+client gets one `notifications/tools/list_changed` only when it changed,
+never before it has sent `notifications/initialized`. Refresh never
+attaches a new server, whatever config says by then. Each upstream's
+last successful list is kept on its own: one whose list cannot be read
+keeps its previous tools, one that exits loses them, and the client is
+told.
 
 **Not yet.** Registering fleet on an attached upstream, HTTP endpoints
 for `--attach-*`, and a loopback HTTP transport.
