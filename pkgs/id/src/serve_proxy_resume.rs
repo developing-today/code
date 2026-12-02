@@ -180,8 +180,10 @@ impl ReplayBuffer {
 mod tests {
     use proptest::prelude::*;
 
-    use crate::serve_proxy::{Frame, FrameType};
-    use crate::serve_proxy_resume::{ReplayBuffer, ReplayError};
+    use crate::serve_proxy::{Frame, FrameType, MAX_DATA_PAYLOAD};
+    use crate::serve_proxy_resume::{
+        MAX_CONNECTION_REPLAY_BYTES, MAX_STREAM_REPLAY_BYTES, ReplayBuffer, ReplayError,
+    };
 
     fn data(stream_id: u32, seq: u64, payload: Vec<u8>) -> Frame {
         Frame::data(stream_id, seq, payload).expect("valid DATA frame")
