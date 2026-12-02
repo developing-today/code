@@ -20,6 +20,16 @@
       "latest_probe": {"kind": "npm-registry", "package": "@openai/codex"},
       "force_converge": false,
       "decision": "https://github.com/developing-today/code/issues/14134#issuecomment-7339904610"
+    },
+    {
+      "service": "codebase-memory-mcp",
+      "owner": "fleet-auto-update",
+      "reason": "The active MCP config resolves codebase-memory-mcp through npx's package cache. Keep the configured npm channel and report cached package drift without installing, refreshing the cache, or replacing the server.",
+      "update_channel": "npm-npx-cache",
+      "installed_probe": {"kind": "npm-cache-package", "package": "codebase-memory-mcp"},
+      "latest_probe": {"kind": "npm-registry", "package": "codebase-memory-mcp"},
+      "force_converge": false,
+      "decision": "https://github.com/developing-today/code/issues/18341"
     }
   ]
 }
