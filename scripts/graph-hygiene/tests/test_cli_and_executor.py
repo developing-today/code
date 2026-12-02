@@ -591,7 +591,10 @@ class TestCLIAndExecutor(unittest.TestCase):
             )
 
             stderr_buf2 = io.StringIO()
-            with patch("sys.stderr", stderr_buf2), self.assertRaises(SystemExit) as ctx2:
+            with (
+                patch("sys.stderr", stderr_buf2),
+                self.assertRaises(SystemExit) as ctx2,
+            ):
                 hygiene.main(argv)
             self.assertEqual(ctx2.exception.code, 2, f"Expected main exit 2 for {argv}")
 
@@ -997,9 +1000,7 @@ class TestCLIAndExecutor(unittest.TestCase):
             payload = {
                 "data": {
                     "repository": {
-                        "i2001": {
-                            "labels": {"nodes": [{"name": "user/escalated"}]}
-                        },
+                        "i2001": {"labels": {"nodes": [{"name": "user/escalated"}]}},
                         "i2002": {"labels": {"nodes": []}},
                     }
                 }

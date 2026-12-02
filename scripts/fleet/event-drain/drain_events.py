@@ -175,7 +175,9 @@ class TursoStore:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise StoreError(f"turso pipeline failed: {exc}") from exc
         if res.returncode != 0:
-            raise StoreError(f"turso pipeline failed: {(res.stderr or 'curl failed')[:200]}")
+            raise StoreError(
+                f"turso pipeline failed: {(res.stderr or 'curl failed')[:200]}"
+            )
         try:
             out = json.loads(res.stdout)
         except ValueError as exc:

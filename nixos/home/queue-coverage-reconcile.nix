@@ -11,7 +11,7 @@ let
   cfg = config.services.queue-coverage-reconcile;
   home = config.home.homeDirectory;
   checkCoverage = ../../scripts/fleet/queue-reconcile/check_coverage.py;
-  fleetPackage = cfg.fleetPackage;
+  inherit (cfg) fleetPackage;
   runner = pkgs.writeShellApplication {
     name = "queue-coverage-reconcile";
     runtimeInputs = [

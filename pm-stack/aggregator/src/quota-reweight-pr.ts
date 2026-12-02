@@ -190,9 +190,7 @@ export async function findProposalPr(args: {
   if (row.state === "OPEN") return { url: row.url, disposition: "open" };
   if (row.state === "MERGED" || row.mergedAt) return { url: row.url, disposition: "merged" };
   if (row.state === "CLOSED") return { url: row.url, disposition: "closed_unmerged" };
-  throw new ProposalPrError(
-    `'gh pr list' returned an unknown state '${row.state ?? "<missing>"}' for ${args.branch}`,
-  );
+  throw new ProposalPrError(`'gh pr list' returned an unknown state '${row.state ?? "<missing>"}' for ${args.branch}`);
 }
 
 /**
