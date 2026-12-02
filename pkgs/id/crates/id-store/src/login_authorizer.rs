@@ -285,6 +285,15 @@ pub struct LoginAuthorizer {
     opaque: Option<OpaqueLogin>,
 }
 
+impl std::fmt::Debug for LoginAuthorizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginAuthorizer")
+            .field("ttl_secs", &self.ttl_secs)
+            .field("opaque", &self.opaque.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl LoginAuthorizer {
     /// An authorizer over `store` issuing challenges for `audience`
     /// that live `ttl_secs`, with no recovery threshold configured
@@ -919,13 +928,8 @@ mod tests {
 
         // A tampered finalization fails and consumes the handle.
         let (request, _pending) = client_login_start(b"correct horse")?;
-        let LoginResponse::OpaqueLoginStarted { handle, .. } = authorizer.dispatch(
-            LoginRequest::OpaqueLoginStart {
-                account: account.clone(),
-                request,
-            },
-            NOW,
-        )?
+        let LoginResponse::OpaqueLoginStarted { handle, .. } =
+            authorizer.dispatch(LoginRequest::OpaqueLoginStart { account, request }, NOW)?
         else {
             panic!("login start must answer with a handle and response");
         };
@@ -1022,12 +1026,7 @@ mod tests {
         assert_eq!(recovered.to_bytes(), key.to_bytes());
 
         // The binding is untouched by a password change.
-        let read = authorizer.dispatch(
-            LoginRequest::Read {
-                account: account.clone(),
-            },
-            NOW,
-        )?;
+        let read = authorizer.dispatch(LoginRequest::Read { account }, NOW)?;
         assert_eq!(read, LoginResponse::CurrentBinding(Some(stored)));
         Ok(())
     }
