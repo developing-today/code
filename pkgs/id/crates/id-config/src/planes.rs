@@ -171,7 +171,7 @@ pub enum Denial {
 }
 
 impl Denial {
-    /// A stable snake_case name for logs and explain output.
+    /// A stable `snake_case` name for logs and explain output.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -186,9 +186,10 @@ impl Denial {
     }
 }
 
-/// Whether a class can ever grant an operation: the ceiling the load
-/// validator enforces on `operations` (record §3.2 and #9141 §3).
-/// `send_only` never accepts inbound data, `accept_signed_from` never
+/// Whether a class can ever grant an operation.
+///
+/// This is the ceiling the load validator enforces on `operations`
+/// (record §3.2 and #9141 §3). `send_only` never accepts inbound data, `accept_signed_from` never
 /// sends, `unknown` grants nothing, and relay is never granted by a
 /// class alone ([`authorize`] also requires `relay_granted`).
 #[must_use]

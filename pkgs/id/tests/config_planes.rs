@@ -72,7 +72,7 @@ fn load(value: &Value) -> Result<ResolvedConfig, ConfigError> {
 
 /// The #9141 ceiling, written out as a table rather than derived from the
 /// code under test.
-fn ceiling(class: PeerClass, operation: PeerOperation) -> bool {
+const fn ceiling(class: PeerClass, operation: PeerOperation) -> bool {
     use PeerOperation::{QueryAnswer, QueryOut, SyncAccept, SyncSend};
     match class {
         PeerClass::FullyTrusted => true,
