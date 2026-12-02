@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "exceptions": [
+    {
+      "service": "claude",
+      "owner": "fleet-auto-update",
+      "reason": "Preserve Claude Code's vendor self-update channel; do not replace it with a Nix-pinned binary.",
+      "update_channel": "vendor-self-update",
+      "installed_probe": ["claude", "--version"],
+      "latest_probe": {"kind": "npm-registry", "package": "@anthropic-ai/claude-code"},
+      "force_converge": false,
+      "decision": "https://github.com/developing-today/code/issues/14134#issuecomment-7339904610"
+    },
+    {
+      "service": "codex",
+      "owner": "fleet-auto-update",
+      "reason": "Preserve Codex CLI's vendor self-update channel; report version lag without forced replacement.",
+      "update_channel": "vendor-self-update",
+      "installed_probe": ["codex", "--version"],
+      "latest_probe": {"kind": "npm-registry", "package": "@openai/codex"},
+      "force_converge": false,
+      "decision": "https://github.com/developing-today/code/issues/14134#issuecomment-7339904610"
+    }
+  ]
+}

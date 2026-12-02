@@ -16,8 +16,8 @@ and open overrides/held updates; silence means converged.
 
 Hard rule (§4): the census NEVER fixes. It runs no restarts, swaps,
 deploys or writes to a running system. Every collector here is a read
-(`nixos-version`, `--version`, `git rev-parse`, a caller-supplied
-snapshot); the module has no write path, and
+(`nixos-version`, `--version`, `git rev-parse`, a read-only NPM registry
+version request, or a caller-supplied snapshot); the module has no write path, and
 `test_drift_census.py` asserts none is introduced.
 
 States:
@@ -45,6 +45,8 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
+from urllib.request import urlopen
 
 STATES = ("converged", "pending", "held", "drifted")
 DEFAULT_WINDOW_S = 24 * 60 * 60
@@ -54,6 +56,17 @@ LAPTOP_SERVICES = ("system-generation",)
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
+
+VENDOR_PROBES = {
+    "claude": {
+        "installed": ["claude", "--version"],
+        "latest": {"kind": "npm-registry", "package": "@anthropic-ai/claude-code"},
+    },
+    "codex": {
+        "installed": ["codex", "--version"],
+        "latest": {"kind": "npm-registry", "package": "@openai/codex"},
+    },
+}
 
 
 class Row:
@@ -205,18 +218,26 @@ def _lag_since(root: Path, rev: str, now: datetime) -> int | None:
     return max(0, int(now.timestamp()) - int(ts))
 
 
-def collect_laptop(root: Path, now: datetime, window_s: int) -> list[Row]:
-    """The running system's configuration revision vs the flake on main (read-only)."""
-    pin = laptop_pin(root)
-    running = "unreadable"
-    out = _run(["nixos-version", "--json"])
-    if out:
-        try:
-            running = json.loads(out).get("configurationRevision") or "unreadable"
-        except ValueError:
-            pass
-    lag = _lag_since(root, pin, now) if pin != "unreadable" else None
-    return [
+def collect_laptop(
+    root: Path, now: datetime, window_s: int, fixture: dict | None = None
+) -> list[Row]:
+    """The laptop generation and vendor exceptions, all read-only."""
+    observed = (fixture or {}).get("laptop")
+    if isinstance(observed, dict):
+        pin = observed.get("pinned", "unreadable")
+        running = observed.get("running", "unreadable")
+        lag = observed.get("lag_s")
+    else:
+        pin = laptop_pin(root)
+        running = "unreadable"
+        out = _run(["nixos-version", "--json"])
+        if out:
+            try:
+                running = json.loads(out).get("configurationRevision") or "unreadable"
+            except ValueError:
+                pass
+        lag = _lag_since(root, pin, now) if pin != "unreadable" else None
+    rows = [
         evaluate(
             "laptop",
             LAPTOP_SERVICES[0],
@@ -228,6 +249,107 @@ def collect_laptop(root: Path, now: datetime, window_s: int) -> list[Row]:
             [],
         )
     ]
+    rows.extend(collect_vendor_exceptions(root, fixture))
+    return rows
+
+
+def load_vendor_exceptions(root: Path) -> list[dict]:
+    """Load the U7 exceptions, rejecting unowned or executable probe drift."""
+    path = root / "nixos" / "auto-update-exceptions.json"
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"cannot read vendor exception manifest {path}: {e}") from e
+    if not isinstance(document, dict) or document.get("schema_version") != 1:
+        raise ValueError("vendor exception manifest must have schema_version 1")
+    exceptions = document.get("exceptions")
+    if not isinstance(exceptions, list):
+        raise ValueError("vendor exception manifest must contain an exceptions array")
+    seen: set[str] = set()
+    for entry in exceptions:
+        if not isinstance(entry, dict):
+            raise ValueError("vendor exception entry must be an object")
+        service = entry.get("service")
+        if service not in VENDOR_PROBES or service in seen:
+            raise ValueError(f"unsupported or duplicate vendor exception service: {service!r}")
+        seen.add(service)
+        expected = VENDOR_PROBES[service]
+        if (
+            not isinstance(entry.get("owner"), str)
+            or not entry["owner"].strip()
+            or not isinstance(entry.get("reason"), str)
+            or not entry["reason"].strip()
+            or entry.get("update_channel") != "vendor-self-update"
+            or entry.get("installed_probe") != expected["installed"]
+            or entry.get("latest_probe") != expected["latest"]
+            or entry.get("force_converge") is not False
+            or not isinstance(entry.get("decision"), str)
+            or not entry["decision"].startswith("https://github.com/developing-today/code/issues/14134#issuecomment-")
+        ):
+            raise ValueError(f"vendor exception {service!r} is missing its owned, read-only probe contract")
+    return exceptions
+
+
+def _npm_latest(package: str) -> str | None:
+    """Read the package's current release version without invoking npm or writing its cache."""
+    url = "https://registry.npmjs.org/" + quote(package, safe="@/") + "/latest"
+    try:
+        with urlopen(url, timeout=15) as response:
+            document = json.loads(response.read(256 * 1024))
+    except (OSError, TimeoutError, json.JSONDecodeError):
+        return None
+    version = document.get("version") if isinstance(document, dict) else None
+    return version if isinstance(version, str) else None
+
+
+def _version_tuple(value: str) -> tuple[int, ...] | None:
+    version = _version_of(value)
+    if version == "unreadable":
+        return None
+    core = re.split(r"[-+]", version, maxsplit=1)[0]
+    try:
+        return tuple(int(part) for part in core.split("."))
+    except ValueError:
+        return None
+
+
+def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[Row]:
+    """Probe U7 vendor exceptions and report lag; this census never updates them."""
+    exceptions = load_vendor_exceptions(root)
+    fixture_versions = (fixture or {}).get("vendor_versions")
+    fixture_mode = fixture is not None
+    rows = []
+    for entry in exceptions:
+        service = entry["service"]
+        if fixture_mode:
+            observations = fixture_versions.get(service, {}) if isinstance(fixture_versions, dict) else {}
+            installed_text = observations.get("installed") if isinstance(observations, dict) else None
+            latest_text = observations.get("latest") if isinstance(observations, dict) else None
+        else:
+            installed_text = _run(entry["installed_probe"])
+            latest_text = _npm_latest(entry["latest_probe"]["package"])
+        running = _version_of(installed_text)
+        latest = _version_of(latest_text)
+        running_order = _version_tuple(running)
+        latest_order = _version_tuple(latest)
+        if running_order is None or latest_order is None:
+            state = "drifted"
+            status = "version probe unreadable"
+        elif running_order < latest_order:
+            state = "drifted"
+            status = f"running version behind vendor latest {latest}"
+        elif running_order > latest_order:
+            state = "converged"
+            status = f"running version {running} is ahead of the release index {latest}"
+        else:
+            state = "converged"
+            status = f"running version matches vendor latest {latest}"
+        reason = (
+            f"vendor exception owned by {entry['owner']}: {status}; {entry['reason']} "
+            "No forced convergence."
+        )
+        rows.append(Row("laptop", service, latest, running, None, state, [], [], reason))
+    return rows
 
 
 def collect_sandbox(root: Path, window_s: int) -> list[Row]:
@@ -314,7 +436,7 @@ def build(
 ) -> dict:
     rows: list[Row] = []
     if "laptop" in planes:
-        rows += collect_laptop(root, now, window_s)
+        rows += collect_laptop(root, now, window_s, fixture)
     if "sandbox" in planes:
         rows += collect_sandbox(root, window_s)
     if "cloudflare" in planes:
