@@ -88,6 +88,36 @@ is still checked. An unknown name, an unset field or an unknown field
 name is refused with the configured names listed. Each tool has its
 own `[<tool>.subprograms]` table.
 
+## Typed OpenCode commands
+
+`fleet opencode session` and `fleet opencode model` send one request
+each to a route of OpenCode's HTTP API, with the same endpoint
+resolution, remote opt-in, credentials and `--dry-run` as raw mode:
+
+| Command                                       | Request                                          |
+| --------------------------------------------- | ------------------------------------------------ |
+| `session list [--limit N] [--search T] …`     | `GET /api/session`                               |
+| `session get ID`                              | `GET /api/session/ID`                            |
+| `session active`                              | `GET /api/session/active`                        |
+| `session messages ID [--limit N] [--order …]` | `GET /api/session/ID/message`                    |
+| `session message ID MSG`                      | `GET /api/session/ID/message/MSG`                |
+| `session create [--title T] [--directory D]`  | `POST /api/session` with a JSON body             |
+| `session prompt ID --text T [--no-resume]`    | `POST /api/session/ID/prompt` with `{"text": …}` |
+| `session interrupt ID [--force] [--resume]`   | `POST /api/session/ID/interrupt`                 |
+| `model list [--directory D] [--type T]…`      | `GET /api/model`                                 |
+| `model default [--directory D]`               | `GET /api/model/default`                         |
+
+The response body is printed exactly as received. Ids may contain only
+letters, digits, `_` and `-`, so an id can never add a path segment or
+a query; query values are percent-encoded. `session prompt` returns
+once the message is queued, not when the agent replies; read the reply
+with `session messages`.
+
+`--via rest` is the default and only wired transport. ACP carries the
+same session family over another transport and comes in a later
+slice; `--via acp` is refused before anything is read or sent. Routes
+without a typed command stay reachable through `fleet opencode raw`.
+
 ## Credentials
 
 Each tool has its own credential source (design #10390 slice S2).
