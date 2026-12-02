@@ -44,11 +44,15 @@ const nullableString = (v: unknown) => v === null || typeof v === "string";
 const dateValue = (v: unknown) =>
   v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && isIsoDate(v));
 export function isBoardSnapshot(v: unknown): v is BoardSnapshot {
+  return isBoardSnapshotAt(v, Date.now());
+}
+/** isBoardSnapshot with an explicit reference clock for `generatedAt`. */
+export function isBoardSnapshotAt(v: unknown, nowMs: number): v is BoardSnapshot {
   return (
     isRecord(v) &&
     (v.number === 4 || v.number === 5 || PROJECT_BOARDS.some((board) => board.url === v.url)) &&
     safeUrl(v.url) &&
-    isTimestampNotFuture(v.generatedAt) &&
+    isTimestampNotFuture(v.generatedAt, undefined, nowMs) &&
     Number.isInteger(v.totalItems) &&
     (v.totalItems as number) >= 0 &&
     Array.isArray(v.views) &&
