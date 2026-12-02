@@ -951,6 +951,27 @@ mod tests {
     }
 
     #[test]
+    fn describe_emits_canonical_max_sensitivity_for_every_rung() {
+        // Golden oracle: the public ladder contract recorded in #13506 is
+        // public < internal < private < sensitive. Legacy ceiling inputs
+        // remain accepted, but emitted filter metadata uses those names.
+        for (legacy, canonical) in [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ] {
+            let filters = Filters::new(vec![], vec![], vec![], vec![], legacy, None, None)
+                .expect("legacy ceiling spelling remains accepted");
+            assert_eq!(
+                filters.describe()["max_sensitivity"].as_str(),
+                Some(canonical),
+                "legacy ceiling {legacy} must emit canonical name {canonical}"
+            );
+        }
+    }
+
+    #[test]
     fn since_spellings_normalize_identically() {
         // #5378: parse_iso_date accepts YYYYMMDD as well as YYYY-MM-DD;
         // both spellings must bind the same dashed parameter everywhere
