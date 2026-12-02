@@ -1,0 +1,2666 @@
+//! Default `id` layout view (`id-default-home`) and unified multi-platform APIs.
+//!
+//! Provides the persistent host `SessionPool`, unified global stream API,
+//! compat gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`),
+//! per-scope `#176` hash isolation, and multi-app viewer/protocol helper APIs.
+//!
+//! This module serves the 5-region responsive Default `id` Layout View on
+//! `GET /` (non-partial requests) and `GET /default-home`:
+//!
+//! 1. **Top (`#region-qotd`)** — deterministic daily Quote of the Day banner.
+//! 2. **Left (`#region-stream`)** — Global All-`id` Interactive Stream
+//!    (`chat`, `phpbb`, `tweet`, `app_result`) with XSS-safe rendering and a
+//!    native `<form method="POST" action="/api/stream/post">` working both with
+//!    and without JavaScript.
+//! 3. **Center (`#region-center`)** — largest pane at XL (`>= 1280px`), combining
+//!    the World/File Explorer and deterministic D5 polar radial graph SVG +
+//!    semantic list/tree fallback.
+//! 4. **Right (`#region-discover`)** — merged Recent Documents, Provenance
+//!    Recommendations, Tags, and Live Activity; collapses into a toggleable
+//!    drawer at LG (`1024..1279px`).
+//! 5. **Bottom (`#region-apps`)** — open app tabs, `[+ Launch App]`,
+//!    `[Background (N)]`, and a contained `<roc-wasm-app id="child-embed-pane">`
+//!    with mandatory `<noscript>` semantic fallback.
+
+mod compute;
+mod graph;
+mod protocols;
+mod stream_ui;
+mod surface;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use axum::{Json, Router, http::StatusCode};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use id_core::layout::{EmbedMode, Rect, SessionDescriptor, SessionStatus};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use super::AppState;
+
+pub use protocols::parse_d1_uri;
+pub use stream_ui::{
+    DefaultHomeQuery, default_home_page_handler, normalize_default_view,
+    render_default_home_html, render_default_home_html_with_doc,
+};
+pub(crate) use protocols::is_safe_viewer_url;
+
+use surface::CreateSessionRequest;
+
+/// Valid mobile/single-region page identifiers for the Default `id` Layout View.
+pub const VALID_DEFAULT_VIEWS: &[&str] = &["explore_graph", "stream", "discover", "apps", "qotd"];
+
+const STREAM_BROADCAST_CAPACITY: usize = 64;
+const D5_DRAWN_VERBS: &[&str] = &["reply", "quote", "embed", "mention", "attach", "nest"];
+const QR_ALNUM_CHARS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+const QR_ALNUM_CAP_M: [usize; 11] = [0, 20, 38, 61, 90, 122, 154, 178, 221, 262, 311];
+const QR_BYTE_CAP_M: [usize; 11] = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213];
+const DEFAULT_SSH_FP: &str = "SHA256:fixed-fixture-fp";
+const MAX_CLIENT_SESSION_NUM: u64 = 1_000_000_000;
+
+fn parse_prefixed_u64(id: &str, prefix: &str) -> Option<u64> {
+    let rest = id.strip_prefix(prefix)?;
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse::<u64>().ok()
+}
+
+pub use id_store::default_home_store::{
+    DEFAULT_HOME_STORE_FILE_NAME, DefaultHomeSnapshot, DefaultHomeStore, DefaultHomeStoreError,
+    QotdQuote, ScopedHashRecord, StreamEntry,
+};
+
+#[derive(Debug)]
+enum TofuCheckResult {
+    FirstUse,
+    Matched,
+    Mismatch { expected: String },
+}
+
+/// Shared mutable state for the Default `id` Layout View and unified APIs.
+pub struct DefaultHomeState {
+    qotd_quotes: RwLock<Vec<QotdQuote>>,
+    stream_entries: RwLock<Vec<StreamEntry>>,
+    next_stream_id: AtomicU64,
+    stream_tx: broadcast::Sender<StreamEntry>,
+    sessions: RwLock<Vec<SessionDescriptor>>,
+    next_session_num: AtomicU64,
+    scoped_hashes: RwLock<BTreeMap<String, BTreeMap<String, ScopedHashRecord>>>,
+    carrier_signing_key: SigningKey,
+    tofu_pins: RwLock<BTreeMap<String, String>>,
+    revoked_caps: RwLock<BTreeSet<String>>,
+    ssh_expected_fp: RwLock<String>,
+    ssh_expected_fp_explicit: bool,
+    scoped_fs_root: Option<PathBuf>,
+    persistence: Option<Arc<DefaultHomeStore>>,
+    write_lock: tokio::sync::Mutex<()>,
+    routes_state: crate::default_home_routes::DefaultHomeRoutesState,
+}
+
+impl std::fmt::Debug for DefaultHomeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stream_len = self
+            .stream_entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        let session_len = self
+            .sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        f.debug_struct("DefaultHomeState")
+            .field("stream_entries", &stream_len)
+            .field("sessions", &session_len)
+            .field("scoped_fs_root", &self.scoped_fs_root)
+            .field("persistent", &self.persistence.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for DefaultHomeState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DefaultHomeState {
+    fn default_seed_snapshot() -> DefaultHomeSnapshot {
+        let qotd_quotes = vec![
+            QotdQuote {
+                id: "q-1".to_owned(),
+                author: "Edsger Dijkstra".to_owned(),
+                text: "Simplicity is prerequisite for reliability.".to_owned(),
+            },
+            QotdQuote {
+                id: "q-2".to_owned(),
+                author: "Barbara Liskov".to_owned(),
+                text: "Abstraction is the key to managing software complexity.".to_owned(),
+            },
+            QotdQuote {
+                id: "q-3".to_owned(),
+                author: "Leslie Lamport".to_owned(),
+                text: "A distributed system is one in which the failure of a computer you did not know existed can render your own computer unusable.".to_owned(),
+            },
+            QotdQuote {
+                id: "q-4".to_owned(),
+                author: "Donald Knuth".to_owned(),
+                text: "Programs are meant to be read by humans and only incidentally for computers to execute.".to_owned(),
+            },
+        ];
+
+        let stream_entries = vec![
+            StreamEntry {
+                id: "st-1".to_owned(),
+                kind: "chat".to_owned(),
+                author: "alice".to_owned(),
+                body: "Welcome to the unified ID stream!".to_owned(),
+                reply_to: None,
+                app_id: None,
+                result_kind: None,
+                outcome: None,
+                app_result: None,
+            },
+            StreamEntry {
+                id: "st-2".to_owned(),
+                kind: "phpbb".to_owned(),
+                author: "bob".to_owned(),
+                body: "Thread: Architecture notes for default view.".to_owned(),
+                reply_to: None,
+                app_id: None,
+                result_kind: None,
+                outcome: None,
+                app_result: None,
+            },
+            StreamEntry {
+                id: "st-3".to_owned(),
+                kind: "tweet".to_owned(),
+                author: "carol".to_owned(),
+                body: "Deterministic polar radial graphs shipped!".to_owned(),
+                reply_to: None,
+                app_id: None,
+                result_kind: None,
+                outcome: None,
+                app_result: None,
+            },
+            StreamEntry {
+                id: "st-4".to_owned(),
+                kind: "app_result".to_owned(),
+                author: "dave".to_owned(),
+                body: "dave defeated bob in 28 moves.".to_owned(),
+                reply_to: None,
+                app_id: Some("chess".to_owned()),
+                result_kind: Some("match".to_owned()),
+                outcome: Some("1-0".to_owned()),
+                app_result: None,
+            },
+        ];
+
+        let sessions = vec![SessionDescriptor {
+            session_id: "sess-initial-1".to_owned(),
+            app_id: "docs-viewer".to_owned(),
+            slot_id: Some("slot-1".to_owned()),
+            page_id: "workspace".to_owned(),
+            status: SessionStatus::Foreground,
+            mode: EmbedMode::Embed,
+            rect: Rect::new(0, 0, 720, 640),
+            focused: true,
+            is_pure: true,
+            tick_count: 1,
+            last_active_at: 1,
+            escalated: false,
+        }];
+
+        let mut revoked_caps = BTreeSet::new();
+        revoked_caps.insert("cap-revoked-after-send".to_owned());
+
+        DefaultHomeSnapshot {
+            qotd_quotes,
+            stream_entries,
+            next_stream_id: 5,
+            sessions,
+            next_session_num: 2,
+            scoped_hashes: BTreeMap::new(),
+            carrier_signing_key_bytes: SigningKey::generate(&mut rand::rng()).to_bytes(),
+            tofu_pins: BTreeMap::new(),
+            revoked_caps,
+            journal_seq: 0,
+            journal_head_hash: [0u8; 32],
+        }
+    }
+
+    fn from_snapshot(
+        mut snapshot: DefaultHomeSnapshot,
+        persistence: Option<Arc<DefaultHomeStore>>,
+    ) -> Self {
+        let (stream_tx, _) = broadcast::channel(STREAM_BROADCAST_CAPACITY);
+        let scoped_fs_root = std::env::var_os("ID_SCOPED_FS_ROOT").map(PathBuf::from);
+        let env_ssh_fp = std::env::var("ID_SSH_EXPECTED_FP")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let ssh_expected_fp_explicit = env_ssh_fp.is_some();
+        let ssh_expected_fp = env_ssh_fp.unwrap_or_else(|| DEFAULT_SSH_FP.to_owned());
+        if let Ok(raw_pins) = std::env::var("ID_GEMINI_TOFU_PINS") {
+            for entry in raw_pins.split([',', ';']) {
+                let trimmed = entry.trim();
+                if let Some((host_port, fp)) = trimmed.split_once('=') {
+                    let hp = host_port.trim();
+                    let f = fp.trim();
+                    if !hp.is_empty() && !f.is_empty() {
+                        snapshot.tofu_pins.insert(hp.to_owned(), f.to_owned());
+                    }
+                }
+            }
+        }
+        let carrier_signing_key = snapshot.carrier_signing_key();
+
+        Self {
+            qotd_quotes: RwLock::new(snapshot.qotd_quotes),
+            stream_entries: RwLock::new(snapshot.stream_entries),
+            next_stream_id: AtomicU64::new(snapshot.next_stream_id),
+            stream_tx,
+            sessions: RwLock::new(snapshot.sessions),
+            next_session_num: AtomicU64::new(snapshot.next_session_num),
+            scoped_hashes: RwLock::new(snapshot.scoped_hashes),
+            carrier_signing_key,
+            tofu_pins: RwLock::new(snapshot.tofu_pins),
+            revoked_caps: RwLock::new(snapshot.revoked_caps),
+            ssh_expected_fp: RwLock::new(ssh_expected_fp),
+            ssh_expected_fp_explicit,
+            scoped_fs_root,
+            persistence,
+            write_lock: tokio::sync::Mutex::new(()),
+            routes_state: crate::default_home_routes::DefaultHomeRoutesState::default(),
+        }
+    }
+
+    /// Construct a fresh ephemeral [`DefaultHomeState`] populated with
+    /// deterministic initial QOTD, stream, session, and security-gate fixtures.
+    pub fn new() -> Self {
+        Self::from_snapshot(Self::default_seed_snapshot(), None)
+    }
+
+    /// Construct an in-memory [`DefaultHomeState`] backed by an ephemeral
+    /// [`DefaultHomeStore::in_memory`] database and optional untagged
+    /// `iroh_blobs` mirror (creating zero files on disk).
+    pub fn in_memory(blob_store: Option<iroh_blobs::api::Store>) -> anyhow::Result<Self> {
+        let store = DefaultHomeStore::in_memory(blob_store)?;
+        let snapshot = store.load_or_seed(Self::default_seed_snapshot())?;
+        Ok(Self::from_snapshot(snapshot, Some(Arc::new(store))))
+    }
+
+    /// Open (or crash-safely create and seed) a durable [`DefaultHomeState`]
+    /// backed by `.default-home.redb` at `db_path` and optional untagged
+    /// `iroh_blobs` content-addressed mirroring.
+    pub async fn open(
+        db_path: PathBuf,
+        blob_store: Option<iroh_blobs::api::Store>,
+    ) -> anyhow::Result<Self> {
+        let seed = Self::default_seed_snapshot();
+        let (store, snapshot) =
+            tokio::task::spawn_blocking(move || -> Result<_, DefaultHomeStoreError> {
+                let store = DefaultHomeStore::open(&db_path, blob_store)?;
+                let snapshot = store.load_or_seed(seed)?;
+                Ok((store, snapshot))
+            })
+            .await
+            .map_err(|err| anyhow::anyhow!("default home store open task failed: {err}"))??;
+        Ok(Self::from_snapshot(snapshot, Some(Arc::new(store))))
+    }
+
+    /// Return the underlying durable [`DefaultHomeStore`], if attached.
+    pub const fn store(&self) -> Option<&Arc<DefaultHomeStore>> {
+        self.persistence.as_ref()
+    }
+
+    /// Construct a [`DefaultHomeState`] pinned to a specific scoped filesystem root.
+    #[must_use]
+    pub fn with_scoped_fs_root(mut self, root: PathBuf) -> Self {
+        self.scoped_fs_root = Some(root);
+        self
+    }
+
+    /// Resolve a hash strictly within a single isolation scope (`#176`).
+    pub fn resolve_scoped_hash(&self, scope: &str, hash: &str) -> Option<ScopedHashRecord> {
+        let scopes = self
+            .scoped_hashes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        scopes.get(scope).and_then(|map| map.get(hash)).cloned()
+    }
+
+    /// Pin a Gemini TOFU fingerprint for `host:port`, persisting durably when a
+    /// [`DefaultHomeStore`] is attached.
+    pub fn pin_tofu(&self, host: &str, port: u16, fingerprint: String) {
+        let key = format!("{host}:{port}");
+        if let Some(store) = &self.persistence
+            && let Err(err) = store.pin_tofu(&key, &fingerprint)
+        {
+            tracing::error!(error = %err, host_port = %key, "failed to persist TOFU pin");
+            return;
+        }
+        let mut pins = self
+            .tofu_pins
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.insert(key, fingerprint);
+    }
+
+    /// Seed an in-memory Gemini TOFU fingerprint for `host:port` when no pin
+    /// already exists (for example, from a co-located `id serve --gemini-port`
+    /// listener).
+    ///
+    /// Unlike [`Self::pin_tofu`], this intentionally does **not** append to the
+    /// durable `.default-home.redb` journal so ephemeral self-signed listener
+    /// certificates never pollute persisted state across restarts, and any
+    /// previously persisted or `ID_GEMINI_TOFU_PINS`-configured pin takes
+    /// precedence.
+    pub fn seed_tofu_pin_if_absent(&self, host: &str, port: u16, fingerprint: &str) {
+        let host = host.trim();
+        let fp = fingerprint.trim();
+        if host.is_empty() || fp.is_empty() {
+            return;
+        }
+        let key = format!("{host}:{port}");
+        let mut pins = self
+            .tofu_pins
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.entry(key).or_insert_with(|| fp.to_owned());
+    }
+
+    /// Set the default expected SSH host-key fingerprint (for example, from a
+    /// co-located `id serve --world-ssh-port` listener) unless an explicit
+    /// `ID_SSH_EXPECTED_FP` environment override was configured at startup.
+    pub fn set_default_ssh_expected_fp(&self, fingerprint: &str) {
+        if self.ssh_expected_fp_explicit {
+            return;
+        }
+        let fp = fingerprint.trim();
+        if fp.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .ssh_expected_fp
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        fp.clone_into(&mut guard);
+    }
+
+    /// Durably revoke a capability reference checked during transport dispatch.
+    pub async fn revoke_cap(&self, cap_ref: String) -> Result<(), DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        if let Some(store) = &self.persistence {
+            let store_handle = Arc::clone(store);
+            let cap_for_db = cap_ref.clone();
+            tokio::task::spawn_blocking(move || store_handle.revoke_cap(&cap_for_db))
+                .await
+                .map_err(map_join_err)??;
+        }
+        let mut revoked = self
+            .revoked_caps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        revoked.insert(cap_ref);
+        Ok(())
+    }
+
+    async fn submit_qotd(
+        &self,
+        author: String,
+        text: String,
+    ) -> Result<QotdQuote, DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let quote = if let Some(store) = &self.persistence {
+            let store_handle = Arc::clone(store);
+            tokio::task::spawn_blocking(move || store_handle.add_qotd(author, text))
+                .await
+                .map_err(map_join_err)??
+        } else {
+            let len = self
+                .qotd_quotes
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len();
+            QotdQuote {
+                id: format!("q-{}", len + 1),
+                author,
+                text,
+            }
+        };
+        self.qotd_quotes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(quote.clone());
+        Ok(quote)
+    }
+
+    async fn append_stream_entry_persisted(
+        &self,
+        make_entry: impl FnOnce(String) -> StreamEntry + Send + 'static,
+    ) -> Result<StreamEntry, DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let entry = if let Some(store) = &self.persistence {
+            let store_handle = Arc::clone(store);
+            let committed =
+                tokio::task::spawn_blocking(move || store_handle.append_stream_entry(make_entry))
+                    .await
+                    .map_err(map_join_err)??;
+            if let Some(num) = parse_prefixed_u64(&committed.id, "st-")
+                && let Some(next_id) = num.checked_add(1)
+            {
+                self.next_stream_id.fetch_max(next_id, Ordering::Relaxed);
+            }
+            if let Ok(entry_bytes) = serde_json::to_vec(&committed)
+                && let Err(err) = store.mirror_blob_to_iroh(entry_bytes).await
+            {
+                tracing::warn!(
+                    error = %err,
+                    entry_id = %committed.id,
+                    "failed to mirror committed stream entry blob to iroh_blobs"
+                );
+            }
+            committed
+        } else {
+            let current = self.next_stream_id.load(Ordering::Relaxed);
+            let suggested = format!("st-{current}");
+            let created = make_entry(suggested.clone());
+            let mut new_next = if created.id == suggested {
+                current
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?
+            } else {
+                current
+            };
+            if let Some(num) = parse_prefixed_u64(&created.id, "st-") {
+                let floor = num
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?;
+                new_next = new_next.max(floor);
+            }
+            self.next_stream_id.store(new_next, Ordering::Relaxed);
+            created
+        };
+
+        {
+            let mut entries = self
+                .stream_entries
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            entries.push(entry.clone());
+        }
+        let _ = self.stream_tx.send(entry.clone());
+        Ok(entry)
+    }
+
+    async fn create_or_upsert_session(
+        &self,
+        req: CreateSessionRequest,
+    ) -> Result<(SessionDescriptor, usize), DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let mode = match req.mode.as_deref() {
+            Some("integrate") => EmbedMode::Integrate,
+            _ => EmbedMode::Embed,
+        };
+        let status = match req.status.as_deref() {
+            Some("background") => SessionStatus::Background,
+            Some("detached") => SessionStatus::Detached,
+            Some("destroyed") => SessionStatus::Destroyed,
+            _ => SessionStatus::Foreground,
+        };
+        let custom_session_id = req
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let app_id = req.app_id.unwrap_or_else(|| "default-view".to_owned());
+        let slot_id = req.slot_id;
+        let page_id = req.page_id.unwrap_or_else(|| "workspace".to_owned());
+
+        let make_session = move |num: u64| SessionDescriptor {
+            session_id: custom_session_id.unwrap_or_else(|| format!("sess-live-{num}")),
+            app_id,
+            slot_id: Some(slot_id.unwrap_or_else(|| format!("slot-{num}"))),
+            page_id,
+            status,
+            mode,
+            rect: Rect::new(0, 0, 480, 360),
+            focused: false,
+            is_pure: true,
+            tick_count: 1,
+            last_active_at: num,
+            escalated: false,
+        };
+
+        let desc = if let Some(store) = &self.persistence {
+            let store_handle = Arc::clone(store);
+            let (committed, _count) =
+                tokio::task::spawn_blocking(move || store_handle.upsert_session(make_session))
+                    .await
+                    .map_err(map_join_err)??;
+            if let Some(num) = parse_prefixed_u64(&committed.session_id, "sess-live-")
+                && let Some(next_num) = num.checked_add(1)
+            {
+                self.next_session_num.fetch_max(next_num, Ordering::Relaxed);
+            }
+            committed
+        } else {
+            let current = self.next_session_num.load(Ordering::Relaxed);
+            let suggested_id = format!("sess-live-{current}");
+            let created = make_session(current);
+            let mut new_next = if created.session_id == suggested_id {
+                current
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta(
+                        "next_session_num overflow",
+                    ))?
+            } else {
+                current
+            };
+            if let Some(k) = parse_prefixed_u64(&created.session_id, "sess-live-") {
+                let floor = k
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta(
+                        "next_session_num overflow",
+                    ))?;
+                new_next = new_next.max(floor);
+            }
+            self.next_session_num.store(new_next, Ordering::Relaxed);
+            created
+        };
+
+        let mut sessions = self
+            .sessions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = sessions
+            .iter_mut()
+            .find(|s| s.session_id == desc.session_id)
+        {
+            *existing = desc.clone();
+        } else {
+            sessions.push(desc.clone());
+        }
+        let count = sessions.len();
+        Ok((desc, count))
+    }
+
+    async fn put_scoped_hash(
+        &self,
+        scope: String,
+        alias: String,
+        content: String,
+    ) -> Result<(String, ScopedHashRecord), DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let (hash, record) = if let Some(store) = &self.persistence {
+            store
+                .mirror_blob_to_iroh(content.as_bytes().to_vec())
+                .await?;
+            let store_handle = Arc::clone(store);
+            let scope_db = scope.clone();
+            let alias_db = alias.clone();
+            let content_db = content.clone();
+            tokio::task::spawn_blocking(move || {
+                store_handle.put_scoped_hash(&scope_db, &alias_db, &content_db)
+            })
+            .await
+            .map_err(map_join_err)??
+        } else {
+            let hash = blake3_hex(content.as_bytes());
+            let record = ScopedHashRecord {
+                scope_id: scope.clone(),
+                alias,
+                content,
+            };
+            (hash, record)
+        };
+
+        let mut scopes = self
+            .scoped_hashes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let scope_map = scopes.entry(scope).or_default();
+        scope_map.retain(|existing_hash, existing_rec| {
+            existing_hash == &hash || existing_rec.alias != record.alias
+        });
+        scope_map.insert(hash.clone(), record.clone());
+        Ok((hash, record))
+    }
+
+    async fn verify_or_pin_tofu(
+        &self,
+        host: &str,
+        port: u16,
+        fp: &str,
+    ) -> Result<TofuCheckResult, DefaultHomeStoreError> {
+        let _guard = self.write_lock.lock().await;
+        let key = format!("{host}:{port}");
+        {
+            let pins = self
+                .tofu_pins
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(pinned) = pins.get(&key) {
+                if pinned != fp {
+                    return Ok(TofuCheckResult::Mismatch {
+                        expected: pinned.clone(),
+                    });
+                }
+                return Ok(TofuCheckResult::Matched);
+            }
+        }
+        if let Some(store) = &self.persistence {
+            let store_handle = Arc::clone(store);
+            let key_db = key.clone();
+            let fp_db = fp.to_owned();
+            tokio::task::spawn_blocking(move || store_handle.pin_tofu(&key_db, &fp_db))
+                .await
+                .map_err(map_join_err)??;
+        }
+        self.tofu_pins
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, fp.to_owned());
+        Ok(TofuCheckResult::FirstUse)
+    }
+
+    fn snapshot_stream(&self) -> Vec<StreamEntry> {
+        self.stream_entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn carrier_pub_hex(&self) -> String {
+        hex_encode_bytes(self.carrier_signing_key.verifying_key().as_bytes())
+    }
+
+    /// Borrow the persisted Ed25519 carrier signing key for sibling route modules.
+    pub(crate) const fn carrier_signing_key(&self) -> &SigningKey {
+        &self.carrier_signing_key
+    }
+
+    /// Check whether `cap_ref` has been revoked.
+    pub(crate) fn is_cap_revoked(&self, cap_ref: &str) -> bool {
+        self.revoked_caps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(cap_ref)
+    }
+
+    /// Borrow the modular sub-route state container.
+    pub(crate) const fn routes_state(&self) -> &crate::default_home_routes::DefaultHomeRoutesState {
+        &self.routes_state
+    }
+}
+
+fn map_join_err(err: tokio::task::JoinError) -> DefaultHomeStoreError {
+    DefaultHomeStoreError::Io(std::io::Error::other(err))
+}
+
+fn persistence_error_response(err: &DefaultHomeStoreError) -> (StatusCode, Json<Value>) {
+    tracing::error!(error = %err, "default home persistence failed");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "ok": false, "error": "persistence_failed" })),
+    )
+}
+
+pub(crate) fn escape_json_for_script(raw: &str) -> String {
+    raw.replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// Build the Axum route tree for the Default `id` Layout View, host `SessionPool`,
+/// global stream API, compat gateways, `#176` scoped store, and viewer/protocol APIs.
+pub fn default_home_routes() -> Router<AppState> {
+    Router::new()
+        .merge(stream_ui::router())
+        .merge(graph::router())
+        .merge(surface::router())
+        .merge(compute::router())
+        .merge(protocols::router())
+        .merge(crate::default_home_routes::router())
+}
+
+
+// =============================================================================
+// Shared Crypto, Hex & Text Utilities
+// =============================================================================
+
+fn blake3_bytes(data: &[u8]) -> [u8; 32] {
+    *iroh_blobs::Hash::new(data).as_bytes()
+}
+
+pub(crate) fn blake3_hex(data: &[u8]) -> String {
+    iroh_blobs::Hash::new(data).to_string()
+}
+
+fn hex_encode_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn hex_decode_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = std::str::from_utf8(&bytes[i..i + 2]).ok()?;
+        let val = u8::from_str_radix(pair, 16).ok()?;
+        out.push(val);
+        i += 2;
+    }
+    Some(out)
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn verify_ed25519_hex(pub_hex: &str, sig_hex: &str, msg: &[u8]) -> bool {
+    let Some(pub_bytes) = hex_decode_bytes(pub_hex) else {
+        return false;
+    };
+    let Some(sig_bytes) = hex_decode_bytes(sig_hex) else {
+        return false;
+    };
+    let Ok(pub_arr) = <[u8; 32]>::try_from(pub_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(vk) = VerifyingKey::from_bytes(&pub_arr) else {
+        return false;
+    };
+    let sig = Signature::from_bytes(&sig_arr);
+    vk.verify_strict(msg, &sig).is_ok()
+}
+
+fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars || max_chars == 0 {
+        return text.to_owned();
+    }
+    let prefix: String = text.chars().take(max_chars - 1).collect();
+    format!("{prefix}…")
+}
+
+
+// =============================================================================
+// Unit & Integration Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::{AppState, WebSecurity, create_router};
+    use axum::body::{Body, to_bytes};
+    use axum::http::{HeaderMap, Request, header};
+    use iroh_blobs::store::mem::MemStore;
+    use std::path::Path as FsPath;
+    use tower::ServiceExt as _;
+
+    async fn test_app_state() -> (AppState, tempfile::TempDir) {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: iroh_blobs::api::Store = MemStore::new().into();
+        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let docs = iroh_docs::protocol::Docs::memory()
+            .spawn(endpoint, store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tag_store = Arc::new(
+            id_store::tags::TagStore::init_in(&docs, "default-home-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let state = AppState::new(
+            store,
+            None,
+            "test-node".to_owned(),
+            tag_store,
+            [9u8; 32],
+            dir.path().join("identities.redb"),
+        )
+        .await
+        .unwrap();
+        (state, dir)
+    }
+
+    async fn send_req(router: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let resp = router.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = to_bytes(resp.into_body(), 16 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, headers, bytes)
+    }
+
+    #[tokio::test]
+    async fn default_home_renders_five_regions_zero_js_and_xss_safe_stream() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        // 1. Default view renders all 5 regions + embed pane
+        let (status, _, bytes) = send_req(
+            &router,
+            Request::builder().uri("/").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let html = String::from_utf8(bytes).unwrap();
+        for id in [
+            "id=\"region-qotd\"",
+            "id=\"region-stream\"",
+            "id=\"region-center\"",
+            "id=\"region-discover\"",
+            "id=\"region-apps\"",
+            "id=\"btn-launch-app\"",
+            "id=\"bg-count\"",
+            "id=\"child-embed-pane\"",
+            "mode=\"embed\"",
+            "<noscript>",
+            "window.__idSessionPool",
+        ] {
+            assert!(html.contains(id), "missing {id}");
+        }
+        assert!(!html.contains("data-world-program"));
+
+        // 2. Zero-JS mode emits zero <script>, zero .wasm, zero <roc-wasm-app>, zero <canvas>
+        let (status, _, bytes) = send_req(
+            &router,
+            Request::builder()
+                .uri("/?mode=zero-js&view=bogus")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let nojs = String::from_utf8(bytes).unwrap();
+        assert!(nojs.contains("data-active-page=\"explore_graph\""));
+        assert!(!nojs.contains("<script"));
+        assert!(!nojs.contains("<roc-wasm-app"));
+        assert!(!nojs.contains(".wasm"));
+        assert!(!nojs.contains("<canvas"));
+
+        // 3. Stream XSS payload is strictly escaped and native form POST redirects 303
+        let (status, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/stream/post")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json")
+                .body(Body::from(
+                    r#"{"kind":"chat","author":"mallory","body":"<script>window.__xss=1</script>xss-marker"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (status, headers, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/stream/post")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("kind=chat&author=tester&replyTo=st-1&body=hello+zerojs"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers.get(header::LOCATION).unwrap(), "/?view=stream");
+
+        let (_, _, bytes) = send_req(
+            &router,
+            Request::builder().uri("/").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let updated = String::from_utf8(bytes).unwrap();
+        assert!(!updated.contains("<script>window.__xss=1</script>"));
+        assert!(updated.contains("&lt;script&gt;window.__xss=1&lt;/script&gt;xss-marker"));
+        assert!(updated.contains("in reply to st-1"));
+        assert!(updated.contains("hello zerojs"));
+    }
+
+    #[tokio::test]
+    async fn scoped_hash_store_prevents_issue_176_collision() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let payload = r#"{"alias":"alt-text-test-doc.md","content":"Identical #176 payload"}"#;
+        let (s1, _, b1) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/scope/alt-text-test/store")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s1, StatusCode::CREATED);
+        let j1: Value = serde_json::from_slice(&b1).unwrap();
+
+        let payload2 = r#"{"alias":"redirect-test-doc.md","content":"Identical #176 payload"}"#;
+        let (s2, _, b2) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/scope/redirect-test/store")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(payload2))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s2, StatusCode::CREATED);
+        let j2: Value = serde_json::from_slice(&b2).unwrap();
+        assert_eq!(j1["hash"], j2["hash"]);
+
+        let redir_url = j2["redirectUrl"].as_str().unwrap();
+        let (s3, h3, _) = send_req(
+            &router,
+            Request::builder().uri(redir_url).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s3, StatusCode::FOUND);
+        let loc = h3.get(header::LOCATION).unwrap().to_str().unwrap();
+        assert!(loc.contains("redirect-test-doc.md"));
+        assert!(!loc.contains("alt-text-test"));
+    }
+
+    #[tokio::test]
+    async fn d5_polar_graph_deterministic_and_private_focus_byte_identical() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/graph/frame")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"viewer":"bob","focus":"obj-root","radius":2,"budget":50}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let frame: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(frame["focus"], "obj-root");
+        assert!(frame["treeFloor"].as_str().unwrap().contains("<- reply:"));
+        assert!(frame["treeFloor"].as_str().unwrap().contains("-> quote:"));
+        assert!(frame["treeFloor"].as_str().unwrap().contains("also linked:"));
+        assert!(
+            !frame["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["id"] == "obj-private")
+        );
+
+        // Private & missing focus return byte-identical 400 focus_unavailable
+        let (sp, _, bp) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/graph/frame")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"viewer":"bob","focus":"obj-private"}"#))
+                .unwrap(),
+        )
+        .await;
+        let (sm, _, bm) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/graph/frame")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"viewer":"bob","focus":"obj-does-not-exist"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(sp, StatusCode::BAD_REQUEST);
+        assert_eq!(sm, StatusCode::BAD_REQUEST);
+        assert_eq!(bp, bm);
+    }
+
+    #[tokio::test]
+    async fn native_embed_and_compat_gateways_emit_clean_semantic_html() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .uri("/native/default-view")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let native = String::from_utf8(b).unwrap();
+        assert!(native.contains("<main"));
+        assert!(native.contains("<nav"));
+        assert!(native.contains("<table"));
+        assert!(native.contains("<form"));
+        assert!(native.contains("label for=\"native-action-input\""));
+        assert!(!native.contains(".wasm"));
+        assert!(!native.contains("<canvas"));
+
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .uri("/embed/default-view")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let embed = String::from_utf8(b).unwrap();
+        assert!(embed.contains("<roc-wasm-app"));
+        assert!(embed.contains("<noscript>"));
+
+        for route in [
+            "/compat/gopher/default-view/",
+            "/compat/gemini/default-view/",
+        ] {
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder().uri(route).body(Body::empty()).unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let html = String::from_utf8(b).unwrap();
+            assert!(html.contains("[1]"));
+            assert!(html.contains("<main"));
+            assert!(!html.contains("<script"));
+        }
+    }
+
+    #[tokio::test]
+    async fn sheets_notebook_files_qr_and_protocol_security_apis_work() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        // Sheets DAG + cycle + sandbox refusal
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sheets/eval")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"cells":{"A1":"10","A2":"20","A3":"30","B1":"=sum(A1:A3)","B2":"=round(B1 * 1.5, 2)","C1":"=C2","C2":"=C1","D1":"=__import__('os').system('id')"}}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let j: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(j["values"]["B1"], 60);
+        assert_eq!(j["values"]["B2"], 90);
+        assert_eq!(j["values"]["C1"], "#CYCLE!");
+        assert_eq!(j["values"]["D1"], "#ERR: sandbox_forbidden");
+
+        // Notebook DAG
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/notebook/run")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"mode":"roclet","cells":[{"id":"c2","cell_type":"code","source":"y = x * 2","deps":["c1"]},{"id":"c1","cell_type":"code","source":"x = 21","deps":[]}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let nb: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(nb["nbformat"], 4);
+        assert_eq!(nb["executionOrder"], json!(["c1", "c2"]));
+
+        // File explorer path traversal refusal
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/files/read?path=../secret.txt&grant=client.file.read")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let fr: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(fr["error"], "path_traversal_refused");
+
+        // QR D1 canonical roundtrip (101c -> v5-M Alphanumeric)
+        let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", blake3_hex(b"hello"));
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/qr/encode")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "text": uri, "isD1Uri": true })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let qr: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(qr["mode"], "Alphanumeric");
+        assert_eq!(qr["version"], 5);
+        assert!(qr["svg"].as_str().unwrap().contains("shape-rendering=\"crispEdges\""));
+
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/qr/decode")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "matrix": qr["matrix"], "asD1Uri": true }))
+                        .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let dec: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(dec["canonicalUri"], uri);
+
+        // Protocol gates: Telnet plaintext refused, SSH raw PTY refused, Transport downgrade refused
+        let (s, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/telnet-viewer/connect")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"host":"example.invalid"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/ssh-viewer/connect")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"presentedFingerprint":"SHA256:fixed-fixture-fp","requestRawPty":true,"rawPtyCapabilityGranted":false}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let ssh: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(ssh["error"], "raw_pty_capability_required");
+        assert_eq!(ssh["grantedSurface"], "osc133_command_blocks");
+
+        // Transport sign + asymmetric dispatch + downgrade check
+        let (_, _, sb) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/transport/sign")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"payload":{"msg":"hi"}}"#))
+                .unwrap(),
+        )
+        .await;
+        let signed: Value = serde_json::from_slice(&sb).unwrap();
+        let sig_hex = signed["sigHex"].as_str().unwrap();
+
+        let (s, _, db) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/transport/dispatch")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "send_adapter": "id-mail-smtp",
+                        "reply_route": { "adapter": "id-fax-receive", "address": "+15550100" },
+                        "required_level": "write-capable",
+                        "payload": { "msg": "hi" },
+                        "signatureHex": sig_hex
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let disp: Value = serde_json::from_slice(&db).unwrap();
+        assert_eq!(disp["asymmetric"], true);
+        assert_eq!(disp["receipt"]["via"], "id-fax-receive");
+
+        // Layout inspect Tier 3 wildcard exclusion
+        let (s, _, _) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/layout/inspect?tier=3&caps=*")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        let (s, _, _) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/layout/inspect?tier=3&caps=layout.inspect.background")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+
+    async fn try_persistent_app_state(
+        dir: &FsPath,
+    ) -> anyhow::Result<(
+        AppState,
+        iroh_blobs::store::fs::FsStore,
+        iroh::Endpoint,
+        iroh_docs::protocol::Docs,
+    )> {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await?;
+        let fs_store = iroh_blobs::store::fs::FsStore::load(dir.join("blobs")).await?;
+        let api_store: iroh_blobs::api::Store = fs_store.clone().into();
+        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let docs = iroh_docs::protocol::Docs::memory()
+            .spawn(endpoint.clone(), api_store.clone(), gossip)
+            .await?;
+        let tag_store = Arc::new(
+            id_store::tags::TagStore::init_in(&docs, "default-home-persist", dir.join("meta"))
+                .await?,
+        );
+        let state = match AppState::new(
+            api_store,
+            None,
+            "persist-node".to_owned(),
+            tag_store,
+            [9u8; 32],
+            dir.join(".identity.redb"),
+        )
+        .await
+        {
+            Ok(state) => state,
+            Err(err) => {
+                drop(docs);
+                drop(endpoint);
+                let _ = fs_store.shutdown().await;
+                return Err(err);
+            }
+        };
+        Ok((state, fs_store, endpoint, docs))
+    }
+
+    fn find_qotd_date_for_index(corpus_len: usize, target_idx: usize) -> String {
+        for day in 1u32..=500 {
+            let date = format!("2026-12-{day:03}");
+            let digest = blake3_bytes(format!("qotd:{date}").as_bytes());
+            if usize::from(digest[0]) % corpus_len == target_idx {
+                return date;
+            }
+        }
+        String::from("2026-12-001")
+    }
+
+    #[tokio::test]
+    async fn default_home_http_mutations_survive_full_appstate_drop_and_restart() {
+        use futures_lite::StreamExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let scoped_payload = "Shared #176 persisted payload";
+        let scoped_hash: String;
+        let pre_restart_sig: String;
+        let pre_restart_pub: String;
+
+        // Boot #1: mutate every persistent subsystem through real HTTP endpoints.
+        {
+            let (state1, fs_store1, endpoint1, docs1) =
+                try_persistent_app_state(dir.path()).await.unwrap();
+            let home1 = Arc::clone(&state1.default_home);
+            let router1 = create_router(state1, WebSecurity::default());
+
+            // 1. QOTD submit -> q-5
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/qotd")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"author":"Ada Lovelace","text":"Persisted daily quote."}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let qj: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(qj["quote"]["id"], "q-5");
+
+            // 2. Stream JSON post with XSS payload -> st-5
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stream/post")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::ACCEPT, "application/json")
+                    .body(Body::from(
+                        r#"{"kind":"chat","author":"mallory","body":"<script>window.__xss=1</script>persist-xss"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let st5: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(st5["entry"]["id"], "st-5");
+
+            // 3. Stream zero-JS form POST -> st-6 (303 redirect)
+            let (s, h, _) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stream/post")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("kind=chat&author=formuser&replyTo=st-1&body=persisted+form+reply"))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::SEE_OTHER);
+            assert_eq!(h.get(header::LOCATION).unwrap(), "/?view=stream");
+
+            // 4. Stream reply API -> st-7
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stream/reply")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"kind":"chat","author":"bob","replyTo":"st-5","body":"persisted api reply"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let st7: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(st7["entry"]["id"], "st-7");
+
+            // 5. Stream v2 app_result -> st-8 (200 OK + "item")
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stream")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"kind":"app_result","app_result":{"app_id":"chess","result_kind":"match","outcome":"1-0","summary":"persisted chess match"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let st8: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(st8["item"]["id"], "st-8");
+
+            // 6. Session with XSS-hostile app_id in background -> sess-live-2
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sessions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"app_id":"obsidian</script><img src=x>","status":"background","slot_id":"slot-bg-2"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let sj: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(sj["session"]["session_id"], "sess-live-2");
+
+            // 7. Scoped #176 stores with identical content across two scopes
+            let (s, _, b1) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-a/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "alias": "a-note.md",
+                            "content": scoped_payload
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let sc1: Value = serde_json::from_slice(&b1).unwrap();
+
+            let (s, _, b2) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-b/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "alias": "b-note.md",
+                            "content": scoped_payload
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let sc2: Value = serde_json::from_slice(&b2).unwrap();
+            assert_eq!(sc1["hash"], sc2["hash"]);
+            scoped_hash = sc1["hash"].as_str().unwrap().to_owned();
+
+            // 8. Gemini TOFU first-use pin
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/gemini-viewer/check")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"action":"verify_tofu","host":"gemini.example","port":1965,"actualFingerprint":"SHA256:persisted-cert-1"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let tj: Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(tj["tofuStatus"], "first_use");
+
+            // 9. Transport sign (must stay verifiable after restart)
+            let (s, _, b) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/transport/sign")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"payload":{"msg":"survives-restart"}}"#))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let sigj: Value = serde_json::from_slice(&b).unwrap();
+            pre_restart_sig = sigj["sigHex"].as_str().unwrap().to_owned();
+            pre_restart_pub = sigj["signerPubHex"].as_str().unwrap().to_owned();
+
+            // 10. Durable capability revocation
+            home1
+                .revoke_cap("cap-custom-revoked".to_owned())
+                .await
+                .unwrap();
+
+            // Confirm untagged blob mirror is in FsStore and tags list is empty.
+            let expected_iroh_hash = iroh_blobs::Hash::new(scoped_payload.as_bytes());
+            assert!(fs_store1.blobs().has(expected_iroh_hash).await.unwrap());
+            let tags1: Vec<_> = fs_store1
+                .tags()
+                .list()
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            assert!(tags1.is_empty(), "expected zero iroh tags, found {tags1:?}");
+
+            // Cleanly tear down Boot #1 (drop handles BEFORE FsStore::shutdown).
+            drop(router1);
+            drop(home1);
+            drop(docs1);
+            drop(endpoint1);
+            fs_store1.shutdown().await.unwrap();
+        }
+
+        // Boot #2: fresh FsStore + fresh AppState on the exact same directory.
+        let (state2, fs_store2, endpoint2, docs2) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        let home2 = Arc::clone(&state2.default_home);
+        let router2 = create_router(state2, WebSecurity::default());
+
+        // 1. QOTD q-5 survives restart & next POST gets q-6
+        let date_hitting_q5 = find_qotd_date_for_index(5, 4);
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri(format!("/api/qotd?date={date_hitting_q5}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let q5: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(q5["id"], "q-5");
+        assert_eq!(q5["author"], "Ada Lovelace");
+        assert_eq!(q5["text"], "Persisted daily quote.");
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/qotd")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"author":"Grace Hopper","text":"Post-restart quote."}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let q6: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(q6["quote"]["id"], "q-6");
+
+        // 2. Stream entries st-1..st-8 survive & next POST gets st-9
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let stream_json: Value = serde_json::from_slice(&b).unwrap();
+        let entries = stream_json["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 8);
+        assert_eq!(entries[4]["id"], "st-5");
+        assert_eq!(entries[5]["id"], "st-6");
+        assert_eq!(entries[5]["body"], "persisted form reply");
+        assert_eq!(entries[6]["id"], "st-7");
+        assert_eq!(entries[6]["replyTo"], "st-5");
+        assert_eq!(entries[7]["id"], "st-8");
+        assert_eq!(entries[7]["kind"], "app_result");
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/stream/post")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json")
+                .body(Body::from(r#"{"kind":"chat","author":"alice","body":"after restart"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let st9: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(st9["entry"]["id"], "st-9");
+
+        // 3. SSR HTML GET / & GET /?mode=zero-js reflect persisted sessions & XSS escaping
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder().uri("/").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let html = String::from_utf8(b).unwrap();
+        assert!(!html.contains("<script>window.__xss=1</script>"));
+        assert!(html.contains("&lt;script&gt;window.__xss=1&lt;/script&gt;persist-xss"));
+        assert!(html.contains("data-session-id=\"sess-live-2\""));
+        assert!(html.contains("data-bg-count=\"2\""));
+        assert!(html.contains("Background (2)"));
+        assert!(html.contains("obsidian&lt;/script&gt;&lt;img src=x&gt;"));
+        assert!(!html.contains("</script><img"));
+        assert!(!html.contains("<img src=x"));
+        assert!(html.contains("\\u003c/script\\u003e"));
+        let pool_prefix = "  var pool = ";
+        let pool_suffix = ";\n  window.__idSessionPool = pool;";
+        let pool_start = html
+            .find(pool_prefix)
+            .expect("window.__idSessionPool initializer missing")
+            + pool_prefix.len();
+        let pool_end = html[pool_start..]
+            .find(pool_suffix)
+            .expect("window.__idSessionPool terminator missing")
+            + pool_start;
+        let parsed_pool: Value = serde_json::from_str(&html[pool_start..pool_end]).unwrap();
+        assert_eq!(parsed_pool["nextId"], 3);
+        let parsed_sessions = parsed_pool["sessions"].as_array().unwrap();
+        assert_eq!(parsed_sessions.len(), 2);
+        assert_eq!(parsed_sessions[1]["session_id"], "sess-live-2");
+        assert_eq!(
+            parsed_sessions[1]["app_id"],
+            "obsidian</script><img src=x>"
+        );
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/?mode=zero-js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let nojs = String::from_utf8(b).unwrap();
+        assert!(!nojs.contains("<script"));
+        assert!(nojs.contains("data-session-id=\"sess-live-2\""));
+        assert!(nojs.contains("data-bg-count=\"2\""));
+
+        // 4. Sessions API survives & next POST gets sess-live-3
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/sessions")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let sess_list: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(sess_list["backgroundCount"], 2);
+        assert_eq!(sess_list["sessions"].as_array().unwrap().len(), 2);
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"app_id":"chess"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let sess3: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(sess3["session"]["session_id"], "sess-live-3");
+
+        // 5. Scoped #176 hashes resolve with strict isolation after restart
+        let (s, h, _) = send_req(
+            &router2,
+            Request::builder()
+                .uri(format!("/scope/scope-a/hash/{scoped_hash}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FOUND);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-a/file/a-note.md");
+
+        let (s, h, _) = send_req(
+            &router2,
+            Request::builder()
+                .uri(format!("/scope/scope-b/hash/{scoped_hash}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FOUND);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-b/file/b-note.md");
+
+        let (s, h, _) = send_req(
+            &router2,
+            Request::builder()
+                .uri(format!("/hash/{scoped_hash}?scope=scope-b"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FOUND);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-b/file/b-note.md");
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/scope/scope-b/file/b-note.md")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(String::from_utf8(b).unwrap(), scoped_payload);
+
+        // 6. Gemini TOFU pin survives restart and rejects rotated fingerprint
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/gemini-viewer/check")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"action":"verify_tofu","host":"gemini.example","port":1965,"actualFingerprint":"SHA256:attacker-cert"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let mm: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(mm["error"], "tofu_mismatch");
+        assert_eq!(mm["expectedFingerprint"], "SHA256:persisted-cert-1");
+
+        // 7. Carrier signing key survives restart -> pre-restart signature verifies!
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/transport/adapters")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let ad: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(ad["carrierPubHex"], pre_restart_pub);
+
+        let (s, _, _) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/transport/dispatch")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "send_adapter": "id-mail-smtp",
+                        "reply_route": { "adapter": "id-fax-receive", "address": "+15550100" },
+                        "required_level": "write-capable",
+                        "payload": { "msg": "survives-restart" },
+                        "signatureHex": pre_restart_sig
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+
+        // 8. Persisted revoke_cap rejects dispatch after restart
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/transport/dispatch")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "send_adapter": "id-mail-smtp",
+                        "reply_route": { "adapter": "id-fax-receive", "address": "+15550100" },
+                        "required_level": "write-capable",
+                        "payload": { "msg": "survives-restart" },
+                        "signatureHex": pre_restart_sig,
+                        "capability_ref": "cap-custom-revoked"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let rev: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(rev["error"], "capability_revoked_at_receipt");
+
+        // 9. Zero leakage into GET /files or iroh_blobs tags, while blob remains mirrored
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder().uri("/files").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let files_body = String::from_utf8(b).unwrap();
+        assert!(!files_body.contains(".default-home"));
+        assert!(!files_body.contains("auto-"));
+
+        assert!(
+            fs_store2
+                .blobs()
+                .has(iroh_blobs::Hash::new(scoped_payload.as_bytes()))
+                .await
+                .unwrap()
+        );
+        let tags2: Vec<_> = fs_store2
+            .tags()
+            .list()
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert!(tags2.is_empty(), "expected zero iroh tags after restart, found {tags2:?}");
+
+        // 10. Journal hash chain verifies cleanly
+        assert!(home2.store().unwrap().verify_journal().unwrap() >= 10);
+
+        drop(router2);
+        drop(home2);
+        drop(docs2);
+        drop(endpoint2);
+        fs_store2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ws_stream_inbound_message_persists_across_restart() {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+        let dir = tempfile::tempdir().unwrap();
+
+        // Boot #1: live TCP server + WebSocket inbound write
+        {
+            let (state1, fs_store1, endpoint1, docs1) =
+                try_persistent_app_state(dir.path()).await.unwrap();
+            let router1 = create_router(state1, WebSecurity::default());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+            let server_handle = tokio::spawn(async move {
+                axum::serve(listener, router1)
+                    .with_graceful_shutdown(async {
+                        let _ = shutdown_rx.await;
+                    })
+                    .await
+                    .unwrap();
+            });
+
+            let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/stream"))
+                .await
+                .unwrap();
+
+            // Consume initial snapshot frame
+            let snap_msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let snap_val: Value = serde_json::from_str(snap_msg.to_text().unwrap()).unwrap();
+            assert_eq!(snap_val["type"], "snapshot");
+
+            // Send inbound chat frame over WS
+            ws.send(ClientMsg::Text(
+                r#"{"kind":"chat","author":"ws-tester","body":"ws-persisted-msg"}"#.into(),
+            ))
+            .await
+            .unwrap();
+
+            let entry_msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let entry_val: Value = serde_json::from_str(entry_msg.to_text().unwrap()).unwrap();
+            assert_eq!(entry_val["type"], "entry");
+            assert_eq!(entry_val["entry"]["id"], "st-5");
+            assert_eq!(entry_val["entry"]["body"], "ws-persisted-msg");
+
+            let _ = ws.close(None).await;
+            drop(ws);
+            let _ = shutdown_tx.send(());
+            server_handle.await.unwrap();
+            drop(docs1);
+            drop(endpoint1);
+            fs_store1.shutdown().await.unwrap();
+        }
+
+        // Boot #2: verify WS message survived restart
+        let (state2, fs_store2, endpoint2, docs2) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        let home2 = Arc::clone(&state2.default_home);
+        let router2 = create_router(state2, WebSecurity::default());
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let stream_json: Value = serde_json::from_slice(&b).unwrap();
+        let entries = stream_json["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[4]["id"], "st-5");
+        assert_eq!(entries[4]["author"], "ws-tester");
+        assert_eq!(entries[4]["body"], "ws-persisted-msg");
+        assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 2);
+
+        drop(router2);
+        drop(home2);
+        drop(docs2);
+        drop(endpoint2);
+        fs_store2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_stream_and_scope_writes_stay_consistent_across_restart() {
+        use futures::future::join_all;
+        use futures_lite::StreamExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let shared_payload = "concurrent-identical-content-176";
+        let expected_hash = blake3_hex(shared_payload.as_bytes());
+
+        // Boot #1: fire 16 concurrent mutations (8 stream + 4 scoped + 4 sessions)
+        {
+            let (state1, fs_store1, endpoint1, docs1) =
+                try_persistent_app_state(dir.path()).await.unwrap();
+            let router1 = create_router(state1, WebSecurity::default());
+
+            let mut tasks = Vec::new();
+            for i in 0..8usize {
+                let r = router1.clone();
+                tasks.push(tokio::spawn(async move {
+                    let (status, _, _) = send_req(
+                        &r,
+                        Request::builder()
+                            .method("POST")
+                            .uri("/api/stream/post")
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .header(header::ACCEPT, "application/json")
+                            .body(Body::from(
+                                serde_json::to_vec(&json!({
+                                    "kind": "chat",
+                                    "author": format!("worker-{i}"),
+                                    "body": format!("concurrent-msg-{i}")
+                                }))
+                                .unwrap(),
+                            ))
+                            .unwrap(),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::CREATED);
+                }));
+            }
+            for i in 0..4usize {
+                let r = router1.clone();
+                tasks.push(tokio::spawn(async move {
+                    let (status, _, _) = send_req(
+                        &r,
+                        Request::builder()
+                            .method("POST")
+                            .uri(format!("/scope/conc-{i}/store"))
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(
+                                serde_json::to_vec(&json!({
+                                    "alias": format!("doc-{i}.md"),
+                                    "content": shared_payload
+                                }))
+                                .unwrap(),
+                            ))
+                            .unwrap(),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::CREATED);
+                }));
+            }
+            for i in 0..4usize {
+                let r = router1.clone();
+                tasks.push(tokio::spawn(async move {
+                    let (status, _, _) = send_req(
+                        &r,
+                        Request::builder()
+                            .method("POST")
+                            .uri("/api/sessions")
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(
+                                serde_json::to_vec(&json!({
+                                    "app_id": format!("app-{i}"),
+                                    "status": "background"
+                                }))
+                                .unwrap(),
+                            ))
+                            .unwrap(),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::CREATED);
+                }));
+            }
+
+            for res in join_all(tasks).await {
+                res.unwrap();
+            }
+
+            drop(router1);
+            drop(docs1);
+            drop(endpoint1);
+            fs_store1.shutdown().await.unwrap();
+        }
+
+        // Boot #2: verify all 16 writes persisted with unique monotonic IDs and intact journal
+        let (state2, fs_store2, endpoint2, docs2) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        let home2 = Arc::clone(&state2.default_home);
+        let router2 = create_router(state2, WebSecurity::default());
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let stream_json: Value = serde_json::from_slice(&b).unwrap();
+        let entries = stream_json["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 12);
+        let stream_ids: BTreeSet<String> = entries
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(stream_ids.len(), 12);
+        for n in 1..=12 {
+            assert!(stream_ids.contains(&format!("st-{n}")));
+        }
+
+        let (s, _, b) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/api/sessions")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let sess_json: Value = serde_json::from_slice(&b).unwrap();
+        let sessions = sess_json["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 5);
+        let session_ids: BTreeSet<String> = sessions
+            .iter()
+            .map(|item| item["session_id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(session_ids.len(), 5);
+        for n in 2..=5 {
+            assert!(session_ids.contains(&format!("sess-live-{n}")));
+        }
+
+        for i in 0..4usize {
+            let (s, h, _) = send_req(
+                &router2,
+                Request::builder()
+                    .uri(format!("/scope/conc-{i}/hash/{expected_hash}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::FOUND);
+            assert_eq!(
+                h.get(header::LOCATION).unwrap(),
+                format!("/scope/conc-{i}/file/doc-{i}.md").as_str()
+            );
+        }
+
+        let tags2: Vec<_> = fs_store2
+            .tags()
+            .list()
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert!(
+            tags2.is_empty(),
+            "expected zero iroh tags after concurrent restart, found {tags2:?}"
+        );
+        assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 17);
+
+        drop(router2);
+        drop(home2);
+        drop(docs2);
+        drop(endpoint2);
+        fs_store2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn corrupt_default_home_db_fails_appstate_open_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let dh_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        // 1. 0-byte truncated .default-home.redb must fail closed without leaking .identity.redb lock.
+        std::fs::write(&dh_path, b"").unwrap();
+        let err = try_persistent_app_state(dir.path()).await.unwrap_err();
+        let _ = format!("{err}");
+
+        // 2. Garbage bytes must also fail closed cleanly.
+        std::fs::write(&dh_path, b"corrupt-default-home-bytes").unwrap();
+        let err = try_persistent_app_state(dir.path()).await.unwrap_err();
+        let _ = format!("{err}");
+
+        // 3. Removing the corrupt file lets AppState::new open cleanly (proving .identity.redb lock was released).
+        std::fs::remove_file(&dh_path).unwrap();
+        let (state, fs_store, endpoint, docs) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        assert!(state.default_home.store().is_some());
+        drop(state);
+        drop(docs);
+        drop(endpoint);
+        fs_store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn post_sessions_rejects_out_of_range_and_plus_prefixed_ids_without_bricking_restart() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Boot #1: reject hostile/out-of-range sess-live-* IDs, then accept normal + valid explicit IDs.
+        {
+            let (state1, fs_store1, endpoint1, docs1) =
+                try_persistent_app_state(dir.path()).await.unwrap();
+            let home1 = Arc::clone(&state1.default_home);
+            let router1 = create_router(state1, WebSecurity::default());
+
+            let rejected_ids = [
+                format!("sess-live-{}", u64::MAX),
+                format!("sess-live-{}", u64::MAX - 1),
+                format!("sess-live-+{}", u64::MAX),
+                "sess-live-0".to_owned(),
+                "sess-live-1000000001".to_owned(),
+                "sess-live-abc".to_owned(),
+                "sess-live-".to_owned(),
+            ];
+            for bad_id in &rejected_ids {
+                let (status, _, body) = send_req(
+                    &router1,
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/sessions")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            serde_json::to_vec(&json!({
+                                "session_id": bad_id,
+                                "app_id": "decks"
+                            }))
+                            .unwrap(),
+                        ))
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "expected 400 Bad Request for session_id={bad_id:?}"
+                );
+                let val: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(val["ok"], false);
+                assert_eq!(val["error"], "invalid_session_id");
+            }
+            // None of the rejected requests touched persistence or memory.
+            assert_eq!(home1.store().unwrap().verify_journal().unwrap(), 1);
+
+            // Normal auto-allocated POST /api/sessions -> 201 Created (sess-live-2).
+            let (s_auto, _, b_auto) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sessions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({ "app_id": "decks" })).unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s_auto, StatusCode::CREATED);
+            let v_auto: Value = serde_json::from_slice(&b_auto).unwrap();
+            assert_eq!(v_auto["session"]["session_id"], "sess-live-2");
+
+            // Valid explicit ID sess-live-50 -> 201 Created.
+            let (s_exp, _, b_exp) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sessions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "session_id": "sess-live-50",
+                            "app_id": "obsidian",
+                            "status": "background"
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s_exp, StatusCode::CREATED);
+            let v_exp: Value = serde_json::from_slice(&b_exp).unwrap();
+            assert_eq!(v_exp["session"]["session_id"], "sess-live-50");
+            assert_eq!(home1.store().unwrap().verify_journal().unwrap(), 3);
+
+            drop(router1);
+            drop(home1);
+            drop(docs1);
+            drop(endpoint1);
+            fs_store1.shutdown().await.unwrap();
+        }
+
+        // Boot #2: clean restart, intact journal, and next auto-alloc is sess-live-51.
+        let (state2, fs_store2, endpoint2, docs2) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        let home2 = Arc::clone(&state2.default_home);
+        let router2 = create_router(state2, WebSecurity::default());
+        assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 3);
+
+        let (s_post, _, b_post) = send_req(
+            &router2,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "app_id": "chess" })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s_post, StatusCode::CREATED);
+        let v_post: Value = serde_json::from_slice(&b_post).unwrap();
+        assert_eq!(v_post["session"]["session_id"], "sess-live-51");
+        assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 4);
+
+        // Ephemeral (persistence: None) branch also rejects u64::MAX overflow cleanly.
+        let ephemeral = DefaultHomeState::new();
+        let eph_err = ephemeral
+            .create_or_upsert_session(CreateSessionRequest {
+                session_id: Some(format!("sess-live-{}", u64::MAX)),
+                app_id: Some("decks".to_owned()),
+                slot_id: None,
+                page_id: None,
+                mode: None,
+                status: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            eph_err,
+            DefaultHomeStoreError::CorruptMeta("next_session_num overflow")
+        ));
+
+        drop(router2);
+        drop(home2);
+        drop(docs2);
+        drop(endpoint2);
+        fs_store2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sheets_and_notebook_reject_deep_recursion_without_stack_overflow() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        // 1. Deeply nested parentheses in POST /api/sheets/eval (20,000 deep)
+        let nested_parens = format!("={}1{}", "(".repeat(20_000), ")".repeat(20_000));
+        let (s1, _, b1) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sheets/eval")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "cells": {
+                            "A1": nested_parens,
+                            "E1": "7",
+                            "E2": "=E1 * 6"
+                        }
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s1, StatusCode::OK);
+        let v1: Value = serde_json::from_slice(&b1).unwrap();
+        assert_eq!(v1["values"]["A1"], "#ERR: expression nesting depth exceeded");
+        assert_eq!(v1["errors"]["A1"], "#ERR: expression nesting depth exceeded");
+        assert_eq!(v1["values"]["E2"], 42);
+
+        // 2. Deeply nested unary operators in POST /api/notebook/run (30,000 deep)
+        let unary_chain = format!("{}1", "-".repeat(30_000));
+        let (s2, _, b2) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/notebook/run")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "mode": "ipynb",
+                        "cells": [
+                            { "id": "c1", "cell_type": "code", "source": unary_chain },
+                            { "id": "c2", "cell_type": "code", "source": "2 + 3" }
+                        ]
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s2, StatusCode::OK);
+        let v2: Value = serde_json::from_slice(&b2).unwrap();
+        let c1 = v2["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "c1")
+            .unwrap();
+        assert_eq!(c1["outputs"][0]["output_type"], "error");
+        assert_eq!(c1["outputs"][0]["evalue"], "expression nesting depth exceeded");
+        let c2 = v2["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "c2")
+            .unwrap();
+        assert_eq!(c2["outputs"][0]["data"]["text/plain"], "5");
+
+        // 3. 15,000-node acyclic deps chain in POST /api/notebook/run (mode = roclet)
+        let mut roclet_cells = Vec::with_capacity(15_001);
+        for i in 0..15_000 {
+            roclet_cells.push(json!({
+                "id": format!("c{i}"),
+                "cell_type": "markdown",
+                "source": "x",
+                "deps": [format!("c{}", i + 1)]
+            }));
+        }
+        roclet_cells.push(json!({
+            "id": "c15000",
+            "cell_type": "markdown",
+            "source": "end",
+            "deps": []
+        }));
+        let (s3, _, b3) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/notebook/run")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "mode": "roclet",
+                        "cells": roclet_cells
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s3, StatusCode::OK);
+        let v3: Value = serde_json::from_slice(&b3).unwrap();
+        assert_eq!(v3["ok"], true);
+        assert_eq!(v3["cycleDetected"], false);
+        let exec_order = v3["executionOrder"].as_array().unwrap();
+        assert_eq!(exec_order.len(), 15_001);
+        assert_eq!(exec_order.first().unwrap(), "c15000");
+        assert_eq!(exec_order.last().unwrap(), "c0");
+
+        // 4. 10,000-cell acyclic reference chain in POST /api/sheets/eval
+        let mut chain_cells = serde_json::Map::with_capacity(10_000);
+        for i in 1..10_000 {
+            chain_cells.insert(format!("R{i}"), json!(format!("=R{}", i + 1)));
+        }
+        chain_cells.insert("R10000".to_owned(), json!("42"));
+        let (s4, _, b4) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sheets/eval")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "cells": chain_cells })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s4, StatusCode::OK);
+        let v4: Value = serde_json::from_slice(&b4).unwrap();
+        assert_eq!(v4["values"]["R1"], "#ERR: cell reference depth exceeded");
+        assert_eq!(v4["errors"]["R1"], "#ERR: cell reference depth exceeded");
+        assert_eq!(v4["values"]["R10000"], 42);
+    }
+
+    #[tokio::test]
+    async fn scoped_alias_overwrite_serves_latest_content_across_hash_orders_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let h_v1: String;
+        let h_v2: String;
+
+        // Boot #1: write & overwrite same.txt in both h1 < h2 and h1 > h2 orders, plus keep sibling scope.
+        {
+            let (state1, fs_store1, endpoint1, docs1) =
+                try_persistent_app_state(dir.path()).await.unwrap();
+            let router1 = create_router(state1, WebSecurity::default());
+
+            // h1 < h2 case: "version-one" -> "version-two"
+            let (s1, _, b1) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/ov/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(
+                            &json!({ "alias": "same.txt", "content": "version-one" }),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s1, StatusCode::CREATED);
+            let r1: Value = serde_json::from_slice(&b1).unwrap();
+            h_v1 = r1["hash"].as_str().unwrap().to_owned();
+
+            // Sibling scope retains version-one with identical content hash (#176 isolation).
+            let (sk, _, _) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/sibling/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(
+                            &json!({ "alias": "same.txt", "content": "version-one" }),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sk, StatusCode::CREATED);
+
+            let (s2, _, b2) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/ov/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(
+                            &json!({ "alias": "same.txt", "content": "version-two" }),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s2, StatusCode::CREATED);
+            let r2: Value = serde_json::from_slice(&b2).unwrap();
+            h_v2 = r2["hash"].as_str().unwrap().to_owned();
+            assert!(h_v1 < h_v2, "expected h1 < h2 ({h_v1} vs {h_v2})");
+
+            let (sf, _, bf) = send_req(
+                &router1,
+                Request::builder()
+                    .uri("/scope/ov/file/same.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sf, StatusCode::OK);
+            assert_eq!(bf, b"version-two");
+
+            let (sh2, hh2, _) = send_req(
+                &router1,
+                Request::builder()
+                    .uri(format!("/scope/ov/hash/{h_v2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sh2, StatusCode::FOUND);
+            assert_eq!(hh2.get(header::LOCATION).unwrap(), "/scope/ov/file/same.txt");
+
+            // Superseded hash no longer resolves in ov, but still resolves in sibling scope.
+            let (sh1_old, _, _) = send_req(
+                &router1,
+                Request::builder()
+                    .uri(format!("/scope/ov/hash/{h_v1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sh1_old, StatusCode::NOT_FOUND);
+
+            // Reverse order h1 > h2: "version-two" -> "version-one"
+            let (sr1, _, _) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/ov-rev/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(
+                            &json!({ "alias": "same.txt", "content": "version-two" }),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sr1, StatusCode::CREATED);
+            let (sr2, _, _) = send_req(
+                &router1,
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/ov-rev/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(
+                            &json!({ "alias": "same.txt", "content": "version-one" }),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(sr2, StatusCode::CREATED);
+
+            let (srf, _, brf) = send_req(
+                &router1,
+                Request::builder()
+                    .uri("/scope/ov-rev/file/same.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(srf, StatusCode::OK);
+            assert_eq!(brf, b"version-one");
+
+            drop(router1);
+            drop(docs1);
+            drop(endpoint1);
+            fs_store1.shutdown().await.unwrap();
+        }
+
+        // Boot #2: full restart from disk confirms latest values persist cleanly for both orders.
+        let (state2, fs_store2, endpoint2, docs2) =
+            try_persistent_app_state(dir.path()).await.unwrap();
+        let router2 = create_router(state2, WebSecurity::default());
+
+        let (ov_status, _, ov_body) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/scope/ov/file/same.txt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(ov_status, StatusCode::OK);
+        assert_eq!(ov_body, b"version-two");
+
+        let (sh2_after, hh2_after, _) = send_req(
+            &router2,
+            Request::builder()
+                .uri(format!("/scope/ov/hash/{h_v2}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(sh2_after, StatusCode::FOUND);
+        assert_eq!(
+            hh2_after.get(header::LOCATION).unwrap(),
+            "/scope/ov/file/same.txt"
+        );
+
+        let (rev_status, _, rev_body) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/scope/ov-rev/file/same.txt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(rev_status, StatusCode::OK);
+        assert_eq!(rev_body, b"version-one");
+
+        let (sibling_status, _, sibling_body) = send_req(
+            &router2,
+            Request::builder()
+                .uri("/scope/sibling/file/same.txt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(sibling_status, StatusCode::OK);
+        assert_eq!(sibling_body, b"version-one");
+
+        drop(router2);
+        drop(docs2);
+        drop(endpoint2);
+        fs_store2.shutdown().await.unwrap();
+    }
+}

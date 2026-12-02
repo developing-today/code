@@ -716,7 +716,8 @@ impl DefaultHomeStore {
 
     /// Persist a `#176` scoped hash record, deduplicating raw content bytes by
     /// BLAKE3 digest in `dh_blobs_v1` while strictly isolating `(scope_id, hash)`
-    /// keys in `dh_scoped_hashes_v1`.
+    /// keys in `dh_scoped_hashes_v1` and atomically superseding any prior hash
+    /// bound to the same `(scope_id, alias)`.
     pub fn put_scoped_hash(
         &self,
         scope_id: &str,
@@ -739,6 +740,30 @@ impl DefaultHomeStore {
             let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
             let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
             let mut scoped = wtxn.open_table(DH_SCOPED_HASHES).map_err(redb_err)?;
+
+            let mut superseded_hashes = Vec::new();
+            {
+                let range = scoped.range((scope_id, "")..).map_err(redb_err)?;
+                for row in range {
+                    let (key, val) = row.map_err(redb_err)?;
+                    let (row_scope, row_hash) = key.value();
+                    if row_scope != scope_id {
+                        break;
+                    }
+                    if row_hash == hash_hex.as_str() {
+                        continue;
+                    }
+                    let existing: ScopedHashIndexEntry = serde_json::from_slice(val.value())?;
+                    if existing.alias == alias {
+                        superseded_hashes.push(row_hash.to_owned());
+                    }
+                }
+            }
+            for old_hash in &superseded_hashes {
+                scoped
+                    .remove((scope_id, old_hash.as_str()))
+                    .map_err(redb_err)?;
+            }
 
             blobs
                 .insert(digest.as_slice(), content.as_bytes())
@@ -3153,5 +3178,86 @@ mod tests {
             assert_eq!(journal.len().unwrap(), 7);
             assert!(journal.get(11).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn scoped_alias_overwrite_supersedes_prior_hash_in_both_lexicographic_orders_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        let h_v1: String;
+        let h_v2: String;
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            store.load_or_seed(sample_seed()).unwrap();
+
+            // Write version-one in both ov and sibling scope-keep to verify cross-scope isolation.
+            let (first, _) = store
+                .put_scoped_hash("ov", "same.txt", "version-one")
+                .unwrap();
+            let (keep, _) = store
+                .put_scoped_hash("scope-keep", "same.txt", "version-one")
+                .unwrap();
+            assert_eq!(first, keep);
+
+            // Overwrite same.txt with version-two where h1 < h2 (regression for stale BTreeMap order).
+            let (second, _) = store
+                .put_scoped_hash("ov", "same.txt", "version-two")
+                .unwrap();
+            assert!(
+                first < second,
+                "expected h1 < h2 for regression test ({first} vs {second})"
+            );
+            h_v1 = first;
+            h_v2 = second;
+
+            // Also verify reverse order h1 > h2 (version-two overwritten by version-one).
+            let (rev1, _) = store
+                .put_scoped_hash("ov-rev", "same.txt", "version-two")
+                .unwrap();
+            let (rev2, _) = store
+                .put_scoped_hash("ov-rev", "same.txt", "version-one")
+                .unwrap();
+            assert!(
+                rev1 > rev2,
+                "expected h1 > h2 for reverse-order test ({rev1} vs {rev2})"
+            );
+
+            // Idempotent re-write of identical content must retain the entry cleanly.
+            let (idem, _) = store
+                .put_scoped_hash("ov", "same.txt", "version-two")
+                .unwrap();
+            assert_eq!(idem, h_v2);
+
+            // Distinct alias in the same scope must remain intact.
+            store
+                .put_scoped_hash("ov", "other.txt", "unrelated-content")
+                .unwrap();
+        }
+
+        // Reopen from disk and verify durable state, journal integrity, and blob retention.
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.verify_journal().unwrap(), 8);
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+
+        let ov = &snap.scoped_hashes["ov"];
+        let same_entries: Vec<_> = ov.values().filter(|r| r.alias == "same.txt").collect();
+        assert_eq!(same_entries.len(), 1);
+        assert_eq!(same_entries[0].content, "version-two");
+        assert!(!ov.contains_key(&h_v1));
+        assert_eq!(ov[&h_v2].content, "version-two");
+        assert!(ov.values().any(|r| r.alias == "other.txt" && r.content == "unrelated-content"));
+
+        let ov_rev = &snap.scoped_hashes["ov-rev"];
+        let rev_entries: Vec<_> = ov_rev.values().filter(|r| r.alias == "same.txt").collect();
+        assert_eq!(rev_entries.len(), 1);
+        assert_eq!(rev_entries[0].content, "version-one");
+        assert!(!ov_rev.contains_key(&h_v2));
+        assert_eq!(ov_rev[&h_v1].content, "version-one");
+
+        // Sibling scope still retains version-one untouched (#176 isolation).
+        let keep = &snap.scoped_hashes["scope-keep"];
+        assert_eq!(keep[&h_v1].alias, "same.txt");
+        assert_eq!(keep[&h_v1].content, "version-one");
     }
 }
