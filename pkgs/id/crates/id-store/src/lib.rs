@@ -37,6 +37,7 @@ pub use id_core::stream_record;
 
 pub mod admission;
 pub mod array_query;
+pub mod bucket_broker;
 pub mod bucket_locator;
 pub mod chain;
 pub mod chat;
