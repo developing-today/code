@@ -289,6 +289,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/peers`                                  | GET       | Discovered peers (auto-refreshes)                       |
 | `/blocks`                                 | GET       | Operator block-list page                                |
 | `/talk/threads`                           | GET, POST | A group's thread view page; sends a step (#7849)        |
+| `/talk/threads/accept`                    | POST      | Accept a proposal from the threads page (#7849)         |
 | `/groups`                                 | GET       | Groups page                                             |
 | `/edit/{*name}`                           | GET       | Editor/viewer for a file by name (wildcard)             |
 | `/hash/{hash}`                            | GET       | Redirect from a content hash to its named file          |
@@ -297,35 +298,36 @@ program-only router (one listener pinned to one world) registers 10 more.
 
 ### HTTP API and partials
 
-| Route                    | Method    | Description                                               |
-| ------------------------ | --------- | --------------------------------------------------------- |
-| `/api/files`             | GET       | File list (HTML partial)                                  |
-| `/api/home/feed`         | GET       | Home feed partial                                         |
-| `/api/peers`             | GET       | Peers partial                                             |
-| `/api/blocks`            | GET, POST | List blocks / create a block                              |
-| `/api/blocks/remove`     | POST      | Remove a block                                            |
-| `/api/talk/threads`      | GET, POST | A group's thread lines / sign a step (#7849)              |
-| `/api/save`              | POST      | Save file content                                         |
-| `/api/new`               | POST      | Create new file                                           |
-| `/api/rename`            | POST      | Rename file (with optional archive)                       |
-| `/api/copy`              | POST      | Copy file to new name                                     |
-| `/api/files/send`        | POST      | Send file to another server (server-side transfer, #5346) |
-| `/api/download`          | POST      | Download file content                                     |
-| `/api/delete`            | POST      | Soft-delete file                                          |
-| `/api/restore`           | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
-| `/api/hard-delete`       | POST      | Permanently delete file                                   |
-| `/api/upload`            | POST      | Image upload (multipart, route-scoped body limit)         |
-| `/api/images`            | GET       | Image listing, paged                                      |
-| `/api/tags`              | GET       | Get tags for a file                                       |
-| `/api/tags`              | POST      | Set a tag                                                 |
-| `/api/tags`              | DELETE    | Delete a tag                                              |
-| `/api/tags/search`       | GET       | Search tags                                               |
-| `/api/identity/register` | POST      | Register a web client identity                            |
-| `/api/identity/me`       | GET       | The current identity                                      |
-| `/api/identity/name`     | POST      | Update the identity display name                          |
-| `/api/seitan/invite`     | POST      | Seitan admission: create an invite                        |
-| `/api/seitan/admit`      | POST      | Seitan admission: admit with an invite                    |
-| `/assets/{*path}`        | GET       | Static assets                                             |
+| Route                      | Method    | Description                                               |
+| -------------------------- | --------- | --------------------------------------------------------- |
+| `/api/files`               | GET       | File list (HTML partial)                                  |
+| `/api/home/feed`           | GET       | Home feed partial                                         |
+| `/api/peers`               | GET       | Peers partial                                             |
+| `/api/blocks`              | GET, POST | List blocks / create a block                              |
+| `/api/blocks/remove`       | POST      | Remove a block                                            |
+| `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)              |
+| `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                 |
+| `/api/save`                | POST      | Save file content                                         |
+| `/api/new`                 | POST      | Create new file                                           |
+| `/api/rename`              | POST      | Rename file (with optional archive)                       |
+| `/api/copy`                | POST      | Copy file to new name                                     |
+| `/api/files/send`          | POST      | Send file to another server (server-side transfer, #5346) |
+| `/api/download`            | POST      | Download file content                                     |
+| `/api/delete`              | POST      | Soft-delete file                                          |
+| `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
+| `/api/hard-delete`         | POST      | Permanently delete file                                   |
+| `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
+| `/api/images`              | GET       | Image listing, paged                                      |
+| `/api/tags`                | GET       | Get tags for a file                                       |
+| `/api/tags`                | POST      | Set a tag                                                 |
+| `/api/tags`                | DELETE    | Delete a tag                                              |
+| `/api/tags/search`         | GET       | Search tags                                               |
+| `/api/identity/register`   | POST      | Register a web client identity                            |
+| `/api/identity/me`         | GET       | The current identity                                      |
+| `/api/identity/name`       | POST      | Update the identity display name                          |
+| `/api/seitan/invite`       | POST      | Seitan admission: create an invite                        |
+| `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                    |
+| `/assets/{*path}`          | GET       | Static assets                                             |
 
 ### World bridge
 

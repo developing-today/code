@@ -39,7 +39,7 @@ use crate::commands::group::hex;
 use id_core::id_shape::{ContentId, Id};
 use id_events::local_events::{LocalEvents, TalkEntry};
 use id_groups::groups::log::hash_from_hex;
-use id_store::thread_text::{ThreadCommand, format_command, parse_command};
+use id_store::thread_text::{ThreadCommand, parse_command};
 
 /// Parses a post ID as `--reply-to` and `--supersedes` take it.
 fn post_id(text: &str) -> Result<ContentId> {
@@ -184,42 +184,24 @@ fn accept_step(
 ) -> Result<()> {
     let group = hash_from_hex(group)?;
     let command = parse_command(&format!("accept {}", word(proposal, "proposal")?))?;
-    let line = format_command(&command)?;
     let ThreadCommand::Accept { proposal } = command else {
         bail!("accept names no proposal");
     };
-    let view = events.thread_view(group)?;
-    let record = view
-        .proposals
+    let parents = parents
         .iter()
-        .find(|record| record.id == proposal)
-        .ok_or_else(|| {
-            anyhow!(
-                "no proposal {} in the group's threads that this node can see",
-                proposal.to_hex()
-            )
-        })?;
-    let note = record.proposal.object.object_id;
-    let matches_proposal = record.proposal.content.verify_blob(content).is_ok();
-    let parents = if parents.is_empty() {
-        vec![record.proposal.base]
-    } else {
-        parents
-            .iter()
-            .map(|parent| hash_from_hex(parent))
-            .collect::<Result<Vec<Hash>>>()?
-    };
-    let revision = events.accept_proposal(note, media_type, content, &parents, Some(proposal))?;
+        .map(|parent| hash_from_hex(parent))
+        .collect::<Result<Vec<Hash>>>()?;
+    let accepted = events.accept_thread_proposal(group, proposal, media_type, content, &parents)?;
     print_action(
         json,
         "accept",
         vec![
             ("group", json!(group.to_hex())),
             ("proposal", json!(proposal.to_hex())),
-            ("note", json!(note.to_hex())),
-            ("revision", json!(revision.to_hex())),
-            ("matches_proposal", json!(matches_proposal)),
-            ("line", json!(line)),
+            ("note", json!(accepted.note.to_hex())),
+            ("revision", json!(accepted.revision.to_hex())),
+            ("matches_proposal", json!(accepted.matches_proposal)),
+            ("line", json!(accepted.line)),
         ],
     );
     Ok(())
