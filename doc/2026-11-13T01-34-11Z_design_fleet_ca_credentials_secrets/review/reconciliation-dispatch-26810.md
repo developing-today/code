@@ -40,6 +40,18 @@ not claimed by that content review.
 | `experiments/reconciliation_contract.py` | `9fae9b7e2dce22e11170f63b55d169471dca93ed0468b9cadcebb3b9815956f4` |
 | `planning/plans/fleet-reconciliation-9159.md` | `abae0ca5cf767b71f35ccc6ef0654752ccaf8e5a88b83ead9fd7d09c97a1274b` |
 
+## Parent scope audit and final strict-CLI correction
+
+Parent's independent Summit reviewer `ses_e5dc983fd95ffe4OYeIFSuSOqw` found no
+substantive design/plan contradiction, but reproduced undeclared argparse prefix
+acceptance (`--ch`, `--chec`). Fixed with explicit `allow_abbrev=False`. Fresh
+negative checks unknown flag, stray positional, `--check=yes`, `--ch`, `--chec`, and
+missing `--check` all exit 2; intended `--check` still returns 864/256/24/198/85.
+Current checker SHA-256 after that one-line correction:
+`b2c195f398a83236779e1026039e672079db8b549367e9f869bc822d3c70565b`.
+The earlier checker digest above remains the pre-correction review witness, not a
+claim that its parser was strict enough. Parent obtains targeted final re-review.
+
 The plan later gains only numeric publication/progress receipts. Reviewed original
 `designs/reconciliation.md`, `designs/secrets.md` and old global mappings/rulings are
 unchanged. See `evidence/dispatch-26810.md` for exact verification limits and external

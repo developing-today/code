@@ -188,7 +188,7 @@ def check_artifacts(root):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
     parser.parse_args()  # strict parse before even resolving/reading artifacts
     root = Path(__file__).resolve().parent.parent

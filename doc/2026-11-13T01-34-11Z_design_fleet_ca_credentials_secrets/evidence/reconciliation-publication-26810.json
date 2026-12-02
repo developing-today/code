@@ -1,0 +1,51 @@
+{
+  "schema": "fleet-reconciliation-scoped-publication/v1",
+  "dispatch": 26810,
+  "tracking_issue": 18358,
+  "native_parent": 9159,
+  "program": 9155,
+  "existing_draft_pr": 9245,
+  "design_commit": "fc6f7b7ccf0b2b85774e43b6f13ca857a9796ec1",
+  "observed_at": "2026-12-02T11:22:23Z",
+  "publication_status": "eleven-native-children-with-live-queue-coverage",
+  "global_manifest_status": "not-final-not-approved-unchanged",
+  "queue": "repo-health-code-pilot",
+  "queue_kind": "feature_slice",
+  "queue_dedupe_template": "repo-health:v1:slice:developing-today/code:issue:{issue}:slice-1",
+  "queue_budget_minutes": 90,
+  "queue_requirements": {},
+  "queue_publisher": "summit-rec-publisher-26810",
+  "lane": "dispatch-26810",
+  "dependency_registration": "Publisher explicitly claimed only its newly-created queued tasks by ID to register every hard prerequisite, then blocked/released the claim. No implementation, takeover, force or owner-answer gate.",
+  "readback_checks": [
+    "GET /issues/9159/sub_issues contains all eleven exact numeric children",
+    "GET /issues/{issue}/dependencies/blocked_by equals hard_dependencies for every row",
+    "repo-queue show {task} --json task id, pilot queue, dedupe and payload.issue.number/kind match",
+    "All dependent tasks blocked_deps contain every native hard prerequisite, not just the first",
+    "Dependent tasks status=blocked, worker_id=null, lease_until=null",
+    "Task1 status=queued; no terminal task is used as coverage"
+  ],
+  "dependency_recheck_seconds": 900,
+  "dependency_max_ttl_seconds": 604800,
+  "limits": [
+    "Publication/enqueue/claim/block is not atomic; each transition was independently read back",
+    "Broker dependency TTL may expire; workers must revalidate all native blockers before code",
+    "Native dependency links and task coverage are publication evidence, not implementation completion",
+    "90-minute feature_slice packet validates with a nonstandard-timebox warning; never retyped small_fix",
+    "Initial scratch publisher stopped on absent PTY OPENCODE_SESSION_ID before dependency claim; resumed idempotently with this actual session ID, no duplicate issues/tasks"
+  ],
+  "native_children_readback": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365, 18369, 18370, 18373],
+  "rows": [
+    {"step": 1, "proposal": "REC-01a", "issue": 18363, "database_id": 6743411219, "task": 26812, "status": "queued", "hard_dependencies": [], "native_blocked_by": [], "broker_blocked_by": []},
+    {"step": 2, "proposal": "REC-01b", "issue": 18366, "database_id": 6743440656, "task": 26813, "status": "blocked", "hard_dependencies": [18363], "native_blocked_by": [18363], "broker_blocked_by": [18363]},
+    {"step": 3, "proposal": "REC-02", "issue": 18372, "database_id": 6743440789, "task": 26814, "status": "blocked", "hard_dependencies": [18363], "native_blocked_by": [18363], "broker_blocked_by": [18363]},
+    {"step": 4, "proposal": "REC-03", "issue": 18364, "database_id": 6743440620, "task": 26815, "status": "blocked", "hard_dependencies": [18363], "native_blocked_by": [18363], "broker_blocked_by": [18363]},
+    {"step": 5, "proposal": "REC-04", "issue": 18368, "database_id": 6743440695, "task": 26816, "status": "blocked", "hard_dependencies": [18363], "native_blocked_by": [18363], "broker_blocked_by": [18363]},
+    {"step": 6, "proposal": "REC-06", "issue": 18367, "database_id": 6743440673, "task": 26817, "status": "blocked", "hard_dependencies": [18363], "native_blocked_by": [18363], "broker_blocked_by": [18363]},
+    {"step": 7, "proposal": "REC-05a", "issue": 18371, "database_id": 6743440774, "task": 26818, "status": "blocked", "hard_dependencies": [18363, 18364, 18368], "native_blocked_by": [18363, 18364, 18368], "broker_blocked_by": [18363, 18364, 18368]},
+    {"step": 8, "proposal": "REC-05b", "issue": 18365, "database_id": 6743440644, "task": 26819, "status": "blocked", "hard_dependencies": [18363, 18366, 18372, 18364, 18368, 18367, 18371], "native_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371], "broker_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371]},
+    {"step": 9, "proposal": "REC-07a", "issue": 18369, "database_id": 6743440709, "task": 26820, "status": "blocked", "hard_dependencies": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365], "native_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365], "broker_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365]},
+    {"step": 10, "proposal": "REC-07b", "issue": 18370, "database_id": 6743440758, "task": 26821, "status": "blocked", "hard_dependencies": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365, 18369], "native_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365, 18369], "broker_blocked_by": [18363, 18366, 18372, 18364, 18368, 18367, 18371, 18365, 18369]},
+    {"step": 11, "proposal": "REC-08-report", "issue": 18373, "database_id": 6743440974, "task": 26822, "status": "blocked", "hard_dependencies": [18363, 18368, 18369], "native_blocked_by": [18363, 18368, 18369], "broker_blocked_by": [18363, 18368, 18369]}
+  ]
+}

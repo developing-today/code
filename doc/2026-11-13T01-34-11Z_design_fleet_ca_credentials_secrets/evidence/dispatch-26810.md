@@ -64,7 +64,9 @@ and refuses implicit reuse of dual_put/value_anchor as protected reconciliation.
   → 864 merge/clock cases, 256 visibility cases, 24 finite reducer/retry/history
   cases, 198 duplicate projection deliveries, 85 artifact IDs; all assertions pass.
 - Strict parser negative checks: unknown flag, stray positional, `--check=yes`,
-  and missing required `--check` each exit 2 before artifact reads/work.
+  undeclared abbreviations `--ch`/`--chec`, and missing required `--check` each exit 2
+  before artifact reads/work. Parent's independent Summit audit found argparse's
+  default abbreviation behavior; fixed explicitly with `allow_abbrev=False`.
 - These are a finite model, allowlist shape checks and artifact-ID checks only;
   **not** full JSON Schema validation, Rust execution, authenticated encryption,
   real crash/fsync recovery, adapter guard tests, backup restoration or production
@@ -72,8 +74,46 @@ and refuses implicit reuse of dual_put/value_anchor as protected reconciliation.
 
 ## Publication receipts
 
-Pending review and numeric/native-parent/queue readback in this same dispatch.
-No final 157-proposal/global enriched manifest is emitted or approved.
+Published eleven self-contained implementation issues, each native-parented under
+#9159 with all hard dependencies realized through GitHub's blocked_by API. Exact
+numeric/queue graph is in `reconciliation-publication-26810.json` and the plan table.
+
+| Step | Issue | Queue task | Readback status |
+|---|---|---|---|
+| 1 contracts/ports | #18363 | 26812 | queued |
+| 2 inventory/base | #18366 | 26813 | blocked on step1 |
+| 3 planner | #18372 | 26814 | blocked on step1 |
+| 4 guards/receipts | #18364 | 26815 | blocked on step1 |
+| 5 encrypted journal/outbox | #18368 | 26816 | blocked on step1 |
+| 6 deletion classifier | #18367 | 26817 | blocked on step1 |
+| 7 mirrored history/backfill | #18371 | 26818 | blocked on 1,4,5 |
+| 8 native-safe create/update/retire | #18365 | 26819 | blocked on 1–7 |
+| 9 executor/checkpoints | #18369 | 26820 | blocked on 1–8 |
+| 10 backup/replay/restore | #18370 | 26821 | blocked on 1–9 |
+| 11 ledger/report/summary | #18373 | 26822 | blocked on 1,5,9 |
+
+All are actual `feature_slice` tasks in the pilot queue, not small_fix packets or
+terminal triage receipts. Publisher deliberately claimed only these newly-created
+child tasks by ID to register dependency blocks, then released claims through block;
+no implementation was started. Every native edge and task ID/issue/dedupe/status was
+read back; broker blocked_deps contains **all** hard prerequisites. Dependency TTL is
+bounded; workers recheck native blockers before code. The first scratch publisher
+hit missing PTY session environment before dependency claim; idempotent restart used
+the actual session ID with no duplicate task/issue. 90-minute feature_slice packets
+validate with a nonstandard-timebox warning; their kind is not misrepresented.
+
+No duplicate schedule ticket: #17142 owns multi-source init/cadence; no duplicate
+put ticket: #17143 is shipped prior art. #9159 itself remains domain orchestration,
+not a new duplicate epic. No final 157-proposal/global enriched manifest is emitted
+or approved.
+
+Additional local checks: `research_workflow.py check --repo-root .` → `ok: true`;
+changed-file relative Markdown links 31/31 valid; JSON syntax passes; old independent
+review's four hashes still match; `git diff --check` initial→reviewed head passes.
+`fleet gh pr checks 9245` reports only external `Proof` skipping, not a basic-tier or
+full-suite pass. Local `.github/workflows/proxy-port-fallbacks.yml` declares the
+basic PR trigger, but no such check was reported on this draft; coverage is not
+assumed or represented as green. No merge/readiness promotion is performed.
 
 ## Remaining programme scope
 

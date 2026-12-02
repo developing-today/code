@@ -238,5 +238,30 @@ blanket prerequisite or production permission.
 
 ## Delivery table
 
-Numeric issue/native-parent/queue readback receipts are added here after publication.
-A proposal ID, enqueue acknowledgement or closed task is not live coverage.
+All eleven are native sub-issues of [#9159](https://github.com/developing-today/code/issues/9159).
+Every hard Requires edge was realized through GitHub's dependencies API and every
+corresponding broker issue block was read back. Queue is `repo-health-code-pilot`,
+kind `feature_slice`, exact dedupe `repo-health:v1:slice:developing-today/code:issue:<N>:slice-1`.
+Readbacks observed 2026-12-02 11:19–11:22 UTC; statuses may later change normally.
+
+| Step | Proposal slice | Native issue | Live task | Readback |
+|---|---|---|---|---|
+| 1 | REC-01a contracts/ports | [#18363](https://github.com/developing-today/code/issues/18363) | 26812 | queued; no hard prerequisite |
+| 2 | REC-01b inventory/base | [#18366](https://github.com/developing-today/code/issues/18366) | 26813 | blocked on 1 |
+| 3 | REC-02 planner | [#18372](https://github.com/developing-today/code/issues/18372) | 26814 | blocked on 1 |
+| 4 | REC-03 guards/receipts | [#18364](https://github.com/developing-today/code/issues/18364) | 26815 | blocked on 1 |
+| 5 | REC-04 journal/outbox | [#18368](https://github.com/developing-today/code/issues/18368) | 26816 | blocked on 1 |
+| 6 | REC-06 deletion | [#18367](https://github.com/developing-today/code/issues/18367) | 26817 | blocked on 1 |
+| 7 | REC-05a history | [#18371](https://github.com/developing-today/code/issues/18371) | 26818 | blocked on 1,4,5 |
+| 8 | REC-05b native-safe effects | [#18365](https://github.com/developing-today/code/issues/18365) | 26819 | blocked on 1–7 |
+| 9 | REC-07a executor | [#18369](https://github.com/developing-today/code/issues/18369) | 26820 | blocked on 1–8 |
+| 10 | REC-07b replay/restore | [#18370](https://github.com/developing-today/code/issues/18370) | 26821 | blocked on 1–9 |
+| 11 | REC-08 ledger/report | [#18373](https://github.com/developing-today/code/issues/18373) | 26822 | blocked on 1,5,9 |
+
+[Structured publication receipt](../../doc/2026-11-13T01-34-11Z_design_fleet_ca_credentials_secrets/evidence/reconciliation-publication-26810.json).
+Issues pin reviewed design commit `fc6f7b7ccf0b2b85774e43b6f13ca857a9796ec1`.
+No duplicate scheduling issue: #17142 remains the runner/cadence owner. A proposal
+ID, enqueue acknowledgement or terminal task was never counted as live coverage.
+Dependency registration used explicit by-ID claims of these newly published tasks
+only, then blocked/released every dependent claim; implementation was not started.
+Native blockers must be revalidated on later dispatch even if a broker TTL expires.
