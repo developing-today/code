@@ -121,11 +121,10 @@ class TestTursoTransport(unittest.TestCase):
         urlopen.assert_not_called()
         run.assert_called_once()
         argv = run.call_args.args[0]
-        self.assertEqual(argv[0], "curl")
-        self.assertIn("-K", argv)
-        self.assertIn("-", argv)
+        self.assertEqual(argv, ["curl", "--config", "-"])
         self.assertNotIn(token, " ".join(argv))
-        self.assertIn(f'Authorization: Bearer {token}', run.call_args.kwargs["input"])
+        self.assertIn(f'header = "Authorization: Bearer {token}"', run.call_args.kwargs["input"])
+        self.assertIn('url = "https://d1-gateway.example/db/fleet-queue/v2/pipeline"', run.call_args.kwargs["input"])
 
 
 def issue_event(event_id: int, number: int) -> dict:
