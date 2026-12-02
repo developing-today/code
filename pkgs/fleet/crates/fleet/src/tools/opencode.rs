@@ -963,7 +963,11 @@ mod tests {
                 "text, image, video, video-get, decisions",
             ),
             ("media", &["get", "ABC"][..], "64 lowercase hex"),
-            ("media", &["get", "A".repeat(64).as_str()][..], "64 lowercase hex"),
+            (
+                "media",
+                &["get", "A".repeat(64).as_str()][..],
+                "64 lowercase hex",
+            ),
             (
                 "media",
                 &["put", "x"][..],
