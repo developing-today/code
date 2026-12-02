@@ -231,6 +231,40 @@ test("partial snapshot cannot prove absence", () => {
   expect(r.eligibility[0]!.boardCheck).toBe("unavailable");
 });
 
+test("snapshot timestamps are judged against runAt, not the wall clock", () => {
+  const ahead = board([card(`${CODE}8843`)], { generatedAt: "2026-12-02T13:00:00.000Z" });
+  const r = auditDesignRegister(input([candidate(8843)], { board: ahead }));
+  expect(r.status).toBe("incomplete");
+  expect(r.gaps.map((g) => g.detail)).toEqual(["Project #4 snapshot is malformed"]);
+  expect(r.boardGeneratedAt).toBeNull();
+  const old = auditDesignRegister(
+    input([candidate(8843)], {
+      runAt: "2020-01-01T00:10:00.000Z",
+      board: board([card(`${CODE}8843`)], { generatedAt: "2020-01-01T00:05:00.000Z" }),
+    }),
+  );
+  expect(old.status).toBe("clean");
+  expect(old.boardGeneratedAt).toBe("2020-01-01T00:05:00.000Z");
+});
+
+test("an unread backlink entry is a gap, not a backlink finding", () => {
+  const c = candidate(8844);
+  const unread = auditDesignRegister(input([c], { docBacklinks: {} }));
+  expect(unread.status).toBe("incomplete");
+  expect(unread.findings).toEqual([]);
+  expect(unread.gaps).toEqual([
+    {
+      source: "docs",
+      kind: "unavailable",
+      detail: "Backlinks unread for doc/2026-11-01_design_8844.md",
+      evidence: [c.url],
+    },
+  ]);
+  const two = candidate(8845, { docLinks: ["doc/a.md", "doc/b.md"] });
+  const covered = auditDesignRegister(input([two], { docBacklinks: { "doc/a.md": [two.url] } }));
+  expect(covered.status).toBe("clean");
+});
+
 test("incomplete inputs never produce a clean bill of health", () => {
   const cases: Partial<RegisterAuditInput>[] = [
     { candidatesComplete: false },
@@ -241,8 +275,16 @@ test("incomplete inputs never produce a clean bill of health", () => {
   for (const extra of cases) expect(auditDesignRegister(input([candidate(8839)], extra)).status).toBe("incomplete");
   const unreadable = auditDesignRegister(input([candidate(8840, { readable: false })]));
   expect(unreadable.status).toBe("incomplete");
-  expect(unreadable.counts).toMatchObject({ candidates: 1, checked: 0 });
+  expect(unreadable.counts).toMatchObject({ candidates: 1, checked: 0, boardEligible: 1 });
   expect(unreadable.findings).toEqual([]);
+  expect(unreadable.eligibility).toEqual([
+    {
+      issueUrl: `${CODE}8840`,
+      boardEligible: true,
+      reason: "developing-today/code issues can be placed on org Project #4",
+      boardCheck: "unavailable",
+    },
+  ]);
 });
 
 test("rerunning the same input is idempotent with stable keys", () => {

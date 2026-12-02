@@ -39,8 +39,10 @@ Each line names the schema field it fills.
      parent to make the register tidy.
 5. **Exception record (`exception`), cross-epic members only.** Add one
    line to the "Linking exceptions" paragraph of the #8986 body naming the
-   issue, its native parent and the reason. Add the same row to the
-   exception ledger in the next ledger or audit pass.
+   issue, its native parent and the reason. Add a matching line to the
+   native parent's body naming the issue, #8986 and the same reason, as
+   #8988's body does for #8833. Add the same row to the exception ledger
+   in the next ledger or audit pass.
 6. **Board (`board_eligible`, `board_expected`).**
    - Eligible: the issue lives in a repository that Project #4 can hold
      (today every member is in `developing-today/code`). An issue in a
@@ -126,15 +128,15 @@ No repair item is needed.
 
 ### #8833, cross-epic exception path
 
-| Step                | Finding                                                                                                                      | Result   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------- |
-| 1. One home         | #8833 is the only tracking issue for the cold-store backup design.                                                           | Pass     |
-| 2. Source link      | The body links `doc/living/cold-store-backup.md` and `doc/living/cold-store-r2-layout-design-2026-10-25.md`, both on `main`. | Pass     |
-| 3. Labels           | `design`, `epic/design-register`, `epic/storage`, plus `kind/design`.                                                        | Pass     |
-| 4. Native parent    | #8988 (the storage epic). Kept as is: the design belongs natively to storage.                                                | Pass     |
-| 5. Exception record | #8986's "Linking exceptions" line names #8833 and its storage-epic parent, and the slice 1 ledger has its cross-epic row.    | Pass     |
-| 6. Board            | Eligible and expected, as for #8820. Project #4 membership not read.                                                         | Expected |
-| 7. Body checklist   | `- [ ] #8833` is on the #8986 checklist.                                                                                     | Pass     |
+| Step                | Finding                                                                                                                                                           | Result   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1. One home         | #8833 is the only tracking issue for the cold-store backup design.                                                                                                | Pass     |
+| 2. Source link      | The body links `doc/living/cold-store-backup.md` and `doc/living/cold-store-r2-layout-design-2026-10-25.md`, both on `main`.                                      | Pass     |
+| 3. Labels           | `design`, `epic/design-register`, `epic/storage`, plus `kind/design`.                                                                                             | Pass     |
+| 4. Native parent    | #8988 (the storage epic). Kept as is: the design belongs natively to storage.                                                                                     | Pass     |
+| 5. Exception record | #8986's "Linking exceptions" line names #8833 and its storage-epic parent, #8988's body records the cross-listing, and the slice 1 ledger has its cross-epic row. | Pass     |
+| 6. Board            | Eligible and expected, as for #8820. Project #4 membership not read.                                                                                              | Expected |
+| 7. Body checklist   | `- [ ] #8833` is on the #8986 checklist.                                                                                                                          | Pass     |
 
 No repair item is needed, and no second tracking home was created: #8833
 stays under #8988 and appears on #8986 only through its checklist line and
@@ -150,4 +152,5 @@ reads the board snapshot and reports a missing or stale snapshot as
 - r1 (2026-12-02): Intake checklist, repair-item format and invariant keys,
   and the #8820 / #8833 dry-run (#8986 slice 2).
 - r2 (2026-12-02): Added `backlink-missing`, widened `exception-gap` to both
-  surfaces, and linked the slice 3 audit oracle.
+  surfaces (intake step 5 now records the native parent too), and linked
+  the slice 3 audit oracle.

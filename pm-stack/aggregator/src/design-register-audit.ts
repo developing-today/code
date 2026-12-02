@@ -7,7 +7,7 @@
 // **unavailable** and **stale** inputs are run-level gaps that make the run
 // `incomplete`. An unreadable, partial, stale or unfilterable input never
 // yields `clean`, and never turns into a false missing-board finding.
-import { boardFilter, isBoardSnapshot, type BoardSnapshot } from "./design-boards.ts";
+import { boardFilter, isBoardSnapshotAt, type BoardSnapshot } from "./design-boards.ts";
 
 export const REGISTER_EPIC_URL = "https://github.com/developing-today/code/issues/8986";
 export const REGISTER_VIEW = "Design Register";
@@ -68,7 +68,8 @@ export interface RegisterAuditInput {
   candidatesComplete: boolean;
   /** Committed doc paths on main, or null when the tree could not be read. */
   committedDocs: string[] | null;
-  /** Doc path → issue URLs the doc links to, or null when docs could not be read. */
+  /** Doc path → issue URLs the doc links to, or null when docs could not be read.
+   * A committed linked path with no entry counts as unread; `[]` means read, no links. */
   docBacklinks: Record<string, string[]> | null;
   exceptions: RegisterException[];
   /** Cached Project #4 snapshot, or null when none was available. */
@@ -132,7 +133,7 @@ type BoardState =
 
 function boardState(input: RegisterAuditInput, gaps: RunGap[]): BoardState {
   const board = input.board;
-  if (!board || !isBoardSnapshot(board)) {
+  if (!board || !isBoardSnapshotAt(board, Date.parse(input.runAt))) {
     gaps.push({
       source: "board",
       kind: "unavailable",
@@ -202,13 +203,20 @@ export function auditDesignRegister(input: RegisterAuditInput): RegisterAuditRep
   const committed = input.committedDocs ? new Set(input.committedDocs) : null;
   const eligibleRepos = new Set(input.boardEligibleRepos.map((r) => r.toLowerCase()));
   const readable = input.candidates.filter((c) => c.readable);
-  const eligibility: EligibilityRecord[] = [];
+  const eligibility = new Map<RegisterCandidate, EligibilityRecord>();
   let exceptionsApplied = 0;
 
-  for (const c of input.candidates) {
-    if (!c.readable)
-      gaps.push({ source: "issue", kind: "unavailable", detail: `${shortRef(c)} unreadable`, evidence: [c.url] });
-  }
+  const eligibilityOf = (c: RegisterCandidate, check: () => BoardCheck): EligibilityRecord => {
+    const eligible = eligibleRepos.has(c.repo.toLowerCase());
+    return {
+      issueUrl: c.url,
+      boardEligible: eligible,
+      reason: eligible
+        ? `${c.repo} issues can be placed on org Project #4`
+        : `${c.repo} is outside the org; its issues cannot be placed on Project #4`,
+      boardCheck: eligible ? check() : "not-eligible",
+    };
+  };
 
   // duplicate-home: two open issues claim the same canonical doc.
   const homes = new Map<string, RegisterCandidate[]>();
@@ -247,7 +255,17 @@ export function auditDesignRegister(input: RegisterAuditInput): RegisterAuditRep
           evidence: [c.url, ...absent.map(docUrl)],
         });
       const present = c.docLinks.filter((p) => committed.has(p));
-      if (present.length && input.docBacklinks && !present.some((p) => input.docBacklinks![p]?.includes(c.url)))
+      const backlinks = input.docBacklinks;
+      const read = backlinks ? present.filter((p) => Array.isArray(backlinks[p])) : [];
+      const linksBack = read.some((p) => backlinks![p]!.includes(c.url));
+      if (backlinks && !linksBack && read.length < present.length)
+        gaps.push({
+          source: "docs",
+          kind: "unavailable",
+          detail: `Backlinks unread for ${present.filter((p) => !read.includes(p)).join(", ")}`,
+          evidence: [c.url],
+        });
+      else if (present.length && backlinks && !linksBack)
         add(c, {
           invariant: "backlink-missing",
           kind: "missing",
@@ -322,13 +340,19 @@ export function auditDesignRegister(input: RegisterAuditInput): RegisterAuditRep
       });
 
     // Board mirror, only for issues that can be placed on Project #4.
-    const eligible = eligibleRepos.has(c.repo.toLowerCase());
-    let check: BoardCheck;
-    if (!eligible) check = "not-eligible";
-    else if (!board.usable) check = board.check;
-    else if (board.inView.has(c.url)) check = "member";
-    else if (board.onBoard.has(c.url)) check = "outside-view";
-    else check = board.complete ? "missing" : "unavailable";
+    const record = eligibilityOf(c, () =>
+      !board.usable
+        ? board.check
+        : board.inView.has(c.url)
+          ? "member"
+          : board.onBoard.has(c.url)
+            ? "outside-view"
+            : board.complete
+              ? "missing"
+              : "unavailable",
+    );
+    eligibility.set(c, record);
+    const check = record.boardCheck;
     if (check === "missing" || check === "outside-view")
       add(c, {
         invariant: "mirror-gap",
@@ -337,32 +361,35 @@ export function auditDesignRegister(input: RegisterAuditInput): RegisterAuditRep
         observed: check === "missing" ? "not on Project #4" : "on Project #4 but outside the view's filter",
         evidence: [c.url, input.board!.url],
       });
-    eligibility.push({
-      issueUrl: c.url,
-      boardEligible: eligible,
-      reason: eligible
-        ? `${c.repo} issues can be placed on org Project #4`
-        : `${c.repo} is outside the org; its issues cannot be placed on Project #4`,
-      boardCheck: check,
-    });
   }
+  for (const c of input.candidates)
+    if (!c.readable) {
+      gaps.push({ source: "issue", kind: "unavailable", detail: `${shortRef(c)} unreadable`, evidence: [c.url] });
+      eligibility.set(
+        c,
+        eligibilityOf(c, () => "unavailable"),
+      );
+    }
 
   const sorted = [...findings.values()].sort((a, b) => a.key.localeCompare(b.key));
+  const decisions = input.candidates.map((c) => eligibility.get(c)!);
+  const generatedAt =
+    input.board && isBoardSnapshotAt(input.board, Date.parse(input.runAt)) ? input.board.generatedAt : null;
   return {
     status: gaps.length ? "incomplete" : sorted.length ? "findings" : "clean",
     runAt: input.runAt,
     scope: input.scope,
-    boardGeneratedAt: input.board && isBoardSnapshot(input.board) ? input.board.generatedAt : null,
+    boardGeneratedAt: generatedAt,
     counts: {
       candidates: input.candidates.length,
       checked: readable.length,
-      boardEligible: eligibility.filter((e) => e.boardEligible).length,
-      notBoardEligible: eligibility.filter((e) => !e.boardEligible).length,
+      boardEligible: decisions.filter((e) => e.boardEligible).length,
+      notBoardEligible: decisions.filter((e) => !e.boardEligible).length,
       exceptionsApplied,
       findings: sorted.length,
     },
     gaps,
     findings: sorted,
-    eligibility,
+    eligibility: decisions,
   };
 }
