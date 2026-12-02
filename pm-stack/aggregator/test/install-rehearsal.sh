@@ -3,47 +3,62 @@
 # touch a live service or require credentials, then install with an
 # isolated HOME and assert the checkout/state layout.
 set -euo pipefail
+unset CLOUDFLARE_ACCOUNT_ID
+# The temporary checkout and installer must not inherit a caller-selected
+# repository, index, or config file; otherwise Git commands can escape the
+# rehearsal tree or run caller hooks.
+while IFS= read -r git_var; do unset "$git_var"; done < <(compgen -e | sed -n '/^GIT_/p')
 
 PKG="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="${TMPDIR:-${XDG_RUNTIME_DIR:-/tmp}}"
 if [[ ! -d $TMP_ROOT || ! -w $TMP_ROOT ]]; then TMP_ROOT=/tmp; fi
 TMP="$(mktemp -d "${TMP_ROOT%/}/pm-aggregator-install.XXXXXX")"
-# The legacy-store seed below writes through the INSTALL_SRC symlink
-# into the real package dir, so a pre-existing real store is copied
-# aside first and restored on every exit path (Codex P1 on PR #8765):
-# the rehearsal must never truncate or lose the checkout's own
-# roadmap-annotations.json. (A package copy is not used for the
-# fixture because install.sh derives its build version from
-# `git rev-parse` at $SRC, which only resolves inside the real repo.)
-LEGACY_REAL="$PKG/roadmap-annotations.json"
-LEGACY_BACKUP="$TMP/real-roadmap-annotations.json"
-SEEDED_LEGACY=0
-cleanup() {
-  if [ -f "$LEGACY_BACKUP" ]; then
-    cp -a "$LEGACY_BACKUP" "$LEGACY_REAL"
-  elif [ "$SEEDED_LEGACY" = 1 ]; then
-    rm -f "$LEGACY_REAL"
-  fi
-  rm -rf "$TMP"
-}
-trap cleanup EXIT
+# The rehearsal uses a disposable package copy and a temporary Git
+# repository. Its legacy-store fixture cannot write through a symlink into
+# the real checkout or race with a live writer.
 BIN="$TMP/bin"
 HOME_TEST="$TMP/home"
 STATE="$HOME_TEST/.local/state/pm-aggregator"
 INSTALL_SRC="$HOME_TEST/git/code/pm-stack/aggregator"
+LEGACY_REAL="$INSTALL_SRC/roadmap-annotations.json"
 LOG="$TMP/commands.log"
 REAL_CP="$(command -v cp)"
 REAL_MV="$(command -v mv)"
-mkdir -p "$BIN" "$HOME_TEST/pm-stack" "$STATE"
-mkdir -p "$(dirname "$INSTALL_SRC")"
-ln -s "$PKG" "$INSTALL_SRC"
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+fixture_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT=0 GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null -C "$HOME_TEST/git/code" "$@"
+}
+mkdir -p "$BIN" "$HOME_TEST/pm-stack" "$STATE" "$(dirname "$INSTALL_SRC")" "$INSTALL_SRC"
+for path in package.json bun.lock tsconfig.json install.sh src test scripts opencode-tools systemd; do
+  [ ! -e "$PKG/$path" ] || cp -a "$PKG/$path" "$INSTALL_SRC/"
+done
+fixture_git init -q
+fixture_git config user.name "Install Rehearsal"
+fixture_git config user.email "install-rehearsal@example.invalid"
+fixture_git config commit.gpgsign false
+fixture_git add pm-stack/aggregator
+fixture_git commit -qm "isolated install rehearsal fixture"
 ln -s "$PKG/../systemd" "$HOME_TEST/git/code/pm-stack/systemd"
-ln -s "$PKG/../../pkgs" "$HOME_TEST/git/code/pkgs"
 ln -s "$STATE" "$HOME_TEST/pm-stack/aggregator"
 UNIT_DST="$HOME_TEST/.config/systemd/user/pm-aggregator.service"
 STORE_UNIT="$TMP/nix/store/home-manager-files/.config/systemd/user/pm-aggregator.service"
 TEST_CLOUDFLARE_ACCOUNT_ID="0123456789abcdef0123456789abcdef"
+TEST_D1_DATABASE_ID="57d15925-b0b8-4466-a92c-c200a6af4c45"
+TEST_D1_DATABASE_ID_CHANGED="e3cf5078-1639-4c15-b078-378f0dc15621"
 export TEST_CLOUDFLARE_ACCOUNT_ID
+D1_GATEWAY_MANIFEST="$HOME_TEST/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
+mkdir -p "$(dirname "$D1_GATEWAY_MANIFEST")"
+cat >"$D1_GATEWAY_MANIFEST" <<JSONC
+{
+  // Deliberately compacted to prove selection is by the fleet-platform
+  // binding rather than the last database_id on a matching line.
+  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
+}
+JSONC
 mkdir -p "$(dirname "$UNIT_DST")" "$(dirname "$STORE_UNIT")"
 cp "$PKG/../systemd/pm-aggregator.service" "$STORE_UNIT"
 printf '%s\n' '# preserved Home Manager unit' >>"$STORE_UNIT"
@@ -120,19 +135,17 @@ if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" HOME="$HOME
   echo 'install unexpectedly accepted a non-primary checkout' >&2
   exit 1
 fi
-if [ -f "$LEGACY_REAL" ]; then cp -a "$LEGACY_REAL" "$LEGACY_BACKUP"; fi
 printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations.json"
-SEEDED_LEGACY=1
 TEST_LOG="$LOG" \
   TEST_UNIT_DST="$UNIT_DST" \
   TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" \
   HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install.out"
 TEST_LOG="$LOG" \
   TEST_UNIT_DST="$UNIT_DST" \
   TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" \
   HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install-second.out"
 
@@ -155,10 +168,7 @@ grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev
 grep -Fx "PM_PUSH_REGISTRY_BACKEND=d1" "$STATE/.env" >/dev/null
 # The D1 client also needs the fleet-platform database id; its canonical
 # source is the d1-gateway binding, shared by local D1 API clients.
-D1_FLEET_PLATFORM_ID="$(sed -nE '/"database_name"[[:space:]]*:[[:space:]]*"fleet-platform"/{s/.*"database_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p;}' \
-  "$PKG/../../pkgs/d1-gateway/worker/wrangler.jsonc")"
-test -n "$D1_FLEET_PLATFORM_ID"
-grep -Fx "PM_AGG_D1_DATABASE_ID=$D1_FLEET_PLATFORM_ID" "$STATE/.env" >/dev/null
+grep -Fx "PM_AGG_D1_DATABASE_ID=$TEST_D1_DATABASE_ID" "$STATE/.env" >/dev/null
 
 # The legacy checkout store is migrated, not orphaned (#8763).
 grep -Fx '{"kept":"legacy annotations"}' "$STATE/roadmap-annotations.json" >/dev/null
@@ -198,10 +208,9 @@ grep -F 'DEST_DIR="~/.local/state/pm-aggregator"' "$PKG/scripts/push-fleet-feed.
 # after that stop must restart the service on the previous
 # configuration -- never leave it stopped with a half-rendered env.
 printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations.json"
-SEEDED_LEGACY=1
 mkdir -p "$HOME_TEST/secrets"
 printf 'dummy: not-a-real-secret\n' >"$HOME_TEST/secrets/pm-stack.sops.yaml"
-if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-failed.out" 2>&1; then
+if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-failed.out" 2>&1; then
   echo 'install unexpectedly succeeded with a failing sops' >&2
   exit 1
 fi
@@ -219,10 +228,9 @@ grep -Fx "PM_AGG_ROADMAP_ANNOTATIONS_FILE=$STATE/roadmap-annotations.json" "$STA
 # previous configuration at a missing store -- the failure must be
 # reported, and the migrated store stays in the state directory.
 printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations.json"
-SEEDED_LEGACY=1
 mv "$STATE/roadmap-annotations.json" "$TMP/state-annotations-aside.json"
 printf 'dummy: changed-again\n' >"$HOME_TEST/secrets/pm-stack.sops.yaml"
-if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_MV_FAIL=1 TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(git -C "$PKG" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-rollback-failed.out" 2>&1; then
+if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_MV_FAIL=1 TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-rollback-failed.out" 2>&1; then
   echo 'install unexpectedly succeeded with failing sops and mv' >&2
   exit 1
 fi
@@ -231,5 +239,30 @@ test "$(grep -c -F 'systemctl --user start pm-aggregator.service' "$LOG")" = 1
 grep -Fx '{"kept":"legacy annotations"}' "$STATE/roadmap-annotations.json" >/dev/null
 test ! -e "$INSTALL_SRC/roadmap-annotations.json"
 test ! -e "$STATE/.env.tmp"
+
+# Restore the initial absent-SOPS state before isolating the two D1
+# deployment-input changes; otherwise the earlier failure fixtures would
+# also change the hash and obscure what caused the rerender.
+rm -f "$HOME_TEST/secrets/pm-stack.sops.yaml"
+# Deployment input changes must re-render and restart even when package
+# source is unchanged: first the account only, then the D1 target only.
+TEST_CLOUDFLARE_ACCOUNT_ID="fedcba9876543210fedcba9876543210"
+export TEST_CLOUDFLARE_ACCOUNT_ID
+TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  bash "$INSTALL_SRC/install.sh" >"$TMP/install-account-change.out"
+grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev/null
+test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 2
+
+cat >"$D1_GATEWAY_MANIFEST" <<JSONC
+{
+  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID_CHANGED"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
+}
+JSONC
+TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  bash "$INSTALL_SRC/install.sh" >"$TMP/install-d1-change.out"
+grep -Fx "PM_AGG_D1_DATABASE_ID=$TEST_D1_DATABASE_ID_CHANGED" "$STATE/.env" >/dev/null
+test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 3
 
 echo 'install rehearsal passed (isolated HOME; no live service or credentials used)'

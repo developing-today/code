@@ -190,7 +190,7 @@ export function getTests() {
         const textSession = await ctx.probes.stdio.runStdioSession({
           ...tuiCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['info', 'zoom +', 'pan right', 'ladder kitty', 'ladder halfblock', 'ladder ascii', 'quit'],
+          lines: ['info', 'display text', 'zoom +', 'pan right', 'ladder kitty', 'ladder halfblock', 'ladder ascii', 'quit'],
         });
         ctx.probes.stdio.assertCleanLineProtocol(textSession, { label: 'viewers_image_tui (ID_DISPLAY=text)' });
         ctx.assert.assertIncludes(textSession.stdoutText, 'ZOOM: 150%', 'Zoom control works in stdio TUI');

@@ -345,7 +345,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
-                ..
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             } = args;
             cmd_serve(ServeOptions {
                 ephemeral,
@@ -401,6 +409,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             })
             .await
         }

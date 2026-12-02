@@ -233,7 +233,7 @@ export function getTests() {
         });
         ctx.assert.assertEqual(session.ok, true, `Telnet connect ok (err=${session.error})`);
         try {
-          await session.waitFor('WELCOME VIEWERS-TELNET', 3000);
+          await session.waitFor('WELCOME ID-TELNET', 3000);
           await session.waitFor('NAWS=80x24', 3000);
           await session.waitFor('TTYPE=xterm-256color', 3000);
           ctx.assert.assertEqual(session.isNawsSent(), true, 'NAWS initial negotiation sent');
@@ -456,11 +456,20 @@ export function getTests() {
         const ep = requireEndpoint(ctx, 'viewersGopher');
         const baseUrl = requireEndpoint(ctx, 'viewersHttp');
 
-        // 1. Raw TCP Gopher probe strictly flags malformed menu lines
+        // 1. Live TCP Gopher server never emits malformed wire frames; unknown selector returns compliant RFC 1436 type-3 error
         const raw = await ctx.probes.gopher.fetchGopher({ host: ep.host, port: ep.port, selector: '/malformed' });
         ctx.assert.assertEqual(raw.ok, true, 'TCP fetch completed');
-        ctx.assert.assertEqual(raw.menu.ok, false, 'Raw probe strictly marks malformed menu ok=false');
-        ctx.assert.assert(raw.menu.malformedLines.length >= 1, 'Raw probe records malformed line');
+        ctx.assert.assertEqual(raw.hasAnsiEscape, false, 'Gopher error menu contains zero ANSI ESC');
+        ctx.assert.assertEqual(raw.menu.ok, true, 'Production Gopher returns RFC 1436 compliant error menu');
+        ctx.assert.assertEqual(raw.menu.terminatedByDotCrlf, true, 'Gopher error menu terminated by .\\r\\n');
+        ctx.assert.assert(raw.menu.typesSet.has('3'), 'Unknown selector returns RFC 1436 type 3 error item');
+
+        // 1b. Raw client Gopher menu parser strictly rejects malformed non-tabbed frames
+        const malformedParsed = ctx.probes.gopher.parseGopherMenu(
+          'BrokenLineNoTabs\r\n0Good Line\t/doc/1\t127.0.0.1\t70\r\n.\r\n',
+        );
+        ctx.assert.assertEqual(malformedParsed.ok, false, 'Raw probe strictly marks malformed menu ok=false');
+        ctx.assert.assert(malformedParsed.malformedLines.length >= 1, 'Raw probe records malformed line');
 
         // 2. Viewer degrades malformed lines + strips injected ANSI ESC cleanly into type 'i'
         const degraded = (await safeHttp(ctx, `${baseUrl}/api/gopher-viewer/parse`, {
@@ -640,7 +649,13 @@ export function getTests() {
           lines: ['quit'],
         });
         ctx.assert.assertNotEqual(badMode.exitCode, 0, 'Unknown ID_DISPLAY refuses session join');
-        ctx.assert.assertIncludes(badMode.stdoutText, 'ERROR: unknown_display_mode', 'Structured unknown_display_mode error');
+        const badModeMsg = badMode.stderrText || badMode.stdoutText || '';
+        ctx.assert.assertIncludes(
+          badModeMsg,
+          'world: ID_DISPLAY must be one of: auto, alternate, primary, text',
+          'Canonical #14861 ID_DISPLAY refusal message required',
+        );
+        ctx.assert.assertNotIncludes(badModeMsg, 'invalid-display-mode', 'Must not echo untrusted ID_DISPLAY input');
       },
     },
 

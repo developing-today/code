@@ -391,6 +391,13 @@ impl DefaultViewState {
         }
     }
 
+    /// Synchronize live session summaries and cumulative restart count from an
+    /// external multiplexer without disturbing other workspace panels.
+    pub fn sync_live_sessions(&mut self, sessions: Vec<DefaultLiveSession>, restarts: u64) {
+        self.sessions = sessions;
+        self.restarts = restarts;
+    }
+
     /// Handle a terminal [`Key`] event (`'1'`..`'5'` switches pages with `restarts=0`).
     pub fn handle_key(&mut self, key: &Key) -> DefaultViewAction {
         match key {
@@ -751,7 +758,7 @@ pub fn compute_areas(area: Rect, state: &DefaultViewState) -> DefaultViewAreas {
     result
 }
 
-fn region_block(title: &str, active: bool) -> Block<'_> {
+pub(crate) fn region_block(title: &str, active: bool) -> Block<'_> {
     let block = Block::bordered().title(title);
     if active {
         block.border_style(Style::new().add_modifier(Modifier::BOLD))
@@ -760,7 +767,7 @@ fn region_block(title: &str, active: bool) -> Block<'_> {
     }
 }
 
-fn lines_text(lines: &[String]) -> Text<'_> {
+pub(crate) fn lines_text(lines: &[String]) -> Text<'_> {
     Text::from(
         lines
             .iter()
@@ -769,10 +776,13 @@ fn lines_text(lines: &[String]) -> Text<'_> {
     )
 }
 
-/// Render the 5-region Default `id` Layout View into a ratatui [`Frame`].
-pub fn draw_default_view(frame: &mut Frame<'_>, state: &DefaultViewState) {
-    let areas = compute_areas(frame.area(), state);
-
+/// Draw the outer chrome regions (`nav`, `qotd`, `stream`, `discover`) shared
+/// by [`draw_default_view`] and the live multiplexer renderer.
+pub(crate) fn draw_chrome_regions(
+    frame: &mut Frame<'_>,
+    areas: DefaultViewAreas,
+    state: &DefaultViewState,
+) {
     if areas.nav.width > 0 && areas.nav.height > 0 {
         let nav_line = format!(
             "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
@@ -812,18 +822,6 @@ pub fn draw_default_view(frame: &mut Frame<'_>, state: &DefaultViewState) {
         );
     }
 
-    if areas.explore_graph.width > 0 && areas.explore_graph.height > 0 {
-        frame.render_widget(
-            Paragraph::new(lines_text(&state.explorer_lines))
-                .wrap(Wrap { trim: false })
-                .block(region_block(
-                    REGION_EXPLORE_GRAPH,
-                    state.active_page == DefaultViewPage::ExploreGraph,
-                )),
-            areas.explore_graph,
-        );
-    }
-
     if areas.discover.width > 0 && areas.discover.height > 0 {
         frame.render_widget(
             Paragraph::new(lines_text(&state.discover_lines))
@@ -833,6 +831,24 @@ pub fn draw_default_view(frame: &mut Frame<'_>, state: &DefaultViewState) {
                     state.active_page == DefaultViewPage::Discover,
                 )),
             areas.discover,
+        );
+    }
+}
+
+/// Render the 5-region Default `id` Layout View into a ratatui [`Frame`].
+pub fn draw_default_view(frame: &mut Frame<'_>, state: &DefaultViewState) {
+    let areas = compute_areas(frame.area(), state);
+    draw_chrome_regions(frame, areas, state);
+
+    if areas.explore_graph.width > 0 && areas.explore_graph.height > 0 {
+        frame.render_widget(
+            Paragraph::new(lines_text(&state.explorer_lines))
+                .wrap(Wrap { trim: false })
+                .block(region_block(
+                    REGION_EXPLORE_GRAPH,
+                    state.active_page == DefaultViewPage::ExploreGraph,
+                )),
+            areas.explore_graph,
         );
     }
 
