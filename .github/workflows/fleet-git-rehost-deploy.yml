@@ -1,0 +1,22 @@
+name: fleet-git-rehost automatic deploy
+
+# Worker code is released from main through the shared staged versions
+# workflow. The separate backup publisher continues to refresh R2 packs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/github-backup/rehost/worker/**"
+      - ".github/workflows/fleet-git-rehost-deploy.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: fleet-git-rehost
+      operation: deploy
+      record_workflow: fleet-git-rehost-deploy.yml
+    secrets: inherit
