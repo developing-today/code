@@ -18,7 +18,8 @@ describe("mcpx release version bindings", () => {
   });
 
   it("rejects missing secret bindings before the candidate is staged", () => {
-    expect(() => assertConfiguredVersion({ id: versionId, bindings: bindings.slice(1) }, versionId))
+    const missingAccessClient = bindings.filter((binding) => binding.name !== "ACCESS_CLIENT_ID");
+    expect(() => assertConfiguredVersion({ id: versionId, bindings: missingAccessClient }, versionId))
       .toThrow("ACCESS_CLIENT_ID");
   });
 
