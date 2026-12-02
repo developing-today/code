@@ -5998,7 +5998,7 @@ mod hash_redirect_tests {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let tag_store = Arc::new(
-            id_store::tags::TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
+            TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
                 .await
                 .unwrap(),
         );

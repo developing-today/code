@@ -836,7 +836,7 @@ mod tests {
         stream.push_frame(b"0123456789").unwrap();
         assert!(stream.buffered.capacity() >= 10);
         stream.finish_discarded("outside_ceiling").unwrap();
-        assert!(stream.buffered_bytes().is_empty());
+        assert_eq!(stream.buffered_bytes(), b"");
         assert_eq!(stream.buffered.capacity(), 0);
         assert_eq!(
             stream.end(),
