@@ -56,6 +56,7 @@ exercise the door-row parsing offline.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -74,9 +75,17 @@ DEFAULT_THRESHOLD_HOURS = 2.0
 # resolution as the seat client, pkgs/fleet/conductor-hosted/client.
 DEFAULT_DOOR_URL = "https://fleet-conductor-hosted.developing-today.workers.dev"
 DEFAULT_TOKEN_FILE = "~/.config/fleet/conductor-door-token"
-# The verdict needs the newest completed cycle; 50 rows at the hosted
-# 15-minute cadence is >12h of history, far past the 2h threshold.
-DOOR_CYCLES_LIMIT = 50
+# The verdict needs the newest completed cycle only (stood-down
+# ticks write no rows, so the newest row is the newest cycle). The
+# page stays small on purpose: a few rows of history cover a
+# malformed newest row, and a small body is the robust read through
+# a flaky proxy (a 50-row page truncated mid-body live, 2026-12-01).
+DOOR_CYCLES_LIMIT = 5
+# The door sits behind Cloudflare's bot layer, which 403s the default
+# Python-urllib user agent before the Worker's own auth runs (verified
+# live 2026-12-01: urllib UA 403, this UA 200, same token). An API
+# client identifies itself; that is what this header is.
+DOOR_USER_AGENT = "conductor-silence/1.0"
 
 # Every external call is bounded (code#11468): a hung gh or door would
 # otherwise hang the watchdog itself, which is the one outcome a
@@ -272,7 +281,11 @@ def fetch_door_cycles(door_url: str, token: str) -> list:
     caller turns those into an error record, never a verdict."""
     url = f"{door_url.rstrip('/')}/cycles?limit={DOOR_CYCLES_LIMIT}"
     req = urllib.request.Request(
-        url, headers={"Authorization": f"Bearer {token}"}
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": DOOR_USER_AGENT,
+        },
     )
     with urllib.request.urlopen(req, timeout=DOOR_TIMEOUT_S) as resp:
         body = json.loads(resp.read().decode("utf-8"))
@@ -283,8 +296,10 @@ def fetch_door_cycles(door_url: str, token: str) -> list:
 
 # What the door read can raise: transport/HTTP errors are OSError
 # (URLError and HTTPError both subclass it, as does TimeoutError);
-# a misshaped body is ValueError (JSONDecodeError subclasses it).
-DOOR_ERRORS = (OSError, ValueError)
+# a misshaped body is ValueError (JSONDecodeError subclasses it);
+# a truncated or garbled HTTP response is http.client.HTTPException
+# (IncompleteRead — seen live through a flaky proxy, 2026-12-01).
+DOOR_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
 def describe_door_error(err: BaseException) -> str:
