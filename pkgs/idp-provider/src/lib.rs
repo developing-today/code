@@ -67,6 +67,7 @@
 pub mod account;
 pub mod audit;
 pub mod doors;
+pub mod factors;
 pub mod flow;
 pub mod identities;
 pub mod merge;
@@ -454,6 +455,14 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/profile/repoint",
             axum::routing::post(merge::profile_repoint),
+        )
+        .route(
+            "/factor/passkey/begin",
+            axum::routing::post(factors::passkey_step_begin),
+        )
+        .route(
+            "/factor/passkey/finish",
+            axum::routing::post(factors::passkey_step_finish),
         )
         .with_state(state)
 }

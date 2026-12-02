@@ -34,12 +34,24 @@ class DevelopingTodayBackupAutoReleaseContractTest(unittest.TestCase):
         shared = SHARED.read_text()
         helper = HELPER.read_text()
         self.assertIn('dir="infra/github-backup/worker"; build="npm test"', shared)
-        self.assertIn('health_url="https://developing-today-backup.developing-today.workers.dev/health"', shared)
-        self.assertIn('version_url="https://developing-today-backup.developing-today.workers.dev/version"', shared)
-        self.assertIn("BACKUP_WORKER_BEARER: ${{ secrets.BACKUP_WORKER_BEARER }}", shared)
-        self.assertIn("BACKUP_WEBHOOK_SECRET: ${{ secrets.BACKUP_WEBHOOK_SECRET }}", shared)
+        self.assertIn(
+            'health_url="https://developing-today-backup.developing-today.workers.dev/health"',
+            shared,
+        )
+        self.assertIn(
+            'version_url="https://developing-today-backup.developing-today.workers.dev/version"',
+            shared,
+        )
+        self.assertIn(
+            "BACKUP_WORKER_BEARER: ${{ secrets.BACKUP_WORKER_BEARER }}", shared
+        )
+        self.assertIn(
+            "BACKUP_WEBHOOK_SECRET: ${{ secrets.BACKUP_WEBHOOK_SECRET }}", shared
+        )
         self.assertIn("DRAIN_BEARER: process.env.BACKUP_WORKER_BEARER", shared)
-        self.assertIn("GITHUB_WEBHOOK_SECRET: process.env.BACKUP_WEBHOOK_SECRET", shared)
+        self.assertIn(
+            "GITHUB_WEBHOOK_SECRET: process.env.BACKUP_WEBHOOK_SECRET", shared
+        )
         self.assertIn("--secrets-file", helper)
         self.assertIn("--version-checker", shared)
         self.assertIn('--var "VERSION:$commit"', helper)

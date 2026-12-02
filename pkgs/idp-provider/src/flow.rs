@@ -97,6 +97,12 @@ pub struct FlowState {
     /// the assertion (or the provider restarts).
     pub pending_passkey_authentications:
         Mutex<HashMap<String, webauthn_rs::prelude::PasskeyAuthentication>>,
+    /// Per-account two-factor policies (#13974). `None` when the
+    /// store could not be opened: the gate then fails closed and
+    /// issues nothing, rather than skipping a second factor.
+    pub factor_policies: Option<Arc<crate::factors::FactorPolicyStore>>,
+    /// Sign-ins parked between their first and second factor.
+    pub pending_auth: crate::factors::PendingAuthStore,
 }
 
 /// An account tokens can be issued for, resolved by id: the
@@ -178,6 +184,14 @@ impl FlowState {
         let _ = identities.seed(&registry.account.account_id, &registry.account.identities);
         let _ = identities.seed_account(&registry.account);
         let passkeys = Arc::new(build_passkey_service(&issuer, passkey_db_path.as_deref()));
+        // The factor policy store sits beside the passkey store
+        // (in memory when the passkey store is).
+        let factor_path = passkey_db_path
+            .as_ref()
+            .map(|p| p.with_file_name("factors.sqlite3"));
+        let factor_policies = crate::factors::FactorPolicyStore::open(factor_path.as_deref())
+            .ok()
+            .map(Arc::new);
         FlowState {
             registry,
             signer,
@@ -194,6 +208,8 @@ impl FlowState {
             passkeys,
             pending_passkey_registrations: Mutex::new(HashMap::new()),
             pending_passkey_authentications: Mutex::new(HashMap::new()),
+            factor_policies,
+            pending_auth: crate::factors::PendingAuthStore::new(),
         }
     }
 
@@ -285,6 +301,9 @@ pub struct AuthorizeParams {
     /// Local-door fields (the login form posts these back).
     pub login_id: Option<String>,
     pub credential: Option<String>,
+    /// A parked first factor this sign-in is the second step of
+    /// (#13974): carried through the login form and door links.
+    pub factor_pending: Option<String>,
 }
 
 pub(crate) fn err_json(status: StatusCode, error: &str, description: &str) -> Response {
@@ -507,6 +526,7 @@ fn login_form(flow: &FlowState, p: &AuthorizeParams) -> Html<String> {
         hidden("nonce", &p.nonce),
         hidden("code_challenge", &p.code_challenge),
         hidden("code_challenge_method", &p.code_challenge_method),
+        hidden("factor_pending", &p.factor_pending),
     ]
     .concat();
     // Federated doors: one link per enabled door, carrying the
@@ -521,6 +541,7 @@ fn login_form(flow: &FlowState, p: &AuthorizeParams) -> Html<String> {
         ("nonce", &p.nonce),
         ("code_challenge", &p.code_challenge),
         ("code_challenge_method", &p.code_challenge_method),
+        ("factor_pending", &p.factor_pending),
     ]
     .iter()
     .filter_map(|(k, v)| {
@@ -647,33 +668,72 @@ fn authorize(flow: &FlowState, p: AuthorizeParams) -> Response {
         );
     }
 
-    // Success: mint a single-use authorization code.
-    let code = match issue_code(
+    // Credential verified: the factor goes through the two-factor
+    // gate (#13974), which issues the code and the account session
+    // when the account's policy is satisfied (or it has none).
+    crate::factors::complete_sign_in(
         flow,
-        &valid.client_id,
-        &valid.redirect_uri,
-        &valid.code_challenge,
-        &account_id,
-        &identity_key,
-        p.nonce.as_deref(),
-        &valid.scope,
-        "authorize",
-    ) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let mut location = format!("{}?code={code}", valid.redirect_uri);
-    if let Some(state) = &p.state {
-        location.push_str(&format!("&state={state}"));
-    }
-    // A completed login with an active identity also establishes
-    // an account-management session (#16655), carried back on the
-    // redirect as a cookie scoped to the account surface.
-    let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
-    with_session_cookie(
-        response,
-        flow.establish_session_cookie(&identity_key, &account_id),
+        crate::factors::SignIn {
+            continuation: crate::factors::Continuation {
+                client_id: valid.client_id.clone(),
+                redirect_uri: valid.redirect_uri.clone(),
+                code_challenge: valid.code_challenge.clone(),
+                nonce: p.nonce.clone(),
+                scope: valid.scope.clone(),
+                rp_state: p.state.clone(),
+            },
+            account_id: &account_id,
+            factor: crate::factors::Factor::provider(LOCAL_DOOR_PROVIDER, &login_id),
+            identity_key: &identity_key,
+            audit_endpoint: "authorize",
+            factor_pending: p.factor_pending.as_deref(),
+        },
     )
+}
+
+/// The page a sign-in gets after its first factor when the
+/// account's policy asks for a second (#13974): the login form
+/// again, carrying the parked sign-in's handle, with the passkey
+/// step named when a passkey can fill the remaining slot. No
+/// session cookie rides on it.
+pub(crate) fn second_factor_page(
+    flow: &FlowState,
+    c: &crate::factors::Continuation,
+    handle: &str,
+    remaining: &crate::factors::FactorRef,
+) -> Html<String> {
+    let params = AuthorizeParams {
+        response_type: Some("code".to_string()),
+        client_id: Some(c.client_id.clone()),
+        redirect_uri: Some(c.redirect_uri.clone()),
+        scope: Some(c.scope.clone()),
+        state: c.rp_state.clone(),
+        nonce: c.nonce.clone(),
+        code_challenge: Some(c.code_challenge.clone()),
+        code_challenge_method: Some("S256".to_string()),
+        login_id: None,
+        credential: None,
+        factor_pending: Some(handle.to_string()),
+    };
+    let Html(form) = login_form(flow, &params);
+    let passkey_note = if remaining.is_passkey() {
+        format!(
+            "<p>A passkey can complete this step: <code>POST /factor/passkey/begin</code> \
+             then <code>/factor/passkey/finish</code> with \
+             <code>factor_pending={}</code>.</p>",
+            html_escape(handle)
+        )
+    } else {
+        String::new()
+    };
+    Html(form.replacen(
+        "<h1>devtoday SSO</h1>",
+        &format!(
+            "<h1>devtoday SSO</h1><p><strong>Second sign-in step.</strong> \
+             Your account needs one more factor before you are signed in.</p>{passkey_note}"
+        ),
+        1,
+    ))
 }
 
 pub async fn authorize_get(

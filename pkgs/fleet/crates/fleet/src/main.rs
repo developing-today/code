@@ -69,6 +69,8 @@ mod gh_closure;
 #[cfg(feature = "gh")]
 mod gh_content_ledger;
 #[cfg(feature = "gh")]
+mod gh_content_throttle;
+#[cfg(feature = "gh")]
 mod gh_guard;
 #[cfg(feature = "gh")]
 mod gh_metadata;

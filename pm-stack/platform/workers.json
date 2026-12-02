@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "f16383638f51bf448b9236796ba765bd27651199"
+      "lastDeployedCommit": "559104e98c0dab5fe51943d5a46209617c0ff616"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "473ade596a8f157ee70c0dfcef1b17913d5da9c3"
+      "lastDeployedCommit": "559104e98c0dab5fe51943d5a46209617c0ff616"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -196,7 +196,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "3d11c90dce297353e55cf7b151dfc7372d09237a"
+      "lastDeployedCommit": "559104e98c0dab5fe51943d5a46209617c0ff616"
     },
     {
       "name": "cold-store-rehydrator",
@@ -222,7 +222,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "f16383638f51bf448b9236796ba765bd27651199"
+      "lastDeployedCommit": "559104e98c0dab5fe51943d5a46209617c0ff616"
     },
     {
       "name": "fleet-git-rehost",

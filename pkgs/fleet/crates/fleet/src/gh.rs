@@ -198,6 +198,7 @@
 use crate::gh_cache;
 use crate::gh_closure;
 use crate::gh_content_ledger;
+use crate::gh_content_throttle;
 use crate::gh_guard;
 use crate::gh_metadata;
 use crate::gh_sync;
@@ -2044,7 +2045,16 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     let raw_env = std::env::var("FLEET_GH_RAW").is_ok_and(|v| v == "1");
     if let Some(raw) = raw_args(args, raw_env) {
         let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-        return run_raw(&gh_bin, &raw);
+        // Raw issue comments pass the content throttle too (#18375).
+        let settings = gh_content_throttle::Settings::from_env();
+        let mut clock = gh_content_throttle::SystemClock;
+        return gh_content_throttle::run_gated(&settings, &mut clock, &raw, || {
+            (run_raw(&gh_bin, &raw), None)
+        })
+        .unwrap_or_else(|r| {
+            eprintln!("fleet gh --raw: {r}");
+            r.exit_code()
+        });
     }
     if args.is_empty()
         || args.first().is_some_and(|a| a == "--help" || a == "-h") && args.len() == 1
@@ -2151,6 +2161,16 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     // reserves its shared-ledger row BEFORE any GitHub write. The
     // ledger owns the failure mode — a reservation failure refuses
     // the create (exit 5), never an unledgered filing.
+    // Content throttle (code#18375): an issue comment takes its
+    // shared-throttle slot first, before the ledger row and before
+    // any GitHub request; a refusal files nothing.
+    let throttle_slot = match gh_content_throttle::gate(&call_args) {
+        Ok(slot) => slot,
+        Err(r) => {
+            eprintln!("fleet gh: {r}");
+            return r.exit_code();
+        }
+    };
     let ledger_pending = match gh_content_ledger::start(&call_args) {
         Ok(pending) => pending,
         Err(e) => {
@@ -2216,6 +2236,13 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
                 "fleet gh: content-ledger finalize failed ({e}); \
                  the create stands, the ledger is short one outcome"
             ),
+        }
+    }
+    if let Some(slot) = throttle_slot {
+        let id = slot.id();
+        let now = gh_content_throttle::Clock::now(&gh_content_throttle::SystemClock);
+        if let Err(e) = slot.release(gh_content_throttle::outcome_of(code), now) {
+            eprintln!("fleet gh: throttle slot {id} release failed ({e}); it expires on its own");
         }
     }
     // Durable audit trail for App-token writes (#9177 control 3):

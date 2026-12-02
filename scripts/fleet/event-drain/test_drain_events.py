@@ -109,13 +109,16 @@ class TestTursoTransport(unittest.TestCase):
             args=["curl"], returncode=0, stdout=json.dumps(response), stderr=""
         )
         urllib_response = MagicMock()
-        urllib_response.__enter__.return_value.read.return_value = json.dumps(response).encode()
-        with patch("urllib.request.urlopen", return_value=urllib_response) as urlopen, patch(
-            "subprocess.run", return_value=curl_result
-        ) as run:
-            results = TursoStore("https://d1-gateway.example/db/fleet-queue", token)._pipeline(
-                [{"sql": "SELECT 1 AS one", "args": []}]
-            )
+        urllib_response.__enter__.return_value.read.return_value = json.dumps(
+            response
+        ).encode()
+        with (
+            patch("urllib.request.urlopen", return_value=urllib_response) as urlopen,
+            patch("subprocess.run", return_value=curl_result) as run,
+        ):
+            results = TursoStore(
+                "https://d1-gateway.example/db/fleet-queue", token
+            )._pipeline([{"sql": "SELECT 1 AS one", "args": []}])
 
         self.assertEqual(results, response["results"])
         urlopen.assert_not_called()
@@ -123,8 +126,13 @@ class TestTursoTransport(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(argv, ["curl", "--config", "-"])
         self.assertNotIn(token, " ".join(argv))
-        self.assertIn(f'header = "Authorization: Bearer {token}"', run.call_args.kwargs["input"])
-        self.assertIn('url = "https://d1-gateway.example/db/fleet-queue/v2/pipeline"', run.call_args.kwargs["input"])
+        self.assertIn(
+            f'header = "Authorization: Bearer {token}"', run.call_args.kwargs["input"]
+        )
+        self.assertIn(
+            'url = "https://d1-gateway.example/db/fleet-queue/v2/pipeline"',
+            run.call_args.kwargs["input"],
+        )
 
 
 def issue_event(event_id: int, number: int) -> dict:

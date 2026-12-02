@@ -199,7 +199,9 @@ class VendorExceptionTests(unittest.TestCase):
         self.assertEqual(rows["codebase-memory-mcp"]["running"], "0.12.0")
         self.assertEqual(rows["codebase-memory-mcp"]["pinned"], "0.12.1")
         self.assertEqual(rows["codebase-memory-mcp"]["state"], "drifted")
-        self.assertIn("no forced convergence", rows["codebase-memory-mcp"]["reason"].lower())
+        self.assertIn(
+            "no forced convergence", rows["codebase-memory-mcp"]["reason"].lower()
+        )
         self.assertIn("codebase-memory-mcp", report["needs_you"])
 
     def test_laptop_census_reports_vendor_version_lag_without_forcing_convergence(self):
