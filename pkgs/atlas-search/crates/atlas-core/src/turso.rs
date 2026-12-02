@@ -949,7 +949,7 @@ mod tests {
                             .map(|i| {
                                 Row::new(vec![
                                     ("cid".to_string(), Value::Integer(i)),
-                                    ("dist".to_string(), Value::Float(f64::from(i) / 10.0)),
+                                    ("dist".to_string(), Value::Float(i as f64 / 10.0)),
                                 ])
                             })
                             .collect(),
