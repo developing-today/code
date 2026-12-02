@@ -19,7 +19,8 @@ umask 077
 fleet secrets get turso.atlas-core-internal-misc-01-token \
   > "$HOME/.local/state/atlas-replica-stage1/misc-01.token"
 chmod 600 "$HOME/.local/state/atlas-replica-stage1/misc-01.token"
-cargo run --manifest-path scripts/atlas-replica-stage1/Cargo.toml -- \
+cd scripts/atlas-replica-stage1
+cargo run -- \
   --tier internal \
   --database atlas-core-internal-misc-01 \
   --remote-url turso://atlas-core-internal-misc-01-dezren39.aws-us-east-1.turso.io \

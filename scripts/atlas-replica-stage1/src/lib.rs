@@ -1,7 +1,5 @@
 //! Read-only stage-1 harness for Atlas embedded-replica sync.
 
-use std::path::Path;
-
 use clap::ValueEnum;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]

@@ -115,7 +115,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let database = ReplicaBuilder::new_remote(&args.local_path.to_string_lossy())
         .with_remote_url(&args.remote_url)
         .with_auth_token(token.to_string())
-        .client_name("atlas-replica-stage1")
+        .with_client_name("atlas-replica-stage1")
         .build()
         .await?;
     let bootstrap = database.stats().await?;
