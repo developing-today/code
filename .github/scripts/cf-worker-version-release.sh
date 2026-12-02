@@ -142,13 +142,24 @@ if [[ $seen_version_checker == true ]]; then
 fi
 
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-list_output="$("$wrangler_bin" deployments list 2>/dev/null)" || {
+# The serving version comes from the active deployment, not from
+# `deployments list`, whose first id is the oldest listed deployment and
+# may predate a Durable Object migration the Worker has since applied.
+status_output="$("$wrangler_bin" deployments status --json 2>/dev/null)" || {
   echo "$worker: cannot read the current deployment; refusing to upload" >&2
   exit 1
 }
-previous="$(printf '%s\n' "$list_output" | grep -oE "$version_pattern" | head -n 1 || true)"
-if [[ -z $previous ]]; then
-  echo "$worker: no current deployment; use the explicit first-deploy bootstrap path" >&2
+previous="$(printf '%s' "$status_output" | python3 -c '
+import json, sys
+try:
+    versions = json.load(sys.stdin).get("versions") or []
+except (ValueError, AttributeError):
+    versions = []
+serving = [v.get("version_id", "") for v in versions if isinstance(v, dict) and v.get("percentage") == 100]
+print(serving[0] if len(serving) == 1 else "")
+' 2>/dev/null || true)"
+if [[ ! $previous =~ ^$version_pattern$ ]]; then
+  echo "$worker: no single version serves 100% of traffic; use the explicit first-deploy bootstrap path or finish the current rollout first" >&2
   exit 1
 fi
 
