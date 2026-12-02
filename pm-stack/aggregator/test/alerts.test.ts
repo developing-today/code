@@ -115,6 +115,7 @@ describe("class + quiet merges (design §1/§2)", () => {
       "quota-near-wall": true,
       "section-risk": true,
       "stack-health": true,
+      trouble: true,
       "blocked-age": true,
       // #10035: the prompt-answer class joins the defaults.
       prompt: true,
@@ -428,6 +429,7 @@ describe("validation", () => {
         "quota-near-wall": true,
         "section-risk": true,
         "stack-health": true,
+        trouble: true,
         "blocked-age": true,
         prompt: true,
       });
