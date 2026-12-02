@@ -11,31 +11,29 @@ const guardPath = fileURLToPath(new URL('./check-opencode-agent-variants.mjs', i
 
 const cleanConfig = `{
   // Comment punctuation is not syntax: https://example.invalid/a//b
-  "provider": {
-    "opencode-route": {
-      "models": {
-        "scout": {
-          "name": "Scout",
-          "variants": {
-            "classifier": { "options": { "temperature": 0, "maxTokens": 256 } }
-          },
-          "targets": ["opencode-route/beam-plan"]
+  "experimental": {
+    "model_routes": {
+      "scout": {
+        "name": "Scout",
+        "variants": {
+          "classifier": { "options": { "temperature": 0, "maxTokens": 256 } }
         },
-        "workhorse": {
-          "name": "Workhorse",
-          "variants": {
-            "classifier-complex": { "options": { "temperature": 0, "maxTokens": 512 } },
-            "coder": { "options": { "temperature": 0.2 } }
-          },
-          "targets": ["opencode-route/specialist"]
+        "targets": ["opencode-route/beam-plan"]
+      },
+      "workhorse": {
+        "name": "Workhorse",
+        "variants": {
+          "classifier-complex": { "options": { "temperature": 0, "maxTokens": 512 } },
+          "coder": { "options": { "temperature": 0.2 } }
         },
-        "specialist": {
-          "name": "Specialist",
-          "variants": {
-            "reasoner": { "options": { "temperature": 0 } }
-          },
-          "targets": ["openai-plan/gpt-6"]
-        }
+        "targets": ["opencode-route/specialist"]
+      },
+      "specialist": {
+        "name": "Specialist",
+        "variants": {
+          "reasoner": { "options": { "temperature": 0 } }
+        },
+        "targets": ["openai-plan/gpt-6"]
       }
     }
   },

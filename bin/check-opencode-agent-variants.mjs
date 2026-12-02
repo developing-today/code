@@ -47,10 +47,11 @@ export function inspectAgentVariants(source) {
   // The canonical key is the v2 "agents"; accept the v1 "agent" spelling
   // so the guard still reads a not-yet-normalised copy of the config.
   const agents = property(root, 'agents') ?? property(root, 'agent');
-  const routeModels = property(
-    property(property(root, 'provider'), 'opencode-route'),
-    'models',
-  );
+  // Route models live in experimental.model_routes (the metered-provider
+  // guard accepts a top-level model_routes spelling too; mirror that).
+  const routeModels =
+    property(property(root, 'experimental'), 'model_routes') ??
+    property(root, 'model_routes');
 
   for (const expected of EXPECTED_AGENT_VARIANTS) {
     const label = `agent "${expected.agent}"`;
