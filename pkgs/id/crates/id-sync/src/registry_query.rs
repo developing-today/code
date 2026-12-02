@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(row.listed_by(), vec![key(2)]);
 
         // Delisted everywhere it was listed: no row, nothing to show.
-        assert!(attributed_search(&lists[..1], "harbor", None, NOW).is_empty());
+        assert_eq!(attributed_search(&lists[..1], "harbor", None, NOW), Vec::new());
     }
 
     #[test]
@@ -316,7 +316,7 @@ mod tests {
         let after = attributed_search(&lists, "", None, later);
         assert_eq!(after[0].shown.announcement.announcement.seq, 1);
         assert_eq!(after[0].attribution[1], (key(2), Standing::Silent));
-        assert!(attributed_search(&lists, "", None, NOW + 3_600).is_empty());
+        assert_eq!(attributed_search(&lists, "", None, NOW + 3_600), Vec::new());
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
             names(attributed_search(&lists, "", Some(Occupancy::Full), NOW)),
             ["forge", "harbor"]
         );
-        assert!(attributed_search(&lists, "loft", None, NOW).is_empty());
+        assert_eq!(attributed_search(&lists, "loft", None, NOW), Vec::new());
         assert_eq!(
             names(attributed_search(&lists, "ATTIC", None, NOW)),
             ["attic"]
