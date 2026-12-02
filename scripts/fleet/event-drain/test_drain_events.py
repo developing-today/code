@@ -54,10 +54,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -75,10 +77,55 @@ from drain_events import (  # noqa: E402
     packet_for,
     quota_lines,
     run_drain,
+    TursoStore,
 )
 
 NOW = "2026-11-30T00:00:00Z"
 REPO = "developing-today/code"
+
+
+class TestTursoTransport(unittest.TestCase):
+    def test_pipeline_uses_curl_config_stdin_for_gateway_read(self):
+        # Oracle: live store reads use the same curl transport as the
+        # installed detector, keep the bearer value off argv/disk, and
+        # decode the libSQL pipeline response without Python urllib.
+        token = "fixture-token-not-real"
+        response = {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "type": "execute",
+                        "result": {
+                            "cols": [{"name": "one"}],
+                            "rows": [[{"type": "integer", "value": "1"}]],
+                        },
+                    },
+                },
+                {"type": "ok", "response": {"type": "close"}},
+            ]
+        }
+        curl_result = subprocess.CompletedProcess(
+            args=["curl"], returncode=0, stdout=json.dumps(response), stderr=""
+        )
+        urllib_response = MagicMock()
+        urllib_response.__enter__.return_value.read.return_value = json.dumps(response).encode()
+        with patch("urllib.request.urlopen", return_value=urllib_response) as urlopen, patch(
+            "subprocess.run", return_value=curl_result
+        ) as run:
+            results = TursoStore("https://d1-gateway.example/db/fleet-queue", token)._pipeline(
+                [{"sql": "SELECT 1 AS one", "args": []}]
+            )
+
+        self.assertEqual(results, response["results"])
+        urlopen.assert_not_called()
+        run.assert_called_once()
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "curl")
+        self.assertIn("-K", argv)
+        self.assertIn("-", argv)
+        self.assertNotIn(token, " ".join(argv))
+        self.assertIn(f'Authorization: Bearer {token}', run.call_args.kwargs["input"])
 
 
 def issue_event(event_id: int, number: int) -> dict:
