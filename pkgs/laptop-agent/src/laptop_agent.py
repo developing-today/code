@@ -35,8 +35,8 @@ API (JSON):
                                       len capped at 1 MiB; response
                                       headers X-File-Size (total size)
                                       and X-File-Off echo the range.
-                                      Auth is the token header only,
-                                      exactly like every other route.
+                                      Auth is the token header, like
+                                      other non-delegated routes.
   POST /files/delegation/mint      -> {capability, expires_at}; a
                                       destination-token-authenticated,
                                       one-transfer capability scoped to
