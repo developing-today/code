@@ -150,7 +150,7 @@ The one-shot submits the search, waits for the job to complete, and returns the 
   "job_id": "<job id>",
   "job_token": "<per-job capability token>",
   "status": "queued",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "queue_depth": 1,
   "queue_position": 0,
   "submitted_at_ms": 1763832000000,
@@ -168,7 +168,7 @@ Job statuses are `queued`, `running`, `done`, `failed` and `expired`. The status
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `job_id`, `status`                                                     | The job and its lifecycle state.                                                           |
 | `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                       |
-| `effective_ceiling`                                                    | The clamped ceiling the job runs under.                                                    |
+| `effective_ceiling`                                                    | The clamped ceiling the job runs under, under its canonical ladder name (`public`, `internal`, `private`, `sensitive`). |
 | `pool`                                                                 | The per-branch candidate depth in force.                                                   |
 | `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                    |
 | `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations). |
@@ -189,7 +189,7 @@ Results are pulled, not pushed — _pull-until-satisfied_. The ranking is comput
 {
   "job_id": "<job id>",
   "status": "done",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "envelope": { "results": ["<this page's slice of the search envelope>"] },
   "results": ["<hit objects, in fused rank order>"],
   "next_cursor": "<opaque cursor>",
@@ -304,7 +304,7 @@ Content-Type: application/json
 { "query": "onnx build failure", "ceiling": "secret-bearing", "k": 10 }
 ```
 
-A `drew-cli` caller (cap `secret-bearing`) gets 202 with `effective_ceiling: "secret-bearing"`; the same body from `sandbox-scripts` (cap `personal`) gets 202 with `effective_ceiling: "personal"` — the clamp, visible on the handle, is the only difference. Then:
+A `drew-cli` caller (cap `secret-bearing`) gets 202 with `effective_ceiling: "sensitive"`; the same body from `sandbox-scripts` (cap `personal`) gets 202 with `effective_ceiling: "internal"` — the clamp, visible on the handle, is the only difference. Then:
 
 ```http
 GET /v1/search/jobs/<job_id>
