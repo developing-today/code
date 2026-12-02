@@ -185,7 +185,19 @@ class TestTursoTransport(unittest.TestCase):
             {"results": []},
             {
                 "results": [
-                    {"type": "ok", "response": {"type": "execute", "result": {}}}
+                    {"type": "ok", "response": {"type": "execute", "result": {}}},
+                    {"type": "ok", "response": {"type": "close"}},
+                ]
+            },
+            {
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "type": "execute",
+                            "result": {"cols": [], "rows": []},
+                        },
+                    }
                 ]
             },
         ):
@@ -197,6 +209,21 @@ class TestTursoTransport(unittest.TestCase):
                     TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
                         [{"sql": "UPDATE agent_watermarks SET value = '1'", "args": []}]
                     )
+
+    def test_server_error_records_are_bounded_and_sanitized(self):
+        # Oracle: even a malformed error envelope or a server diagnostic
+        # containing credential-like text becomes a safe StoreError.
+        for error in ("credential-echo", {"message": "credential-echo"}):
+            response = {"results": [{"type": "error", "error": error}]}
+            completed = subprocess.CompletedProcess(
+                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+            )
+            with patch("subprocess.run", return_value=completed):
+                with self.assertRaises(StoreError) as caught:
+                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                        [{"sql": "SELECT 1"}]
+                    )
+            self.assertNotIn("credential-echo", str(caught.exception))
 
 
 def issue_event(event_id: int, number: int) -> dict:

@@ -204,8 +204,12 @@ class TursoStore:
             )
         for r in results:
             if isinstance(r, dict) and r.get("type") == "error":
-                msg = (r.get("error") or {}).get("message", "pipeline error")
-                raise StoreError(f"turso pipeline failed: {msg}")
+                error = r.get("error")
+                if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+                    raise StoreError("turso pipeline returned a malformed error record")
+                # Gateway diagnostics may echo SQL bindings; keep them out
+                # of the drain report and error stream.
+                raise StoreError("turso pipeline reported a statement error")
         if len(results) != len(stmts) + 1:
             raise StoreError("turso pipeline returned an incomplete response batch")
         for result in results[:-1]:
@@ -216,6 +220,8 @@ class TursoStore:
                 or not isinstance(response, dict)
                 or response.get("type") != "execute"
                 or not isinstance(response.get("result"), dict)
+                or not isinstance(response["result"].get("cols"), list)
+                or not isinstance(response["result"].get("rows"), list)
             ):
                 raise StoreError("turso pipeline returned a malformed execute result")
         close = results[-1]
