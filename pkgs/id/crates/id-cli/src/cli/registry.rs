@@ -1,7 +1,8 @@
-//! `id registry`: browse, search and show one world over local copies of
-//! registry lists (#18468; v2 public registry design §9). The rows and
-//! attribution are the shared registry view's, the same the endpoint
-//! serves.
+//! `id registry`: browse, search and show one world over registry lists.
+//!
+//! Local copies of registry lists (#18468; v2 public registry design
+//! §9). The rows and attribution are the shared registry view's, the
+//! same the endpoint serves.
 
 use std::path::PathBuf;
 
@@ -31,9 +32,9 @@ pub struct RegistryArgs {
 /// Subcommands for `id registry`.
 #[derive(Subcommand, Debug)]
 pub enum RegistryCommand {
-    /// Every live, listed world, by name then world_id.
+    /// Every live, listed world, by name then `world_id`.
     Browse {
-        /// has_room, near_full or full.
+        /// `has_room`, `near_full` or `full`.
         #[arg(long, value_parser = parse_occupancy)]
         occupancy: Option<Occupancy>,
     },
@@ -46,14 +47,14 @@ pub enum RegistryCommand {
         /// registry holds, never what the world is.
         #[arg(long)]
         tag: Option<String>,
-        /// has_room, near_full or full.
+        /// `has_room`, `near_full` or `full`.
         #[arg(long, value_parser = parse_occupancy)]
         occupancy: Option<Occupancy>,
     },
-    /// One world, by its world_id or a unique prefix of it, with every
+    /// One world, by its `world_id` or a unique prefix of it, with every
     /// list's standing and policy.
     Detail {
-        /// The world_id in hex, or a unique prefix.
+        /// The `world_id` in hex, or a unique prefix.
         world: String,
     },
 }
