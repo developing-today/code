@@ -294,6 +294,30 @@ class CoverageReconcileTest(unittest.TestCase):
                     check_coverage._is_terminal_dedupe_response({"status": status})
                 )
 
+    def test_triage_packet_teaches_the_parkable_verdict_form(self):
+        # The template the packet hands a triage lane must be a note
+        # that coverage actually parks once filled in.
+        packet = check_coverage.triage_packet(
+            REPO, {"number": 42, "title": "still open"}, "2026-12-02T22:00:00Z"
+        )
+        acceptance = " ".join(packet["payload"]["acceptance"])
+        self.assertIn(check_coverage.VERDICT_NOTE_TEMPLATE, acceptance)
+        filled = (
+            check_coverage.VERDICT_NOTE_TEMPLATE.replace("<task-id>", "26935")
+            .replace(
+                "<slice_landed|dependency_closed|owner_decision>:<number>",
+                "dependency_closed:9502",
+            )
+            .replace("<token>", "still_blocked")
+        )
+        got = check_coverage.verdict_from_comments(
+            [{"body": filled + "\nStill blocked.", "user": {"type": "User"}}]
+        )
+        self.assertEqual(got.get("verdict"), "still_blocked")
+        self.assertEqual(got.get("resume_condition"), "dependency_closed:9502")
+        issue = {"number": 42, "labels": ["effort/m"], **got}
+        self.assertIsNotNone(check_coverage.verdict_coverage(issue))
+
     def test_terminal_dedupe_hit_retries_with_dispatch_suffix(self):
         """A completed key is not live coverage; retry once with a valid suffix."""
         import unittest.mock
