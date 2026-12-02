@@ -357,7 +357,7 @@ fn an_over_budget_query_is_shown_as_stopped() {
     };
     let view = GraphView::build(&edges_query(100), &[], Some(&err)).unwrap();
     assert_eq!(view.completeness, Completeness::Stopped { scanned });
-    assert!(view.edges.is_empty());
+    assert_eq!(view.edges, Vec::<view::ViewEdge>::new());
     assert_eq!(
         view.lines()[1],
         format!("incomplete: stopped over budget after {scanned} steps")
