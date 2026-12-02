@@ -5,7 +5,7 @@
 # Command line (all options required):
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --wrangler-bin PATH --curl-bin PATH --github-output PATH \
-#     [--attempts N] [--delay-seconds N]
+#     [--secrets-file PATH] [--version-checker PATH] [--attempts N] [--delay-seconds N]
 #
 # Defaults: --attempts 20, --delay-seconds 6. Unknown, duplicate,
 # missing, or malformed arguments exit 2 before any subprocess, network
@@ -19,7 +19,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
   --wrangler-bin PATH --curl-bin PATH --github-output PATH \
-  [--attempts N] [--delay-seconds N]
+  [--secrets-file PATH] [--version-checker PATH] [--attempts N] [--delay-seconds N]
 EOF
 }
 
@@ -35,6 +35,8 @@ health_url=""
 wrangler_bin=""
 curl_bin=""
 github_output=""
+secrets_file=""
+version_checker=""
 attempts="20"
 delay_seconds="6"
 seen_worker=false
@@ -43,6 +45,8 @@ seen_health_url=false
 seen_wrangler_bin=false
 seen_curl_bin=false
 seen_github_output=false
+seen_secrets_file=false
+seen_version_checker=false
 seen_attempts=false
 seen_delay=false
 
@@ -52,7 +56,7 @@ while (($#)); do
     usage_error "--opt=value is not supported: $option"
   fi
   case "$option" in
-    --worker|--commit|--health-url|--wrangler-bin|--curl-bin|--github-output|--attempts|--delay-seconds)
+    --worker|--commit|--health-url|--wrangler-bin|--curl-bin|--github-output|--secrets-file|--version-checker|--attempts|--delay-seconds)
       if (($# < 2)); then
         usage_error "missing value for $option"
       fi
@@ -76,6 +80,12 @@ while (($#)); do
         --github-output)
           [[ "$seen_github_output" == false ]] || usage_error "duplicate --github-output"
           github_output="$value"; seen_github_output=true ;;
+        --secrets-file)
+          [[ "$seen_secrets_file" == false ]] || usage_error "duplicate --secrets-file"
+          secrets_file="$value"; seen_secrets_file=true ;;
+        --version-checker)
+          [[ "$seen_version_checker" == false ]] || usage_error "duplicate --version-checker"
+          version_checker="$value"; seen_version_checker=true ;;
         --attempts)
           [[ "$seen_attempts" == false ]] || usage_error "duplicate --attempts"
           attempts="$value"; seen_attempts=true ;;
@@ -102,6 +112,12 @@ done
 [[ "$delay_seconds" =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
 [[ -x "$wrangler_bin" ]] || usage_error "wrangler binary is not executable"
 [[ -x "$curl_bin" ]] || usage_error "curl binary is not executable"
+if [[ "$seen_secrets_file" == true ]]; then
+  [[ -f "$secrets_file" && ! -L "$secrets_file" ]] || usage_error "secrets file must be a regular, non-symlink file"
+fi
+if [[ "$seen_version_checker" == true ]]; then
+  [[ -f "$version_checker" && ! -L "$version_checker" ]] || usage_error "version checker must be a regular, non-symlink file"
+fi
 
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 list_output="$("$wrangler_bin" deployments list 2>/dev/null)" || {
@@ -114,10 +130,14 @@ if [[ -z "$previous" ]]; then
   exit 1
 fi
 
-upload_output="$("$wrangler_bin" versions upload \
-  --tag "gha-${commit:0:12}" \
-  --message "GHA deploy $commit" \
-  --var "VERSION:$commit" 2>/dev/null)" || {
+upload_args=(versions upload
+  --tag "gha-${commit:0:12}"
+  --message "GHA deploy $commit"
+  --var "VERSION:$commit")
+if [[ "$seen_secrets_file" == true ]]; then
+  upload_args+=(--secrets-file "$secrets_file")
+fi
+upload_output="$("$wrangler_bin" "${upload_args[@]}" 2>/dev/null)" || {
   echo "$worker: version upload failed; the serving deployment is unchanged" >&2
   exit 1
 }
@@ -125,6 +145,16 @@ candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail
 if [[ -z "$candidate" ]]; then
   echo "$worker: version upload returned no version id; the serving deployment is unchanged" >&2
   exit 1
+fi
+
+if [[ "$seen_version_checker" == true ]]; then
+  version_file="$(mktemp)"
+  trap 'rm -f "$version_file"' EXIT
+  if ! "$wrangler_bin" versions view "$candidate" --json > "$version_file" 2>/dev/null ||
+    ! node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null; then
+    echo "$worker: uploaded version is missing required runtime bindings; serving deployment is unchanged" >&2
+    exit 1
+  fi
 fi
 
 restore_previous() {

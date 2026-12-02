@@ -49,6 +49,11 @@ class VersionReleaseFixtureTest(unittest.TestCase):
             " print('Active deployment\\n" + OLD_VERSION + " 100%')\n"
             "elif args[:2] == ['versions', 'upload']:\n"
             " print('Version ID: " + CANDIDATE_VERSION + "')\n"
+            "elif args[:2] == ['versions', 'view']:\n"
+            " print(json.dumps({'id': args[2], 'bindings': ["
+            "{'name':'GHB_EVENTS','type':'kv_namespace','namespace_id':'46b1fe46e6434c5fa509556ed3a53ea2'},"
+            "{'name':'DRAIN_BEARER','type':'secret_text'},"
+            "{'name':'GITHUB_WEBHOOK_SECRET','type':'secret_text'}]}))\n"
             "elif args[:2] == ['versions', 'deploy']:\n"
             " print('deployed')\n"
             "else:\n"
@@ -134,6 +139,27 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         failed_gate = max(i for i, item in enumerate(events) if item["tool"] == "curl" and item["override"])
         rollback = next(i for i, item in enumerate(events) if i > failed_gate and item["tool"] == "wrangler" and OLD_VERSION + "@100" in item["args"])
         self.assertLess(failed_gate, rollback, "a failed candidate check restores the prior serving version")
+
+    def test_secrets_file_is_forwarded_only_to_candidate_upload(self):
+        secret_file = self.tmp / "secrets.json"
+        secret_file.write_text('{"DRAIN_BEARER":"test","GITHUB_WEBHOOK_SECRET":"test"}')
+        result = self.run_helper(extra_args=("--secrets-file", str(secret_file)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        upload = next(args for args in self.wrangler_calls() if args[:2] == ["versions", "upload"])
+        self.assertIn("--secrets-file", upload)
+        self.assertEqual(upload[upload.index("--secrets-file") + 1], str(secret_file))
+        self.assertFalse(any("--secrets-file" in args for args in self.wrangler_calls() if args[:2] != ["versions", "upload"]))
+
+    def test_version_checker_requires_secret_and_kv_bindings_before_staging(self):
+        result = self.run_helper(extra_args=(
+            "--version-checker",
+            str(ROOT / "infra" / "github-backup" / "worker" / "release-version.mjs"),
+        ))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.wrangler_calls()
+        viewed = next(i for i, args in enumerate(calls) if args[:2] == ["versions", "view"])
+        staged = next(i for i, args in enumerate(calls) if args[:2] == ["versions", "deploy"] and CANDIDATE_VERSION + "@0" in args)
+        self.assertLess(viewed, staged, "the binding gate must pass before candidate staging")
 
     def test_post_promotion_mismatch_rolls_back(self):
         result = self.run_helper(mode="post-promote-mismatch")
