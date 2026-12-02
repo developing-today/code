@@ -266,7 +266,7 @@ mod tests {
         let mut b = registry(2);
         b.include(world(11, "harbor", 1, Occupancy::HasRoom), NOW - 40)
             .unwrap();
-        let c = registry(3);
+        let mut c = registry(3);
         let lists = vec![
             a.publish(NOW - 10).unwrap(),
             b.publish(NOW - 10).unwrap(),
@@ -295,7 +295,14 @@ mod tests {
             .unwrap();
         let mut b = registry(2);
         b.include(
-            world_with(11, "harbor", 2, Occupancy::HasRoom, Visibility::Listed, NOW + 10),
+            world_with(
+                11,
+                "harbor",
+                2,
+                Occupancy::HasRoom,
+                Visibility::Listed,
+                NOW + 10,
+            ),
             NOW - 40,
         )
         .unwrap();
@@ -342,7 +349,10 @@ mod tests {
             ["forge", "harbor"]
         );
         assert!(attributed_search(&lists, "loft", None, NOW).is_empty());
-        assert_eq!(names(attributed_search(&lists, "ATTIC", None, NOW)), ["attic"]);
+        assert_eq!(
+            names(attributed_search(&lists, "ATTIC", None, NOW)),
+            ["attic"]
+        );
         assert_eq!(
             names(attributed_search(&lists, "forge world", None, NOW)),
             ["forge"]
