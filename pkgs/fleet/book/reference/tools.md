@@ -25,19 +25,21 @@ decides.
 ## fleet &lt;tool&gt; endpoint
 
 ```
-fleet opencode endpoint [--endpoint <target>] [--json]
+fleet opencode endpoint [--endpoint <target>] [--no-auth] [--json]
 ```
 
 Prints `endpoint:` and `source:` (`flag`, `setting`, `env`,
-`standard` or `delegate`), plus `remote:` for an http(s) target.
-`--json` prints one object with `tool`, `endpoint`, `source` and
-`remote`.
+`standard` or `delegate`), `remote:` for an http(s) target, and
+`credential:` with the credential source and whether it is present.
+`--json` prints one object with `tool`, `endpoint`, `source`, `remote`
+and `credential`.
 
 ## fleet &lt;tool&gt; raw
 
 ```
 fleet opencode raw --raw-path <path> [--raw-body <text> | --raw-body-file <file|->]
-                   [--endpoint <target>] [--method <METHOD>] [--allow-remote] [--dry-run]
+                   [--endpoint <target>] [--method <METHOD>] [--allow-remote]
+                   [--no-auth] [--admin (id only)] [--dry-run]
 ```
 
 Sends the path and body exactly as supplied. The URL is the resolved
@@ -53,8 +55,24 @@ Safety rules:
   unless `--allow-remote` is given.
 - The body is never printed or logged. `--dry-run` prints the method,
   URL, source and body length only.
-- Raw mode is not a shell command, does no path discovery and attaches
-  no credential in this slice; the target's own authorisation applies.
-  Credential handoff is slice S2.
+- Raw mode is not a shell command and does no path discovery; the
+  target's own authorisation still applies.
 
 Usage errors and refusals exit 2 before anything is sent.
+
+## Credentials
+
+Each tool has its own credential source (design #10390 slice S2).
+Fleet never moves a credential from one tool to another, and never
+prints a value: `endpoint` shows the source and whether it is present,
+`raw --dry-run` shows the header name and source.
+
+| Tool        | What raw attaches                                                                                                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode    | `Authorization: Basic` for user `opencode`, password from the `password` field of the JSON file `OPENCODE_AUTH_FILE` (default `~/.local/state/opencode/service-prod.json`). Refused when missing. |
+| OpenChamber | Nothing.                                                                                                                                                                                          |
+| ID          | Nothing by default; a guest capability travels in the request body. `--admin` attaches `x-world-admin-token` from `ID_WORLD_ADMIN_TOKEN`, refused when unset.                                     |
+| mcpx        | `Authorization: Bearer` from `MCPX_TRANSPORT_BEARER_TOKEN` when set, nothing otherwise (the mcpx client's own rule).                                                                              |
+
+`--no-auth` sends without any credential. `--admin` is accepted by
+`fleet id` only and cannot be combined with `--no-auth`.
