@@ -49,6 +49,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::{EventStore, Ingest};
+use id::store_traits::{EventStoreBackend, SharedEventStore};
 use id::sync_admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -241,6 +242,68 @@ fn make_rig() -> Rig {
         store,
         _storage: storage,
     }
+}
+
+/// Model oracle: moving a sync admission through the generic shared-store
+/// seam preserves the same decision and committed event as direct admission.
+/// The receiver's `SharedEventStore<S>` can expose only `EventStoreBackend`,
+/// so accepting a trait object proves `SyncAdmission` can be called inside
+/// its lock without a raw-ingest bypass.
+#[test]
+fn sync_admission_runs_through_the_shared_store_backend_seam() {
+    let rig = make_rig();
+    let event = signed_event(11, 0, None);
+    let envelope = alice_envelope(&event);
+    let operation = op("op-shared-store");
+    let shared = SharedEventStore::new(rig.store);
+
+    let outcome = shared
+        .write(|store| {
+            let backend: &mut dyn EventStoreBackend = store;
+            Ok(rig
+                .admission
+                .admit(
+                    backend,
+                    operation.clone(),
+                    &envelope,
+                    &context("alice", TENANT_A),
+                    0,
+                )
+                .expect("valid shared-store admission"))
+        })
+        .unwrap();
+    assert!(matches!(outcome, SyncAdmissionOutcome::Committed { .. }));
+    assert!(
+        shared
+            .read(|store| Ok(store.event_by_id(&event.id)))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+
+    let replay = shared
+        .write(|store| {
+            let backend: &mut dyn EventStoreBackend = store;
+            Ok(rig
+                .admission
+                .admit(
+                    backend,
+                    operation,
+                    &envelope,
+                    &context("alice", TENANT_A),
+                    0,
+                )
+                .expect("replay resolves from the admission ledger"))
+        })
+        .unwrap();
+    assert!(matches!(
+        replay,
+        SyncAdmissionOutcome::AlreadyCommitted { .. }
+    ));
+    assert_eq!(
+        *rig.trace.lock().unwrap(),
+        ["prepare:a", "reauthorize", "outbox:deliver"]
+    );
 }
 
 fn op(id: &str) -> OperationId {
