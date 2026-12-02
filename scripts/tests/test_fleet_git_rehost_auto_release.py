@@ -17,6 +17,9 @@ AUTO = ROOT / ".github" / "workflows" / "fleet-git-rehost-deploy.yml"
 PUBLISHER = ROOT / "infra" / "github-backup" / "systemd" / "run-rehost.sh"
 HOSTED_PUBLISHER = ROOT / ".github" / "workflows" / "github-backup-hosted-publisher.yml"
 PACKAGE = ROOT / "infra" / "github-backup" / "rehost" / "worker" / "package.json"
+DEPLOY_SCRIPT = ROOT / "infra" / "github-backup" / "rehost" / "worker" / "deploy.sh"
+README = ROOT / "infra" / "github-backup" / "rehost" / "README.md"
+RUNBOOK = ROOT / "infra" / "github-backup" / "docs" / "RUNBOOK.md"
 
 
 class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
@@ -45,6 +48,14 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("rehost_publish_all.py --bucket fleet-git-rehost", HOSTED_PUBLISHER.read_text())
         auto = AUTO.read_text()
         self.assertNotIn('"infra/github-backup/bin/**"', auto)
+
+    def test_legacy_direct_deploy_command_fails_before_vault_or_wrangler(self):
+        source = DEPLOY_SCRIPT.read_text()
+        guard = source.split("set -euo pipefail", 1)[0]
+        self.assertIn("Direct Worker deployment is disabled", guard)
+        self.assertIn(".github/workflows/fleet-git-rehost-deploy.yml", guard)
+        self.assertIn("worker/deploy.sh --dry-run", README.read_text())
+        self.assertIn("Worker code releases automatically from main", RUNBOOK.read_text())
 
 
 if __name__ == "__main__":
