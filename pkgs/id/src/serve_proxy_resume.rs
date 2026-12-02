@@ -4,8 +4,9 @@
 //! The buffer retains opaque DATA frames by stream until the peer reports
 //! its highest contiguous delivered sequence. It is bounded by the design's
 //! per-stream and per-connection credit windows, stores no durable state,
-//! and never interprets payload bytes. Session-token issuance, RESUME
-//! signature verification, and transport integration remain caller work.
+//! and never interprets payload bytes. Session tokens and signed RESUME
+//! validation live in `serve_proxy_session`; transport integration remains
+//! caller work.
 //!
 //! Testing oracle: after applying a delivered-up-to vector, the replay result
 //! must equal the exact model suffix of DATA frames with greater sequence
@@ -109,16 +110,13 @@ impl ReplayBuffer {
         Ok(())
     }
 
-    /// Applies the peer's highest contiguous delivered sequence and returns
-    /// exactly the remaining unacknowledged tail for that stream.
-    pub fn resume_stream(
-        &mut self,
-        stream_id: u32,
-        delivered_up_to: u64,
-    ) -> Result<Vec<Frame>, ReplayError> {
+    /// Checks, without changing any state, whether `resume_stream` would
+    /// accept `delivered_up_to` for `stream_id`. Lets a caller validate a
+    /// whole delivered-up-to vector before applying any of it.
+    pub fn check_resume(&self, stream_id: u32, delivered_up_to: u64) -> Result<(), ReplayError> {
         let stream = self
             .streams
-            .get_mut(&stream_id)
+            .get(&stream_id)
             .ok_or(ReplayError::UnknownStream)?;
         if delivered_up_to < stream.delivered_up_to {
             return Err(ReplayError::AcknowledgementRegressed {
@@ -132,6 +130,28 @@ impl ReplayBuffer {
                 acknowledged: delivered_up_to,
             });
         }
+        Ok(())
+    }
+
+    /// The open stream ids, in ascending order.
+    pub fn stream_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.streams.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Applies the peer's highest contiguous delivered sequence and returns
+    /// exactly the remaining unacknowledged tail for that stream.
+    pub fn resume_stream(
+        &mut self,
+        stream_id: u32,
+        delivered_up_to: u64,
+    ) -> Result<Vec<Frame>, ReplayError> {
+        self.check_resume(stream_id, delivered_up_to)?;
+        let stream = self
+            .streams
+            .get_mut(&stream_id)
+            .ok_or(ReplayError::UnknownStream)?;
         while stream
             .frames
             .front()
