@@ -83,13 +83,28 @@ export async function executeSearch(
   env: SearchEnv,
   query: string,
   k: number,
-  opts?: { ceiling?: Ceiling; context?: DisclosureContext; corpora?: readonly string[] },
+  opts?: {
+    ceiling?: Ceiling;
+    context?: DisclosureContext;
+    corpora?: readonly string[];
+    /** #9092 A3 (issue #18629): skip every cache read; the fresh
+     * result still refreshes the entry (design s5.3). */
+    noCache?: boolean;
+    /** #9092 A3: serve only a fresh entry. The hot tier is
+     * freshness-gated, so it may still serve; the Durable Object
+     * entry carries no watermark yet (A4/A5), so at the DO the
+     * flag fails closed and the request runs (design s5.2 rule 4). */
+    realtime?: boolean;
+  },
 ): Promise<SearchOutcome> {
   const ceiling = opts?.ceiling ?? CEILING;
   const context = opts?.context ?? CONTEXT;
   const corpora = opts?.corpora;
+  // Neither flag is key material (design s5.3): they change
+  // whether the cache is used, never what a correct answer is,
+  // so the DO key is identical with and without them.
   const key = await queryKey({ q: query, k, ceiling, context, corpora: corpora ?? [] });
-  if (env.hotCache) {
+  if (env.hotCache && !opts?.noCache) {
     const hot = env.hotCache;
     const outcome = await tryServeFromHotCache({
       store: hot.reader,
@@ -109,7 +124,15 @@ export async function executeSearch(
   const resp = await stub.fetch("https://do/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, k, ceiling, context, ...(corpora === undefined ? {} : { corpora }) }),
+    body: JSON.stringify({
+      query,
+      k,
+      ceiling,
+      context,
+      ...(corpora === undefined ? {} : { corpora }),
+      ...(opts?.noCache ? { no_cache: true } : {}),
+      ...(opts?.realtime ? { realtime: true } : {}),
+    }),
   });
   const payload = await doJsonObject(resp);
   if (payload === null) return { status: 502, payload: malformedDoPayload("query") };
