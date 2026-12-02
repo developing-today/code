@@ -10,11 +10,47 @@ use anyhow::Result;
 use id_core::world_presentation::{WorldSurface, parse_surface};
 use id_platform_html::to_render_doc;
 use id_render::lower_semantic::{
-    GopherLowerOptions, SemanticDoc, SemanticDocNode, lower_semantic_gopher, lower_semantic_html,
-    HtmlLowerOptions,
+    GopherLowerOptions, HtmlLowerOptions, SemanticDoc, SemanticDocNode, lower_semantic_gopher,
+    lower_semantic_html,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+
+const BUILTIN_DOC_1: &str = concat!(
+    "id Gopher Platform (RFC 1436)\n",
+    "Standalone roc-gopher server with RFC 1436 section 3.6 dot-stuffing:\n",
+    ".leading-dot\n",
+    ".escaped leading dot\n",
+    ".dot-stuffed line preserved\n",
+    "End of document.",
+);
+
+fn sanitize_gopher_field(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| !c.is_control() && c != '\t')
+        .collect()
+}
+
+/// Encode a plain-text Gopher document (item type `0`) using RFC 1436 §3.6
+/// dot-stuffing, strict `\r\n` line endings, zero control/ESC bytes, and a
+/// terminating `.\r\n` sentinel.
+#[must_use]
+pub fn dot_stuff_gopher_text(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let clean: String = line
+            .chars()
+            .filter(|&c| !c.is_control() || c == '\t')
+            .collect();
+        if clean.starts_with('.') {
+            out.push('.');
+        }
+        out.push_str(&clean);
+        out.push_str("\r\n");
+    }
+    out.push_str(".\r\n");
+    out
+}
 
 /// One app registered on a [`GopherServer`].
 pub trait GopherAppDriver: Send + Sync {
@@ -53,7 +89,8 @@ impl GopherRegistry {
     }
 
     /// Dispatch a single RFC 1436 selector line (without trailing CRLF) into a
-    /// canonical RFC 1436 Gopher menu terminated with `.\r\n`.
+    /// canonical RFC 1436 Gopher menu or dot-stuffed text document terminated
+    /// with `.\r\n`.
     #[must_use]
     pub fn dispatch_selector(&self, raw_line: &str, host: &str, port: u16) -> String {
         let trimmed = raw_line.trim_end_matches(['\r', '\n']);
@@ -61,18 +98,113 @@ impl GopherRegistry {
             Some((s, q)) => (s, Some(q)),
             None => (trimmed, None),
         };
+        let clean_host = sanitize_gopher_field(host);
+        let url_host = if clean_host.contains(':') && !clean_host.starts_with('[') {
+            format!("[{clean_host}]")
+        } else {
+            clean_host.clone()
+        };
         let normalized = selector.trim_start_matches('/');
         if normalized.is_empty() {
             let mut menu = String::new();
             let _ = write!(menu, "iid Gopher Platform\tfake\t(NULL)\t0\r\n");
+            let _ = write!(
+                menu,
+                "0About id Gopher Platform\t/doc/1\t{clean_host}\t{port}\r\n"
+            );
+            let _ = write!(menu, "1Apps Directory\t/apps\t{clean_host}\t{port}\r\n");
+            let _ = write!(menu, "7Search Apps\t/search\t{clean_host}\t{port}\r\n");
+            let _ = write!(
+                menu,
+                "hWeb Gateway\tURL:http://{url_host}:{port}/\t{clean_host}\t{port}\r\n"
+            );
             let names: Vec<String> = self
                 .apps
                 .lock()
                 .map(|g| g.keys().cloned().collect())
                 .unwrap_or_default();
             for name in names {
-                let _ = write!(menu, "1{name}\t/apps/{name}\t{host}\t{port}\r\n");
+                let clean_name = sanitize_gopher_field(&name);
+                let _ = write!(
+                    menu,
+                    "1{clean_name}\t/apps/{clean_name}\t{clean_host}\t{port}\r\n"
+                );
             }
+            menu.push_str(".\r\n");
+            return menu;
+        }
+
+        if normalized == "apps" {
+            let mut menu = String::new();
+            let _ = write!(menu, "iRegistered Apps\tfake\t(NULL)\t0\r\n");
+            let names: Vec<String> = self
+                .apps
+                .lock()
+                .map(|g| g.keys().cloned().collect())
+                .unwrap_or_default();
+            if names.is_empty() {
+                let _ = write!(menu, "iNo apps registered\tfake\t(NULL)\t0\r\n");
+            } else {
+                for name in names {
+                    let clean_name = sanitize_gopher_field(&name);
+                    let _ = write!(
+                        menu,
+                        "1{clean_name}\t/apps/{clean_name}\t{clean_host}\t{port}\r\n"
+                    );
+                }
+            }
+            let _ = write!(menu, "1Root Menu\t/\t{clean_host}\t{port}\r\n");
+            menu.push_str(".\r\n");
+            return menu;
+        }
+
+        if normalized == "doc/1" {
+            return dot_stuff_gopher_text(BUILTIN_DOC_1);
+        }
+
+        if normalized == "search" {
+            let mut menu = String::new();
+            let clean_query = query
+                .map(sanitize_gopher_field)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let names: Vec<String> = self
+                .apps
+                .lock()
+                .map(|g| g.keys().cloned().collect())
+                .unwrap_or_default();
+            if let Some(q) = clean_query {
+                let _ = write!(menu, "iSearch results for: {q}\tfake\t(NULL)\t0\r\n");
+                let needle = q.to_ascii_lowercase();
+                for name in names {
+                    if name.to_ascii_lowercase().contains(&needle) {
+                        let clean_name = sanitize_gopher_field(&name);
+                        let _ = write!(
+                            menu,
+                            "1{clean_name}\t/apps/{clean_name}\t{clean_host}\t{port}\r\n"
+                        );
+                    }
+                }
+                let _ = write!(menu, "0Match: {q}\t/doc/1\t{clean_host}\t{port}\r\n");
+            } else {
+                let _ = write!(
+                    menu,
+                    "iSearch Apps (send /search with tab-delimited query)\tfake\t(NULL)\t0\r\n"
+                );
+                let _ = write!(menu, "7Search Apps\t/search\t{clean_host}\t{port}\r\n");
+                let _ = write!(
+                    menu,
+                    "0About id Gopher Platform\t/doc/1\t{clean_host}\t{port}\r\n"
+                );
+                for name in names {
+                    let clean_name = sanitize_gopher_field(&name);
+                    let _ = write!(
+                        menu,
+                        "1{clean_name}\t/apps/{clean_name}\t{clean_host}\t{port}\r\n"
+                    );
+                }
+            }
+            let _ = write!(menu, "1Root Menu\t/\t{clean_host}\t{port}\r\n");
             menu.push_str(".\r\n");
             return menu;
         }
@@ -85,11 +217,12 @@ impl GopherRegistry {
 
         let driver = self.apps.lock().ok().and_then(|g| g.get(app_id).cloned());
         let Some(driver) = driver else {
-            return format!("3Unknown selector: {selector}\tfake\t(NULL)\t0\r\n.\r\n");
+            let clean_selector = sanitize_gopher_field(selector);
+            return format!("3Unknown selector: {clean_selector}\tfake\t(NULL)\t0\r\n.\r\n");
         };
 
         let raw_view = driver.handle_selector(&sub_selector, query);
-        render_view_as_gopher(app_id, &raw_view, host, port)
+        render_view_as_gopher(app_id, &raw_view, &clean_host, port)
     }
 }
 
@@ -114,9 +247,10 @@ pub fn render_view_as_gopher(app_id: &str, raw_view: &str, host: &str, port: u16
 
 fn text_to_gopher_menu(title: &str, text: &str) -> String {
     let mut out = String::new();
-    let _ = write!(out, "i{title}\tfake\t(NULL)\t0\r\n");
+    let clean_title = sanitize_gopher_field(title);
+    let _ = write!(out, "i{clean_title}\tfake\t(NULL)\t0\r\n");
     for line in text.lines() {
-        let clean: String = line.chars().filter(|&c| !c.is_control() && c != '\t').collect();
+        let clean = sanitize_gopher_field(line);
         let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
     }
     out.push_str(".\r\n");
@@ -231,10 +365,13 @@ pub async fn serve_gopher(listener: TcpListener, registry: GopherRegistry) -> Re
         let h = host.clone();
         tokio::spawn(async move {
             let (reader, mut writer) = stream.into_split();
-            let mut buf = BufReader::new(reader);
-            let mut line = String::new();
-            if buf.read_line(&mut line).await.is_ok() {
-                let response = reg.dispatch_selector(&line, &h, port);
+            let mut buf = BufReader::new(reader.take(4096));
+            let mut raw_buf = Vec::new();
+            if buf.read_until(b'\n', &mut raw_buf).await.is_ok() {
+                let response = std::str::from_utf8(&raw_buf).map_or_else(
+                    |_| "3Invalid selector encoding\tfake\t(NULL)\t0\r\n.\r\n".to_owned(),
+                    |line| reg.dispatch_selector(line, &h, port),
+                );
                 let _ = writer.write_all(response.as_bytes()).await;
                 let _ = writer.shutdown().await;
             }
@@ -246,7 +383,6 @@ pub async fn serve_gopher(listener: TcpListener, registry: GopherRegistry) -> Re
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncReadExt;
     use tokio::net::TcpStream;
 
     struct StaticDriver;
@@ -286,6 +422,146 @@ mod tests {
         let html = gopher_menu_to_compat_html("qotd", &out2);
         assert!(html.contains("Next Quote"));
         assert!(!html.contains("WebAssembly"));
+
+        handle.abort();
+    }
+
+    fn assert_strict_gopher_menu(raw: &str) {
+        assert!(!raw.contains('\x1b'));
+        assert!(!raw.contains('\u{009b}'));
+        assert!(raw.ends_with("\r\n.\r\n") || raw == ".\r\n");
+        let bytes = raw.as_bytes();
+        for (idx, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                assert!(idx > 0 && bytes[idx - 1] == b'\r', "bare LF at {idx}");
+            }
+            if b == b'\r' {
+                assert!(
+                    idx + 1 < bytes.len() && bytes[idx + 1] == b'\n',
+                    "bare CR at {idx}"
+                );
+            }
+        }
+        let body = raw.strip_suffix(".\r\n").unwrap();
+        for line in body.split("\r\n").filter(|l| !l.is_empty()) {
+            assert_ne!(line, ".");
+            let fields: Vec<&str> = line[1..].split('\t').collect();
+            assert_eq!(fields.len(), 4, "invalid RFC 1436 line: {line:?}");
+            assert!(
+                fields[3].parse::<u16>().is_ok(),
+                "invalid port in line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_menu_emits_all_five_item_types_for_empty_and_populated_registries() {
+        let empty = GopherRegistry::new();
+        let empty_root = empty.dispatch_selector("", "::1", 7070);
+        assert_strict_gopher_menu(&empty_root);
+        let empty_types: std::collections::BTreeSet<char> = empty_root
+            .strip_suffix(".\r\n")
+            .unwrap()
+            .split("\r\n")
+            .filter_map(|l| l.chars().next())
+            .collect();
+        for expected in ['i', '0', '1', '7', 'h'] {
+            assert!(
+                empty_types.contains(&expected),
+                "missing item type {expected:?} in empty root: {empty_root:?}"
+            );
+        }
+        assert!(empty_root.contains("URL:http://[::1]:7070/"));
+
+        // Pre-bracketed IPv6 caller must not be double-bracketed.
+        let pre_bracketed = empty.dispatch_selector("", "[::1]", 7070);
+        assert_strict_gopher_menu(&pre_bracketed);
+        assert!(pre_bracketed.contains("URL:http://[::1]:7070/"));
+        assert!(!pre_bracketed.contains("[[::1]]"));
+
+        let populated = GopherRegistry::new();
+        populated.register("chess", Arc::new(StaticDriver));
+        let root = populated.dispatch_selector("", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&root);
+        let types: std::collections::BTreeSet<char> = root
+            .strip_suffix(".\r\n")
+            .unwrap()
+            .split("\r\n")
+            .filter_map(|l| l.chars().next())
+            .collect();
+        for expected in ['i', '0', '1', '7', 'h'] {
+            assert!(types.contains(&expected));
+        }
+        assert!(root.contains("1chess\t/apps/chess\t127.0.0.1\t7070\r\n"));
+
+        let apps_menu = populated.dispatch_selector("/apps", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&apps_menu);
+        assert!(apps_menu.contains("1chess\t/apps/chess\t127.0.0.1\t7070\r\n"));
+    }
+
+    #[test]
+    fn search_and_doc_dot_stuffing_and_unknown_selector_sanitization() {
+        let reg = GopherRegistry::new();
+        reg.register("chess", Arc::new(StaticDriver));
+        reg.register("qotd", Arc::new(StaticDriver));
+
+        let hit = reg.dispatch_selector("/search\tchess", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&hit);
+        assert!(hit.contains("chess"));
+        assert!(hit.contains("1chess\t/apps/chess\t127.0.0.1\t7070\r\n"));
+        assert!(!hit.contains("1qotd\t/apps/qotd\t"));
+
+        let empty_q = reg.dispatch_selector("/search", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&empty_q);
+        assert!(empty_q.contains("7Search Apps\t/search\t127.0.0.1\t7070\r\n"));
+
+        let sanitized_q = reg.dispatch_selector("/search\t\x1b[31mroc-pure\tbad", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&sanitized_q);
+        assert!(sanitized_q.contains("roc-pure"));
+
+        let doc = reg.dispatch_selector("/doc/1", "127.0.0.1", 7070);
+        assert!(!doc.contains('\x1b'));
+        assert!(!doc.contains('\u{009b}'));
+        assert!(doc.ends_with("\r\n.\r\n"));
+        assert!(doc.contains("\r\n..leading-dot\r\n"));
+        assert!(doc.contains("\r\n..escaped leading dot\r\n"));
+        assert!(doc.contains("\r\n..dot-stuffed"));
+
+        let unstuffed: String = doc
+            .strip_suffix("\r\n.\r\n")
+            .unwrap()
+            .split("\r\n")
+            .map(|l| l.strip_prefix("..").map_or_else(|| l.to_owned(), |r| format!(".{r}")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(unstuffed.contains("\n.leading-dot"));
+        assert!(unstuffed.contains("\n.escaped leading dot"));
+        assert!(unstuffed.contains("\n.dot-stuffed"));
+
+        let unknown = reg.dispatch_selector("/bad\x1b[31mpath", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&unknown);
+        assert!(unknown.starts_with("3Unknown selector:"));
+    }
+
+    #[tokio::test]
+    async fn invalid_utf8_selector_over_tcp_returns_rfc1436_error_menu() {
+        let registry = GopherRegistry::new();
+        registry.register("qotd", Arc::new(StaticDriver));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_gopher(listener, registry));
+
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"/search\tfoo\x9b2J\r\n").await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        assert!(!resp.is_empty(), "must return RFC 1436 error menu, not 0-byte EOF");
+        assert!(!resp.contains(&0x1b));
+        assert!(!resp.contains(&0x9b));
+        let text = String::from_utf8(resp).unwrap();
+        assert_strict_gopher_menu(&text);
+        assert_eq!(text, "3Invalid selector encoding\tfake\t(NULL)\t0\r\n.\r\n");
 
         handle.abort();
     }

@@ -6,13 +6,13 @@
 //! - `#13929 Q4` plaintext security gate: refuses non-loopback plaintext binds
 //!   or remote peers unless explicitly allowed for an encrypted overlay tunnel.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use id_core::world_presentation::{WorldSurface, parse_surface};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 /// Telnet IAC command byte (255).
 pub const IAC: u8 = 255;
@@ -38,20 +38,17 @@ pub const OPT_TTYPE: u8 = 24;
 /// RFC 1073 Negotiate About Window Size option.
 pub const OPT_NAWS: u8 = 31;
 
+/// RFC 1091 `TTYPE` subnegotiation `IS` command byte (0).
+pub const TTYPE_IS: u8 = 0;
+/// RFC 1091 `TTYPE` subnegotiation `SEND` command byte (1).
+pub const TTYPE_SEND: u8 = 1;
+
 /// Security configuration enforcing the `#13929 Q4` plaintext Telnet gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TelnetSecurityPolicy {
     /// Permit non-loopback peers ONLY when running behind an encrypted overlay
-    /// (e.g., WireGuard / Tailscale / ZeroTier). Defaults to `false`.
+    /// (e.g., `WireGuard` / Tailscale / `ZeroTier`). Defaults to `false`.
     pub allow_encrypted_overlay_plaintext: bool,
-}
-
-impl Default for TelnetSecurityPolicy {
-    fn default() -> Self {
-        Self {
-            allow_encrypted_overlay_plaintext: false,
-        }
-    }
 }
 
 impl TelnetSecurityPolicy {
@@ -107,68 +104,136 @@ pub fn initial_iac_greeting(line_mode: bool) -> Vec<u8> {
     }
 }
 
+const MAX_SB_BYTES: usize = 512;
+const MAX_LINE_BYTES: usize = 65_536;
+
+#[derive(Debug, Default)]
+enum ParsePhase {
+    #[default]
+    Data,
+    Iac,
+    OptionCmd(u8),
+    SbData,
+    SbIac,
+}
+
+#[derive(Debug, Default)]
+struct IacChunkOutcome {
+    payload: Vec<u8>,
+    request_ttype: bool,
+    naws_updates: Vec<(u16, u16)>,
+    ttype_updates: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct TelnetConnectionParser {
+    phase: ParsePhase,
+    sb_buf: Vec<u8>,
+}
+
+impl TelnetConnectionParser {
+    fn feed(&mut self, raw: &[u8], state: &mut TelnetClientState) -> IacChunkOutcome {
+        let mut outcome = IacChunkOutcome {
+            payload: Vec::with_capacity(raw.len()),
+            ..IacChunkOutcome::default()
+        };
+        for &b in raw {
+            match self.phase {
+                ParsePhase::Data => {
+                    if b == IAC {
+                        self.phase = ParsePhase::Iac;
+                    } else {
+                        outcome.payload.push(b);
+                    }
+                }
+                ParsePhase::Iac => match b {
+                    IAC => {
+                        outcome.payload.push(IAC);
+                        self.phase = ParsePhase::Data;
+                    }
+                    WILL | WONT | DO | DONT => {
+                        self.phase = ParsePhase::OptionCmd(b);
+                    }
+                    SB => {
+                        self.sb_buf.clear();
+                        self.phase = ParsePhase::SbData;
+                    }
+                    _ => {
+                        self.phase = ParsePhase::Data;
+                    }
+                },
+                ParsePhase::OptionCmd(cmd) => {
+                    if cmd == WILL && b == OPT_TTYPE {
+                        outcome.request_ttype = true;
+                    }
+                    self.phase = ParsePhase::Data;
+                }
+                ParsePhase::SbData => {
+                    if b == IAC {
+                        self.phase = ParsePhase::SbIac;
+                    } else if self.sb_buf.len() < MAX_SB_BYTES {
+                        self.sb_buf.push(b);
+                    }
+                }
+                ParsePhase::SbIac => match b {
+                    IAC => {
+                        if self.sb_buf.len() < MAX_SB_BYTES {
+                            self.sb_buf.push(IAC);
+                        }
+                        self.phase = ParsePhase::SbData;
+                    }
+                    SE => {
+                        self.finish_sb(state, &mut outcome);
+                        self.sb_buf.clear();
+                        self.phase = ParsePhase::Data;
+                    }
+                    _ => {
+                        self.sb_buf.clear();
+                        self.phase = ParsePhase::Data;
+                    }
+                },
+            }
+        }
+        outcome
+    }
+
+    fn finish_sb(&self, state: &mut TelnetClientState, outcome: &mut IacChunkOutcome) {
+        let Some((&opt, payload)) = self.sb_buf.split_first() else {
+            return;
+        };
+        if opt == OPT_NAWS && payload.len() >= 4 {
+            let w = u16::from_be_bytes([payload[0], payload[1]]);
+            let h = u16::from_be_bytes([payload[2], payload[3]]);
+            if w > 0 {
+                state.width = w.min(240);
+            }
+            if h > 0 {
+                state.height = h.min(100);
+            }
+            if w > 0 || h > 0 {
+                outcome.naws_updates.push((state.width, state.height));
+            }
+        } else if opt == OPT_TTYPE && payload.len() >= 2 && payload[0] == TTYPE_IS {
+            let clean: String = String::from_utf8_lossy(&payload[1..])
+                .chars()
+                .filter(|&c| !c.is_control())
+                .collect();
+            let name = clean.trim().to_owned();
+            if !name.is_empty() {
+                state.ttype = Some(name.clone());
+                outcome.ttype_updates.push(name);
+            }
+        }
+    }
+}
+
 /// Strip RFC 854 IAC command and subnegotiation sequences from `raw`, updating
 /// `state` on `NAWS` (`OPT_NAWS`) and `TTYPE` (`OPT_TTYPE`) subnegotiations and
 /// returning clean payload bytes.
 #[must_use]
 pub fn parse_iac_stream(raw: &[u8], state: &mut TelnetClientState) -> Vec<u8> {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut i = 0usize;
-    while i < raw.len() {
-        let b = raw[i];
-        if b != IAC {
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if i + 1 >= raw.len() {
-            break;
-        }
-        let cmd = raw[i + 1];
-        match cmd {
-            IAC => {
-                out.push(IAC);
-                i += 2;
-            }
-            WILL | WONT | DO | DONT => {
-                i = (i + 3).min(raw.len());
-            }
-            SB => {
-                let start = i + 2;
-                let mut end = start;
-                while end + 1 < raw.len() {
-                    if raw[end] == IAC && raw[end + 1] == SE {
-                        break;
-                    }
-                    end += 1;
-                }
-                if start < end {
-                    let opt = raw[start];
-                    let payload = &raw[start + 1..end];
-                    if opt == OPT_NAWS && payload.len() >= 4 {
-                        let w = u16::from_be_bytes([payload[0], payload[1]]);
-                        let h = u16::from_be_bytes([payload[2], payload[3]]);
-                        if w > 0 {
-                            state.width = w.min(240);
-                        }
-                        if h > 0 {
-                            state.height = h.min(100);
-                        }
-                    } else if opt == OPT_TTYPE && payload.len() >= 2 && payload[0] == 0 {
-                        let name = String::from_utf8_lossy(&payload[1..]).trim().to_owned();
-                        if !name.is_empty() {
-                            state.ttype = Some(name);
-                        }
-                    }
-                }
-                i = (end + 2).min(raw.len());
-            }
-            _ => {
-                i = (i + 2).min(raw.len());
-            }
-        }
-    }
-    out
+    let mut parser = TelnetConnectionParser::default();
+    parser.feed(raw, state).payload
 }
 
 /// Pure app callback for a standalone Telnet world session.
@@ -177,6 +242,59 @@ pub trait TelnetAppDriver: Send + Sync {
     fn init_view(&self) -> String;
     /// Apply one UTF-8 input chunk or line and return updated view string.
     fn handle_input(&self, input: &str) -> String;
+    /// Optional callback invoked on every valid RFC 1073 `NAWS` window-size frame.
+    fn on_resize(&self, _width: u16, _height: u16) -> Option<String> {
+        None
+    }
+    /// Optional callback invoked on every valid RFC 1091 `TTYPE IS` frame.
+    fn on_ttype(&self, _ttype: &str) -> Option<String> {
+        None
+    }
+}
+
+fn strip_ansi_and_controls(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if ch == '\u{009b}' {
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if !ch.is_control() || ch == ' ' {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Format a view string for NVT/Telnet transmission (using CRLF newlines;
@@ -190,8 +308,8 @@ pub fn format_telnet_view(raw_view: &str, line_mode: bool) -> String {
     };
     let mut out = String::new();
     for line in text.lines() {
-        let clean: String = if line_mode {
-            line.chars().filter(|&c| !c.is_control() || c == ' ').collect()
+        let clean = if line_mode {
+            strip_ansi_and_controls(line)
         } else {
             line.to_owned()
         };
@@ -199,6 +317,52 @@ pub fn format_telnet_view(raw_view: &str, line_mode: bool) -> String {
         out.push_str("\r\n");
     }
     out
+}
+
+struct SharedTelnetDriver(Arc<dyn TelnetAppDriver>);
+
+impl TelnetAppDriver for SharedTelnetDriver {
+    fn init_view(&self) -> String {
+        self.0.init_view()
+    }
+
+    fn handle_input(&self, input: &str) -> String {
+        self.0.handle_input(input)
+    }
+
+    fn on_resize(&self, width: u16, height: u16) -> Option<String> {
+        self.0.on_resize(width, height)
+    }
+
+    fn on_ttype(&self, ttype: &str) -> Option<String> {
+        self.0.on_ttype(ttype)
+    }
+}
+
+/// Serve Telnet connections on `listener` with a fresh per-connection
+/// [`TelnetAppDriver`] constructed by `factory`, enforcing `policy` on both
+/// bind address and every accepted peer.
+pub async fn serve_telnet_sessions<F>(
+    listener: TcpListener,
+    factory: F,
+    policy: TelnetSecurityPolicy,
+    line_mode: bool,
+) -> Result<()>
+where
+    F: Fn() -> Box<dyn TelnetAppDriver> + Send + Sync + 'static,
+{
+    let local_addr = listener.local_addr()?;
+    policy.check_peer(local_addr.ip())?;
+
+    loop {
+        let (mut stream, peer) = listener.accept().await?;
+        if policy.check_peer(peer.ip()).is_err() {
+            let _ = stream.shutdown().await;
+            continue;
+        }
+        let drv = factory();
+        tokio::spawn(handle_telnet_connection(stream, drv, line_mode));
+    }
 }
 
 /// Serve Telnet connections on `listener`, enforcing `policy` on both bind
@@ -209,48 +373,152 @@ pub async fn serve_telnet(
     policy: TelnetSecurityPolicy,
     line_mode: bool,
 ) -> Result<()> {
-    let local_addr: SocketAddr = listener.local_addr()?;
-    policy.check_peer(local_addr.ip())?;
+    serve_telnet_sessions(
+        listener,
+        move || -> Box<dyn TelnetAppDriver> {
+            Box::new(SharedTelnetDriver(Arc::clone(&driver)))
+        },
+        policy,
+        line_mode,
+    )
+    .await
+}
 
-    loop {
-        let (mut stream, peer) = listener.accept().await?;
-        if policy.check_peer(peer.ip()).is_err() {
-            let _ = stream.shutdown().await;
-            continue;
-        }
-        let drv = Arc::clone(&driver);
-        tokio::spawn(async move {
-            let mut state = TelnetClientState {
-                line_mode,
-                ..TelnetClientState::default()
-            };
-            let _ = stream.write_all(&initial_iac_greeting(line_mode)).await;
-            let opening = format_telnet_view(&drv.init_view(), line_mode);
-            let _ = stream.write_all(opening.as_bytes()).await;
+async fn handle_telnet_connection(
+    mut stream: TcpStream,
+    driver: Box<dyn TelnetAppDriver>,
+    line_mode: bool,
+) {
+    let mut state = TelnetClientState {
+        line_mode,
+        ..TelnetClientState::default()
+    };
+    if stream
+        .write_all(&initial_iac_greeting(line_mode))
+        .await
+        .is_err()
+    {
+        let _ = stream.shutdown().await;
+        return;
+    }
+    let opening = format_telnet_view(&driver.init_view(), line_mode);
+    if stream.write_all(opening.as_bytes()).await.is_err() {
+        let _ = stream.shutdown().await;
+        return;
+    }
 
-            let mut buf = [0u8; 2048];
-            while let Ok(n) = stream.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                let cleaned = parse_iac_stream(&buf[..n], &mut state);
-                if cleaned.is_empty() {
-                    continue;
-                }
-                let input = String::from_utf8_lossy(&cleaned)
-                    .trim_end_matches(['\r', '\n'])
+    let mut parser = TelnetConnectionParser::default();
+    let mut ttype_requested = false;
+    let mut line_buf = Vec::new();
+    let mut dropping_oversize_line = false;
+    let mut buf = [0u8; 2048];
+
+    'session: loop {
+        let Ok(n) = stream.read(&mut buf).await else {
+            break 'session;
+        };
+        if n == 0 {
+            if !dropping_oversize_line && !line_buf.is_empty() {
+                let input = String::from_utf8_lossy(&line_buf)
+                    .trim_end_matches(['\r', '\n', '\0'])
                     .to_owned();
-                if input.eq_ignore_ascii_case("/quit") {
-                    break;
-                }
-                let view = format_telnet_view(&drv.handle_input(&input), line_mode);
-                if stream.write_all(view.as_bytes()).await.is_err() {
-                    break;
+                if !input.is_empty() && !input.eq_ignore_ascii_case("/quit") {
+                    let view = format_telnet_view(&driver.handle_input(&input), line_mode);
+                    let _ = stream.write_all(view.as_bytes()).await;
                 }
             }
-            let _ = stream.shutdown().await;
-        });
+            break 'session;
+        }
+
+        let outcome = parser.feed(&buf[..n], &mut state);
+        if outcome.request_ttype && !ttype_requested {
+            if stream
+                .write_all(&[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE])
+                .await
+                .is_err()
+            {
+                break 'session;
+            }
+            ttype_requested = true;
+        }
+        for (w, h) in outcome.naws_updates {
+            if let Some(msg) = driver.on_resize(w, h) {
+                let view = format_telnet_view(&msg, line_mode);
+                if stream.write_all(view.as_bytes()).await.is_err() {
+                    break 'session;
+                }
+            }
+        }
+        for ttype in outcome.ttype_updates {
+            if let Some(msg) = driver.on_ttype(&ttype) {
+                let view = format_telnet_view(&msg, line_mode);
+                if stream.write_all(view.as_bytes()).await.is_err() {
+                    break 'session;
+                }
+            }
+        }
+
+        if outcome.payload.is_empty() {
+            continue;
+        }
+        let mut slice = outcome.payload.as_slice();
+        while !slice.is_empty() {
+            if dropping_oversize_line {
+                if let Some(pos) = slice.iter().position(|&b| b == b'\n') {
+                    dropping_oversize_line = false;
+                    slice = &slice[pos + 1..];
+                } else {
+                    break;
+                }
+                continue;
+            }
+
+            if let Some(nl_pos) = slice.iter().position(|&b| b == b'\n') {
+                if line_buf.len().saturating_add(nl_pos) <= MAX_LINE_BYTES {
+                    line_buf.extend_from_slice(&slice[..nl_pos]);
+                    slice = &slice[nl_pos + 1..];
+                    let input = String::from_utf8_lossy(&line_buf)
+                        .trim_end_matches(['\r', '\n', '\0'])
+                        .to_owned();
+                    line_buf.clear();
+                    if input.eq_ignore_ascii_case("/quit") {
+                        break 'session;
+                    }
+                    let view = format_telnet_view(&driver.handle_input(&input), line_mode);
+                    if stream.write_all(view.as_bytes()).await.is_err() {
+                        break 'session;
+                    }
+                } else {
+                    line_buf.clear();
+                    line_buf.shrink_to(1024);
+                    slice = &slice[nl_pos + 1..];
+                    let err_view = format_telnet_view(
+                        "ERROR: input line exceeds maximum length",
+                        line_mode,
+                    );
+                    if stream.write_all(err_view.as_bytes()).await.is_err() {
+                        break 'session;
+                    }
+                }
+            } else if line_buf.len().saturating_add(slice.len()) <= MAX_LINE_BYTES {
+                line_buf.extend_from_slice(slice);
+                break;
+            } else {
+                line_buf.clear();
+                line_buf.shrink_to(1024);
+                dropping_oversize_line = true;
+                let err_view = format_telnet_view(
+                    "ERROR: input line exceeds maximum length",
+                    line_mode,
+                );
+                if stream.write_all(err_view.as_bytes()).await.is_err() {
+                    break 'session;
+                }
+                break;
+            }
+        }
     }
+    let _ = stream.shutdown().await;
 }
 
 #[cfg(test)]
@@ -258,6 +526,8 @@ pub async fn serve_telnet(
 mod tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
 
     #[test]
     fn enforces_q4_plaintext_non_loopback_gate() {
@@ -294,5 +564,182 @@ mod tests {
         let out = format_telnet_view("\x1b[31mHello\x1b[0m\nWorld", true);
         assert!(!out.contains('\x1b'));
         assert!(out.contains("World\r\n"));
+    }
+
+    #[test]
+    fn streaming_parser_handles_chunk_splits_and_iac_escaping_in_sb() {
+        let mut parser = TelnetConnectionParser::default();
+        let mut state = TelnetClientState::default();
+        // Width 255 (0x00, 0xFF escaped as 0xFF 0xFF -> clamped to 240), Height 30, plus WILL TTYPE.
+        let wire = [
+            IAC, WILL, OPT_TTYPE, IAC, SB, OPT_NAWS, 0, IAC, IAC, 0, 30, IAC, SE, b'o', b'k',
+        ];
+        let mut payload = Vec::new();
+        let mut saw_ttype_req = false;
+        let mut naws_events = Vec::new();
+        for chunk in wire.chunks(2) {
+            let outcome = parser.feed(chunk, &mut state);
+            payload.extend_from_slice(&outcome.payload);
+            saw_ttype_req |= outcome.request_ttype;
+            naws_events.extend(outcome.naws_updates);
+        }
+        assert!(saw_ttype_req);
+        assert_eq!(naws_events, vec![(240, 30)]);
+        assert_eq!(payload, b"ok");
+        assert_eq!(state.width, 240);
+        assert_eq!(state.height, 30);
+    }
+
+    struct IsolatedSessionDriver {
+        count: AtomicU32,
+    }
+
+    impl IsolatedSessionDriver {
+        const fn new() -> Self {
+            Self {
+                count: AtomicU32::new(0),
+            }
+        }
+    }
+
+    impl TelnetAppDriver for IsolatedSessionDriver {
+        fn init_view(&self) -> String {
+            "\x1b[32mWELCOME\x1b[0m".to_owned()
+        }
+
+        fn handle_input(&self, input: &str) -> String {
+            let next = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+            format!("count={next}:{input}")
+        }
+
+        fn on_resize(&self, width: u16, height: u16) -> Option<String> {
+            Some(format!("NAWS={width}x{height}"))
+        }
+
+        fn on_ttype(&self, ttype: &str) -> Option<String> {
+            Some(format!("TTYPE={ttype}"))
+        }
+    }
+
+    async fn read_until_contains(stream: &mut TcpStream, acc: &mut Vec<u8>, needle: &[u8]) {
+        let mut buf = [0u8; 1024];
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while !acc.windows(needle.len()).any(|w| w == needle) {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let n = tokio::time::timeout(remaining, stream.read(&mut buf))
+                .await
+                .expect("timed out waiting for telnet bytes")
+                .unwrap();
+            assert!(n > 0, "unexpected EOF before finding {needle:?}");
+            acc.extend_from_slice(&buf[..n]);
+        }
+    }
+
+    #[tokio::test]
+    async fn serve_telnet_sessions_handshake_80x24_ttype_isolation_and_q4_gate() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_sessions(
+            listener,
+            || -> Box<dyn TelnetAppDriver> { Box::new(IsolatedSessionDriver::new()) },
+            TelnetSecurityPolicy::default(),
+            true,
+        ));
+
+        let mut c1 = TcpStream::connect(addr).await.unwrap();
+        let mut r1 = Vec::new();
+        read_until_contains(&mut c1, &mut r1, b"WELCOME\r\n").await;
+        assert!(r1.windows(3).any(|w| w == [IAC, DO, OPT_NAWS]));
+        assert!(r1.windows(3).any(|w| w == [IAC, DO, OPT_TTYPE]));
+
+        // Send WILL NAWS + 80x24 (matches default!) + WILL TTYPE with zero payload text.
+        c1.write_all(&[
+            IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS, 0, 80, 0, 24, IAC, SE, IAC, WILL, OPT_TTYPE,
+        ])
+        .await
+        .unwrap();
+        read_until_contains(&mut c1, &mut r1, &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE]).await;
+        read_until_contains(&mut c1, &mut r1, b"NAWS=80x24\r\n").await;
+
+        // Reply with RFC 1091 TTYPE IS and a subsequent 120x40 resize.
+        let mut ttype_and_resize = vec![IAC, SB, OPT_TTYPE, TTYPE_IS];
+        ttype_and_resize.extend_from_slice(b"xterm-256color");
+        ttype_and_resize.extend_from_slice(&[IAC, SE, IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE]);
+        c1.write_all(&ttype_and_resize).await.unwrap();
+        read_until_contains(&mut c1, &mut r1, b"TTYPE=xterm-256color\r\n").await;
+        read_until_contains(&mut c1, &mut r1, b"NAWS=120x40\r\n").await;
+
+        // Split input line across two writes.
+        c1.write_all(b"hel").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        c1.write_all(b"lo\r\n").await.unwrap();
+        read_until_contains(&mut c1, &mut r1, b"count=1:hello\r\n").await;
+
+        // Verify line_mode emitted zero ESC bytes.
+        assert!(!r1.contains(&0x1b));
+
+        // Second independent connection must start with its own fresh count=1 state.
+        let mut c2 = TcpStream::connect(addr).await.unwrap();
+        let mut r2 = Vec::new();
+        read_until_contains(&mut c2, &mut r2, b"WELCOME\r\n").await;
+        c2.write_all(b"ping\r\n/quit\r\n").await.unwrap();
+        read_until_contains(&mut c2, &mut r2, b"count=1:ping\r\n").await;
+        assert!(!r2.contains(&0x1b));
+
+        c1.write_all(b"/quit\r\n").await.unwrap();
+        handle.abort();
+
+        // #13929 Q4: non-loopback bind is rejected under default policy.
+        let non_loopback = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let err = serve_telnet_sessions(
+            non_loopback,
+            || -> Box<dyn TelnetAppDriver> { Box::new(IsolatedSessionDriver::new()) },
+            TelnetSecurityPolicy::default(),
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("#13929 Q4 plaintext gate"));
+    }
+
+    #[tokio::test]
+    async fn oversized_line_without_newline_recovers_cleanly_without_wedging() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_sessions(
+            listener,
+            || -> Box<dyn TelnetAppDriver> { Box::new(IsolatedSessionDriver::new()) },
+            TelnetSecurityPolicy::default(),
+            true,
+        ));
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let mut acc = Vec::new();
+        read_until_contains(&mut client, &mut acc, b"WELCOME\r\n").await;
+
+        // Send 66,000 'A' bytes with NO newline (> MAX_LINE_BYTES = 65,536).
+        let oversize = vec![b'A'; 66_000];
+        client.write_all(&oversize).await.unwrap();
+        read_until_contains(
+            &mut client,
+            &mut acc,
+            b"ERROR: input line exceeds maximum length\r\n",
+        )
+        .await;
+
+        // Terminate the oversized line, then send a normal command and /quit.
+        client.write_all(b"\r\nrecovered\r\n/quit\r\n").await.unwrap();
+        read_until_contains(&mut client, &mut acc, b"count=1:recovered\r\n").await;
+
+        // Server must close the connection cleanly after /quit (no wedge).
+        let mut eof_buf = [0u8; 64];
+        let eof_read = tokio::time::timeout(Duration::from_secs(3), client.read(&mut eof_buf))
+            .await
+            .expect("timed out waiting for clean EOF after /quit")
+            .unwrap();
+        assert_eq!(eof_read, 0, "expected clean EOF after /quit");
+        assert!(!acc.contains(&0x1b));
+
+        handle.abort();
     }
 }

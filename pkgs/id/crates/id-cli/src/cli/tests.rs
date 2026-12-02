@@ -341,6 +341,15 @@ fn test_cli_parse_serve() {
                 world_native,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
                 ..
             } = args;
             assert!(!ephemeral);
@@ -375,6 +384,56 @@ fn test_cli_parse_serve() {
             assert!(!world_native);
             assert_eq!(allow_node, [] as [String; 0]);
             assert!(!open_writes);
+            assert!(apps_dir.is_none());
+            assert!(html_port.is_none());
+            assert!(gopher_port.is_none());
+            assert!(gemini_port.is_none());
+            assert!(telnet_port.is_none());
+            assert!(telnet_bind.is_none());
+            assert!(!telnet_allow_encrypted_overlay);
+            assert!(!telnet_line_mode);
+            assert!(telnet_app.is_none());
+        }
+        _ => panic!("Expected Serve command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_serve_protocol_listener_flags() {
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--apps-dir",
+        "/tmp/custom-apps",
+        "--html-port",
+        "8081",
+        "--gopher-port",
+        "7070",
+        "--gemini-port",
+        "1965",
+        "--telnet-port",
+        "2323",
+        "--telnet-bind",
+        "127.0.0.1",
+        "--telnet-allow-encrypted-overlay",
+        "--telnet-line-mode",
+        "--telnet-app",
+        "tic-tac-toe",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.apps_dir, Some(PathBuf::from("/tmp/custom-apps")));
+            assert_eq!(args.html_port, Some(8081));
+            assert_eq!(args.gopher_port, Some(7070));
+            assert_eq!(args.gemini_port, Some(1965));
+            assert_eq!(args.telnet_port, Some(2323));
+            assert_eq!(
+                args.telnet_bind,
+                Some("127.0.0.1".parse::<std::net::IpAddr>().unwrap())
+            );
+            assert!(args.telnet_allow_encrypted_overlay);
+            assert!(args.telnet_line_mode);
+            assert_eq!(args.telnet_app.as_deref(), Some("tic-tac-toe"));
         }
         _ => panic!("Expected Serve command"),
     }
