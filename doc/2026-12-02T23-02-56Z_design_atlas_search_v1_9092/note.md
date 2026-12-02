@@ -211,6 +211,6 @@ Each slice is filed under #9092 and cross-linked, not duplicating #5773, #9133, 
 
 What this changes:
 
-- **The service keeps `no_cache` in its key.** Changing that would reverse a #5668 decision, which this design does not do. The §5.3 claim that `no_cache` "refreshes the entry" holds for the Worker (A3), where the flag is new and is excluded from the Durable Object key.
-- **`realtime` is excluded from the key.** It is the one documented exception to "every field is key material", because it never changes a correct answer. `canonical_key_material`'s comment says so.
+- **§5.3's "never fragments the key space" holds for the Worker only. The service keeps `no_cache` in its key.** Changing that would reverse a #5668 decision, which this design does not do. The §5.3 claim that `no_cache` "refreshes the entry" holds for the Worker (A3), where the flag is new and is excluded from the Durable Object key.
+- **`realtime` is excluded from the key.** It will be the one exception to "every field is key material", because it never changes a correct answer. A2 adds the field, leaves it out of `canonical_key_material`, and says so in that function's comment.
 - **In the service, `realtime` is the default behaviour.** Result-cache entries are bound to the current snapshot id, so an entry for an older corpus is never read. A2 adds the field, the CLI flag and the service field, and a test that a `realtime` request after a snapshot change runs rather than serves. The staleness window, and so the difference `realtime` makes, lives in the Worker (A3, A4).
