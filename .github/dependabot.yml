@@ -167,6 +167,18 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    ignore:
+      # bevy and bevy_ecs must move together: id-bevy-bridge pins bevy_ecs
+      # while the presenter and native shell take it through bevy. A grouped
+      # bump that moves one and not the other splits bevy_ecs in the lock and
+      # breaks the presenter (#13843). Bevy 0.x minors are breaking, so they
+      # are bumped by hand, together, behind `just test-bevy-bridge`.
+      - dependency-name: "bevy"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "bevy_*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
