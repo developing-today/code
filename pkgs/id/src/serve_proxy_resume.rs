@@ -27,15 +27,40 @@ pub const MAX_CONNECTION_REPLAY_BYTES: u64 = INITIAL_CONNECTION_CREDIT;
 /// Invalid replay-buffer operations. Errors never include frame payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayError {
+    /// Only DATA frames are retained.
     NotData,
+    /// The stream is not open in this buffer.
     UnknownStream,
+    /// Stream 0 is leg-level and carries no DATA.
     InvalidStreamId,
+    /// The payload exceeds the DATA cap.
     PayloadTooLarge,
-    Sequence { expected: u64, actual: u64 },
+    /// The frame's sequence is not the next one for its stream.
+    Sequence {
+        /// The next sequence the stream accepts.
+        expected: u64,
+        /// The sequence the frame carried.
+        actual: u64,
+    },
+    /// The stream's sequence space is used up.
     SequenceExhausted,
-    AcknowledgementRegressed { delivered: u64, acknowledged: u64 },
-    AcknowledgementAhead { sent: u64, acknowledged: u64 },
+    /// The peer acknowledged less than it already had.
+    AcknowledgementRegressed {
+        /// The highest delivered sequence already recorded.
+        delivered: u64,
+        /// The lower sequence the peer now reported.
+        acknowledged: u64,
+    },
+    /// The peer acknowledged a sequence that was never sent.
+    AcknowledgementAhead {
+        /// The highest sequence sent on the stream.
+        sent: u64,
+        /// The sequence the peer reported.
+        acknowledged: u64,
+    },
+    /// Retaining the frame would exceed the per-stream ceiling.
     StreamCapacity,
+    /// Retaining the frame would exceed the per-connection ceiling.
     ConnectionCapacity,
 }
 
@@ -152,12 +177,10 @@ impl ReplayBuffer {
             .streams
             .get_mut(&stream_id)
             .ok_or(ReplayError::UnknownStream)?;
-        while stream
+        while let Some(frame) = stream
             .frames
-            .front()
-            .is_some_and(|frame| frame.seq <= delivered_up_to)
+            .pop_front_if(|frame| frame.seq <= delivered_up_to)
         {
-            let frame = stream.frames.pop_front().expect("front was present");
             let bytes = frame.payload.len() as u64;
             stream.buffered_bytes -= bytes;
             self.buffered_bytes -= bytes;

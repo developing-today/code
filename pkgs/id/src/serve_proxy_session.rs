@@ -133,13 +133,14 @@ impl ResumeRequest {
 
     /// Decodes a RESUME payload. Any length or count mismatch is `Malformed`.
     pub fn decode(bytes: &[u8]) -> Result<Self, ResumeError> {
-        if bytes.len() < FIXED_BYTES {
-            return Err(ResumeError::Malformed);
-        }
-        let (token_bytes, rest) = bytes.split_at(SESSION_TOKEN_BYTES);
-        let (count_bytes, rest) = rest.split_at(COUNT_BYTES);
-        let count = u32::from_be_bytes(count_bytes.try_into().map_err(|_| ResumeError::Malformed)?);
-        let count = usize::try_from(count).map_err(|_| ResumeError::Malformed)?;
+        let (token, rest) = bytes
+            .split_first_chunk::<SESSION_TOKEN_BYTES>()
+            .ok_or(ResumeError::Malformed)?;
+        let (count, rest) = rest
+            .split_first_chunk::<COUNT_BYTES>()
+            .ok_or(ResumeError::Malformed)?;
+        let count = usize::try_from(u32::from_be_bytes(*count))
+            .map_err(|_overflow| ResumeError::Malformed)?;
         if count > MAX_RESUME_STREAMS {
             return Err(ResumeError::Malformed);
         }
@@ -148,26 +149,32 @@ impl ResumeRequest {
             return Err(ResumeError::Malformed);
         }
         let (entries, signature) = rest.split_at(entries_len);
+        let signature = signature
+            .first_chunk::<RESUME_SIGNATURE_BYTES>()
+            .ok_or(ResumeError::Malformed)?;
         let delivered = entries
-            .chunks_exact(ENTRY_BYTES)
+            .as_chunks::<ENTRY_BYTES>()
+            .0
+            .iter()
             .map(|entry| {
-                let (stream, seq) = entry.split_at(4);
-                Ok((
-                    u32::from_be_bytes(stream.try_into().map_err(|_| ResumeError::Malformed)?),
-                    u64::from_be_bytes(seq.try_into().map_err(|_| ResumeError::Malformed)?),
-                ))
+                let (stream, seq) = entry
+                    .split_first_chunk::<4>()
+                    .ok_or(ResumeError::Malformed)?;
+                let seq = seq.first_chunk::<8>().ok_or(ResumeError::Malformed)?;
+                Ok((u32::from_be_bytes(*stream), u64::from_be_bytes(*seq)))
             })
             .collect::<Result<Vec<_>, ResumeError>>()?;
         Ok(Self {
-            token: SessionToken(token_bytes.try_into().map_err(|_| ResumeError::Malformed)?),
+            token: SessionToken(*token),
             delivered,
-            signature: signature.try_into().map_err(|_| ResumeError::Malformed)?,
+            signature: *signature,
         })
     }
 
     /// The leg-level RESUME frame carrying this request.
     pub fn to_frame(&self) -> Result<Frame, ResumeError> {
-        Frame::new(FrameType::Resume, 0, 0, self.encode()).map_err(|_| ResumeError::Malformed)
+        Frame::new(FrameType::Resume, 0, 0, self.encode())
+            .map_err(|_invalid| ResumeError::Malformed)
     }
 
     /// Reads a request from a RESUME frame.
@@ -326,7 +333,9 @@ impl SessionRegistry {
         let Some(session) = self.sessions.get_mut(token) else {
             return false;
         };
-        session.dead.get_or_insert(ResumeWindow::opened_at(now));
+        session
+            .dead
+            .get_or_insert_with(|| ResumeWindow::opened_at(now));
         true
     }
 
