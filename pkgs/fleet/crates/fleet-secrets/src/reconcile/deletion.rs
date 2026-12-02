@@ -331,22 +331,27 @@ pub fn classify(input: &DeletionInput) -> Disposition {
             if input.health == ProviderHealth::Degraded {
                 return Disposition::Hold(HoldReason::ProviderDegraded);
             }
-            match (&input.observation, authority(prior, &input.evidence)) {
-                (Observation::Absent, Ok(found)) => Disposition::ConfirmedDeleted(found),
-                // Filtered or unanswered lookups never become absence;
-                // only an explicit reviewed decision can stand in for
-                // what the scan could not see.
-                (_, Ok(found @ DeletionAuthority::Reviewed { .. })) => {
-                    Disposition::ConfirmedDeleted(found)
-                }
-                (Observation::Inaccessible, _) => {
+            if input.observation == Observation::Absent {
+                return match authority(prior, &input.evidence) {
+                    Ok(found) => Disposition::ConfirmedDeleted(found),
+                    Err(reason) => Disposition::MissingUnverifiable(reason),
+                };
+            }
+            // Filtered or unanswered lookups never become absence; only an
+            // explicit reviewed decision can stand in for what the scan
+            // could not see, even when a native event is also on hand.
+            let reviewed: Vec<DeletionEvidence> = input
+                .evidence
+                .iter()
+                .filter(|e| matches!(e, DeletionEvidence::Reviewed(_)))
+                .cloned()
+                .collect();
+            match authority(prior, &reviewed) {
+                Ok(found) => Disposition::ConfirmedDeleted(found),
+                Err(_) if input.observation == Observation::Inaccessible => {
                     Disposition::MissingUnverifiable(MissingReason::Inaccessible)
                 }
-                (Observation::Unknown, _) => {
-                    Disposition::MissingUnverifiable(MissingReason::Unknown)
-                }
-                (_, Ok(_)) => Disposition::MissingUnverifiable(MissingReason::NoAuthority),
-                (_, Err(reason)) => Disposition::MissingUnverifiable(reason),
+                Err(_) => Disposition::MissingUnverifiable(MissingReason::Unknown),
             }
         }
     }

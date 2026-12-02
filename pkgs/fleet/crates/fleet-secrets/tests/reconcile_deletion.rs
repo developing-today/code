@@ -229,6 +229,36 @@ fn a_reviewed_confirmation_is_an_explicit_typed_decision() {
 }
 
 #[test]
+fn an_unseen_item_needs_the_review_even_behind_an_authoritative_event() {
+    // Found by the lifecycle model: an authoritative event listed before
+    // the review must not hide the review when the scan could not see.
+    for obs in [Observation::Inaccessible, Observation::Unknown] {
+        let event_only = classify(&input(
+            prior("vault-a", 3, Lifecycle::Live),
+            ProviderHealth::Healthy,
+            obs.clone(),
+            vec![event(NATIVE, "vault-a", 3, FeedAuthority::Authoritative)],
+        ));
+        assert!(!event_only.permits_retirement(), "{event_only:?}");
+        let d = classify(&input(
+            prior("vault-a", 3, Lifecycle::Live),
+            ProviderHealth::Healthy,
+            obs,
+            vec![
+                event(NATIVE, "vault-a", 3, FeedAuthority::Authoritative),
+                reviewed(NATIVE, "vault-a", 3),
+            ],
+        ));
+        assert_eq!(
+            d,
+            Disposition::ConfirmedDeleted(DeletionAuthority::Reviewed {
+                decision_id: "decision-7".to_string()
+            })
+        );
+    }
+}
+
+#[test]
 fn a_move_to_another_scope_preserves_the_binding() {
     let d = classify(&input(
         prior("vault-a", 3, Lifecycle::Live),
