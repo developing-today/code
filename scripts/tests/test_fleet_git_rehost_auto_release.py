@@ -18,6 +18,8 @@ PUBLISHER = ROOT / "infra" / "github-backup" / "systemd" / "run-rehost.sh"
 HOSTED_PUBLISHER = ROOT / ".github" / "workflows" / "github-backup-hosted-publisher.yml"
 PACKAGE = ROOT / "infra" / "github-backup" / "rehost" / "worker" / "package.json"
 DEPLOY_SCRIPT = ROOT / "infra" / "github-backup" / "rehost" / "worker" / "deploy.sh"
+README = ROOT / "infra" / "github-backup" / "rehost" / "README.md"
+RUNBOOK = ROOT / "infra" / "github-backup" / "docs" / "RUNBOOK.md"
 
 
 class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
@@ -52,6 +54,8 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
         guard = source.split("set -euo pipefail", 1)[0]
         self.assertIn("direct Worker deployment is disabled", guard)
         self.assertIn(".github/workflows/fleet-git-rehost-deploy.yml", guard)
+        self.assertIn("worker/deploy.sh --dry-run", README.read_text())
+        self.assertIn("Worker code releases automatically from main", RUNBOOK.read_text())
 
 
 if __name__ == "__main__":
