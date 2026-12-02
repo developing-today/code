@@ -47,7 +47,7 @@ use std::io::{Read, Write};
 
 use base64::Engine;
 
-use fleet_config::{Config, Pass1Tool};
+use fleet_config::{Config, Pass1Tool, SubprogramField, ToolEndpointConfig};
 
 /// Exit code for a successful command.
 const EXIT_OK: i32 = 0;
@@ -151,15 +151,32 @@ pub fn resolve(
     }
 }
 
-/// The `[tool].endpoint` setting for one tool.
-fn setting_for(config: &Config, tool: Pass1Tool) -> Option<&str> {
-    let section = match tool {
+/// The `[tool]` section for one tool.
+fn section_for(config: &Config, tool: Pass1Tool) -> &ToolEndpointConfig {
+    match tool {
         Pass1Tool::OpenCode => &config.opencode,
         Pass1Tool::OpenChamber => &config.openchamber,
         Pass1Tool::Id => &config.id,
         Pass1Tool::Mcpx => &config.mcpx,
+    }
+}
+
+/// The path a `--subprogram NAME [--subprogram-field FIELD]` pair names
+/// (#10390 S3). Only the path changes; the base endpoint is resolved
+/// exactly as without a subprogram.
+pub fn subprogram_path<'a>(
+    section: &'a ToolEndpointConfig,
+    tool: Pass1Tool,
+    name: &str,
+    field: Option<&str>,
+) -> Result<&'a str, String> {
+    let field = match field {
+        Some(f) => SubprogramField::parse(f).ok_or_else(|| {
+            format!("--subprogram-field must be path, homepage or unique-id-path, not '{f}'")
+        })?,
+        None => SubprogramField::Path,
     };
-    section.endpoint.as_deref()
+    section.subprogram_path(command_name(tool), name, field)
 }
 
 /// The host part of an `http(s)://` URL, without brackets, port or
@@ -444,8 +461,10 @@ fn usage(tool: Pass1Tool) -> String {
         ""
     };
     format!(
-        "Usage: fleet {name} endpoint [--endpoint <target>] [--no-auth]{admin} [--json]
-       fleet {name} raw --raw-path <path> [--raw-body <text> | --raw-body-file <file|->]
+        "Usage: fleet {name} endpoint [--endpoint <target>] [--subprogram <name>
+                             [--subprogram-field <field>]] [--no-auth]{admin} [--json]
+       fleet {name} raw (--raw-path <path> | --subprogram <name> [--subprogram-field <field>])
+                        [--raw-body <text> | --raw-body-file <file|->]
                         [--endpoint <target>] [--method <METHOD>] [--allow-remote]
                         [--no-auth]{admin} [--dry-run]
 
@@ -457,7 +476,12 @@ Credential: {credential}
 Values are never printed; only the header name and source are shown.
 
 raw sends the path and body exactly as supplied (URL = base + path, no
-joining or normalisation). A non-loopback target needs --allow-remote.
+joining or normalisation).
+
+--subprogram NAME takes the path from [{name}.subprograms.NAME] in the
+fleet config: its path, or with --subprogram-field homepage or
+unique-id-path that field. A subprogram never changes the base endpoint,
+and --raw-path wins over it when both are given. A non-loopback target needs --allow-remote.
 The body is never printed or logged; --dry-run shows method, URL, the
 credential source and body length only.",
         env = tool.endpoint_env(),
@@ -496,10 +520,10 @@ pub fn run(config: &Config, tool: Pass1Tool, args: &[String]) -> i32 {
         return EXIT_OK;
     }
     let env = std::env::var(tool.endpoint_env()).ok();
-    let setting = setting_for(config, tool);
+    let section = section_for(config, tool);
     let result = match verb {
-        "endpoint" => cmd_endpoint(tool, rest, setting, env.as_deref()),
-        "raw" => cmd_raw(tool, rest, setting, env.as_deref()),
+        "endpoint" => cmd_endpoint(tool, rest, section, env.as_deref()),
+        "raw" => cmd_raw(tool, rest, section, env.as_deref()),
         other => Err(format!("unrecognized command '{other}' (endpoint, raw)")),
     };
     match result {
@@ -525,10 +549,13 @@ fn auth_flag(tool: Pass1Tool, arg: &str, opts: &mut AuthOptions) -> Result<bool,
 fn cmd_endpoint(
     tool: Pass1Tool,
     args: &[String],
-    setting: Option<&str>,
+    section: &ToolEndpointConfig,
     env: Option<&str>,
 ) -> Result<i32, String> {
+    let setting = section.endpoint.as_deref();
     let mut flag = None;
+    let mut subprogram = None;
+    let mut subprogram_field = None;
     let mut json = false;
     let mut opts = AuthOptions::default();
     let mut i = 0;
@@ -536,11 +563,22 @@ fn cmd_endpoint(
         match args[i].as_str() {
             "--endpoint" => flag = Some(take_value(args, &mut i, "--endpoint")?),
             "--json" => json = true,
+            "--subprogram" => subprogram = Some(take_value(args, &mut i, "--subprogram")?),
+            "--subprogram-field" => {
+                subprogram_field = Some(take_value(args, &mut i, "--subprogram-field")?)
+            }
             other if auth_flag(tool, other, &mut opts)? => {}
             other => return Err(format!("unexpected argument '{other}' for 'endpoint'")),
         }
         i += 1;
     }
+    if subprogram.is_none() && subprogram_field.is_some() {
+        return Err("--subprogram-field needs --subprogram".to_string());
+    }
+    let sub_path = match subprogram {
+        Some(name) => Some(subprogram_path(section, tool, name, subprogram_field)?),
+        None => None,
+    };
     let resolved = resolve(tool, flag, setting, env);
     let remote = resolved
         .endpoint
@@ -555,6 +593,11 @@ fn cmd_endpoint(
             "endpoint": resolved.endpoint,
             "source": resolved.source.as_str(),
             "remote": remote,
+            "subprogram": subprogram.map(|name| serde_json::json!({
+                "name": name,
+                "field": subprogram_field.unwrap_or("path"),
+                "path": sub_path,
+            })),
             "credential": credential.as_ref().map(|c| serde_json::json!({
                 "kind": c.kind,
                 "source": c.source,
@@ -573,6 +616,12 @@ fn cmd_endpoint(
         println!("source: {}", resolved.source.as_str());
         if let Some(r) = remote {
             println!("remote: {r}");
+        }
+        if let (Some(name), Some(p)) = (subprogram, sub_path) {
+            println!(
+                "subprogram: {name} {}: {p}",
+                subprogram_field.unwrap_or("path")
+            );
         }
         match &credential {
             Some(c) => println!(
@@ -617,11 +666,14 @@ pub fn describe(request: &RawRequest, source: Source) -> String {
 fn cmd_raw(
     tool: Pass1Tool,
     args: &[String],
-    setting: Option<&str>,
+    section: &ToolEndpointConfig,
     env: Option<&str>,
 ) -> Result<i32, String> {
+    let setting = section.endpoint.as_deref();
     let mut flag = None;
     let mut path = None;
+    let mut subprogram = None;
+    let mut subprogram_field = None;
     let mut body: Option<Vec<u8>> = None;
     let mut method = None;
     let mut allow_remote = false;
@@ -632,6 +684,10 @@ fn cmd_raw(
         match args[i].as_str() {
             "--endpoint" => flag = Some(take_value(args, &mut i, "--endpoint")?),
             "--raw-path" => path = Some(take_value(args, &mut i, "--raw-path")?),
+            "--subprogram" => subprogram = Some(take_value(args, &mut i, "--subprogram")?),
+            "--subprogram-field" => {
+                subprogram_field = Some(take_value(args, &mut i, "--subprogram-field")?)
+            }
             "--raw-body" | "--raw-body-file" if body.is_some() => {
                 return Err("give one of --raw-body / --raw-body-file".to_string());
             }
@@ -653,7 +709,18 @@ fn cmd_raw(
         }
         i += 1;
     }
-    let path = path.ok_or("raw needs --raw-path")?;
+    if subprogram.is_none() && subprogram_field.is_some() {
+        return Err("--subprogram-field needs --subprogram".to_string());
+    }
+    // The subprogram is looked up even when --raw-path overrides it, so
+    // a misspelled name never passes silently.
+    let sub_path = match subprogram {
+        Some(name) => Some(subprogram_path(section, tool, name, subprogram_field)?),
+        None => None,
+    };
+    let path = path
+        .or(sub_path)
+        .ok_or("raw needs --raw-path or --subprogram")?;
     let resolved = resolve(tool, flag, setting, env);
     let base = resolved.endpoint.ok_or_else(|| {
         format!(

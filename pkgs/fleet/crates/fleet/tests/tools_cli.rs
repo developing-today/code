@@ -337,3 +337,120 @@ fn credentials_are_per_tool_and_never_printed() {
         );
     }
 }
+
+#[test]
+fn subprograms_pick_a_path_and_leave_the_base_alone() {
+    let dir = scratch("subprograms");
+    fs::write(
+        dir.join("fleet.toml"),
+        "[opencode]\nendpoint = \"http://127.0.0.1:4096\"\n\n\
+         [opencode.subprograms.sessions]\npath = \"/session\"\n\
+         homepage = \"/\"\nunique_id_path = \"/session/{id}\"\n\n\
+         [opencode.subprograms.bare]\nhomepage = \"/docs\"\n",
+    )
+    .unwrap();
+    let raw = |extra: &[&str]| {
+        let mut args = vec!["opencode", "raw", "--no-auth", "--dry-run"];
+        args.extend_from_slice(extra);
+        fleet(&dir, &args, &[])
+    };
+
+    let out = raw(&["--subprogram", "sessions"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with("GET http://127.0.0.1:4096/session\n"),
+        "{text}"
+    );
+    assert!(text.contains("source: setting"), "{text}");
+
+    let out = raw(&[
+        "--subprogram",
+        "sessions",
+        "--subprogram-field",
+        "unique-id-path",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("GET http://127.0.0.1:4096/session/{id}\n"),
+        "{}",
+        stdout(&out)
+    );
+
+    // --raw-path wins, but the subprogram name is still checked.
+    let out = raw(&["--subprogram", "sessions", "--raw-path", "/config"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("GET http://127.0.0.1:4096/config\n"));
+
+    let out = raw(&["--subprogram", "nope"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(
+            "no subprogram 'nope' under [opencode.subprograms]; configured: bare, sessions"
+        ),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = raw(&["--subprogram", "bare"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("sets no path"), "{}", stderr(&out));
+
+    let out = raw(&["--subprogram", "sessions", "--subprogram-field", "port"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--subprogram-field must be"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = raw(&["--subprogram-field", "path", "--raw-path", "/x"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("needs --subprogram"),
+        "{}",
+        stderr(&out)
+    );
+
+    // Another tool's section has no subprograms of its own.
+    let out = fleet(
+        &dir,
+        &[
+            "mcpx",
+            "raw",
+            "--endpoint",
+            "http://127.0.0.1:1",
+            "--dry-run",
+            "--subprogram",
+            "sessions",
+        ],
+        &[],
+    );
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("[mcpx.subprograms] is empty"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = fleet(
+        &dir,
+        &[
+            "opencode",
+            "endpoint",
+            "--no-auth",
+            "--json",
+            "--subprogram",
+            "sessions",
+            "--subprogram-field",
+            "homepage",
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["endpoint"], "http://127.0.0.1:4096");
+    assert_eq!(v["subprogram"]["name"], "sessions");
+    assert_eq!(v["subprogram"]["field"], "homepage");
+    assert_eq!(v["subprogram"]["path"], "/");
+}
