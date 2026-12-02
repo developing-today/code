@@ -487,16 +487,20 @@ impl<'a> Applier<'a> {
         {
             return unverified(accepted, UnverifiedReason::ReadbackMismatch);
         }
+        // The verification event is made durable before the ledger
+        // says verified, so a verified ledger entry always has its
+        // `readback_verified` event behind it (T18). A journal failure
+        // leaves the entry accepted; the next call reads back again.
+        let event = format!("rv-{}", key.as_str());
+        if !self.journal_once(state, event, EventKind::ReadbackVerified, item) {
+            return ApplyOutcome::Held(ApplyHold::JournalFailed);
+        }
         if state
             .ledger
             .record_verified(key, projection.binding.clone())
             .is_err()
         {
             return unverified(accepted, UnverifiedReason::ReadbackMismatch);
-        }
-        let event = format!("rv-{}", key.as_str());
-        if !self.journal_once(state, event, EventKind::ReadbackVerified, item) {
-            return ApplyOutcome::Held(ApplyHold::JournalFailed);
         }
         ApplyOutcome::Verified(ApplyReceipt {
             operation_key: key.clone(),
