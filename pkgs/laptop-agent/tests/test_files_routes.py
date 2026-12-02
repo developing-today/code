@@ -100,13 +100,16 @@ class FilesRoutesTest(unittest.TestCase):
         c.close()
         return r.status, json.loads(payload) if payload else {}
 
-    def rpc(self, route, body):
+    def rpc(self, route, body, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        request_headers = {"X-Agent-Token": TOKEN, "Content-Type": "application/json"}
+        if headers is not None:
+            request_headers = headers
         c.request(
             "POST",
             route,
             body=json.dumps(body).encode(),
-            headers={"X-Agent-Token": TOKEN, "Content-Type": "application/json"},
+            headers=request_headers,
         )
         r = c.getresponse()
         payload = r.read()
@@ -243,6 +246,115 @@ class FilesRoutesTest(unittest.TestCase):
         reply = self.err("/files/copy", body)
         self.assertIn("sha256 mismatch", reply["error"])
         self.assertEqual(dest.read_bytes(), b"keep original")
+
+    def test_destination_capability_is_scoped_short_lived_and_single_use(self):
+        data = b"delegated bytes" * 1024
+        dest = self.work / "delegated.bin"
+        dest.write_bytes(b"original destination")
+        sha = sha_hex(data)
+        capability = self.ok(
+            "/files/delegation/mint",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "size": len(data),
+                "mode": 0o600,
+                "ttl_s": 60,
+            },
+        )["capability"]
+        delegated_headers = {"Content-Type": "application/json"}
+
+        # A capability only authorizes this exact destination transaction;
+        # the broad agent token is deliberately absent on these requests.
+        status, reply = self.rpc(
+            "/files/delegated/begin",
+            {
+                "capability": capability,
+                "path": str(dest),
+                "sha256": sha,
+                "size": len(data),
+                "mode": 0o600,
+            },
+            headers=delegated_headers,
+        )
+        self.assertEqual(status, 200, reply)
+        self.assertNotIn("error", reply, reply)
+        status, reply = self.rpc(
+            "/files/delegated/write",
+            {
+                "capability": capability,
+                "path": str(dest),
+                "sha256": sha,
+                "size": len(data),
+                "mode": 0o600,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+            headers=delegated_headers,
+        )
+        self.assertEqual(status, 200, reply)
+        self.assertNotIn("error", reply, reply)
+        self.assertEqual(dest.read_bytes(), b"original destination")
+        status, reply = self.rpc(
+            "/files/delegated/commit",
+            {
+                "capability": capability,
+                "path": str(dest),
+                "sha256": sha,
+                "size": len(data),
+                "mode": 0o600,
+            },
+            headers=delegated_headers,
+        )
+        self.assertEqual(status, 200, reply)
+        self.assertNotIn("error", reply, reply)
+        self.assertEqual(reply["sha256"], sha)
+        self.assertEqual(dest.read_bytes(), data)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+
+        status, replay = self.rpc(
+            "/files/delegated/begin",
+            {
+                "capability": capability,
+                "path": str(dest),
+                "sha256": sha,
+                "size": len(data),
+                "mode": 0o600,
+            },
+            headers=delegated_headers,
+        )
+        self.assertEqual(status, 200, replay)
+        self.assertIn("error", replay, replay)
+        self.assertIn("already used", replay["error"])
+
+    def test_destination_capability_refuses_a_different_path(self):
+        data = b"scope mismatch"
+        allowed = self.work / "allowed.bin"
+        denied = self.work / "denied.bin"
+        denied.write_bytes(b"keep this")
+        capability = self.ok(
+            "/files/delegation/mint",
+            {
+                "path": str(allowed),
+                "sha256": sha_hex(data),
+                "size": len(data),
+                "ttl_s": 60,
+            },
+        )["capability"]
+        status, reply = self.rpc(
+            "/files/delegated/begin",
+            {
+                "capability": capability,
+                "path": str(denied),
+                "sha256": sha_hex(data),
+                "size": len(data),
+            },
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200, reply)
+        self.assertIn("error", reply, reply)
+        self.assertIn("scope mismatch", reply["error"])
+        self.assertEqual(denied.read_bytes(), b"keep this")
 
     # -- AC1: whole-file round trips are sha256-identical ---------------
     #
