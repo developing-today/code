@@ -6,6 +6,7 @@ staged exact-commit gate on main pushes, while the independent publisher
 continues to refresh the R2 pack and refs objects.
 """
 
+import json
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,7 @@ SHARED = ROOT / ".github" / "workflows" / "cf-worker-versions-release.yml"
 AUTO = ROOT / ".github" / "workflows" / "fleet-git-rehost-deploy.yml"
 PUBLISHER = ROOT / "infra" / "github-backup" / "systemd" / "run-rehost.sh"
 HOSTED_PUBLISHER = ROOT / ".github" / "workflows" / "github-backup-hosted-publisher.yml"
+PACKAGE = ROOT / "infra" / "github-backup" / "rehost" / "worker" / "package.json"
 
 
 class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
@@ -31,10 +33,12 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
 
     def test_shared_release_runs_worker_tests_and_exact_version_gate(self):
         shared = SHARED.read_text()
+        package = json.loads(PACKAGE.read_text())
         self.assertIn("workflow_call:", shared)
         self.assertIn('fleet-git-rehost)\n              dir="infra/github-backup/rehost/worker"; build="npm test"', shared)
         self.assertIn('version_url="https://git.security.cab/version"', shared)
         self.assertIn("cf-worker-version-release.sh", shared)
+        self.assertEqual(package["scripts"]["test"], "node --test test/*.test.mjs")
 
     def test_backup_publisher_remains_separate_from_worker_deployment(self):
         self.assertIn("rehost_publish_all.py", PUBLISHER.read_text())
