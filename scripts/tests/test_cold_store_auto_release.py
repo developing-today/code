@@ -20,10 +20,13 @@ class ColdStoreAutoReleaseContractTest(unittest.TestCase):
     def test_shared_release_workflow_is_callable_with_named_inputs(self):
         shared = SHARED.read_text()
         self.assertIn("workflow_call:", shared)
-        self.assertIn("worker:\n        required: true\n        type: string", shared)
+        self.assertIn("worker:\n        description:", shared)
+        self.assertIn("        required: true\n        type: string", shared)
         self.assertIn('cold-store-rehydrator)', shared)
         self.assertIn('build="npm test && npm run build"', shared)
         self.assertIn('version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"', shared)
+        self.assertIn("record_workflow:", shared)
+        self.assertIn("inputs.record_workflow || 'cf-worker-versions-release.yml'", shared)
 
     def test_main_push_wrapper_is_worker_scoped_and_records_through_shared_gate(self):
         auto = AUTO.read_text()
@@ -33,6 +36,7 @@ class ColdStoreAutoReleaseContractTest(unittest.TestCase):
         self.assertIn('./.github/workflows/cf-worker-versions-release.yml', auto)
         self.assertIn('worker: cold-store-rehydrator', auto)
         self.assertIn('operation: deploy', auto)
+        self.assertIn('record_workflow: cold-store-rehydrator-deploy.yml', auto)
         self.assertIn('secrets: inherit', auto)
 
     def test_shared_manual_rollback_surface_and_pm_boundary_remain(self):
