@@ -919,6 +919,7 @@ mod tests {
     use super::*;
     use crate::world::ModuleProvenance;
     use crate::world_compile::{ActivationRefusal, FunctionInterface, FunctionShape};
+    use proptest::prelude::*;
 
     const USER: &str = "alice";
     const NAME: &str = "counter";
@@ -1115,6 +1116,134 @@ mod tests {
                 previous: None
             }
         );
+    }
+
+    #[test]
+    fn run_tick_calls_each_user_binding_in_the_rotating_model_order() {
+        // Oracle: #5967 §2 fixes the order as a stable (user, binding-name)
+        // order rotated by tick. Function state is per binding, and every
+        // invocation is returned once in that order for #5968 intent handling.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        for user in ["alice", "bob", "carol"] {
+            let interface = named_interface("main", "counter-u32");
+            assert_eq!(
+                host.set_expectation(user, FunctionBinding::expecting(&interface)),
+                1
+            );
+            host.publish(
+                user,
+                "main",
+                &artifact(interface, counter(0, Fault::UseInputByte)),
+                0,
+            )
+            .unwrap();
+        }
+
+        let invocations = vec![
+            FunctionInvocation {
+                user: "carol".to_owned(),
+                name: "main".to_owned(),
+                input: vec![3],
+            },
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![1],
+            },
+            FunctionInvocation {
+                user: "bob".to_owned(),
+                name: "main".to_owned(),
+                input: vec![2],
+            },
+        ];
+
+        let first = host.run_tick(0, invocations.clone()).unwrap();
+        assert_eq!(
+            first
+                .calls
+                .iter()
+                .map(|call| call.user.as_str())
+                .collect::<Vec<_>>(),
+            ["alice", "bob", "carol"]
+        );
+        for call in &first.calls {
+            let expected = match call.user.as_str() {
+                "alice" => 1,
+                "bob" => 2,
+                "carol" => 3,
+                other => panic!("unexpected user {other}"),
+            };
+            assert_eq!(returned(&call.outcome), expected);
+        }
+
+        let second = host.run_tick(1, invocations).unwrap();
+        assert_eq!(
+            second
+                .calls
+                .iter()
+                .map(|call| call.user.as_str())
+                .collect::<Vec<_>>(),
+            ["bob", "carol", "alice"]
+        );
+        for call in &second.calls {
+            let expected = match call.user.as_str() {
+                "alice" => 2,
+                "bob" => 4,
+                "carol" => 6,
+                other => panic!("unexpected user {other}"),
+            };
+            assert_eq!(returned(&call.outcome), expected);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn run_tick_order_matches_the_sorted_rotation_model(
+            users in prop::collection::btree_set("[a-z]{1,12}", 1..32),
+            tick in any::<u64>(),
+        ) {
+            let calls = users.iter().map(|user| FunctionInvocation {
+                user: user.clone(),
+                name: "main".to_owned(),
+                input: Vec::new(),
+            }).collect::<Vec<_>>();
+            let mut expected = users.into_iter().collect::<Vec<_>>();
+            let start = (tick % expected.len() as u64) as usize;
+            expected.rotate_left(start);
+            let actual = scheduled_invocations(calls, tick)
+                .into_iter()
+                .map(|call| call.user)
+                .collect::<Vec<_>>();
+            prop_assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn run_tick_rejects_duplicate_binding_inputs_before_any_boundary() {
+        // Oracle: a binding has exactly one outcome per tick (#5967 §2);
+        // duplicate scheduling is a caller contract error and must not reset
+        // budgets or activate pending versions first.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        let calls = vec![
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![1],
+            },
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![2],
+            },
+        ];
+        assert_eq!(
+            host.run_tick(0, calls),
+            Err(FunctionTickError::DuplicateBinding {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+            })
+        );
+        assert_eq!(host.world_tick_fuel(), 0);
     }
 
     /// The counter a call returned.
