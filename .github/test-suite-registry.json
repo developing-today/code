@@ -4681,6 +4681,26 @@
       "status": "mapped",
       "related_issues": [18050],
       "notes": "Boundary-external suite: wired in pkarr-worker-deploy.yml but never entered in the registry; it is not part of the pkarr-worker vitest suite (vitest.config.ts includes only test/worker.test.ts, test/deploy-*.test.ts and test/worker.retention.test.ts). check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18050 (boundary-external census, lane 0900-JL). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "opencode.mcpx.v2-cli-load",
+      "paths": [
+        ".opencode/package.json",
+        ".opencode/package-lock.json",
+        ".opencode/bun.lock",
+        ".opencode/scripts/mcpx-v2-cli.test.mjs",
+        ".opencode/v2-profile/opencode.jsonc",
+        ".opencode/v2-profile/plugins/mcpx-session-v2/index.ts"
+      ],
+      "invocation": "npm ci --prefix .opencode --ignore-scripts --no-audit --no-fund && node --test .opencode/scripts/mcpx-v2-cli.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/opencode-config-guard.yml",
+        "job_step": "Load the mcpx adapter with OpenCode v2",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The test starts pinned @opencode/cli 2.1.4 with OPENCODE_CONFIG_DIR set to .opencode/v2-profile from an isolated temporary project; the mcpx v2 registration suite verifies the registered tool names."
     }
   ],
   "waivers": []

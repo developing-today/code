@@ -3018,9 +3018,11 @@
     "provider": "random"
   },
   "warming": true,
+  // OpenCode 2 loads the v2 profile adapter; v1 keeps its separate
+  // .opencode/plugin/mcpx-session.ts entrypoint and package mirror.
   "plugins": [
     {
-      "package": "../pkgs/mcpx/plugin/opencode/v2",
+      "package": "./v2-profile/plugins/mcpx-session-v2",
       "options": { "tools": true, "instructions": true, "daemonTools": true }
     },
     // "@pieliesdie/opencode-antigravity-auth@2.0.0", -- disabled 2026-10-24: direct-auth/API-key agy route off; plan agy runs via the antigravity-ls proxy only
