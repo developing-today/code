@@ -243,3 +243,18 @@ Each slice is sized for one lane session, and each is filed as an issue under #9
 - Fixture: one series across three synthetic corpus versions produces the expected `served_set_hash` changes, and G6 attributes them correctly.
 - Remote CI only (house rule): no local cargo, nix build or test runs.
 - Read-back: every issue number and path cited here resolves on `main` when this merges.
+
+## 2026-12-02T23:10:00Z correction: the search-history writer is built
+
+§0 says the #9140 search-history writer (slice 3) is not built. That was wrong. `pkgs/atlas-search/worker/src/search_history.ts` is on `main` and is called from the Worker's search route.
+
+- It appends one `search_history` version per answered search to the caller's named `session` object.
+- Its payload holds the query (only where the class allows the text), `k`, the cache outcome and the served `chunk:<id>` refs.
+- It is off unless the Worker has the `RETAINED` D1 binding and the `search-history` class is enabled.
+- It is best effort: it never changes or fails an answer.
+
+What this changes in the design:
+
+- **G3 builds on it.** It is not a second writer beside it. The `query-archive` writer reuses `RetainedObjectStore` and the same draft shape. It adds the §4.1 fields that `search_history` lacks (`query_id`, `served_set_hash`, `embed_content_hash` per served entry, and the `versions` digest), and it writes for every answered search, not only for searches that name a session. Sessions stay a search-history concept.
+- **The best-effort rule differs.** `search_history` is best effort. The archive index row (§4.2) is best effort too, so it never fails an answer. The query record and query embed (§2, §3) stay fail-closed, as the trace already is, so an answer with a missing archive row can still be found through its trace.
+- The §4.2 placement (index row in the envelope table, answers in cold-tier files) is unchanged.
