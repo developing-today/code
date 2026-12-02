@@ -674,6 +674,7 @@ test("the release gate keeps the previous version live and verifies the staged c
   assert.equal(isStagedDeployment({ id: "stage-1", versions }, candidate, old, "stage-1"), true);
   assert.equal(isStagedDeployment({ id: "stage-1", versions }, candidate, old, "other"), false);
   assert.equal(isStagedDeployment({ versions: [{ version_id: candidate, percentage: 100 }] }, candidate, old), false);
+  assert.throws(() => stagedDeploymentVersions(old, old), /distinct/);
 
   const good = {
     commit,
