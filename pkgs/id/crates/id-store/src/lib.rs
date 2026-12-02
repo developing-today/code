@@ -65,6 +65,7 @@ pub mod note_links;
 pub mod note_projections;
 pub mod notes;
 pub mod numeric_registry;
+pub mod opaque_accounts;
 pub mod policy;
 pub mod port_adapter;
 pub mod range;
