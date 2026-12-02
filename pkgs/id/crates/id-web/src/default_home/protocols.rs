@@ -9,7 +9,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use ed25519_dalek::Signer as _;
@@ -956,12 +956,21 @@ async fn api_ssh_viewer_connect(
     State(state): State<AppState>,
     Json(req): Json<SshConnectRequest>,
 ) -> impl IntoResponse {
-    let expected = state
+    let Some(expected) = state
         .default_home
         .ssh_expected_fp
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+        .clone()
+    else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "error": "ssh_host_key_unconfigured"
+            })),
+        );
+    };
     let Some(presented) = req
         .presented_fingerprint
         .as_deref()
@@ -1131,7 +1140,7 @@ struct TransportDispatchRequest {
 async fn api_transport_dispatch(
     State(state): State<AppState>,
     Json(env): Json<TransportDispatchRequest>,
-) -> impl IntoResponse {
+) -> Response {
     // Store-and-forward mode (T3-07 / J8): string reply_route or action/authenticated_sender
     let is_store_and_forward = env.signature_hex.is_none()
         && (env.action.is_some()
@@ -1147,7 +1156,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "identity_mismatch" })),
-            );
+            )
+                .into_response();
         }
         let action = env.action.as_deref().unwrap_or("read");
         if action == "write" && matches!(env.send_adapter.as_str(), "gopher" | "gopher-read-relay")
@@ -1155,7 +1165,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "carrier_level_insufficient" })),
-            );
+            )
+                .into_response();
         }
         let reply_route = env
             .reply_route
@@ -1176,6 +1187,13 @@ async fn api_transport_dispatch(
                 sender.to_owned(),
                 cap_token,
             );
+        if let Err(resp) = state
+            .default_home
+            .persist_route_namespace(crate::default_home_routes::NS_VIEWERS_MEDIA)
+            .await
+        {
+            return resp;
+        }
         return (
             StatusCode::OK,
             Json(json!({
@@ -1189,7 +1207,8 @@ async fn api_transport_dispatch(
                     "cap_token": stored.cap_token,
                 }
             })),
-        );
+        )
+            .into_response();
     }
 
     let adapters = transport_adapters_list();
@@ -1200,13 +1219,15 @@ async fn api_transport_dispatch(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
     let Some(reply_route_obj) = env.reply_route.as_ref().and_then(Value::as_object) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
     let reply_adapter = reply_route_obj
         .get("adapter")
@@ -1223,7 +1244,8 @@ async fn api_transport_dispatch(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
 
     let req_level = env.required_level.as_deref().unwrap_or("read");
@@ -1240,7 +1262,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "proxy_writes_disabled_by_default" })),
-            );
+            )
+                .into_response();
         }
     }
 
@@ -1257,7 +1280,8 @@ async fn api_transport_dispatch(
                 "requiredLevel": req_level,
                 "pathLevel": send_level
             })),
-        );
+        )
+            .into_response();
     }
 
     let payload = env.payload.unwrap_or_else(|| json!({}));
@@ -1271,7 +1295,8 @@ async fn api_transport_dispatch(
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "error": "spoofed_carrier_identity_rejected" })),
-        );
+        )
+            .into_response();
     }
 
     if let Some(cap_ref) = env.capability_ref.as_deref() {
@@ -1288,7 +1313,8 @@ async fn api_transport_dispatch(
                     "error": "capability_revoked_at_receipt",
                     "capability_ref": cap_ref
                 })),
-            );
+            )
+                .into_response();
         }
     }
 
@@ -1320,6 +1346,7 @@ async fn api_transport_dispatch(
             }
         })),
     )
+        .into_response()
 }
 
 pub(super) fn router() -> Router<AppState> {

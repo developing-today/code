@@ -13,31 +13,36 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use id_core::freshness::FreshnessVerdict;
 use id_core::social_object::{DEFAULT_MAX_DEPTH, SOCIAL_SCHEMA_VERSION};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::templates::html_escape;
 
+use super::NS_GAMES_SOCIAL;
 use super::apps_common::{
     html_nosniff, issue_freshness_token_json, json_nosniff, parse_ed25519_pubkey,
     parse_form_urlencoded, sha256_hex, verify_ed25519_canonical, verify_freshness_token_json,
 };
 
-#[derive(Debug, Clone)]
+const fn default_counter_one() -> u64 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct BoardParticipant {
     author: String,
     role: String,
     pubkey: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct SavePointRec {
     author: String,
     pubkey: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct BoardGameRecord {
     id: String,
     post: Value,
@@ -45,23 +50,34 @@ struct BoardGameRecord {
     author_pubkey: String,
     package_hash: String,
     package_version: String,
+    #[serde(default)]
     participants: Vec<BoardParticipant>,
+    #[serde(default)]
     accepted_by: Option<String>,
+    #[serde(default)]
     accepted_pubkey: Option<String>,
+    #[serde(default)]
     turns: Vec<Value>,
+    #[serde(default)]
     save_points: HashMap<String, SavePointRec>,
+    #[serde(default)]
     handoffs: Vec<Value>,
+    #[serde(default)]
     forks: Vec<Value>,
+    #[serde(default)]
     host_outcomes: Vec<Value>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct IrcMessage {
     object_id: String,
     author: String,
     text: String,
+    #[serde(default)]
     verb: Option<String>,
+    #[serde(default)]
     link: Option<Value>,
+    #[serde(default)]
     attachment_render: Option<Value>,
     root: String,
     causal_depth: usize,
@@ -84,35 +100,44 @@ impl IrcMessage {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct IrcChannel {
+    #[serde(default)]
     members: BTreeSet<String>,
+    #[serde(default)]
     store: Vec<IrcMessage>,
+    #[serde(default)]
     messages: Vec<IrcMessage>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PhpbbBoard {
     id: String,
     name: String,
+    #[serde(default)]
     parent: Option<String>,
+    #[serde(default)]
     themes: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PhpbbPost {
     object_id: String,
     post_number: usize,
     author: String,
     created_claim: u64,
+    #[serde(default)]
     parent_ref: Option<String>,
+    #[serde(default)]
     succeeds_ref: Option<String>,
+    #[serde(default)]
     quote_digest: Option<String>,
     body: String,
+    #[serde(default)]
     tombstoned: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PhpbbTopic {
     object_id: String,
     board: String,
@@ -122,18 +147,27 @@ struct PhpbbTopic {
     body: String,
     content_ref: String,
     version: u64,
+    #[serde(default)]
     tombstone_rev: u64,
+    #[serde(default)]
     pinned: bool,
+    #[serde(default)]
     locked: bool,
+    #[serde(default)]
     posts: Vec<PhpbbPost>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PhpbbState {
+    #[serde(default)]
     boards: BTreeMap<String, PhpbbBoard>,
+    #[serde(default)]
     themes: BTreeSet<String>,
+    #[serde(default)]
     topics: BTreeMap<String, PhpbbTopic>,
+    #[serde(default)]
     audit_log: Vec<Value>,
+    #[serde(default)]
     seq: u64,
 }
 
@@ -162,6 +196,24 @@ impl Default for PhpbbState {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct GamesSocialStateSnap {
+    #[serde(default)]
+    board_games: BTreeMap<String, BoardGameRecord>,
+    #[serde(default = "default_counter_one")]
+    next_gp: u64,
+    #[serde(default = "default_counter_one")]
+    next_sp: u64,
+    #[serde(default = "default_counter_one")]
+    next_turn: u64,
+    #[serde(default)]
+    irc_channels: BTreeMap<String, IrcChannel>,
+    #[serde(default = "default_counter_one")]
+    next_irc_seq: u64,
+    #[serde(default)]
+    phpbb: PhpbbState,
+}
+
 /// Per-`AppState` mutable state for board games, IRC chat, and phpBB forums.
 #[derive(Debug)]
 pub(crate) struct GamesSocialState {
@@ -187,6 +239,63 @@ impl Default for GamesSocialState {
             next_irc_seq: AtomicU64::new(1),
             phpbb: RwLock::new(PhpbbState::default()),
         }
+    }
+}
+
+impl GamesSocialState {
+    /// Snapshot this state namespace as deterministic JSON bytes for ACID persistence.
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let board_games: BTreeMap<String, BoardGameRecord> = self
+            .board_games
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let next_game_post = self.next_gp.load(Ordering::Acquire);
+        let next_save_point = self.next_sp.load(Ordering::Acquire);
+        let next_turn = self.next_turn.load(Ordering::Acquire);
+        let irc_channels: BTreeMap<String, IrcChannel> = self
+            .irc_channels
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let next_irc_seq = self.next_irc_seq.load(Ordering::Acquire);
+        let phpbb = self
+            .phpbb
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        serde_json::to_vec(&GamesSocialStateSnap {
+            board_games,
+            next_gp: next_game_post,
+            next_sp: next_save_point,
+            next_turn,
+            irc_channels,
+            next_irc_seq,
+            phpbb,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: GamesSocialStateSnap = serde_json::from_slice(bytes)?;
+        let board_games: HashMap<String, BoardGameRecord> =
+            snap.board_games.into_iter().collect();
+        let mut irc_channels: HashMap<String, IrcChannel> =
+            snap.irc_channels.into_iter().collect();
+        irc_channels.entry("#general".to_owned()).or_default();
+        Ok(Self {
+            board_games: RwLock::new(board_games),
+            next_gp: AtomicU64::new(snap.next_gp.max(1)),
+            next_sp: AtomicU64::new(snap.next_sp.max(1)),
+            next_turn: AtomicU64::new(snap.next_turn.max(1)),
+            irc_channels: RwLock::new(irc_channels),
+            next_irc_seq: AtomicU64::new(snap.next_irc_seq.max(1)),
+            phpbb: RwLock::new(snap.phpbb),
+        })
     }
 }
 
@@ -316,51 +425,61 @@ async fn api_boards_games_post(
         );
     }
 
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let requested_id = req
-        .post
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let id = if let Some(explicit) = requested_id {
-        if games.contains_key(explicit) {
-            return json_nosniff(
-                StatusCode::CONFLICT,
-                json!({ "ok": false, "error": "game_already_exists" }),
-            );
-        }
-        explicit.to_owned()
-    } else {
-        loop {
-            let n = gs.next_gp.fetch_add(1, Ordering::Relaxed);
-            let candidate = format!("gp-{n}");
-            if !games.contains_key(&candidate) {
-                break candidate;
+    let id = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let requested_id = req
+            .post
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let id = if let Some(explicit) = requested_id {
+            if games.contains_key(explicit) {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "game_already_exists" }),
+                );
             }
-        }
-    };
+            explicit.to_owned()
+        } else {
+            loop {
+                let n = gs.next_gp.fetch_add(1, Ordering::Relaxed);
+                let candidate = format!("gp-{n}");
+                if !games.contains_key(&candidate) {
+                    break candidate;
+                }
+            }
+        };
 
-    let rec = BoardGameRecord {
-        id: id.clone(),
-        post: req.post.clone(),
-        author,
-        author_pubkey: req.pubkey,
-        package_hash,
-        package_version,
-        participants,
-        accepted_by: None,
-        accepted_pubkey: None,
-        turns: Vec::new(),
-        save_points: HashMap::new(),
-        handoffs: Vec::new(),
-        forks: Vec::new(),
-        host_outcomes: Vec::new(),
+        let rec = BoardGameRecord {
+            id: id.clone(),
+            post: req.post.clone(),
+            author,
+            author_pubkey: req.pubkey,
+            package_hash,
+            package_version,
+            participants,
+            accepted_by: None,
+            accepted_pubkey: None,
+            turns: Vec::new(),
+            save_points: HashMap::new(),
+            handoffs: Vec::new(),
+            forks: Vec::new(),
+            host_outcomes: Vec::new(),
+        };
+        games.insert(id.clone(), rec);
+        id
     };
-    games.insert(id.clone(), rec);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -380,59 +499,68 @@ async fn api_boards_games_accept(
     State(state): State<AppState>,
     Json(req): Json<AcceptChallengeReq>,
 ) -> Response {
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(&req.game_post) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    if req.challenger == game.author || pubkeys_match(&req.pubkey, &game.author_pubkey) {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "cannot_accept_own_challenge" }),
-        );
-    }
-    if game.accepted_by.is_some() || game.accepted_pubkey.is_some() {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "challenge_already_accepted" }),
-        );
-    }
-    if game.participants.iter().any(|p| p.author != game.author) {
-        let Some(seat) = game
-            .participants
-            .iter()
-            .find(|p| p.author == req.challenger)
-        else {
+    {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(&req.game_post) else {
             return json_nosniff(
-                StatusCode::FORBIDDEN,
-                json!({ "ok": false, "error": "challenger_not_participant" }),
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
             );
         };
-        if !pubkeys_match(&req.pubkey, &seat.pubkey) {
+        if req.challenger == game.author || pubkeys_match(&req.pubkey, &game.author_pubkey) {
             return json_nosniff(
                 StatusCode::FORBIDDEN,
-                json!({ "ok": false, "error": "challenger_pubkey_mismatch" }),
+                json!({ "ok": false, "error": "cannot_accept_own_challenge" }),
             );
         }
+        if game.accepted_by.is_some() || game.accepted_pubkey.is_some() {
+            return json_nosniff(
+                StatusCode::CONFLICT,
+                json!({ "ok": false, "error": "challenge_already_accepted" }),
+            );
+        }
+        if game.participants.iter().any(|p| p.author != game.author) {
+            let Some(seat) = game
+                .participants
+                .iter()
+                .find(|p| p.author == req.challenger)
+            else {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "challenger_not_participant" }),
+                );
+            };
+            if !pubkeys_match(&req.pubkey, &seat.pubkey) {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "challenger_pubkey_mismatch" }),
+                );
+            }
+        }
+        let payload = json!({
+            "game_post": req.game_post,
+            "challenger": req.challenger,
+        });
+        if !verify_ed25519_canonical(&payload, &req.signature, &req.pubkey) {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_signature" }),
+            );
+        }
+        game.accepted_by = Some(req.challenger.clone());
+        game.accepted_pubkey = Some(req.pubkey);
     }
-    let payload = json!({
-        "game_post": req.game_post,
-        "challenger": req.challenger,
-    });
-    if !verify_ed25519_canonical(&payload, &req.signature, &req.pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_signature" }),
-        );
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
     }
-    game.accepted_by = Some(req.challenger.clone());
-    game.accepted_pubkey = Some(req.pubkey);
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "acceptedBy": req.challenger }),
@@ -455,92 +583,102 @@ async fn api_boards_games_turn(
         .get("game_post")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(game_post_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    if game.participants.is_empty() {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "no_participants" }),
-        );
-    }
-    let turn_index = usize::try_from(
-        req.turn
-            .get("turn_index")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-    )
-    .unwrap_or(0);
-    let expected = &game.participants[turn_index % game.participants.len()];
-    let author = req.turn.get("author").and_then(Value::as_str).unwrap_or("");
-    let role = req.turn.get("role").and_then(Value::as_str).unwrap_or("");
-    if author != expected.author || role != expected.role {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "wrong_turn_signer" }),
-        );
-    }
-    if !pubkeys_match(&req.pubkey, &expected.pubkey)
-        || !verify_ed25519_canonical(&req.turn, &req.signature, &expected.pubkey)
-    {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "forged_turn_signature" }),
-        );
-    }
-    let prev_turn = req
-        .turn
-        .get("prev_turn")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if turn_index > 0
-        && let Some(ref prev_id) = prev_turn
-        && !game
+    let (stored, competing_forks, total_turns) = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(game_post_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        if game.participants.is_empty() {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "no_participants" }),
+            );
+        }
+        let turn_index = usize::try_from(
+            req.turn
+                .get("turn_index")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )
+        .unwrap_or(0);
+        let expected = &game.participants[turn_index % game.participants.len()];
+        let author = req.turn.get("author").and_then(Value::as_str).unwrap_or("");
+        let role = req.turn.get("role").and_then(Value::as_str).unwrap_or("");
+        if author != expected.author || role != expected.role {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "wrong_turn_signer" }),
+            );
+        }
+        if !pubkeys_match(&req.pubkey, &expected.pubkey)
+            || !verify_ed25519_canonical(&req.turn, &req.signature, &expected.pubkey)
+        {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "forged_turn_signature" }),
+            );
+        }
+        let prev_turn = req
+            .turn
+            .get("prev_turn")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if turn_index > 0
+            && let Some(ref prev_id) = prev_turn
+            && !game
+                .turns
+                .iter()
+                .any(|t| t.get("id").and_then(Value::as_str) == Some(prev_id.as_str()))
+        {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "unknown_prev_turn" }),
+            );
+        }
+
+        let mut stored = req.turn.clone();
+        let turn_id = stored
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || {
+                    let n = gs.next_turn.fetch_add(1, Ordering::Relaxed);
+                    format!("turn-{n}")
+                },
+                str::to_owned,
+            );
+        if let Some(obj) = stored.as_object_mut() {
+            obj.insert("id".to_owned(), Value::String(turn_id));
+            obj.insert("signature".to_owned(), Value::String(req.signature));
+        }
+        game.turns.push(stored.clone());
+
+        let competing_forks = game
             .turns
             .iter()
-            .any(|t| t.get("id").and_then(Value::as_str) == Some(prev_id.as_str()))
+            .filter(|t| {
+                let ti = t.get("turn_index").and_then(Value::as_u64).unwrap_or(0);
+                let pt = t.get("prev_turn").and_then(Value::as_str);
+                ti == u64::try_from(turn_index).unwrap_or(0) && pt == prev_turn.as_deref()
+            })
+            .count();
+        (stored, competing_forks, game.turns.len())
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
     {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "unknown_prev_turn" }),
-        );
+        return resp;
     }
-
-    let mut stored = req.turn.clone();
-    let turn_id = stored
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map_or_else(
-            || {
-                let n = gs.next_turn.fetch_add(1, Ordering::Relaxed);
-                format!("turn-{n}")
-            },
-            str::to_owned,
-        );
-    if let Some(obj) = stored.as_object_mut() {
-        obj.insert("id".to_owned(), Value::String(turn_id));
-        obj.insert("signature".to_owned(), Value::String(req.signature));
-    }
-    game.turns.push(stored.clone());
-
-    let competing_forks = game
-        .turns
-        .iter()
-        .filter(|t| {
-            let ti = t.get("turn_index").and_then(Value::as_u64).unwrap_or(0);
-            let pt = t.get("prev_turn").and_then(Value::as_str);
-            ti == u64::try_from(turn_index).unwrap_or(0) && pt == prev_turn.as_deref()
-        })
-        .count();
 
     json_nosniff(
         StatusCode::OK,
@@ -548,7 +686,7 @@ async fn api_boards_games_turn(
             "ok": true,
             "turn": stored,
             "competing_forks": competing_forks,
-            "total_turns": game.turns.len(),
+            "total_turns": total_turns,
         }),
     )
 }
@@ -569,89 +707,99 @@ async fn api_boards_games_save_point(
         .get("game_post")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(game_post_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    if req.save_point.get("raw_state_blob").is_some() {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "raw_state_blob_forbidden" }),
-        );
-    }
-    let sp_hash = req
-        .save_point
-        .pointer("/package/hash")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let sp_ver = req
-        .save_point
-        .pointer("/package/version")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if sp_hash != game.package_hash || sp_ver != game.package_version {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "unverified_package_mismatch" }),
-        );
-    }
-    let sp_author = req
-        .save_point
-        .get("author")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let Some(participant) = game.participants.iter().find(|p| p.author == sp_author) else {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "save_point_author_not_participant" }),
-        );
-    };
-    if !pubkeys_match(&req.pubkey, &participant.pubkey) {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "forged_save_point_signature" }),
-        );
-    }
-    let bound_pubkey = participant.pubkey.clone();
-    if !verify_ed25519_canonical(&req.save_point, &req.signature, &bound_pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_signature" }),
-        );
-    }
-    let sp_id = req
-        .save_point
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map_or_else(
-            || {
-                let n = gs.next_sp.fetch_add(1, Ordering::Relaxed);
-                format!("sp-{n}")
+    let sp_id = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(game_post_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        if req.save_point.get("raw_state_blob").is_some() {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "raw_state_blob_forbidden" }),
+            );
+        }
+        let sp_hash = req
+            .save_point
+            .pointer("/package/hash")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let sp_ver = req
+            .save_point
+            .pointer("/package/version")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if sp_hash != game.package_hash || sp_ver != game.package_version {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "unverified_package_mismatch" }),
+            );
+        }
+        let sp_author = req
+            .save_point
+            .get("author")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let Some(participant) = game.participants.iter().find(|p| p.author == sp_author) else {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "save_point_author_not_participant" }),
+            );
+        };
+        if !pubkeys_match(&req.pubkey, &participant.pubkey) {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "forged_save_point_signature" }),
+            );
+        }
+        let bound_pubkey = participant.pubkey.clone();
+        if !verify_ed25519_canonical(&req.save_point, &req.signature, &bound_pubkey) {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_signature" }),
+            );
+        }
+        let sp_id = req
+            .save_point
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || {
+                    let n = gs.next_sp.fetch_add(1, Ordering::Relaxed);
+                    format!("sp-{n}")
+                },
+                str::to_owned,
+            );
+        if game.save_points.contains_key(&sp_id) {
+            return json_nosniff(
+                StatusCode::CONFLICT,
+                json!({ "ok": false, "error": "save_point_already_exists" }),
+            );
+        }
+        game.save_points.insert(
+            sp_id.clone(),
+            SavePointRec {
+                author: sp_author,
+                pubkey: bound_pubkey,
             },
-            str::to_owned,
         );
-    if game.save_points.contains_key(&sp_id) {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "save_point_already_exists" }),
-        );
+        sp_id
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
     }
-    game.save_points.insert(
-        sp_id.clone(),
-        SavePointRec {
-            author: sp_author,
-            pubkey: bound_pubkey,
-        },
-    );
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "id": sp_id }))
 }
@@ -672,61 +820,70 @@ async fn api_boards_games_handoff(
         .get("game_post")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(game_post_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    let sp_id = req
-        .handoff
-        .get("save_point")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let Some(sp) = game.save_points.get(sp_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "save_point_not_found" }),
-        );
-    };
-    let author = req
-        .handoff
-        .get("author")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let participant_matches = game
-        .participants
-        .iter()
-        .any(|p| p.author == author && pubkeys_match(&req.pubkey, &p.pubkey));
-    if author != sp.author || !pubkeys_match(&req.pubkey, &sp.pubkey) || !participant_matches {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "only_save_point_author_may_handoff" }),
-        );
+    {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(game_post_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        let sp_id = req
+            .handoff
+            .get("save_point")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(sp) = game.save_points.get(sp_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "save_point_not_found" }),
+            );
+        };
+        let author = req
+            .handoff
+            .get("author")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let participant_matches = game
+            .participants
+            .iter()
+            .any(|p| p.author == author && pubkeys_match(&req.pubkey, &p.pubkey));
+        if author != sp.author || !pubkeys_match(&req.pubkey, &sp.pubkey) || !participant_matches {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "only_save_point_author_may_handoff" }),
+            );
+        }
+        let recipient = req
+            .handoff
+            .get("recipient")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !game.participants.iter().any(|p| p.author == recipient) {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "recipient_not_participant" }),
+            );
+        }
+        if !verify_ed25519_canonical(&req.handoff, &req.signature, &sp.pubkey) {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_signature" }),
+            );
+        }
+        game.handoffs.push(req.handoff.clone());
     }
-    let recipient = req
-        .handoff
-        .get("recipient")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if !game.participants.iter().any(|p| p.author == recipient) {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "recipient_not_participant" }),
-        );
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
     }
-    if !verify_ed25519_canonical(&req.handoff, &req.signature, &sp.pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_signature" }),
-        );
-    }
-    game.handoffs.push(req.handoff.clone());
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "handoff": req.handoff }),
@@ -749,46 +906,59 @@ async fn api_boards_games_fork(
         .get("game_post")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(game_post_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    let author = req.fork.get("author").and_then(Value::as_str).unwrap_or("");
-    let Some(participant) = game
-        .participants
-        .iter()
-        .find(|p| p.author == author && pubkeys_match(&req.pubkey, &p.pubkey))
-    else {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "fork_author_not_seated" }),
-        );
-    };
-    let fork_parts = req
-        .fork
-        .get("participants")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    if fork_parts != game.participants.len() {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "seat_count_mismatch" }),
-        );
+    {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(game_post_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        let author = req
+            .fork
+            .get("author")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(participant) = game
+            .participants
+            .iter()
+            .find(|p| p.author == author && pubkeys_match(&req.pubkey, &p.pubkey))
+        else {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "fork_author_not_seated" }),
+            );
+        };
+        let fork_parts = req
+            .fork
+            .get("participants")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if fork_parts != game.participants.len() {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "seat_count_mismatch" }),
+            );
+        }
+        if !verify_ed25519_canonical(&req.fork, &req.signature, &participant.pubkey) {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_signature" }),
+            );
+        }
+        game.forks.push(req.fork.clone());
     }
-    if !verify_ed25519_canonical(&req.fork, &req.signature, &participant.pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_signature" }),
-        );
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
     }
-    game.forks.push(req.fork.clone());
     json_nosniff(StatusCode::OK, json!({ "ok": true, "fork": req.fork }))
 }
 
@@ -803,25 +973,35 @@ async fn api_boards_games_host_outcome(
     State(state): State<AppState>,
     Json(req): Json<HostOutcomeReq>,
 ) -> Response {
-    let gs = &state.default_home.routes_state().games_social;
-    let mut games = gs
-        .board_games
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(game) = games.get_mut(&req.game_post) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
+    let record = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut games = gs
+            .board_games
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(game) = games.get_mut(&req.game_post) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        let record = json!({
+            "game_post": req.game_post,
+            "outcome": req.outcome,
+            "summary": req.summary,
+            "attested": false,
+            "badge": "unattested",
+        });
+        game.host_outcomes.push(record.clone());
+        record
     };
-    let record = json!({
-        "game_post": req.game_post,
-        "outcome": req.outcome,
-        "summary": req.summary,
-        "attested": false,
-        "badge": "unattested",
-    });
-    game.host_outcomes.push(record.clone());
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(StatusCode::OK, json!({ "ok": true, "record": record }))
 }
 
@@ -1119,13 +1299,22 @@ async fn api_irc_command(
                 || req.channel.clone().unwrap_or_else(|| "#general".to_owned()),
                 str::to_owned,
             );
-        let mut channels = gs
-            .irc_channels
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let ch = channels.entry(target_ch.clone()).or_default();
-        ch.members.insert(author);
-        let roster: Vec<String> = ch.members.iter().cloned().collect();
+        let roster: Vec<String> = {
+            let mut channels = gs
+                .irc_channels
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let ch = channels.entry(target_ch.clone()).or_default();
+            ch.members.insert(author);
+            ch.members.iter().cloned().collect()
+        };
+        if let Err(resp) = state
+            .default_home
+            .persist_route_namespace(NS_GAMES_SOCIAL)
+            .await
+        {
+            return resp;
+        }
         return json_nosniff(
             StatusCode::OK,
             json!({ "ok": true, "channel": target_ch, "roster": roster }),
@@ -1219,76 +1408,86 @@ async fn api_irc_command(
         .unwrap_or(object_id.as_str())
         .to_owned();
 
-    let mut channels = gs
-        .irc_channels
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let ch = channels.entry(channel_name).or_default();
-    ch.members.insert(author.clone());
+    let (stored_json, view_count, store_count) = {
+        let mut channels = gs
+            .irc_channels
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let ch = channels.entry(channel_name).or_default();
+        ch.members.insert(author.clone());
 
-    let causal_depth = req
-        .link
-        .as_ref()
-        .and_then(|l| l.pointer("/context/previous"))
-        .and_then(Value::as_array)
-        .map_or(0, |prevs| {
-            let max_parent = prevs
-                .iter()
-                .filter_map(Value::as_str)
-                .filter_map(|pid| {
-                    ch.messages
-                        .iter()
-                        .find(|m| m.object_id == pid)
-                        .map(|m| m.causal_depth)
-                })
-                .max();
-            max_parent.map_or(prevs.len(), |d| d + 1)
-        });
+        let causal_depth = req
+            .link
+            .as_ref()
+            .and_then(|l| l.pointer("/context/previous"))
+            .and_then(Value::as_array)
+            .map_or(0, |prevs| {
+                let max_parent = prevs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|pid| {
+                        ch.messages
+                            .iter()
+                            .find(|m| m.object_id == pid)
+                            .map(|m| m.causal_depth)
+                    })
+                    .max();
+                max_parent.map_or(prevs.len(), |d| d + 1)
+            });
 
-    let known_verb = matches!(
-        effective_verb.as_deref(),
-        None | Some("reply" | "mention" | "quote" | "attach" | "nest")
-    ) && matches!(
-        link_verb,
-        None | Some("reply" | "mention" | "quote" | "attach" | "nest")
-    );
-    let msg = IrcMessage {
-        object_id,
-        author,
-        text,
-        verb: effective_verb,
-        link: req.link,
-        attachment_render,
-        root,
-        causal_depth,
-        created_claim,
+        let known_verb = matches!(
+            effective_verb.as_deref(),
+            None | Some("reply" | "mention" | "quote" | "attach" | "nest")
+        ) && matches!(
+            link_verb,
+            None | Some("reply" | "mention" | "quote" | "attach" | "nest")
+        );
+        let msg = IrcMessage {
+            object_id,
+            author,
+            text,
+            verb: effective_verb,
+            link: req.link,
+            attachment_render,
+            root,
+            causal_depth,
+            created_claim,
+        };
+        ch.store.push(msg.clone());
+        if known_verb {
+            ch.messages.push(msg.clone());
+            ch.messages.sort_by(|a, b| {
+                (
+                    a.root.as_str(),
+                    a.causal_depth,
+                    a.created_claim,
+                    a.object_id.as_str(),
+                )
+                    .cmp(&(
+                        b.root.as_str(),
+                        b.causal_depth,
+                        b.created_claim,
+                        b.object_id.as_str(),
+                    ))
+            });
+        }
+        (msg.to_json(), ch.messages.len(), ch.store.len())
     };
-    ch.store.push(msg.clone());
-    if known_verb {
-        ch.messages.push(msg.clone());
-        ch.messages.sort_by(|a, b| {
-            (
-                a.root.as_str(),
-                a.causal_depth,
-                a.created_claim,
-                a.object_id.as_str(),
-            )
-                .cmp(&(
-                    b.root.as_str(),
-                    b.causal_depth,
-                    b.created_claim,
-                    b.object_id.as_str(),
-                ))
-        });
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
     }
 
     json_nosniff(
         StatusCode::OK,
         json!({
             "ok": true,
-            "stored": msg.to_json(),
-            "view_count": ch.messages.len(),
-            "store_count": ch.store.len(),
+            "stored": stored_json,
+            "view_count": view_count,
+            "store_count": store_count,
         }),
     )
 }
@@ -1409,18 +1608,27 @@ async fn api_phpbb_board(
     State(state): State<AppState>,
     Json(req): Json<PhpbbBoardReq>,
 ) -> Response {
-    let gs = &state.default_home.routes_state().games_social;
-    let board = PhpbbBoard {
-        id: req.id.clone(),
-        name: req.name.clone(),
-        parent: req.parent.clone(),
-        themes: vec!["default".to_owned()],
-    };
-    gs.phpbb
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .boards
-        .insert(req.id.clone(), board);
+    {
+        let gs = &state.default_home.routes_state().games_social;
+        let board = PhpbbBoard {
+            id: req.id.clone(),
+            name: req.name.clone(),
+            parent: req.parent.clone(),
+            themes: vec!["default".to_owned()],
+        };
+        gs.phpbb
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .boards
+            .insert(req.id.clone(), board);
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({
@@ -1544,12 +1752,21 @@ async fn api_phpbb_theme_post(
         );
     }
 
-    let gs = &state.default_home.routes_state().games_social;
-    gs.phpbb
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .themes
-        .insert(req.name.clone());
+    {
+        let gs = &state.default_home.routes_state().games_social;
+        gs.phpbb
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .themes
+            .insert(req.name.clone());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1641,36 +1858,54 @@ async fn api_phpbb_topic(
             }
         };
 
-    let gs = &state.default_home.routes_state().games_social;
-    let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
-    phpbb.seq += 1;
-    let seq = phpbb.seq;
-    let object_id = req
-        .object_id
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("topic-{seq}"));
-    let board = req.board.unwrap_or_else(|| "general".to_owned());
-    let author = req.author.unwrap_or_else(|| "anonymous".to_owned());
-    let title = req.title.unwrap_or_else(|| "Untitled Topic".to_owned());
-    let body = req.body.unwrap_or_default();
-    let content_ref = sha256_hex(body.as_bytes());
-    let created_claim = req.created_claim.unwrap_or(seq);
+    let (object_id, board, author, created_claim, title, body, content_ref) = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
+        phpbb.seq += 1;
+        let seq = phpbb.seq;
+        let object_id = req
+            .object_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("topic-{seq}"));
+        let board = req.board.unwrap_or_else(|| "general".to_owned());
+        let author = req.author.unwrap_or_else(|| "anonymous".to_owned());
+        let title = req.title.unwrap_or_else(|| "Untitled Topic".to_owned());
+        let body = req.body.unwrap_or_default();
+        let content_ref = sha256_hex(body.as_bytes());
+        let created_claim = req.created_claim.unwrap_or(seq);
 
-    let topic = PhpbbTopic {
-        object_id: object_id.clone(),
-        board: board.clone(),
-        author: author.clone(),
-        created_claim,
-        title: title.clone(),
-        body: body.clone(),
-        content_ref: content_ref.clone(),
-        version: 1,
-        tombstone_rev: 0,
-        pinned: false,
-        locked: false,
-        posts: Vec::new(),
+        let topic = PhpbbTopic {
+            object_id: object_id.clone(),
+            board: board.clone(),
+            author: author.clone(),
+            created_claim,
+            title: title.clone(),
+            body: body.clone(),
+            content_ref: content_ref.clone(),
+            version: 1,
+            tombstone_rev: 0,
+            pinned: false,
+            locked: false,
+            posts: Vec::new(),
+        };
+        phpbb.topics.insert(object_id.clone(), topic);
+        (
+            object_id,
+            board,
+            author,
+            created_claim,
+            title,
+            body,
+            content_ref,
+        )
     };
-    phpbb.topics.insert(object_id.clone(), topic);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1707,35 +1942,45 @@ struct PhpbbPostReq {
 }
 
 async fn api_phpbb_post(State(state): State<AppState>, Json(req): Json<PhpbbPostReq>) -> Response {
-    let gs = &state.default_home.routes_state().games_social;
-    let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
-    phpbb.seq += 1;
-    let seq = phpbb.seq;
-    let Some(topic) = phpbb.topics.get_mut(&req.topic_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "topic_not_found" }),
-        );
+    let (object_id, post_number, created_claim) = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
+        phpbb.seq += 1;
+        let seq = phpbb.seq;
+        let Some(topic) = phpbb.topics.get_mut(&req.topic_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "topic_not_found" }),
+            );
+        };
+        let post_number = topic.posts.len() + 1;
+        let object_id = req
+            .object_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("post-{seq}"));
+        let created_claim = req.created_claim.unwrap_or(seq);
+        let post = PhpbbPost {
+            object_id: object_id.clone(),
+            post_number,
+            author: req.author.clone(),
+            created_claim,
+            parent_ref: req.parent_ref.clone(),
+            succeeds_ref: req.succeeds_ref.clone(),
+            quote_digest: req.quote_digest.clone(),
+            body: req.body.clone(),
+            tombstoned: false,
+        };
+        topic.posts.push(post);
+        topic.version += 1;
+        (object_id, post_number, created_claim)
     };
-    let post_number = topic.posts.len() + 1;
-    let object_id = req
-        .object_id
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("post-{seq}"));
-    let created_claim = req.created_claim.unwrap_or(seq);
-    let post = PhpbbPost {
-        object_id: object_id.clone(),
-        post_number,
-        author: req.author.clone(),
-        created_claim,
-        parent_ref: req.parent_ref.clone(),
-        succeeds_ref: req.succeeds_ref.clone(),
-        quote_digest: req.quote_digest.clone(),
-        body: req.body.clone(),
-        tombstoned: false,
-    };
-    topic.posts.push(post);
-    topic.version += 1;
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1773,60 +2018,70 @@ async fn api_phpbb_moderate(
     State(state): State<AppState>,
     Json(req): Json<PhpbbModerateReq>,
 ) -> Response {
-    let gs = &state.default_home.routes_state().games_social;
-    let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
-    if !phpbb.topics.contains_key(&req.topic_id) {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "topic_not_found" }),
-        );
-    }
-    if req.role != "moderator" {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "moderator_role_required" }),
-        );
-    }
-    let payload = json!({
-        "topic_id": req.topic_id,
-        "post_id": req.post_id,
-        "action": req.action,
-        "moderator": req.moderator,
-    });
-    if !verify_ed25519_canonical(&payload, &req.signature, &req.pubkey) {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "invalid_moderator_signature" }),
-        );
-    }
-
-    phpbb.seq += 1;
-    let seq = phpbb.seq;
-    if let Some(topic) = phpbb.topics.get_mut(&req.topic_id) {
-        match req.action.as_str() {
-            "hide" => {
-                if let Some(ref pid) = req.post_id
-                    && let Some(p) = topic.posts.iter_mut().find(|p| p.object_id == *pid)
-                {
-                    p.tombstoned = true;
-                }
-                topic.tombstone_rev += 1;
-            }
-            "pin" => topic.pinned = true,
-            "lock" => topic.locked = true,
-            _ => {}
+    let audit = {
+        let gs = &state.default_home.routes_state().games_social;
+        let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);
+        if !phpbb.topics.contains_key(&req.topic_id) {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "topic_not_found" }),
+            );
         }
-        topic.version += 1;
-    }
+        if req.role != "moderator" {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "moderator_role_required" }),
+            );
+        }
+        let payload = json!({
+            "topic_id": req.topic_id,
+            "post_id": req.post_id,
+            "action": req.action,
+            "moderator": req.moderator,
+        });
+        if !verify_ed25519_canonical(&payload, &req.signature, &req.pubkey) {
+            return json_nosniff(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "invalid_moderator_signature" }),
+            );
+        }
 
-    let audit = json!({
-        "seq": seq,
-        "topic_id": req.topic_id,
-        "post_id": req.post_id,
-        "action": req.action,
-        "moderator": req.moderator,
-    });
-    phpbb.audit_log.push(audit.clone());
+        phpbb.seq += 1;
+        let seq = phpbb.seq;
+        if let Some(topic) = phpbb.topics.get_mut(&req.topic_id) {
+            match req.action.as_str() {
+                "hide" => {
+                    if let Some(ref pid) = req.post_id
+                        && let Some(p) = topic.posts.iter_mut().find(|p| p.object_id == *pid)
+                    {
+                        p.tombstoned = true;
+                    }
+                    topic.tombstone_rev += 1;
+                }
+                "pin" => topic.pinned = true,
+                "lock" => topic.locked = true,
+                _ => {}
+            }
+            topic.version += 1;
+        }
+
+        let audit = json!({
+            "seq": seq,
+            "topic_id": req.topic_id,
+            "post_id": req.post_id,
+            "action": req.action,
+            "moderator": req.moderator,
+        });
+        phpbb.audit_log.push(audit.clone());
+        audit
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_GAMES_SOCIAL)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(StatusCode::OK, json!({ "ok": true, "audit": audit }))
 }
 

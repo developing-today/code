@@ -23,7 +23,7 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_store::talk_page::{
     CHANGELOG_ENTRY_DOMAIN, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES, TALK_POST_DOMAIN, TALK_POST_KIND,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -35,8 +35,9 @@ use super::apps_common::{
 };
 use super::apps_knowledge::{CORE_GRAPH_LINK_VERBS, D5FocusAccess, extract_wikilinks};
 use super::viewers_media::{pack_idbundle_v1, verify_idbundle_v1};
+use super::{NS_KNOWLEDGE, NS_TALK_COLLAB};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ClientTalkPost {
     post_id: String,
     object_id: String,
@@ -79,7 +80,7 @@ impl ClientTalkPost {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ServerTalkPost {
     id: String,
     object_id: String,
@@ -113,41 +114,32 @@ impl ServerTalkPost {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct TalkPageEngine {
     // Client-signed dialect (`/api/talk-page/*`)
+    #[serde(default, with = "super::apps_common::serde_pair_key_map")]
     versions: HashMap<(String, String), Option<String>>,
+    #[serde(default)]
     client_posts: Vec<ClientTalkPost>,
+    #[serde(default)]
     client_changelogs: BTreeMap<String, Vec<Value>>,
     // Server-signed dialect (`/api/talk/*`)
+    #[serde(default)]
     server_posts: Vec<ServerTalkPost>,
+    #[serde(default)]
     server_changelogs: BTreeMap<String, Vec<ServerTalkPost>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct CollabState {
+    #[serde(default)]
     jira_edges: Vec<(String, String)>,
+    #[serde(default)]
     mindmap_parent: HashMap<String, Option<String>>,
 }
 
-impl Default for CollabState {
-    fn default() -> Self {
-        let mut mindmap_parent = HashMap::new();
-        mindmap_parent.insert("root".to_owned(), None);
-        mindmap_parent.insert("node-a".to_owned(), Some("root".to_owned()));
-        mindmap_parent.insert("node-b".to_owned(), Some("node-a".to_owned()));
-        Self {
-            jira_edges: vec![
-                ("JIRA-1".to_owned(), "JIRA-2".to_owned()),
-                ("JIRA-2".to_owned(), "JIRA-3".to_owned()),
-            ],
-            mindmap_parent,
-        }
-    }
-}
-
 /// Stateful D2 delegated snapshot transclusion grant record.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct D2GrantRecord {
     /// Unique server-minted grant identifier (`d2g-{n}`).
     pub grant_id: String,
@@ -179,6 +171,22 @@ pub(crate) struct D2GrantRecord {
     pub revoked: bool,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct TalkCollabStateSnap {
+    #[serde(default)]
+    talk_engine: TalkPageEngine,
+    #[serde(default)]
+    next_talk_id: u64,
+    #[serde(default)]
+    collab: CollabState,
+    #[serde(default)]
+    d2_grants: BTreeMap<String, D2GrantRecord>,
+    #[serde(default)]
+    next_d2_grant_seq: u64,
+    #[serde(default)]
+    d2_revoked_access: BTreeSet<(String, String)>,
+}
+
 /// Per-`AppState` mutable state for Talk Page engine, Collab DAG/tree checks,
 /// and stateful D2 transclusion grants & revocations.
 #[derive(Debug, Default)]
@@ -190,6 +198,55 @@ pub(crate) struct TalkCollabState {
     next_d2_grant_seq: AtomicU64,
     /// `(object_id, subject_id)` pairs whose access to `object_id` has been explicitly revoked.
     d2_revoked_access: RwLock<BTreeSet<(String, String)>>,
+}
+
+impl TalkCollabState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence.
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let talk_engine = self
+            .talk_engine
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let next_talk_id = self.next_talk_id.load(Ordering::Acquire);
+        let collab = self
+            .collab
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let d2_grants = self
+            .d2_grants
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let next_d2_grant_seq = self.next_d2_grant_seq.load(Ordering::Acquire);
+        let d2_revoked_access = self
+            .d2_revoked_access
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        serde_json::to_vec(&TalkCollabStateSnap {
+            talk_engine,
+            next_talk_id,
+            collab,
+            d2_grants,
+            next_d2_grant_seq,
+            d2_revoked_access,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: TalkCollabStateSnap = serde_json::from_slice(bytes)?;
+        Ok(Self {
+            talk_engine: RwLock::new(snap.talk_engine),
+            next_talk_id: AtomicU64::new(snap.next_talk_id),
+            collab: RwLock::new(snap.collab),
+            d2_grants: RwLock::new(snap.d2_grants),
+            next_d2_grant_seq: AtomicU64::new(snap.next_d2_grant_seq),
+            d2_revoked_access: RwLock::new(snap.d2_revoked_access),
+        })
+    }
 }
 
 /// Build the Talk Page, Collab, D2, and D5 router.
@@ -277,43 +334,53 @@ async fn api_talk_page_version(
         );
     }
 
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut eng = tc
-        .talk_engine
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    eng.versions.insert(
-        (req.object_id.clone(), req.version_id.clone()),
-        req.succeeds.clone(),
-    );
+    let full_entry = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut eng = tc
+            .talk_engine
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        eng.versions.insert(
+            (req.object_id.clone(), req.version_id.clone()),
+            req.succeeds.clone(),
+        );
 
-    let received_at = req.received_at.unwrap_or_else(unix_now_ms);
-    let prev_hash = eng
-        .client_changelogs
-        .get(&req.object_id)
-        .and_then(|chain| chain.last())
-        .and_then(|last| last.get("entry_hash"))
-        .and_then(Value::as_str)
-        .map_or_else(|| "0".repeat(64), str::to_owned);
-    let entry_core = json!({
-        "domain": CHANGELOG_ENTRY_DOMAIN,
-        "object_id": req.object_id,
-        "version_id": req.version_id,
-        "succeeds": req.succeeds,
-        "author": req.author,
-        "summary": req.summary,
-        "received_at": received_at,
-        "prev_hash": prev_hash,
-    });
-    let entry_hash = sha256_hex(canonical_json(&entry_core).as_bytes());
-    let mut full_entry = entry_core;
-    if let Some(obj) = full_entry.as_object_mut() {
-        obj.insert("entry_hash".to_owned(), Value::String(entry_hash));
+        let received_at = req.received_at.unwrap_or_else(unix_now_ms);
+        let prev_hash = eng
+            .client_changelogs
+            .get(&req.object_id)
+            .and_then(|chain| chain.last())
+            .and_then(|last| last.get("entry_hash"))
+            .and_then(Value::as_str)
+            .map_or_else(|| "0".repeat(64), str::to_owned);
+        let entry_core = json!({
+            "domain": CHANGELOG_ENTRY_DOMAIN,
+            "object_id": req.object_id,
+            "version_id": req.version_id,
+            "succeeds": req.succeeds,
+            "author": req.author,
+            "summary": req.summary,
+            "received_at": received_at,
+            "prev_hash": prev_hash,
+        });
+        let entry_hash = sha256_hex(canonical_json(&entry_core).as_bytes());
+        let mut full_entry = entry_core;
+        if let Some(obj) = full_entry.as_object_mut() {
+            obj.insert("entry_hash".to_owned(), Value::String(entry_hash));
+        }
+        eng.client_changelogs
+            .entry(req.object_id)
+            .or_default()
+            .push(full_entry.clone());
+        full_entry
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
     }
-    eng.client_changelogs
-        .entry(req.object_id)
-        .or_default()
-        .push(full_entry.clone());
 
     json_nosniff(
         StatusCode::OK,
@@ -371,64 +438,74 @@ async fn api_talk_page_post(
         );
     }
 
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut eng = tc
-        .talk_engine
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
+    let out = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut eng = tc
+            .talk_engine
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
 
-    if let Some(ref sup_id) = req.supersedes {
-        let req_vk = parse_ed25519_pubkey(&req.pubkey);
-        let allowed = req_vk.is_some_and(|vk| {
-            eng.client_posts.iter().any(|p| {
-                p.post_id == *sup_id
-                    && p.author == req.author
-                    && p.object_id == req.object_id
-                    && parse_ed25519_pubkey(&p.pubkey).is_some_and(|orig_vk| orig_vk == vk)
-            })
-        });
-        if !allowed {
-            return json_nosniff(
-                StatusCode::FORBIDDEN,
-                json!({ "ok": false, "error": "check_supersedes_failed" }),
-            );
-        }
-    }
-
-    let post_id = if let Some(custom) = req.post_id.filter(|s| !s.is_empty()) {
-        if eng.client_posts.iter().any(|p| p.post_id == custom) {
-            return json_nosniff(
-                StatusCode::CONFLICT,
-                json!({ "ok": false, "error": "post_already_exists" }),
-            );
-        }
-        custom
-    } else {
-        loop {
-            let n = tc.next_talk_id.fetch_add(1, Ordering::Relaxed) + 1;
-            let cand = format!("tp-{n}");
-            if !eng.client_posts.iter().any(|p| p.post_id == cand) {
-                break cand;
+        if let Some(ref sup_id) = req.supersedes {
+            let req_vk = parse_ed25519_pubkey(&req.pubkey);
+            let allowed = req_vk.is_some_and(|vk| {
+                eng.client_posts.iter().any(|p| {
+                    p.post_id == *sup_id
+                        && p.author == req.author
+                        && p.object_id == req.object_id
+                        && parse_ed25519_pubkey(&p.pubkey).is_some_and(|orig_vk| orig_vk == vk)
+                })
+            });
+            if !allowed {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "check_supersedes_failed" }),
+                );
             }
         }
+
+        let post_id = if let Some(custom) = req.post_id.filter(|s| !s.is_empty()) {
+            if eng.client_posts.iter().any(|p| p.post_id == custom) {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "post_already_exists" }),
+                );
+            }
+            custom
+        } else {
+            loop {
+                let n = tc.next_talk_id.fetch_add(1, Ordering::Relaxed) + 1;
+                let cand = format!("tp-{n}");
+                if !eng.client_posts.iter().any(|p| p.post_id == cand) {
+                    break cand;
+                }
+            }
+        };
+        let body_hash = sha256_hex(req.body.as_bytes());
+        let rec = ClientTalkPost {
+            post_id,
+            object_id: req.object_id,
+            pinned_version: req.version_id,
+            parent_post_id: req.parent_post_id,
+            supersedes: req.supersedes,
+            author: req.author,
+            body: Some(req.body),
+            body_hash,
+            signature: req.signature,
+            pubkey: req.pubkey,
+            tombstone: false,
+            redaction_reason: None,
+        };
+        let out = rec.to_json(None);
+        eng.client_posts.push(rec);
+        out
     };
-    let body_hash = sha256_hex(req.body.as_bytes());
-    let rec = ClientTalkPost {
-        post_id,
-        object_id: req.object_id,
-        pinned_version: req.version_id,
-        parent_post_id: req.parent_post_id,
-        supersedes: req.supersedes,
-        author: req.author,
-        body: Some(req.body),
-        body_hash,
-        signature: req.signature,
-        pubkey: req.pubkey,
-        tombstone: false,
-        redaction_reason: None,
-    };
-    let out = rec.to_json(None);
-    eng.client_posts.push(rec);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "post": out }))
 }
@@ -443,28 +520,37 @@ async fn api_talk_page_redact(
     State(state): State<AppState>,
     Json(req): Json<TalkPageRedactReq>,
 ) -> Response {
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut eng = tc
-        .talk_engine
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(post) = eng
-        .client_posts
-        .iter_mut()
-        .find(|p| p.post_id == req.post_id)
-    else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
+    let out = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut eng = tc
+            .talk_engine
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(post) = eng
+            .client_posts
+            .iter_mut()
+            .find(|p| p.post_id == req.post_id)
+        else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "not_found" }),
+            );
+        };
+        post.body = None;
+        post.tombstone = true;
+        post.redaction_reason = Some(
+            req.reason
+                .unwrap_or_else(|| "moderator_redaction".to_owned()),
         );
+        post.to_json(None)
     };
-    post.body = None;
-    post.tombstone = true;
-    post.redaction_reason = Some(
-        req.reason
-            .unwrap_or_else(|| "moderator_redaction".to_owned()),
-    );
-    let out = post.to_json(None);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(StatusCode::OK, json!({ "ok": true, "post": out }))
 }
 
@@ -624,7 +710,18 @@ async fn api_talk_post(
     State(state): State<AppState>,
     Json(req): Json<ServerTalkPostReq>,
 ) -> Response {
-    let object_id = req.object_id.unwrap_or_else(|| "doc-1".to_owned());
+    let Some(object_id) = req
+        .object_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    else {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "missing_object_id" }),
+        );
+    };
     let pinned_version = req.pinned_version.unwrap_or_else(|| "v1".to_owned());
     let author = req.author.unwrap_or_else(|| "alice".to_owned());
     let body = req.body.unwrap_or_default();
@@ -636,61 +733,79 @@ async fn api_talk_post(
         );
     }
 
-    state
+    let doc_inserted = state
         .default_home
         .routes_state()
         .knowledge
         .ensure_core_graph_doc(&object_id);
 
-    let tc = &state.default_home.routes_state().talk_collab;
-    let seq = tc.next_talk_id.fetch_add(1, Ordering::Relaxed) + 1;
-    let id = format!("talk-{seq}");
-    let body_hash = blake3_hex(body.as_bytes());
+    let out = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let seq = tc.next_talk_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = format!("talk-{seq}");
+        let body_hash = blake3_hex(body.as_bytes());
 
-    let mut eng = tc
-        .talk_engine
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let prev_hash = eng
-        .server_changelogs
-        .get(&object_id)
-        .and_then(|chain| chain.last())
-        .map_or_else(|| "0".repeat(64), |last| last.entry_hash.clone());
+        let mut eng = tc
+            .talk_engine
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let prev_hash = eng
+            .server_changelogs
+            .get(&object_id)
+            .and_then(|chain| chain.last())
+            .map_or_else(|| "0".repeat(64), |last| last.entry_hash.clone());
 
-    let canonical = server_talk_canonical(
-        &id,
-        &object_id,
-        &pinned_version,
-        &author,
-        &body_hash,
-        &prev_hash,
-    );
-    let sig = state
-        .default_home
-        .carrier_signing_key()
-        .sign(canonical.as_bytes());
-    let signature = hex_encode(&sig.to_bytes());
-    let entry_hash = blake3_hex(format!("{canonical}\0{signature}").as_bytes());
+        let canonical = server_talk_canonical(
+            &id,
+            &object_id,
+            &pinned_version,
+            &author,
+            &body_hash,
+            &prev_hash,
+        );
+        let sig = state
+            .default_home
+            .carrier_signing_key()
+            .sign(canonical.as_bytes());
+        let signature = hex_encode(&sig.to_bytes());
+        let entry_hash = blake3_hex(format!("{canonical}\0{signature}").as_bytes());
 
-    let post = ServerTalkPost {
-        id,
-        object_id: object_id.clone(),
-        pinned_version,
-        author,
-        body: Some(body),
-        body_hash,
-        signature,
-        prev_hash,
-        entry_hash,
-        redacted: false,
-        tombstone: None,
+        let post = ServerTalkPost {
+            id,
+            object_id: object_id.clone(),
+            pinned_version,
+            author,
+            body: Some(body),
+            body_hash,
+            signature,
+            prev_hash,
+            entry_hash,
+            redacted: false,
+            tombstone: None,
+        };
+        let out = post.to_json();
+        eng.server_posts.push(post.clone());
+        eng.server_changelogs
+            .entry(object_id)
+            .or_default()
+            .push(post);
+        out
     };
-    let out = post.to_json();
-    eng.server_posts.push(post.clone());
-    eng.server_changelogs
-        .entry(object_id)
-        .or_default()
-        .push(post);
+    if doc_inserted
+        && let Err(resp) = state
+            .default_home
+            .persist_route_namespace(NS_KNOWLEDGE)
+            .await
+    {
+        return resp;
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "post": out }))
 }
@@ -763,29 +878,43 @@ async fn api_talk_redact(
     State(state): State<AppState>,
     Json(req): Json<ServerTalkRedactReq>,
 ) -> Response {
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut eng = tc
-        .talk_engine
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(post) = eng.server_posts.iter_mut().find(|p| p.id == req.post_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "post_not_found" }),
-        );
-    };
-    post.body = None;
-    post.redacted = true;
-    post.tombstone = Some(json!({ "reason": "redacted" }));
-    let object_id = post.object_id.clone();
-    let out = post.to_json();
+    let out = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut eng = tc
+            .talk_engine
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(post) = eng
+            .server_posts
+            .iter_mut()
+            .find(|p| p.id == req.post_id)
+        else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "post_not_found" }),
+            );
+        };
+        post.body = None;
+        post.redacted = true;
+        post.tombstone = Some(json!({ "reason": "redacted" }));
+        let object_id = post.object_id.clone();
+        let out = post.to_json();
 
-    if let Some(chain) = eng.server_changelogs.get_mut(&object_id)
-        && let Some(chain_entry) = chain.iter_mut().find(|p| p.id == req.post_id)
+        if let Some(chain) = eng.server_changelogs.get_mut(&object_id)
+            && let Some(chain_entry) = chain.iter_mut().find(|p| p.id == req.post_id)
+        {
+            chain_entry.body = None;
+            chain_entry.redacted = true;
+            chain_entry.tombstone = Some(json!({ "reason": "redacted" }));
+        }
+        out
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
     {
-        chain_entry.body = None;
-        chain_entry.redacted = true;
-        chain_entry.tombstone = Some(json!({ "reason": "redacted" }));
+        return resp;
     }
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "entry": out }))
@@ -805,12 +934,22 @@ async fn api_talk_verify_chain(
     let entries: Vec<Value> = if let Some(list) = req.entries {
         list
     } else {
-        let oid = req.object_id.unwrap_or_else(|| "doc-1".to_owned());
+        let Some(oid) = req
+            .object_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "missing_object_id" }),
+            );
+        };
         tc.talk_engine
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .server_changelogs
-            .get(&oid)
+            .get(oid)
             .map(|c| c.iter().map(ServerTalkPost::to_json).collect())
             .unwrap_or_default()
     };
@@ -939,34 +1078,51 @@ async fn api_collab_jira_link(
     State(state): State<AppState>,
     Json(req): Json<CollabJiraLinkReq>,
 ) -> Response {
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut collab = tc.collab.write().unwrap_or_else(PoisonError::into_inner);
-    if req.from == req.to {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "dag_cycle_detected" }),
-        );
-    }
-    // Iterative DFS from `to` checking if `from` is reachable
-    let mut stack = vec![req.to.as_str()];
-    let mut visited = HashSet::new();
-    while let Some(cur) = stack.pop() {
-        if cur == req.from {
+    let inserted = {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut collab = tc.collab.write().unwrap_or_else(PoisonError::into_inner);
+        if req.from == req.to {
             return json_nosniff(
                 StatusCode::CONFLICT,
                 json!({ "ok": false, "error": "dag_cycle_detected" }),
             );
         }
-        if !visited.insert(cur) {
-            continue;
-        }
-        for (src, dst) in &collab.jira_edges {
-            if src == cur {
-                stack.push(dst.as_str());
+        // Iterative DFS from `to` checking if `from` is reachable
+        let mut stack = vec![req.to.as_str()];
+        let mut visited = HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if cur == req.from {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "dag_cycle_detected" }),
+                );
+            }
+            if !visited.insert(cur) {
+                continue;
+            }
+            for (src, dst) in &collab.jira_edges {
+                if src == cur {
+                    stack.push(dst.as_str());
+                }
             }
         }
+        let exists = collab
+            .jira_edges
+            .iter()
+            .any(|(src, dst)| src == &req.from && dst == &req.to);
+        if !exists {
+            collab.jira_edges.push((req.from.clone(), req.to.clone()));
+        }
+        !exists
+    };
+    if inserted
+        && let Err(resp) = state
+            .default_home
+            .persist_route_namespace(NS_TALK_COLLAB)
+            .await
+    {
+        return resp;
     }
-    collab.jira_edges.push((req.from.clone(), req.to.clone()));
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "linked": [req.from, req.to] }),
@@ -983,31 +1139,43 @@ async fn api_collab_mindmap_reparent(
     State(state): State<AppState>,
     Json(req): Json<CollabMindmapReparentReq>,
 ) -> Response {
-    let tc = &state.default_home.routes_state().talk_collab;
-    let mut collab = tc.collab.write().unwrap_or_else(PoisonError::into_inner);
-    if req.node == req.new_parent {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "mindmap_cycle_detected" }),
-        );
-    }
-    let mut cursor = Some(req.new_parent.as_str());
-    let mut visited = HashSet::new();
-    while let Some(cur) = cursor {
-        if cur == req.node {
+    {
+        let tc = &state.default_home.routes_state().talk_collab;
+        let mut collab = tc.collab.write().unwrap_or_else(PoisonError::into_inner);
+        if req.node == req.new_parent {
             return json_nosniff(
                 StatusCode::CONFLICT,
                 json!({ "ok": false, "error": "mindmap_cycle_detected" }),
             );
         }
-        if !visited.insert(cur) {
-            break;
+        let mut cursor = Some(req.new_parent.as_str());
+        let mut visited = HashSet::new();
+        while let Some(cur) = cursor {
+            if cur == req.node {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "mindmap_cycle_detected" }),
+                );
+            }
+            if !visited.insert(cur) {
+                break;
+            }
+            cursor = collab
+                .mindmap_parent
+                .get(cur)
+                .and_then(Option::as_deref);
         }
-        cursor = collab.mindmap_parent.get(cur).and_then(Option::as_deref);
+        collab
+            .mindmap_parent
+            .insert(req.node.clone(), Some(req.new_parent.clone()));
     }
-    collab
-        .mindmap_parent
-        .insert(req.node.clone(), Some(req.new_parent.clone()));
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "node": req.node, "parent": req.new_parent }),
@@ -1060,7 +1228,18 @@ async fn api_d2_render(
     State(state): State<AppState>,
     Query(query): Query<D2RenderQuery>,
 ) -> Response {
-    let note = query.note.unwrap_or_else(|| "public-note-1".to_owned());
+    let Some(note) = query
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    else {
+        return json_nosniff(
+            StatusCode::NOT_FOUND,
+            json!({ "ok": false, "error": "note_unavailable" }),
+        );
+    };
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let is_nested = query.nested.as_deref() == Some("true");
 
@@ -1346,10 +1525,19 @@ async fn api_d2_grant(State(state): State<AppState>, Json(req): Json<D2GrantReq>
         revoked: false,
     };
 
-    tc.d2_grants
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(grant_id.clone(), record);
+    {
+        tc.d2_grants
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(grant_id.clone(), record);
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1432,6 +1620,13 @@ async fn api_d2_revoke(State(state): State<AppState>, Json(req): Json<D2RevokeRe
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((oid.to_owned(), subj.to_owned()));
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_TALK_COLLAB)
+        .await
+    {
+        return resp;
     }
 
     json_nosniff(
@@ -1963,6 +2158,13 @@ async fn api_d5_import(State(state): State<AppState>, Json(req): Json<D5ImportRe
     }
     let kn = &state.default_home.routes_state().knowledge;
     let mut body = kn.import_d5_entries(actor, &objects, &links);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_KNOWLEDGE)
+        .await
+    {
+        return resp;
+    }
     body["ok"] = json!(true);
     body["bundle_uri"] = json!(verified.bundle_uri);
     body["creator_identity"] = json!(verified.creator_identity);
