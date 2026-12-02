@@ -217,8 +217,9 @@ pub struct DrillFreshness {
     pub fresh: bool,
 }
 
-/// Judge `world` against the missing-success alarm from `records` at
-/// `now_secs`. Only passes count toward freshness; a newer failure does
+/// Judge `world` against the missing-success alarm at `now_secs`.
+///
+/// Only passes in `records` count toward freshness; a newer failure does
 /// not hide an older pass that is still inside the window, and it is
 /// reported as the last attempt so the operator still sees it. Records
 /// are judged by their timestamps, not their order in the file.
@@ -247,8 +248,9 @@ pub fn drill_freshness(
     }
 }
 
-/// The missing-success alarm for the data root `root`: one
-/// [`DrillFreshness`] per world, sorted by name. With `world`, only that
+/// The missing-success alarm for the data root `root`.
+///
+/// One [`DrillFreshness`] per world, sorted by name. With `world`, only that
 /// world; without, every world the host file records, whatever its
 /// lifecycle state, since an archived world's backup matters as much as
 /// a live one's. Reads only the host file and [`DRILL_RECORD_FILE_NAME`].
