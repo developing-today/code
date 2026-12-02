@@ -62,6 +62,11 @@ DA1 = ESC + b"[?62;22c"
 
 def transcript_for(facts):
     """What a terminal holding exactly these facts answers, in query order."""
+    return b"".join(reply_parts(facts))
+
+
+def reply_parts(facts):
+    """The same answers, one complete reply per item."""
     out = []
     if facts.get("kitty_graphics"):
         out.append(graphics(b"31"))
@@ -71,7 +76,7 @@ def transcript_for(facts):
     if facts.get("cell_pixels"):
         out.append(cell(*facts["cell_pixels"]))
     out.append(DA1)
-    return b"".join(out)
+    return out
 
 
 class Terminal:
@@ -182,8 +187,8 @@ def check_real_shapes():
 def check_input():
     full = transcript_for(kitty.PROFILES["kitty"][0])
     # Keys before, between and after replies come back in order.
-    pieces = full.split(ESC)
-    noisy = b"a" + ESC.join(pieces[:4]) + b"b\r" + ESC + ESC.join(pieces[4:])
+    parts = reply_parts(kitty.PROFILES["kitty"][0])
+    noisy = b"a" + b"".join(parts[:3]) + b"b\r" + b"".join(parts[3:])
     profile, replay, _ = run([(0.0, noisy[:7]), (0.01, noisy[7:]), (0.02, b"z")])
     expect("interleaved: profile unaffected", profile, kitty.PROFILES["kitty"][0])
     expect("interleaved: keys replayed in order", replay, b"ab\r")

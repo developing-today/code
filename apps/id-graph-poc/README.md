@@ -15,6 +15,7 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check_core_app.py
     python3 -I apps/id-graph-poc/check_terminal.py
     python3 -I apps/id-graph-poc/check_web_app.py   # needs node on PATH
+    python3 -I apps/id-graph-poc/check_probe.py
 
 ## What it shows
 
@@ -92,10 +93,10 @@ renderer turns on is turned off by `teardown`, and the picture is freed.
 
     python3 -I apps/id-graph-poc/terminal.py --profile kitty
 
-The profile names are D5 slice 3's. The renderer does not run the terminal
-probes itself; a profile stands in for their answers, and a pipe always gets
-lines. Running the probes, live hover overlays and focus transitions are
-later slices.
+The profile names are D5 slice 3's. A profile stands in for the terminal's
+answers; without one, the renderer probes the terminal (slice 3d below), and a
+pipe always gets lines. Live hover overlays and focus transitions are later
+slices.
 
 ## Slice 3c: the interactive web renderer
 
@@ -117,3 +118,24 @@ threshold), keyboard order and floor lines, on the demo thread and on D5's
 400-node synthetic graph. It also checks that hostile titles stay text, that
 the page carries nothing the viewer cannot read, the frame cap, and a gesture
 script. Live terminal probes and use from the ID apps surface remain.
+
+## Slice 3d: probing the live terminal
+
+`probe.py` asks the terminal for D5 slice 3's facts in one write with one
+250 ms deadline: the Kitty graphics query (id 31), the PNG query (id 41),
+DECRQM for synchronized output and the three mouse modes, and the cell size
+(`CSI 16 t`). Primary device attributes go last, so their reply ends the probe
+early. The grammar follows the shared #786 detector in
+`pkgs/id/crates/id-worlds/src/world_terminal.rs`: only complete matching
+replies count, two different answers to one query void every claim, and every
+other byte goes back as typed input, in order. Nothing is written to a pipe.
+
+`terminal.py` with no `--profile` now probes and draws on the surface the
+answers allow. `check_probe.py` checks every D5 slice 3 profile against a
+scripted terminal, interleaved keys, byte-at-a-time arrival, malformed,
+partial, late and conflicting replies, and runs `terminal.py` on a real
+pseudo-terminal that answers like Kitty, answers nothing, or has Enter typed
+during the probe.
+
+Gap for the owning code: the shared Rust detector does not yet ask the cell
+size or the three mouse modes, which D5 slice 3 adds to the same probe.
