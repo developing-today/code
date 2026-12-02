@@ -9,6 +9,7 @@
 //! Who may write a record is the authorizer's decision
 //! ([`crate::login_authorizer`]); this store only keeps it.
 
+use std::fmt;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
@@ -22,6 +23,12 @@ const ACCOUNTS: TableDefinition<'static, &'static str, &'static [u8]> =
 /// The OPAQUE account records attached to the ID store database.
 pub struct OpaqueAccountStore {
     database: Arc<Database>,
+}
+
+impl fmt::Debug for OpaqueAccountStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OpaqueAccountStore { .. }")
+    }
 }
 
 impl OpaqueAccountStore {
