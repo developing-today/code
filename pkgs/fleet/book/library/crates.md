@@ -216,7 +216,7 @@ broker surface, and the feature gates between them — is the subject of
 A platform crate with a hard constraint: **dependency-free** (std only,
 strings and tables, no I/O), so it can be compiled into _every_ variant
 — including the size-gated connect build — and `--help` is always
-complete. It owns the 24 capability atoms, the 22 domains, the three
+complete. It owns the 25 capability atoms, the 23 domains, the three
 build variants and the argv0 alias map. Covered in depth in
 [Registry, config and capabilities](registry-and-config.md).
 

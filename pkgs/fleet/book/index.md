@@ -81,6 +81,7 @@ answers with a stub message and exit code 69. The full mechanics are in
 | `orgs`          | Turso-backed GitHub org, App and installation registry.                                                                                                                          |
 | `kv`            | Key/value bytes for this session in the host-local store: get, set, list, delete, clear-override and revert, per namespace; snapshot and restore back up the whole host store.   |
 | `id`            | Iroh-native ID transport: `session-key` mints this session's NodeId stamp.                                                                                                       |
+| `mcp`           | MCP server: `serve --standalone` speaks MCP over stdio, one tool per command of this build.                                                                                      |
 | `agent`         | The agent's front door: enrol an agent of any kind, check what this seat reaches, and take the next piece of work down the intake ladder.                                        |
 | `shell`         | Run a command, or open a shell, where builds belong: the laptop, a codespace, or here.                                                                                           |
 | `search`        | Atlas corpus search over the session history (hybrid full-text plus vector search). Alias: `atlas-search`.                                                                       |

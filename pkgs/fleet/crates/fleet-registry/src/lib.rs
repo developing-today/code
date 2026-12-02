@@ -97,6 +97,10 @@ pub enum Capability {
     /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
     /// as later slices of the same design. Full only.
     Id,
+    /// `fleet mcp serve --standalone` — fleet itself as a stdio MCP
+    /// server whose tools are this build's effective domain set
+    /// (design #10405 D1, slice S1). Full only.
+    McpServe,
 }
 
 impl Capability {
@@ -128,6 +132,7 @@ impl Capability {
             Capability::Orgs => "orgs",
             Capability::Kv => "kv",
             Capability::Id => "id",
+            Capability::McpServe => "mcp-serve",
         }
     }
 
@@ -158,6 +163,7 @@ impl Capability {
         Capability::Orgs,
         Capability::Kv,
         Capability::Id,
+        Capability::McpServe,
     ];
 }
 
@@ -492,6 +498,14 @@ pub const DOMAINS: &[Domain] = &[
         primary: Capability::Id,
         aliases: &[],
         subcommands: &["session-key", "proxy-mode", "proxy", "serve-ws"],
+    },
+    Domain {
+        name: "mcp",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
+        capabilities: &[Capability::McpServe],
+        primary: Capability::McpServe,
+        aliases: &[],
+        subcommands: &["serve"],
     },
     Domain {
         name: "agent",

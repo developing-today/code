@@ -576,6 +576,10 @@ the fixture echo bridge; the live iroh dial plugs into the same
 bridge seam. Exit codes: 0 ok · 2 usage · 3 non-local serve
 without credentials · 4 bind/serve failure.
 
+## `mcp` — fleet as an MCP server (design #10405)
+
+`fleet mcp serve --standalone` speaks MCP (newline-delimited JSON-RPC 2.0) on stdin/stdout. Its tools are this invocation's effective domain set, one per command, named `fleet_<domain>_<verb>` with hyphens folded to underscores; `mcp` itself is never listed. Each tool takes `{"args": [...]}` and runs `fleet <domain> <verb> <args...>` under the same invocation name with stdin closed, returning stdout and stderr as text and `isError` on a non-zero exit. The server declares `tools.listChanged: true`. Without `--standalone` the command is the mcpx-registering default mode, which is a later slice: it exits 69 naming `--standalone`, with no fallback. Full build only. Book: [fleet mcp](../book/reference/mcp.md).
+
 ## `actions` — live exec sessions in Actions runners
 
 `fleet actions exec start --repo OWNER/REPO --timeout S
