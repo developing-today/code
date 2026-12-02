@@ -277,6 +277,7 @@ pub mod serve_proxy_mux;
 pub mod serve_proxy_route;
 pub mod serve_proxy_resume;
 pub mod serve_proxy_scheduler;
+pub mod serve_proxy_session;
 pub use id_core::membership;
 pub use id_core::migration_control;
 #[cfg(feature = "world")]

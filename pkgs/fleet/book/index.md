@@ -3,7 +3,7 @@
 `fleet` is one multicall binary for the fleet's tools. A _multicall binary_ is a
 single executable that behaves as many different programs depending on the name
 it is invoked under and the first argument it is given. The fleet binary is
-version `0.1.0`. Invoked as `fleet`, it dispatches to one of twenty-two _domains_ —
+version `0.1.0`. Invoked as `fleet`, it dispatches to one of twenty-six _domains_ —
 a domain is a named tool area, such as the work queue or the secrets resolver —
 and invoked under one of its alias names (`repo-queue`, `queue-broker`,
 `secrets-broker`, `laptop-agent-broker`, `atlas-search`, `laptop-agent`) it

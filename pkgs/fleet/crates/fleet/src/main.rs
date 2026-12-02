@@ -100,6 +100,8 @@ mod mcp;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(feature = "tools")]
+mod tools;
 
 #[allow(dead_code)]
 // the derivation runs in build.rs (which includes this module by path); the binary itself consumes only the baked FLEET_DERIVED_VERSION value, plus these unit tests
@@ -191,6 +193,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "id") {
         caps.insert(Capability::Id);
+    }
+    if cfg!(feature = "tools") {
+        caps.insert(Capability::Tools);
     }
     caps
 }
@@ -489,6 +494,9 @@ fn print_domain_help(surface: &Surface, d: &Domain) {
             "agent" => "included in this build (options: fleet agent --help)",
             "shell" => "included in this build (options: fleet shell --help)",
             "gh" => "included in this build",
+            "opencode" | "openchamber" | "mcpx" => {
+                "included in this build (options: fleet <tool> endpoint --help)"
+            }
             "laptop-agent" => "included in this build",
             "serve" => {
                 "included in this build (queue-broker, secrets-broker, search and proxy roles)"
@@ -559,6 +567,14 @@ fn required_capability(d: &Domain, args: &[String]) -> Result<Capability, i32> {
                     "'fleet proxy' needs a command: serve, connect, init, ssh, splice, get, put, or copy",
                 )),
             }
+        }
+        // #10390 S1: the shared pass-1 adapter verbs on the existing
+        // id domain need the tools capability, not the iroh key surface.
+        "id" if args
+            .first()
+            .is_some_and(|a| matches!(a.as_str(), "endpoint" | "raw")) =>
+        {
+            Ok(Capability::Tools)
         }
         _ => Ok(d.primary),
     }
@@ -1147,6 +1163,15 @@ fn run_domain_with_initializer(
             // Slice 5 (#15399, design §4.5) adds the `fleet id
             // serve-ws` conversion + WebSocket serving socket.
             // Every other id verb remains on the slice-1 key surface.
+            // #10390 S1: the pass-1 tool adapters — `fleet opencode`,
+            // `openchamber`, `mcpx`, and the `endpoint`/`raw` verbs on
+            // `fleet id` — share one endpoint/raw surface.
+            #[cfg(feature = "tools")]
+            if let Some(tool) = tools::tool_for_domain(d.name)
+                && (d.name != "id" || args.first().is_some_and(|a| tools::is_adapter_verb(a)))
+            {
+                return tools::run(&surface.config, tool, args);
+            }
             #[cfg(feature = "id")]
             if d.name == "id" {
                 return match args.first().map(|s| s.as_str()) {

@@ -272,15 +272,15 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 
 `fleet shell [OPTIONS] [-- COMMAND...]` plans or runs a command. `fleet shell targets` reports laptop and Codespace reachability and what automatic selection would choose.
 
-| Option | Purpose |
+| Option             | Purpose                                                               |
 | ------------------ | --------------------------------------------------------------------- | --------- | ------ | ----------------------------------------------------------- |
 | `--target auto     | laptop                                                                | codespace | local` | Select the execution target; default is automatic fallback. |
-| `--codespace NAME` | Select a named Codespace; otherwise the first available is used. |
-| `--cwd DIR` | Set the working directory on the selected target. |
-| `--build` | Take a laptop `fleet-build-lock` slot and allow a long build timeout. |
-| `--timeout SECS` | Set a laptop command timeout. |
-| `--detach` | Start a laptop command as a job and return its job ID. |
-| `--print` | Print the selected plan as JSON without running it. |
+| `--codespace NAME` | Select a named Codespace; otherwise the first available is used.      |
+| `--cwd DIR`        | Set the working directory on the selected target.                     |
+| `--build`          | Take a laptop `fleet-build-lock` slot and allow a long build timeout. |
+| `--timeout SECS`   | Set a laptop command timeout.                                         |
+| `--detach`         | Start a laptop command as a job and return its job ID.                |
+| `--print`          | Print the selected plan as JSON without running it.                   |
 
 Automatic selection honors `FLEET_SHELL_TARGET`, then prefers the current laptop seat, a reachable laptop, a Codespace, and finally the local environment. An explicit target does not fall back. `--detach` is for laptop jobs; use `fleet laptop-agent poll JOB --wait N` to follow one.
 
@@ -422,6 +422,15 @@ Full contract: [`fleet cert`](../book/reference/cert.md).
 | `fleet kv blob gc JUR/TIER [--grace-ms MS] [--purge]`             | Operators: one central GC pass over a blob partition. Marks published blobs no key references, clears marks that gained a reference, and fences the delete of each candidate unreferenced for the grace (default 24 hours). `--purge` then has the blob door remove the bytes of deleted blobs no published row names. Needs `kv-admin`; never opens the local store. Prints `partition=JUR/TIER marked=N cleared=N deleted=N`, `deleted content=DIGEST epoch=N` per delete, and with `--purge` `purged content=DIGEST` lines and `purged=N released=N`.                                                                      |
 
 The owner and context come only from the launch-identity record the session launcher writes at `<state dir>/kv/launch/<session id>.identity` (a regular file owned by this user, not group- or world-writable, naming the bound session). With no such record every verb but help refuses with `identity_unavailable` (exit 69); `FLEET_CTX_*` and other client-supplied values are never used. The central store is `FLEET_KV_URL` with a bearer token in the file named by `FLEET_KV_TOKEN_FILE`; without them `--global` and `sync` exit 69 with `central_not_configured` before anything is opened, and plain reads stay local. After the first `sync` the host knows which namespaces exist and refuses any other with `unknown_namespace`; a plain `get` that misses locally then reads the caller's central head, cached for at most 1 s. When central cannot be reached a read refuses with `unavailable`, or `stale` when its cached head is older than 1 s; `--allow-stale` reads that cached head anyway and prints its age. `set --global` streams a value above the inline threshold, or any value with `--force-blob`, through the blob upload door and lands its reference by the same compare-and-set as an inline write; a namespace with no blob placement refuses with `no_blob_placement` (exit 69). The whole command line is parsed before anything is opened: unknown arguments are usage errors (exit 2) and touch nothing. Backups: see [Backing up `fleet kv`](../book/operations/kv-backup.md).
+
+## `opencode`, `openchamber`, `mcpx` — pass-1 tool adapters (#10390)
+
+The same two verbs serve `fleet opencode`, `fleet openchamber`, `fleet mcpx` and, as extra verbs, `fleet id`. Design: [pass 1](../../../doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md), slice S1. Book chapter: [Tool adapters](../book/reference/tools.md).
+
+| Command                                                                | Behaviour                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet <tool> endpoint [--endpoint X] [--json]`                        | Print the endpoint an invocation would use and its source: `flag`, `setting` (`[<tool>].endpoint`), `env` (`FLEET_<TOOL>_ENDPOINT`), `standard`, or `delegate` when the tool has no fleet-owned standard. `--json` adds `remote`.         |
+| `fleet <tool> raw --raw-path P [--raw-body B \| --raw-body-file F\|-]` | Send P and the body exactly as given to the resolved base (URL = base + P). `--method` (default GET, POST with a body), `--allow-remote` for a non-loopback host, `--dry-run` for method, URL and body length. The body is never printed. |
 
 ## `laptop-agent` — laptop job broker
 
