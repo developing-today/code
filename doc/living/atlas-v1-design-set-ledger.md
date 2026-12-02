@@ -66,8 +66,9 @@ By acceptance box:
 - **Box 5:** this ledger is the running checklist. Update it as each
   workstream lands.
 
-Suggested order: I next (it needs the search surface from A only for
-wording), then A, then E.
+Suggested order: A next. #9101 says the §I section is written only after
+§A's v1 flags and semantics are final, so I waits on A. E is independent
+and can run beside A.
 
 ## Change log
 
