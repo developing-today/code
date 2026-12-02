@@ -34,6 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 /// The generator version. A change to a unit, a metric definition,
@@ -434,21 +435,21 @@ pub enum ErrorClass {
 }
 
 impl ErrorClass {
-    pub const ALL: [ErrorClass; 5] = [
-        ErrorClass::Refused,
-        ErrorClass::Timeout,
-        ErrorClass::Transport,
-        ErrorClass::Protocol,
-        ErrorClass::Unclassified,
+    pub const ALL: [Self; 5] = [
+        Self::Refused,
+        Self::Timeout,
+        Self::Transport,
+        Self::Protocol,
+        Self::Unclassified,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            ErrorClass::Refused => "refused",
-            ErrorClass::Timeout => "timeout",
-            ErrorClass::Transport => "transport",
-            ErrorClass::Protocol => "protocol",
-            ErrorClass::Unclassified => "unclassified",
+            Self::Refused => "refused",
+            Self::Timeout => "timeout",
+            Self::Transport => "transport",
+            Self::Protocol => "protocol",
+            Self::Unclassified => "unclassified",
         }
     }
 }
@@ -722,7 +723,7 @@ pub enum ReportError {
 impl fmt::Display for ReportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ReportError::BadField { field, value } => write!(
+            Self::BadField { field, value } => write!(
                 f,
                 "harness field {field}={value:?} must be one non-empty token without whitespace or '='"
             ),
@@ -786,7 +787,7 @@ pub fn report_lines(
     harness.validate()?;
     let mut header = summary.header.clone();
     for (field, value) in harness.fields() {
-        header.push_str(&format!(" {field}={value}"));
+        let _ = write!(header, " {field}={value}");
     }
     let mut lines = vec![header];
 
@@ -800,16 +801,16 @@ pub fn report_lines(
             stats.errors
         );
         for class in ErrorClass::ALL {
-            line.push_str(&format!(
-                " errors_{}={}",
-                class.name(),
-                stats.errors_of(class)
-            ));
+            let _ = write!(line, " errors_{}={}", class.name(), stats.errors_of(class));
         }
         for (label, per_mille) in [("p50_us", 500), ("p95_us", 950), ("p99_us", 990)] {
             match stats.percentile_us(per_mille) {
-                Some(value) => line.push_str(&format!(" {label}={value}")),
-                None => line.push_str(&format!(" {label}=-")),
+                Some(value) => {
+                    let _ = write!(line, " {label}={value}");
+                }
+                None => {
+                    let _ = write!(line, " {label}=-");
+                }
             }
         }
         lines.push(line);
@@ -829,10 +830,10 @@ pub fn report_lines(
         summary.ops, summary.errors
     );
     if let Some(peak) = counters.peak_connections {
-        run_line.push_str(&format!(" peak_connections={peak}"));
+        let _ = write!(run_line, " peak_connections={peak}");
     }
     if let Some(peak) = counters.peak_memory_bytes {
-        run_line.push_str(&format!(" peak_memory_bytes={peak}"));
+        let _ = write!(run_line, " peak_memory_bytes={peak}");
     }
     lines.push(run_line);
     Ok(lines)
