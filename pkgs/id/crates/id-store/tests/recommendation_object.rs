@@ -193,9 +193,26 @@ fn parent_snapshot_id_is_its_signed_envelope_and_excludes_pages() {
             _ => panic!("text key"),
         })
         .collect();
-    assert!(
-        names.iter().all(|n| !n.contains("page")),
-        "no page field: {names:?}"
+    let mut names = names;
+    names.sort();
+    let mut want = [
+        "algorithm",
+        "candidates",
+        "created_at",
+        "cutoff_sequence",
+        "input_ref",
+        "model_version",
+        "page_size",
+        "provenance",
+        "retention",
+        "subject",
+        "tenant",
+        "type",
+    ];
+    want.sort_unstable();
+    assert_eq!(
+        names, want,
+        "parent payload carries no page or page-ID field"
     );
 
     // Signing every page leaves the parent and its ID untouched.
@@ -503,7 +520,7 @@ fn retention_expires_by_class_and_keeps_held_and_referenced_snapshots() {
     );
 
     // The comparison snapshot outlives the hot TTL but not its own.
-    assert!(store.sweep(3_600).snapshots.is_empty());
+    assert_eq!(store.sweep(3_600).snapshots, vec![]);
     assert_eq!(store.sweep(3_601).snapshots, vec![kept.id]);
 
     // Lifting the hold and releasing the comparison lets them go.
@@ -552,7 +569,7 @@ fn search_history_is_separate_from_snapshots() {
     assert!(store.history("tenant-a", "q-2").is_ok());
     let sweep = store.sweep(600);
     assert_eq!(sweep.history, 1);
-    assert!(sweep.snapshots.is_empty());
+    assert_eq!(sweep.snapshots, vec![]);
     assert_eq!(
         store.history("tenant-a", "q-2"),
         Err(RecommendationError::NotFound)
