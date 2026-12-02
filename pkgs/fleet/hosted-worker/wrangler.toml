@@ -38,6 +38,18 @@ DECISION_EVENTS_WEBHOOK_URL = "https://decision-events.developing-today.workers.
 binding = "BRIDGE"
 service = "message-bridge"
 
+# The decision-events Worker, by service binding (#18231): the
+# decisions door publishes a door-raised set's definitions and its
+# set.created push event to it. Reached by binding, not by its
+# public workers.dev URL — a Worker's public fetch to another
+# Worker's workers.dev URL in the same account is refused at the
+# edge and never reaches the target Worker (the bridge door above
+# is reached the same way). The webhook URL var still names the
+# routes; the binding carries the call.
+[[services]]
+binding = "DECISION_EVENTS"
+service = "decision-events"
+
 # The fleet-queue D1 database (#14866): the queue door's
 # Cloudflare-first home — when this binding is present, buildDeps
 # runs the queue verbs against D1QueueStore over the shared
