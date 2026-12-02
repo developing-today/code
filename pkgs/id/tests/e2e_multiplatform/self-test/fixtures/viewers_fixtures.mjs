@@ -2673,7 +2673,7 @@ export async function startViewersHttpServer({
   faults = {},
 } = {}) {
   const scopedFsRoot = stateDir ? path.join(stateDir, 'scoped-fs') : null;
-  let defaultDataset = createDefaultD5Dataset();
+  let defaultDataset = { objects: [], links: [] };
   const carrierKeyPair = crypto.generateKeyPairSync('ed25519');
   const carrierPubHex = Buffer.from(
     carrierKeyPair.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32),
@@ -2706,7 +2706,7 @@ export async function startViewersHttpServer({
   if (geminiInfo?.host && geminiInfo?.port && geminiInfo?.fingerprint) {
     tofuPins.set(`${geminiInfo.host}:${geminiInfo.port}`, geminiInfo.fingerprint);
   }
-  const revokedCaps = new Set(['cap-revoked-after-send']);
+  const revokedCaps = new Set();
 
   const adapters = [
     {
@@ -3801,7 +3801,16 @@ export async function startViewersHttpServer({
     // ---- #46 SSH Viewer Host-Key & OSC 133 vs Raw PTY Separation ----
     if (method === 'POST' && pathname === '/api/ssh-viewer/connect') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
-      const expectedFp = sshInfo?.hostKeyFingerprint ?? 'SHA256:fixed-fixture-fp';
+      const expectedFp = typeof sshInfo?.hostKeyFingerprint === 'string' && sshInfo.hostKeyFingerprint.trim().length > 0
+        ? sshInfo.hostKeyFingerprint.trim()
+        : null;
+      if (!expectedFp) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'ssh_host_key_unconfigured',
+        });
+        return;
+      }
       if (typeof body.presentedFingerprint !== 'string' || body.presentedFingerprint.trim().length === 0) {
         sendJson(res, 403, {
           ok: false,

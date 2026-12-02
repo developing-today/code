@@ -805,7 +805,7 @@ export function getTests() {
         }
         const rColMixed = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/collection`, {
           method: 'POST',
-          body: { id: 'col-mixed', owner: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] },
+          body: { id: 'col-mixed', owner: 'bob', actor: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] },
         });
         ctx.assert.assertEqual(rColMixed.status, 200, 'core-graph collection col-mixed seeded');
 
@@ -958,7 +958,7 @@ export function getTests() {
         const colId = 'col-a9-grow';
         await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/collection`, {
           method: 'POST',
-          body: { id: colId, owner: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] },
+          body: { id: colId, owner: 'bob', actor: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] },
         });
         const pinDigest = sha256Hex('pub-item,priv-doc');
         // Grow collection after grant was issued

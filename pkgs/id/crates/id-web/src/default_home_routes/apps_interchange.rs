@@ -244,8 +244,25 @@ async fn api_interchange_event_post(
 ) -> Response {
     let _ = (&req.event_id, &req.actor, &req.payload);
     let object_id = req.object_id.trim();
-    if object_id.is_empty() || object_id.chars().count() > MAX_INTERCHANGE_ID_CHARS {
+    if object_id.is_empty()
+        || object_id.chars().count() > MAX_INTERCHANGE_ID_CHARS
+        || !is_safe_single_filename(object_id)
+    {
         return err_resp(StatusCode::BAD_REQUEST, "invalid_object_id");
+    }
+
+    let mut clean_refs: Vec<String> = Vec::with_capacity(req.refs.len());
+    for raw_ref in &req.refs {
+        let r = raw_ref.trim();
+        if r.is_empty()
+            || r.chars().count() > MAX_INTERCHANGE_ID_CHARS
+            || !is_safe_single_filename(r)
+        {
+            return err_resp(StatusCode::BAD_REQUEST, "invalid_ref");
+        }
+        if !clean_refs.iter().any(|existing| existing == r) {
+            clean_refs.push(r.to_owned());
+        }
     }
 
     let (inserted, event_count) = {
@@ -257,11 +274,11 @@ async fn api_interchange_event_post(
         let dup = ic
             .signed_events
             .iter()
-            .any(|e| e.object_id == object_id && e.refs == req.refs);
+            .any(|e| e.object_id == object_id && e.refs == clean_refs);
         if !dup {
             ic.signed_events.push(InterchangeSignedEvent {
                 object_id: object_id.to_owned(),
-                refs: req.refs.clone(),
+                refs: clean_refs.clone(),
             });
         }
         (!dup, ic.signed_events.len())
@@ -281,7 +298,7 @@ async fn api_interchange_event_post(
         json!({
             "ok": true,
             "object_id": object_id,
-            "refs": req.refs,
+            "refs": clean_refs,
             "event_count": event_count,
         }),
     )
@@ -304,7 +321,12 @@ async fn api_interchange_export(
         Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
     };
 
-    let actor = req.actor.as_deref().unwrap_or("alice");
+    let actor = req
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("anon");
     let profile = req.profile.as_deref().unwrap_or("obsidian");
     let server_deny = Value::String("deny".to_owned());
     let scope_ids: Option<HashSet<&str>> = req
@@ -460,7 +482,12 @@ async fn api_interchange_native_export(
         Ok(d) => d,
         Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
     };
-    let actor = req.actor.as_deref().unwrap_or("alice");
+    let actor = req
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("anon");
     let server_deny = Value::String("deny".to_owned());
     let scope_ids: Option<HashSet<&str>> = req
         .object_ids
@@ -474,19 +501,30 @@ async fn api_interchange_native_export(
             .read()
             .unwrap_or_else(PoisonError::into_inner);
 
-        // R11 Fail-Closed Closure Check BEFORE writing ANY file to `out_dir`!
-        for ev in &ic.signed_events {
-            if let Some(ref filter) = scope_ids
-                && !filter.contains(ev.object_id.as_str())
-                && !ev.refs.iter().any(|r| filter.contains(r.as_str()))
-            {
-                continue;
+        // R11 Fail-Closed Transitive Closure Check BEFORE writing ANY file to `out_dir`!
+        let export_set: Option<HashSet<&str>> = if let Some(ref seeds) = scope_ids {
+            let mut reachable: HashSet<&str> = seeds.clone();
+            loop {
+                let mut grew = false;
+                for ev in &ic.signed_events {
+                    let touches = reachable.contains(ev.object_id.as_str())
+                        || ev.refs.iter().any(|r| reachable.contains(r.as_str()));
+                    if touches {
+                        if reachable.insert(ev.object_id.as_str()) {
+                            grew = true;
+                        }
+                        for r in &ev.refs {
+                            if reachable.insert(r.as_str()) {
+                                grew = true;
+                            }
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
             }
-            let mut required_ids = vec![ev.object_id.as_str()];
-            for r in &ev.refs {
-                required_ids.push(r.as_str());
-            }
-            for oid in required_ids {
+            for &oid in &reachable {
                 let Some(obj) = ic.objects.get(oid) else {
                     return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
                 };
@@ -501,13 +539,28 @@ async fn api_interchange_native_export(
                     return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
                 }
             }
-        }
-
-        if let Some(ref filter) = scope_ids {
-            for &oid in filter {
-                let Some(obj) = ic.objects.get(oid) else {
-                    return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
-                };
+            Some(reachable)
+        } else {
+            for ev in &ic.signed_events {
+                for oid in std::iter::once(ev.object_id.as_str())
+                    .chain(ev.refs.iter().map(String::as_str))
+                {
+                    let Some(obj) = ic.objects.get(oid) else {
+                        return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
+                    };
+                    let dec = evaluate_read_authority(
+                        &obj.owner,
+                        Some(&obj.object_policy),
+                        None,
+                        Some(&server_deny),
+                        actor,
+                    );
+                    if !dec.allowed {
+                        return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
+                    }
+                }
+            }
+            for obj in ic.objects.values() {
                 let dec = evaluate_read_authority(
                     &obj.owner,
                     Some(&obj.object_policy),
@@ -519,13 +572,14 @@ async fn api_interchange_native_export(
                     return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
                 }
             }
-        }
+            None
+        };
 
         let objects_json: Vec<Value> = ic
             .objects
             .values()
             .filter(|o| {
-                scope_ids
+                export_set
                     .as_ref()
                     .is_none_or(|filter| filter.contains(o.id.as_str()))
             })

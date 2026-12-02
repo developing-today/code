@@ -571,7 +571,7 @@ export function getTests() {
         ctx.assert.assertEqual(authRes.data.embedder_revoked_unaffected, true, 'Server derives embedder_revoked_unaffected from real revocation state');
 
         // 2. D5 Graph Explorer focus_unavailable coalescence (unreadable private === nonexistent byte-for-byte)
-        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+        const seedPriv = await postJson(ctx, baseUrl, '/api/core-graph/object', {
           id: 'jira-priv-42',
           title: 'Private Security Incident #42',
           body: 'Rotate keys.',
@@ -581,7 +581,8 @@ export function getTests() {
           object_policy: ['authorized-member'],
           managers: ['security-ops'],
         });
-        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+        ctx.assert.assertEqual(seedPriv.status, 200, 'T3-03 private D5 focus object setup must succeed');
+        const seedPub = await postJson(ctx, baseUrl, '/api/core-graph/object', {
           id: 'pub-focus',
           title: 'Root Note',
           body: 'Public graph focus note',
@@ -589,11 +590,15 @@ export function getTests() {
           actor: 'alice',
           object_policy: 'public',
         });
+        ctx.assert.assertEqual(seedPub.status, 200, 'T3-03 public D5 focus object setup must succeed');
         const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
         ctx.assert.assertEqual(qPriv.status, qMiss.status, 'Private and nonexistent focus must return identical HTTP status');
         ctx.assert.assertEqual(qPriv.text, qMiss.text, 'D5 private unreadable vs nonexistent MUST be byte-identical focus_unavailable');
         ctx.assert.assertEqual(qPriv.data.error, 'focus_unavailable', 'Expected exact error code focus_unavailable');
+        const qAuth = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'authorized-member' });
+        ctx.assert.assertEqual(qAuth.status, 200, 'Authorized member must be able to query private D5 focus');
+        ctx.assert.assertEqual(qAuth.data.ok, true, 'Authorized D5 focus query must return ok: true');
 
         // 3. D5 deterministic reversed-input polar coordinates, counters, claims_untrusted, verb/range rejections, Cc/bidi -> U+FFFD
         const nodesFwd = [

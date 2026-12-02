@@ -29,9 +29,10 @@ pub(crate) fn sanitize_interchange_body(body: &str) -> String {
 pub(crate) fn is_safe_single_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.contains("..")
+        && name != "."
         && !name.contains('/')
         && !name.contains('\\')
-        && !name.contains('\0')
+        && !name.chars().any(char::is_control)
         && !FsPath::new(name).is_absolute()
 }
 

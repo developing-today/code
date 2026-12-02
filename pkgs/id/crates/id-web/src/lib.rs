@@ -1191,15 +1191,14 @@ pub async fn web_routers_with_surface(
     ephemeral_default_home: bool,
 ) -> anyhow::Result<(Vec<Router>, WebSurfaceFactory)> {
     let note_snapshot_path = identity_db_path.with_file_name(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
-    let events = match local_events {
-        Some(events) => events,
-        None => {
-            let events_dir = identity_db_path.with_file_name(id_events::local_events::DIR_NAME);
-            Arc::new(Mutex::new(id_events::local_events::LocalEvents::open(
-                &events_dir,
-                p2panda_core::SigningKey::from_bytes(&secret_key),
-            )?))
-        }
+    let events = if let Some(events) = local_events {
+        events
+    } else {
+        let events_dir = identity_db_path.with_file_name(id_events::local_events::DIR_NAME);
+        Arc::new(Mutex::new(id_events::local_events::LocalEvents::open(
+            &events_dir,
+            p2panda_core::SigningKey::from_bytes(&secret_key),
+        )?))
     };
     let mut state = AppState::build_with_local_events(
         store,
