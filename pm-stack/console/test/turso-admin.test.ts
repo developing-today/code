@@ -127,8 +127,11 @@ test("the workflow: born --tursodb in the named group, minted token straight int
   expect(WORKFLOW).toContain("REPO_AUTOMATION_TOKEN");
 });
 
-test("the organisation token is referenced by name only, in that one workflow", () => {
-  expect(WORKFLOW).toContain(`secrets.${TURSO_ORG_TOKEN_SECRET}`);
+test("the organisation token comes from the scoped Fleet OIDC lookup", () => {
+  expect(WORKFLOW).toContain(TURSO_ORG_TOKEN_SECRET);
+  expect(WORKFLOW).toContain("id-token: write");
+  expect(WORKFLOW).toContain("fleet-secrets-turso-admin");
+  expect(WORKFLOW).not.toContain("secrets.TURSO_PLATFORM_API_TOKEN");
   const tracked = Bun.spawnSync(["git", "ls-files", "--", ".github/workflows", "pm-stack/console"], { cwd: ROOT })
     .stdout.toString()
     .split("\n")
@@ -141,7 +144,7 @@ test("the organisation token is referenced by name only, in that one workflow", 
       "pm-stack/console/test/turso-admin.test.ts",
     ].sort(),
   );
-  // The console names it (documentation of the split) but never reads a secret by it.
+  // The console names it (documentation of the split) but never reads a secret value.
   const consoleSrc = tracked
     .filter((f) => f.startsWith("pm-stack/console/src/"))
     .map((f) => readFileSync(join(ROOT, f), "utf8"))

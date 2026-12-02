@@ -17,7 +17,7 @@ import { sha256Hex, type AuthDeps } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
 import { dispatch } from "../src/router.ts";
 import { FixtureSecretsStore, KvSecretsStore, SECRETS_ROUTE_NAME } from "../src/secrets-door.ts";
-import { bearerReq, BINDING_A } from "./helpers.ts";
+import { bearerReq, BINDING_A, makeHarness } from "./helpers.ts";
 
 const SECRETS_TOKEN = "svc-token-for-secrets-door-a-0123456789abcdef";
 const QUEUE_TOKEN = "svc-token-for-queue-door-a-0123456789abcdef";
@@ -53,6 +53,48 @@ test("GitHub Actions secret lookup route exists and refuses a missing OIDC token
   );
   assert.equal(res.status, 401);
   assert.equal(((await res.json()) as { error: string }).error, "missing_token");
+});
+
+test("only the main-branch Turso admin workflow can read the named token", async () => {
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  await store.put("turso.platform-api-token-muse-cli", "test-value");
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: "https://token.actions.githubusercontent.com",
+    aud: "fleet-secrets-turso-admin",
+    sub: "repo:developing-today/code:workflow_dispatch",
+    iat: now,
+    exp: now + 300,
+    repository: "developing-today/code",
+    workflow_ref: "developing-today/code/.github/workflows/pm-turso-admin.yml@refs/heads/main",
+    ref: "refs/heads/main",
+    event_name: "workflow_dispatch",
+  };
+  const token = await harness.sign(claims);
+  const allowed = await dispatch(new Request(
+    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli",
+    { headers: { authorization: `Bearer ${token}` } },
+  ), deps);
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get("cache-control"), "no-store");
+  assert.equal(((await allowed.json()) as { value: string }).value, "test-value");
+
+  const wrongRepo = await harness.sign({ ...claims, repository: "another/repo" });
+  const deniedRepo = await dispatch(new Request(
+    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli",
+    { headers: { authorization: `Bearer ${wrongRepo}` } },
+  ), deps);
+  assert.equal(deniedRepo.status, 403);
+  assert.equal(((await deniedRepo.json()) as { error: string }).error, "actions_identity_denied");
+
+  const deniedName = await dispatch(new Request(
+    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=some-other-secret",
+    { headers: { authorization: `Bearer ${token}` } },
+  ), deps);
+  assert.equal(deniedName.status, 403);
+  assert.equal(((await deniedName.json()) as { error: string }).error, "secret_name_denied");
 });
 
 function syncReq(token: string, body: unknown): Request {

@@ -2,10 +2,10 @@
 //
 // Creating a database and minting a token need the Turso organisation's
 // token. That token is never held by the Worker or this console: it
-// lives in the repository's secret store under the name
-// TURSO_PLATFORM_API_TOKEN and is read by name only in the one workflow
-// that performs these operations (pm-turso-admin.yml), in the runner
-// only. This module is the console side of that split: it validates an
+// lives in the Fleet secrets store under the name
+// turso.platform-api-token-muse-cli and is read only by the main-branch
+// pm-turso-admin.yml workflow through its GitHub OIDC identity. This module
+// validates an
 // operation, builds the workflow's dispatch inputs (names and choices,
 // never a token value), and reads a run's outcome so a failure is
 // surfaced as a failure, not a silent no-op.
@@ -13,9 +13,8 @@
 import { OpError } from "./errors.ts";
 
 export const TURSO_ADMIN_WORKFLOW = "pm-turso-admin.yml";
-/** The repository secret that holds the Turso organisation token.
- * Referenced by name only, and only in TURSO_ADMIN_WORKFLOW. */
-export const TURSO_ORG_TOKEN_SECRET = "TURSO_PLATFORM_API_TOKEN";
+/** The Fleet secret holding the Turso organisation token. */
+export const TURSO_ORG_TOKEN_SECRET = "turso.platform-api-token-muse-cli";
 /** The one Turso group every fleet database is born in
  * (doc/fleet/turso-databases.md; pm-stack/book/reference/data-stores.md). */
 export const TURSO_GROUP = "great-star-lord";
