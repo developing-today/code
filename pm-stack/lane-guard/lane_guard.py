@@ -107,6 +107,13 @@ NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 RESUME_KINDS = frozenset({"slice_landed", "dependency_closed", "owner_decision"})
 OWNER_DECISION = "owner_decision"
 
+# Standing bot-maintained issues (#24 triage, 2026-12-02), kept in
+# step with scripts/fleet/queue-reconcile/check_coverage.py: an issue a
+# bot keeps open and rewrites itself (Renovate's Dependency Dashboard)
+# has no fix and no lasting verdict, so it counts as covered. Matched
+# on the exact author and title pair.
+STANDING_BOT_ISSUES = frozenset({("renovate[bot]", "Dependency Dashboard")})
+
 DEDUPE_WINDOW = timedelta(hours=24)
 
 EXIT_GO = 0
@@ -583,6 +590,16 @@ def coverage_verdict(
     state = str(item.get("state") or "").lower()
     if state and state != "open":
         return {"covered": False, "reason": f"issue is not open ({state})"}
+    author = item.get("author")
+    if isinstance(author, dict):
+        author = author.get("login")
+    if author is None:
+        author = (item.get("user") or {}).get("login")
+    if (str(author or ""), str(item.get("title") or "")) in STANDING_BOT_ISSUES:
+        return {
+            "covered": True,
+            "reason": f"standing dashboard kept open by {author}: no triage packet",
+        }
     labels = set(_names(item.get("labels"), "name"))
     if not labels & COVERAGE_EFFORT_LABELS:
         return {

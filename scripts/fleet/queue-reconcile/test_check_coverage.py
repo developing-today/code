@@ -19,6 +19,8 @@ Covers:
 - an open PR covers its issue with a merge-watch packet, not triage;
 - a recorded verdict with a resume condition covers an effort/l or
   effort/m issue (#12233 F2b), and an issue with no verdict does not.
+- a standing bot dashboard (Renovate's Dependency Dashboard) is
+  reported and never imported for triage.
 """
 
 import importlib.util
@@ -625,6 +627,38 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertIn("Total uncovered: 0", out)
         self.assertIn("Verdict covered (#12233 F2b): 1", out)
         self.assertIn(f"{REPO}#3", out)
+
+    def test_standing_bot_dashboard_is_not_imported(self):
+        # #24: Renovate's Dependency Dashboard is kept open by the bot
+        # and rewritten on every refresh; it is reported, never
+        # imported for triage.
+        fx = self.vfixture(
+            {
+                24: {"title": "Dependency Dashboard", "author": "renovate[bot]"},
+                25: {"title": "Dependency Dashboard", "author": "someone"},
+            },
+            [24, 25],
+        )
+        code, out = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        calls = self.fleet.calls()
+        self.assertEqual(
+            [c["packet"]["payload"]["issue"]["number"] for c in calls], [25]
+        )
+        self.assertIn("Standing bot dashboards (never imported): 1", out)
+        self.assertIn(f"{REPO}#24 — Dependency Dashboard", out)
+
+    def test_is_standing_bot_issue_shapes(self):
+        f = check_coverage.is_standing_bot_issue
+        self.assertTrue(f({"title": "Dependency Dashboard", "author": "renovate[bot]"}))
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "user": {"login": "renovate[bot]"}})
+        )
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "author": {"login": "renovate[bot]"}})
+        )
+        self.assertFalse(f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"}))
+        self.assertFalse(f({"title": "Dependency Dashboard"}))
 
     def test_issue_with_no_verdict_is_still_uncovered(self):
         # The other half of the F2b done-test.

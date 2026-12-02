@@ -464,6 +464,21 @@ class CoverageVerdict(unittest.TestCase):
                     self.assertEqual(v["verdict"], "still_blocked")
                     self.assertIn("resume condition", v["reason"])
 
+    def test_standing_bot_dashboard_is_covered(self):
+        # #24: a bot-maintained dashboard needs no verdict and no
+        # effort label to count as covered.
+        item = {**issue([]), "title": "Dependency Dashboard",
+                "user": {"login": "renovate[bot]"}}
+        v = lg.coverage_verdict(item, [])
+        self.assertTrue(v["covered"])
+        self.assertIn("standing dashboard", v["reason"])
+        other = {**issue([]), "title": "Dependency Dashboard",
+                 "user": {"login": "someone"}}
+        self.assertFalse(lg.coverage_verdict(other, [])["covered"])
+        closed = {**issue([], state="closed"), "title": "Dependency Dashboard",
+                  "user": {"login": "renovate[bot]"}}
+        self.assertFalse(lg.coverage_verdict(closed, [])["covered"])
+
     def test_no_verdict_is_not_covered(self):
         self.assertFalse(self.coverage([])["covered"])
         v = self.coverage([comment(YAML_PARKED, 10)])
