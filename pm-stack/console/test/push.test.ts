@@ -753,7 +753,7 @@ describe("trouble goes to the dashboard's sender", () => {
     const tokens = [{ name: "turso.x", state: "soon", stores: ["queue"], expiresAt: "2026-12-10T00:00:00Z" }] as never;
     const soon = changes(primed, { tokens, workers: [{ name: "pkarr", answering: false }] }, T0);
     expect(soon.trouble.candidates.map((c) => [c.objectRef, c.stateFingerprint, c.breakthrough])).toEqual([
-      [troubleRef.token("turso.x"), "soon:2026-12-10T00:00:00Z", false],
+      [troubleRef.token("turso.x", "soon"), "soon:2026-12-10T00:00:00Z", false],
       [troubleRef.worker("pkarr"), "not-answering", true],
     ]);
     const well = changes(
@@ -764,7 +764,10 @@ describe("trouble goes to the dashboard's sender", () => {
       },
       T0 + 60_000,
     );
-    expect(well.trouble).toEqual({ candidates: [], cleared: [troubleRef.token("turso.x"), troubleRef.worker("pkarr")] });
+    expect(well.trouble).toEqual({
+      candidates: [],
+      cleared: [troubleRef.token("turso.x", "soon"), troubleRef.token("turso.x", "expired"), troubleRef.worker("pkarr")],
+    });
   });
 
   test("with a sink, trouble is submitted and never pushed here; other classes still are", async () => {
@@ -834,6 +837,29 @@ describe("trouble goes to the dashboard's sender", () => {
       [`${troubleRef.unit("pm-aggregator.service")}|failed`],
     ]);
     expect(JSON.parse(kept.text ?? "{}").failing["pm-aggregator.service"].told).toBe(true);
+  });
+
+  test("a timer unit's mending is its own item, so it is not held behind the failure", () => {
+    const primed: Seen = { ...NOTHING_SEEN, primed: true };
+    const sync = (active: string) => ({
+      services: [
+        { unit: "pm-git-sync.service", active },
+        { unit: "pm-git-sync.timer", active: "active" },
+      ],
+    });
+    let step = changes(primed, sync("failed"), T0);
+    step = changes(step.seen, sync("failed"), T0 + SUSTAINED_MS);
+    expect(step.trouble).toEqual({
+      candidates: [expect.objectContaining({ objectRef: troubleRef.unit("pm-git-sync.service"), stateFingerprint: "keeps-failing" })],
+      cleared: [troubleRef.unitMended("pm-git-sync.service")],
+    });
+    const mended = changes(step.seen, sync("inactive"), T0 + SUSTAINED_MS + 60_000);
+    expect(mended.trouble).toEqual({
+      candidates: [
+        expect.objectContaining({ objectRef: troubleRef.unitMended("pm-git-sync.service"), stateFingerprint: "working-again" }),
+      ],
+      cleared: [troubleRef.unit("pm-git-sync.service")],
+    });
   });
 
   test("the dashboard sink presents the bearer, splits large batches and forgets a refused bearer", async () => {

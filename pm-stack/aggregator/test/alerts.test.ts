@@ -758,7 +758,7 @@ describe("alert tick delivery state", () => {
     expect(historyRows.every((row) => row.subscriptionId === sub.id)).toBe(true);
   });
 
-  test("console intake: a retried batch sends once, and a cleared then new failure sends again", async () => {
+  test("console intake: a retried batch sends once, and a cleared then new failure is a new episode", async () => {
     const dir = mkdtempSync(join(tmpdir(), "console-candidates-"));
     try {
       const now = Date.parse("2026-11-03T18:00:00Z");
@@ -820,12 +820,26 @@ describe("alert tick delivery state", () => {
       t += 60_000;
       await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
       await tick();
-      // A new failure of the same unit is a new episode.
+      // A new failure of the same unit is a new episode; within six hours
+      // of the last send it is held by the pipeline's cooldown.
       t += 60_000;
       await intake.apply({ candidates: [failed], cleared: [] }, t);
       await tick();
+      expect(pushed).toHaveLength(1);
+      await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
+      await tick();
+      t += 7 * 60 * 60_000;
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
       expect(pushed).toHaveLength(2);
-      expect(historyRows.map((row) => row.outcome)).toEqual(["sent", "suppressed-dedupe", "recovered", "sent"]);
+      expect(historyRows.map((row) => row.outcome)).toEqual([
+        "sent",
+        "suppressed-dedupe",
+        "recovered",
+        "suppressed-cooldown",
+        "recovered",
+        "sent",
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

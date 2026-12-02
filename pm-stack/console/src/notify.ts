@@ -9,6 +9,7 @@ import type { Docs } from "./docs.ts";
 import type { Class, Push } from "./push.ts";
 import type { Store } from "./store.ts";
 import type { TokenExpiry } from "./tokens.ts";
+import { timed, unread } from "./timed.ts";
 
 export interface Seen {
   primed: boolean;
@@ -59,9 +60,14 @@ export interface TroubleSink {
   submit(batch: TroubleBatch): Promise<void>;
 }
 
+/** What each trouble candidate is about. The dashboard holds one item
+ * to one send per six hours, so a notice that must not wait behind the
+ * one before it (a unit working again, a token that has now run out) is
+ * an item of its own. */
 export const troubleRef = {
   unit: (unit: string) => `console:trouble:unit:${unit}`,
-  token: (name: string) => `console:trouble:token:${name}`,
+  unitMended: (unit: string) => `console:trouble:unit:${unit}:working-again`,
+  token: (name: string, state: "soon" | "expired") => `console:trouble:token:${name}:${state}`,
   worker: (name: string) => `console:trouble:worker:${name}`,
 };
 
@@ -296,6 +302,7 @@ export function changes(
             timer ? "keeps-failing" : "failed",
             true,
           );
+          if (timer) clear(troubleRef.unitMended(u.unit));
         }
         failing[u.unit] = entry;
       } else if (u.active === "activating" || u.active === "deactivating" || u.active === "reloading") {
@@ -313,11 +320,12 @@ export function changes(
               url: "/console/#more/services",
               tag: `unit-${u.unit}`,
             },
-            troubleRef.unit(u.unit),
+            troubleRef.unitMended(u.unit),
             "working-again",
             false,
           );
-        } else if (before.told) clear(troubleRef.unit(u.unit));
+        }
+        if (before.told) clear(troubleRef.unit(u.unit));
         delete failing[u.unit];
       }
     }
@@ -339,7 +347,10 @@ export function changes(
     for (const t of now.tokens) {
       listed.add(t.name);
       if (t.state === "fine" || t.state === "none") {
-        if (told[t.name]) clear(troubleRef.token(t.name));
+        if (told[t.name]) {
+          clear(troubleRef.token(t.name, "soon"));
+          clear(troubleRef.token(t.name, "expired"));
+        }
         delete told[t.name];
         continue;
       }
@@ -362,14 +373,16 @@ export function changes(
           tag: `token-${t.name}`,
           actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
         },
-        troubleRef.token(t.name),
+        troubleRef.token(t.name, t.state),
         `${t.state}:${t.expiresAt ?? ""}`,
         t.state === "expired",
       );
+      if (t.state === "expired") clear(troubleRef.token(t.name, "soon"));
     }
     for (const name of Object.keys(told)) {
       if (listed.has(name)) continue;
-      clear(troubleRef.token(name));
+      clear(troubleRef.token(name, "soon"));
+      clear(troubleRef.token(name, "expired"));
       delete told[name];
     }
     next.tokens = told;
@@ -540,16 +553,20 @@ export function dashboardTroubleSink(opts: {
       }
       const bearer = await opts.token();
       for (const part of parts) {
-        const res = await fetchImpl(`${opts.url}${TROUBLE_INTAKE_PATH}`, {
-          method: "POST",
-          redirect: "error",
-          headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-          body: JSON.stringify(part),
-          signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
+        const status = await timed(opts.timeoutMs ?? 10_000, async (signal) => {
+          const res = await fetchImpl(`${opts.url}${TROUBLE_INTAKE_PATH}`, {
+            method: "POST",
+            redirect: "error",
+            headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+            body: JSON.stringify(part),
+            signal,
+          });
+          // Only the status is read: the answer is the dashboard's.
+          unread(res);
+          return res.status;
         });
-        if (res.status === 401) opts.forget?.();
-        // Only the status is read: the answer is the dashboard's.
-        if (!res.ok) throw new Error(`dashboard intake answered ${res.status}`);
+        if (status === 401) opts.forget?.();
+        if (status < 200 || status > 299) throw new Error(`dashboard intake answered ${status}`);
       }
     },
   };
