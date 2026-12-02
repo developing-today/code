@@ -505,7 +505,7 @@ fn opencode_typed_commands_plan_and_send_one_request() {
         ),
         (
             &["opencode", "session", "active", "--via", "acp"][..],
-            "--via acp is not wired",
+            "not available over ACP",
         ),
         (
             &[

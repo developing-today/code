@@ -170,6 +170,7 @@ pub type ReadRequest<'r> = &'r dyn Fn(&str) -> Result<String, String>;
 
 /// Split `args` into shared flags and the command's own words, then
 /// plan the REST request. Reads only a named request file.
+#[cfg(test)]
 fn parse<'a>(
     family: &str,
     args: &'a [String],
