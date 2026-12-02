@@ -23,8 +23,9 @@ pub const SENS_ORDER: [&str; 4] = ["shareable", "personal", "local-only", "secre
 
 /// The canonical ladder names (#13506), rung for rung with
 /// [`SENS_ORDER`]. Accepted as ceiling input everywhere a ceiling is
-/// read; stored labels, SQL parameters and emitted JSON keep the
-/// legacy spellings until the label migration and output cutover land.
+/// read. Stored labels and SQL parameters keep legacy spellings;
+/// `Filters::describe` emits canonical `max_sensitivity` metadata as
+/// the first stage-4 output cutover.
 pub const CANONICAL_SENS_ORDER: [&str; 4] = ["public", "internal", "private", "sensitive"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,9 +77,9 @@ impl Sensitivity {
         SENS_ORDER[self as usize]
     }
 
-    /// The canonical ladder name for this rung (#13506). Emitted
-    /// values still use [`Sensitivity::name`] until the output
-    /// cutover is decided.
+    /// The canonical ladder name for this rung (#13506). Output fields
+    /// are switched over independently; SQL bindings and stored-label
+    /// parsing continue to use [`Sensitivity::name`].
     pub fn canonical_name(self) -> &'static str {
         CANONICAL_SENS_ORDER[self as usize]
     }
@@ -91,7 +92,7 @@ impl Sensitivity {
 
     /// Every stored spelling a ceiling admits from explicitly rung-typed
     /// published labels (#13506 stage 2): legacy + canonical per rung.
-    /// SQL `IN` sets bind this; emitted values still use [`Sensitivity::name`].
+    /// SQL `IN` sets bind this; emitted-value cutover is separate.
     pub fn allowed_published(self) -> Vec<&'static str> {
         let mut out = Vec::with_capacity(2 * (self as usize + 1));
         for i in 0..=self as usize {
@@ -355,12 +356,14 @@ impl Filters {
         (clauses, params)
     }
 
-    /// The Python's `Filters.describe` (field order preserved).
+    /// The search-envelope filter summary. `max_sensitivity` is a
+    /// public ceiling value, so it uses the canonical spelling; stored
+    /// labels and SQL parameters keep their legacy spellings.
     pub fn describe(&self) -> Json {
         let mut d = Map::new();
         d.insert(
             "max_sensitivity".to_string(),
-            Json::from(self.max_sensitivity.name()),
+            Json::from(self.max_sensitivity.canonical_name()),
         );
         let mut list = |key: &str, vals: &Vec<String>| {
             if !vals.is_empty() {
@@ -747,8 +750,8 @@ mod tests {
             assert_eq!(Sensitivity::from_name(canonical), None);
         }
         assert_eq!(Sensitivity::from_ceiling_name("secret"), None);
-        // A canonical ceiling filters on the legacy stored spellings
-        // and echoes the legacy name until the output cutover.
+        // A canonical ceiling filters on both spellings of rung-typed
+        // published labels. Its internal legacy name is unchanged.
         let filters =
             Filters::new(vec![], vec![], vec![], vec![], "internal", None, None).expect("filters");
         assert_eq!(filters.max_sensitivity, Sensitivity::Personal);
@@ -757,6 +760,7 @@ mod tests {
             vec!["shareable", "personal"]
         );
         assert_eq!(filters.max_sensitivity.name(), "personal");
+        assert_eq!(filters.describe()["max_sensitivity"], "internal");
     }
 
     #[test]
@@ -932,7 +936,7 @@ mod tests {
         let f = default_filters();
         assert_eq!(
             f.describe(),
-            serde_json::json!({"max_sensitivity": "personal"})
+            serde_json::json!({"max_sensitivity": "internal"})
         );
         let f = Filters::new(
             vec!["code".into()],
@@ -946,7 +950,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             f.describe().to_string(),
-            "{\"max_sensitivity\":\"personal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
+            "{\"max_sensitivity\":\"internal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
         );
     }
 
