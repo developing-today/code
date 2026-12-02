@@ -19,6 +19,7 @@ pub mod cap_baseline;
 pub mod cap_class;
 pub mod cap_diff;
 pub mod cap_notice;
+pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod declaration;
 pub mod http_fetch_url;
