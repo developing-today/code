@@ -50,11 +50,15 @@ a boundary it was not issued for:
   The bridge leg carries the Worker's own Access service token
   (`CF-Access-Client-Id` / `CF-Access-Client-Secret`) instead, and any
   Access headers the caller sent are stripped.
-- The daemon itself is loopback-only and unauthenticated; it trusts its
-  only caller, the local bridge proxy. This door is therefore the
-  daemon's security boundary, which is why the filtering below lives
-  here and not in the daemon — until daemon-side authentication lands
-  ([#13659](https://github.com/developing-today/code/issues/13659)).
+- The daemon itself is loopback-only and, as the door reaches it,
+  unauthenticated; it trusts its only caller, the local bridge proxy.
+  Daemon-side keys and ceilings have landed
+  ([#13659](https://github.com/developing-today/code/issues/13659),
+  [daemon authentication](daemon-auth.md)), but the bridge does not
+  present a daemon key yet. This door is therefore still the daemon's
+  security boundary, which is why the filtering below lives here. How
+  the selector maps onto daemon ceilings once the bridge carries keys
+  is [below](#how-the-selector-maps-onto-daemon-ceilings).
 - Only `/mcp` (and its bare-path twin `/`) is proxied. The daemon's
   `/v1/*` API is never proxied and has no public path.
 
@@ -211,6 +215,48 @@ JSON-RPC error object:
 is not JSON-RPC the gate can police — unparseable, or carrying no
 `method` at all — is forwarded untouched; the gate fails open on shape
 and closed on meaning.
+
+### How the selector maps onto daemon ceilings
+
+The daemon now authenticates HTTP callers with per-user keys and
+resolves each key to a named capability ceiling
+([daemon authentication](daemon-auth.md), section 2.3). A keyed caller
+can call only the tools its ceiling allows, and the daemon's namespace,
+tool and search listings drop everything else (section 2.7.3). The
+design record fixes how this door's selector maps onto those ceilings
+(section 2.6):
+
+- **One daemon key per door credential.** The machine bearer maps to a
+  key with user `door` and label `door-machine`. Each registered OAuth
+  client maps to its own key, user `door` and label
+  `door-client-<client_id>`, provisioned by the bridge when the client
+  registers. The caller's own bearer is still removed at the door; the
+  daemon key is issued only for the bridge-to-daemon leg.
+- **The selector narrows the ceiling.** Effective exposure is the key's
+  ceiling intersected with the selector. An absent `ns` still means
+  discovery only, and a list still means exactly those namespaces.
+  `*` means no narrowing, so it exposes the key's ceiling and nothing
+  wider: under a key with the `discovery` ceiling, `ns=*` is still
+  discovery only. A client can narrow its exposure, or ask up to its
+  ceiling, but never widen it.
+- **The door keeps filtering.** Door-side request gating and response
+  filtering stay as defense in depth when the mapping lands. Retiring
+  them is a later decision made on measurements, and `/v1` stays
+  unproxied.
+
+| `ns`   | Exposure without daemon keys (today) | Exposure with daemon keys                  |
+| ------ | ------------------------------------ | ------------------------------------------ |
+| absent | discovery, enforced by this door     | discovery, by the door and the key ceiling |
+| `a,b`  | namespaces `a` and `b`, by this door | the key's ceiling narrowed to `a` and `b`  |
+| `*`    | the whole daemon                     | the key's ceiling, never wider             |
+
+Status: the key store, the `auth.mode` gate, keyed tool-call ceilings
+and ceiling-filtered listings are on main. The bridge presenting keys,
+and with it the `*` cap in the last row, is slice 7 of the design
+record, still open on #13659 together with client migration (slice 6)
+and gateway-tool mapping and quotas. Until slice 7 lands, leave
+`auth.mode` at `off` on the host behind this door: `required` refuses
+every HTTP caller without a valid key, and the bridge presents none.
 
 ## Configuration and secret reference
 
@@ -407,6 +453,9 @@ Each ruling below cites the evidence it rests on; M1 needed no ruling
 - The selector is chosen by the caller, not assigned to the caller:
   any holder of a valid bearer can ask for `?ns=*`. The selector is an
   exposure control for well-behaved clients, not an authorization
-  boundary between callers — that boundary is #13659's work.
+  boundary between callers. That boundary is #13659's work: the
+  daemon side has landed, and the bridge presenting per-client keys is
+  still open (see
+  [How the selector maps onto daemon ceilings](#how-the-selector-maps-onto-daemon-ceilings)).
 - The daemon behind the bridge is unauthenticated by design; the door
   is the boundary, and nothing else may be given a path to the bridge.
