@@ -316,6 +316,15 @@ fn default_embedder() -> String {
     "auto".to_string()
 }
 
+/// The design maximum for every candidate-depth knob (design
+/// section 2): the per-branch `pool`, and the query-time
+/// `shard_top_k` / `global_top_k` fan-out limits. Single-sourced
+/// here (#5774) so the CLI, the server, and this contract's own
+/// validation enforce the same cap — a guard rail against an
+/// absurd depth melting the shards, defined once rather than as a
+/// hardcoded literal at each enforcement site.
+pub const MAX_POOL_ENTRIES: usize = 400;
+
 /// Query-time controls shared by the CLI, raw JSON request and atlas-core.
 /// The shape and provisional production defaults are versioned together in
 /// `query-parameters-v1.json`. Controls for stages not implemented yet
@@ -501,8 +510,8 @@ impl SearchParametersV1 {
             ("shard_top_k", self.shard_top_k),
             ("global_top_k", self.global_top_k),
         ] {
-            if !(1..=400).contains(&value) {
-                return Err(format!("{name} must be between 1 and 400"));
+            if !(1..=MAX_POOL_ENTRIES).contains(&value) {
+                return Err(format!("{name} must be between 1 and {MAX_POOL_ENTRIES}"));
             }
         }
         if self.jaccard_depth > 4000 {
@@ -657,7 +666,7 @@ pub struct SearchRequest {
     #[serde(default = "default_k")]
     pub k: usize,
     /// Per-branch candidate pool depth. The server enforces the
-    /// design maximum of 400.
+    /// design maximum, [`MAX_POOL_ENTRIES`].
     #[serde(default = "default_pool")]
     pub pool: usize,
     #[serde(default)]
@@ -1134,6 +1143,23 @@ mod tests {
         assert_eq!(wire["vector_multiplier"], 0.5);
         assert_eq!(wire["raw"], true);
         assert!(wire.get("parameters").is_none());
+    }
+
+    /// Oracle: design section 2's candidate-depth maximum — the
+    /// single-sourced cap is 400, and the top-k validation message
+    /// names it exactly as the CLI and server messages do.
+    #[test]
+    fn pool_cap_is_the_design_maximum_and_names_it() {
+        assert_eq!(MAX_POOL_ENTRIES, 400);
+        let mut p = SearchParametersV1::default();
+        p.shard_top_k = MAX_POOL_ENTRIES + 1;
+        assert_eq!(
+            p.validate(0).unwrap_err(),
+            "shard_top_k must be between 1 and 400"
+        );
+        let mut p = SearchParametersV1::default();
+        p.global_top_k = MAX_POOL_ENTRIES;
+        assert!(p.validate(0).is_ok());
     }
 
     #[test]
