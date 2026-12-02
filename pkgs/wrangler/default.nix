@@ -36,6 +36,9 @@
 #     on Linux.
 #   * Upstream publishes three bin names -- wrangler, wrangler2 and cf-wrangler
 #     -- all pointing at the same entrypoint. npmInstallHook creates all three.
+#   * ws is overridden to 8.23.0 (security fix; miniflare pins 8.21.0,
+#     #18271). The override is applied in postPatch and mirrored in
+#     ./package.json; drop both once miniflare depends on ws >= 8.23.0.
 #   * To update: bump version, update `hash`, regenerate package-lock.json as
 #     above, then set npmDepsHash from the build failure message.
 
@@ -61,11 +64,15 @@ buildNpmPackage {
       delete p.devDependencies;
       delete p.scripts;
       delete p.workspaces;
+      // ws 8.23.0 carries the pending-pong security fix; miniflare
+      // still pins 8.21.0 (#18271). Keep in step with the
+      // "overrides" in ./package.json and the vendored lock.
+      p.overrides = Object.assign({}, p.overrides, { ws: "8.23.0" });
       fs.writeFileSync("package.json", JSON.stringify(p, null, 2));
     '
   '';
 
-  npmDepsHash = "sha256-RFDylq4qsTboFBT+scetAKfIVOf9g31SiLrUYnD4SH8=";
+  npmDepsHash = lib.fakeHash;
 
   npmFlags = [
     "--ignore-scripts"
