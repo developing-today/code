@@ -480,7 +480,7 @@ mod tests {
             "registry 1's newest snapshot delists the world, so only registry 2 includes it"
         );
         // An announcement past its expiry is void at that moment.
-        assert!(signals.curators(&world_id(), NOW + 3_600).is_empty());
+        assert_eq!(signals.curators(&world_id(), NOW + 3_600), Vec::new());
     }
 
     #[test]
@@ -580,7 +580,7 @@ mod tests {
             ]
         );
         assert_eq!(continuity.regressions, vec![5]);
-        assert!(continuity.conflicting_seqs.is_empty());
+        assert_eq!(continuity.conflicting_seqs, Vec::<u64>::new());
         assert_eq!(continuity.span_seconds(), 300);
         assert_eq!(continuity.latest().map(|link| link.seq), Some(9));
     }
