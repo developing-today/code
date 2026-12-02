@@ -12,8 +12,10 @@ when converged, and the read-only rule. Run:
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -124,13 +126,14 @@ class BuildTests(unittest.TestCase):
 
 
 class VendorExceptionTests(unittest.TestCase):
-    """U7 vendor exceptions stay on their update channels and report lag."""
+    """U7 update exceptions are owned, read-only, and report version lag."""
 
     def test_exception_manifest_names_owned_read_only_vendor_probes(self):
         exceptions = census.load_vendor_exceptions(HERE.parent)
         by_name = {entry["service"]: entry for entry in exceptions}
-        self.assertEqual(set(by_name), {"claude", "codex"})
-        for entry in by_name.values():
+        self.assertEqual(set(by_name), {"claude", "codex", "codebase-memory-mcp"})
+        for name in ("claude", "codex"):
+            entry = by_name[name]
             self.assertTrue(entry["owner"])
             self.assertTrue(entry["reason"])
             self.assertEqual(entry["update_channel"], "vendor-self-update")
@@ -138,6 +141,66 @@ class VendorExceptionTests(unittest.TestCase):
             self.assertIsInstance(entry["installed_probe"], list)
             self.assertEqual(entry["latest_probe"]["kind"], "npm-registry")
             self.assertTrue(entry["latest_probe"]["package"])
+        cbm = by_name["codebase-memory-mcp"]
+        self.assertTrue(cbm["owner"])
+        self.assertEqual(cbm["update_channel"], "npm-npx-cache")
+        self.assertEqual(
+            cbm["installed_probe"],
+            {"kind": "npm-cache-package", "package": "codebase-memory-mcp"},
+        )
+        self.assertIs(cbm["force_converge"], False)
+
+    def test_npx_cache_probe_reads_one_unambiguous_package_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = pathlib.Path(tmp)
+            manifest = (
+                cache
+                / "_npx"
+                / "abc"
+                / "node_modules"
+                / "codebase-memory-mcp"
+                / "package.json"
+            )
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                json.dumps({"name": "codebase-memory-mcp", "version": "0.12.1"})
+            )
+            self.assertEqual(
+                census._npm_cache_package_version("codebase-memory-mcp", cache),
+                "0.12.1",
+            )
+            other = (
+                cache
+                / "_npx"
+                / "def"
+                / "node_modules"
+                / "codebase-memory-mcp"
+                / "package.json"
+            )
+            other.parent.mkdir(parents=True)
+            other.write_text(
+                json.dumps({"name": "codebase-memory-mcp", "version": "0.12.0"})
+            )
+            self.assertIsNone(
+                census._npm_cache_package_version("codebase-memory-mcp", cache)
+            )
+
+    def test_codebase_memory_exception_reports_npm_version_lag(self):
+        fixture = {
+            "laptop": {"pinned": "system-1", "running": "system-1", "lag_s": 0},
+            "vendor_versions": {
+                "claude": {"installed": "2.1.334", "latest": "2.1.334"},
+                "codex": {"installed": "0.173.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.0", "latest": "0.12.1"},
+            },
+        }
+        report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
+        rows = {row["service"]: row for row in report["rows"]}
+        self.assertEqual(rows["codebase-memory-mcp"]["running"], "0.12.0")
+        self.assertEqual(rows["codebase-memory-mcp"]["pinned"], "0.12.1")
+        self.assertEqual(rows["codebase-memory-mcp"]["state"], "drifted")
+        self.assertIn("no forced convergence", rows["codebase-memory-mcp"]["reason"].lower())
+        self.assertIn("codebase-memory-mcp", report["needs_you"])
 
     def test_laptop_census_reports_vendor_version_lag_without_forcing_convergence(self):
         fixture = {
@@ -145,6 +208,7 @@ class VendorExceptionTests(unittest.TestCase):
             "vendor_versions": {
                 "claude": {"installed": "2.1.306 (Claude Code)", "latest": "2.1.334"},
                 "codex": {"installed": "codex-cli 0.163.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.1", "latest": "0.12.1"},
             },
         }
         report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
@@ -165,6 +229,7 @@ class VendorExceptionTests(unittest.TestCase):
             "vendor_versions": {
                 "claude": {"installed": "2.1.334 (Claude Code)", "latest": "2.1.334"},
                 "codex": {"installed": "codex-cli 0.173.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.1", "latest": "0.12.1"},
             },
         }
         report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -57,14 +58,21 @@ SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
-VENDOR_PROBES = {
+UPDATE_EXCEPTION_PROBES = {
     "claude": {
         "installed": ["claude", "--version"],
         "latest": {"kind": "npm-registry", "package": "@anthropic-ai/claude-code"},
+        "update_channel": "vendor-self-update",
     },
     "codex": {
         "installed": ["codex", "--version"],
         "latest": {"kind": "npm-registry", "package": "@openai/codex"},
+        "update_channel": "vendor-self-update",
+    },
+    "codebase-memory-mcp": {
+        "installed": {"kind": "npm-cache-package", "package": "codebase-memory-mcp"},
+        "latest": {"kind": "npm-registry", "package": "codebase-memory-mcp"},
+        "update_channel": "npm-npx-cache",
     },
 }
 
@@ -254,40 +262,58 @@ def collect_laptop(
 
 
 def load_vendor_exceptions(root: Path) -> list[dict]:
-    """Load the U7 exceptions, rejecting unowned or executable probe drift."""
+    """Load U7 update exceptions, rejecting unowned or probe-contract drift."""
     path = root / "nixos" / "auto-update-exceptions.json"
     try:
         document = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as e:
-        raise ValueError(f"cannot read vendor exception manifest {path}: {e}") from e
+        raise ValueError(f"cannot read update exception manifest {path}: {e}") from e
     if not isinstance(document, dict) or document.get("schema_version") != 1:
-        raise ValueError("vendor exception manifest must have schema_version 1")
+        raise ValueError("update exception manifest must have schema_version 1")
     exceptions = document.get("exceptions")
     if not isinstance(exceptions, list):
-        raise ValueError("vendor exception manifest must contain an exceptions array")
+        raise ValueError("update exception manifest must contain an exceptions array")
     seen: set[str] = set()
     for entry in exceptions:
         if not isinstance(entry, dict):
-            raise ValueError("vendor exception entry must be an object")
+            raise ValueError("update exception entry must be an object")
         service = entry.get("service")
-        if service not in VENDOR_PROBES or service in seen:
-            raise ValueError(f"unsupported or duplicate vendor exception service: {service!r}")
+        if service not in UPDATE_EXCEPTION_PROBES or service in seen:
+            raise ValueError(f"unsupported or duplicate update exception service: {service!r}")
         seen.add(service)
-        expected = VENDOR_PROBES[service]
+        expected = UPDATE_EXCEPTION_PROBES[service]
         if (
             not isinstance(entry.get("owner"), str)
             or not entry["owner"].strip()
             or not isinstance(entry.get("reason"), str)
             or not entry["reason"].strip()
-            or entry.get("update_channel") != "vendor-self-update"
+            or entry.get("update_channel") != expected["update_channel"]
             or entry.get("installed_probe") != expected["installed"]
             or entry.get("latest_probe") != expected["latest"]
             or entry.get("force_converge") is not False
             or not isinstance(entry.get("decision"), str)
-            or not entry["decision"].startswith("https://github.com/developing-today/code/issues/14134#issuecomment-")
+            or not entry["decision"].startswith("https://github.com/developing-today/code/issues/")
         ):
-            raise ValueError(f"vendor exception {service!r} is missing its owned, read-only probe contract")
+            raise ValueError(f"update exception {service!r} is missing its owned, read-only probe contract")
     return exceptions
+
+
+def _npm_cache_package_version(package: str, cache_dir: Path | None = None) -> str | None:
+    """Read one unambiguous npx-cached package version without invoking npm."""
+    if cache_dir is None:
+        cache_dir = Path(os.environ.get("npm_config_cache", Path.home() / ".npm"))
+    versions: set[str] = set()
+    for node_modules in (cache_dir / "_npx").glob("*/node_modules"):
+        manifest = node_modules / package / "package.json"
+        try:
+            document = json.loads(manifest.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(document, dict) and document.get("name") == package:
+            version = document.get("version")
+            if isinstance(version, str) and version.strip():
+                versions.add(version.strip())
+    return versions.pop() if len(versions) == 1 else None
 
 
 def _npm_latest(package: str) -> str | None:
@@ -326,7 +352,11 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
             installed_text = observations.get("installed") if isinstance(observations, dict) else None
             latest_text = observations.get("latest") if isinstance(observations, dict) else None
         else:
-            installed_text = _run(entry["installed_probe"])
+            installed_probe = entry["installed_probe"]
+            if isinstance(installed_probe, dict) and installed_probe.get("kind") == "npm-cache-package":
+                installed_text = _npm_cache_package_version(installed_probe["package"])
+            else:
+                installed_text = _run(installed_probe)
             latest_text = _npm_latest(entry["latest_probe"]["package"])
         running = _version_of(installed_text)
         latest = _version_of(latest_text)
@@ -337,15 +367,16 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
             status = "version probe unreadable"
         elif running_order < latest_order:
             state = "drifted"
-            status = f"running version behind vendor latest {latest}"
+            status = f"running version behind latest release {latest}"
         elif running_order > latest_order:
             state = "converged"
             status = f"running version {running} is ahead of the release index {latest}"
         else:
             state = "converged"
-            status = f"running version matches vendor latest {latest}"
+            status = f"running version matches latest release {latest}"
         reason = (
-            f"vendor exception owned by {entry['owner']}: {status}; {entry['reason']} "
+            f"{entry['update_channel']} exception owned by {entry['owner']}: "
+            f"{status}; {entry['reason']} "
             "No forced convergence."
         )
         rows.append(Row("laptop", service, latest, running, None, state, [], [], reason))
