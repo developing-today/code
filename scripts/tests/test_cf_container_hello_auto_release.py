@@ -31,17 +31,28 @@ class CfContainerHelloAutoReleaseContractTest(unittest.TestCase):
     def test_shared_gate_runs_probe_suite_and_uses_public_health_and_version(self):
         shared = SHARED.read_text()
         package = json.loads(PACKAGE.read_text())
-        self.assertIn('cf-container-hello)', shared)
+        self.assertIn("cf-container-hello)", shared)
         self.assertIn(
             'dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"',
             shared,
         )
         self.assertIn("Set up Python for cf-container-hello tests", shared)
-        self.assertIn('health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"', shared)
-        self.assertIn('version_url="https://cf-container-hello.developing-today.workers.dev/version"', shared)
-        self.assertEqual(package["scripts"]["test"], 'python3 -m unittest discover -s test -p "test_*.py"')
+        self.assertIn(
+            'health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"',
+            shared,
+        )
+        self.assertIn(
+            'version_url="https://cf-container-hello.developing-today.workers.dev/version"',
+            shared,
+        )
+        self.assertEqual(
+            package["scripts"]["test"],
+            'python3 -m unittest discover -s test -p "test_*.py"',
+        )
         self.assertIn("cf-worker-version-release.sh", shared)
-        self.assertIn("python3 scripts/tests/test_cf_container_hello_auto_release.py", shared)
+        self.assertIn(
+            "python3 scripts/tests/test_cf_container_hello_auto_release.py", shared
+        )
 
     def test_shared_manual_dispatch_keeps_rollback_option(self):
         shared = SHARED.read_text()

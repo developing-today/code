@@ -24,12 +24,24 @@ class FleetHostedAutoReleaseContractTest(unittest.TestCase):
 
     def test_push_maps_to_fleet_hosted_deploy_and_commit_record(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn("inputs.worker || (github.event_name == 'push' && 'fleet-hosted')", workflow)
-        self.assertIn("inputs.operation || (github.event_name == 'push' && 'deploy')", workflow)
-        self.assertIn("github.event_name == 'push' || inputs.operation == 'deploy'", workflow)
-        self.assertIn('dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"', workflow)
+        self.assertIn(
+            "inputs.worker || (github.event_name == 'push' && 'fleet-hosted')", workflow
+        )
+        self.assertIn(
+            "inputs.operation || (github.event_name == 'push' && 'deploy')", workflow
+        )
+        self.assertIn(
+            "github.event_name == 'push' || inputs.operation == 'deploy'", workflow
+        )
+        self.assertIn(
+            'dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"',
+            workflow,
+        )
         self.assertIn("cf-worker-version-release.sh", workflow)
-        self.assertIn('version_url="https://fleet-hosted.developing-today.workers.dev/version"', workflow)
+        self.assertIn(
+            'version_url="https://fleet-hosted.developing-today.workers.dev/version"',
+            workflow,
+        )
 
     def test_manual_rollback_and_pm_dispatch_remain_available_only_by_dispatch(self):
         workflow = WORKFLOW.read_text()

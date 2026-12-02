@@ -51,7 +51,8 @@ if [ ! -r "$D1_GATEWAY_MANIFEST" ]; then
   echo "ERROR: cannot read the D1 gateway manifest at $D1_GATEWAY_MANIFEST" >&2
   exit 1
 fi
-PM_AGG_D1_DATABASE_ID="$(python3 - "$D1_GATEWAY_MANIFEST" <<'PY'
+PM_AGG_D1_DATABASE_ID="$(
+  python3 - "$D1_GATEWAY_MANIFEST" <<'PY'
 import json
 import re
 import sys
@@ -148,11 +149,11 @@ if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4
 print(database_id)
 PY
 )"
-if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
+if [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[a-fA-F0-9]{32}$ ]]; then
   echo "ERROR: CLOUDFLARE_ACCOUNT_ID is unavailable from the process or systemd user environment" >&2
   exit 1
 fi
-if [[ ! "$PM_AGG_D1_DATABASE_ID" =~ ^[a-fA-F0-9-]{36}$ ]]; then
+if [[ ! $PM_AGG_D1_DATABASE_ID =~ ^[a-fA-F0-9-]{36}$ ]]; then
   echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_MANIFEST" >&2
   exit 1
 fi

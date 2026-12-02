@@ -396,6 +396,7 @@ struct JournalSummary {
     entries: usize,
     version: u32,
     torn_tail: bool,
+    execution_profile: Option<WorldExecutionProfile>,
 }
 
 /// What a journal file holds, read without opening it for append.
@@ -408,6 +409,11 @@ pub struct JournalFacts {
     /// An incomplete final append sits at the end; the opener drops it
     /// before appending again.
     pub torn_tail: bool,
+    /// The execution profile the world last requested (#13748): its
+    /// latest `ExecutionProfile` entry, or the profile a later checkpoint
+    /// carries. `None` when it never asked, so every bound is the host's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_profile: Option<WorldExecutionProfile>,
 }
 
 /// Read a journal's facts (entry count, version, torn tail) without
@@ -423,6 +429,7 @@ pub fn journal_facts(path: &Path) -> Result<JournalFacts> {
         entries: summary.entries,
         version: summary.version,
         torn_tail: summary.torn_tail,
+        execution_profile: summary.execution_profile,
     })
 }
 
@@ -436,6 +443,7 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
     let mut entries = 0usize;
     let mut version = None;
     let mut torn_tail = false;
+    let mut execution_profile = None;
     for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
         if index == last_line_index && has_unterminated_tail && !line.is_empty() {
             torn_tail = true;
@@ -461,6 +469,15 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
             _ if entries == 0 => {
                 anyhow::bail!("the first entry is not `Created`");
             }
+            crate::world::JournalEntry::ExecutionProfile { profile } => {
+                execution_profile = Some(*profile);
+            }
+            // Replay takes a checkpoint's profile whole, and an absent one
+            // as the default, so a checkpoint replaces any earlier request.
+            crate::world::JournalEntry::Checkpoint {
+                execution_profile: checkpointed,
+                ..
+            } => execution_profile = *checkpointed,
             _ => {}
         }
         entries += 1;
@@ -470,6 +487,8 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
         entries,
         version: version.unwrap_or(JOURNAL_VERSION),
         torn_tail,
+        execution_profile: execution_profile
+            .filter(|profile| *profile != WorldExecutionProfile::default()),
     })
 }
 
