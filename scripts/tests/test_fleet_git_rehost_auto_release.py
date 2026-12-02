@@ -52,7 +52,7 @@ class FleetGitRehostAutoReleaseContractTest(unittest.TestCase):
     def test_legacy_direct_deploy_command_fails_before_vault_or_wrangler(self):
         source = DEPLOY_SCRIPT.read_text()
         guard = source.split("set -euo pipefail", 1)[0]
-        self.assertIn("direct Worker deployment is disabled", guard)
+        self.assertIn("Direct Worker deployment is disabled", guard)
         self.assertIn(".github/workflows/fleet-git-rehost-deploy.yml", guard)
         self.assertIn("worker/deploy.sh --dry-run", README.read_text())
         self.assertIn("Worker code releases automatically from main", RUNBOOK.read_text())
