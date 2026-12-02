@@ -1199,7 +1199,11 @@ impl ser::Serializer for KeySerializer {
 
 /// Set the annotations of the `idx`-th positional argument (unnamed entry)
 /// of `node`. Returns `false` when the node has no such argument yet.
-fn set_arg_annotations(node: &mut KdlNode, idx: usize, annotations: Vec<KdlIdentifier>) -> bool {
+fn set_arg_annotations(
+    node: &mut KdlNode,
+    idx: usize,
+    annotations: Vec<KdlIdentifier>,
+) -> bool {
     match node
         .entries_mut()
         .iter_mut()
@@ -1216,7 +1220,11 @@ fn set_arg_annotations(node: &mut KdlNode, idx: usize, annotations: Vec<KdlIdent
 
 /// Set the annotations of the property entry named `name` on `node`.
 /// Returns `false` when the node has no such property yet.
-fn set_prop_annotations(node: &mut KdlNode, name: &str, annotations: Vec<KdlIdentifier>) -> bool {
+fn set_prop_annotations(
+    node: &mut KdlNode,
+    name: &str,
+    annotations: Vec<KdlIdentifier>,
+) -> bool {
     match node
         .entries_mut()
         .iter_mut()
@@ -1233,7 +1241,9 @@ fn set_prop_annotations(node: &mut KdlNode, name: &str, annotations: Vec<KdlIden
 /// Convert a serde value to a list of annotation identifiers, mirroring
 /// the de.rs contract (#15749): the value is a sequence of raw payload
 /// strings; a single string is a one-element list.
-fn to_annotation_list<T: ?Sized + Serialize>(value: &T) -> Result<Vec<KdlIdentifier>, Error> {
+fn to_annotation_list<T: ?Sized + Serialize>(
+    value: &T,
+) -> Result<Vec<KdlIdentifier>, Error> {
     Ok(value
         .serialize(AnnotationListSerializer)?
         .into_iter()
@@ -1441,8 +1451,7 @@ impl ser::SerializeSeq for AnnotationSeqSerializer {
     type Error = Error;
 
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.items
-            .push(value.serialize(AnnotationStringSerializer)?);
+        self.items.push(value.serialize(AnnotationStringSerializer)?);
         Ok(())
     }
 
