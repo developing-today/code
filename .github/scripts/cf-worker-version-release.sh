@@ -142,13 +142,24 @@ if [[ $seen_version_checker == true ]]; then
 fi
 
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-list_output="$("$wrangler_bin" deployments list 2>/dev/null)" || {
+# The serving version comes from the active deployment, not from
+# `deployments list`, whose first id is the oldest listed deployment and
+# may predate a Durable Object migration the Worker has since applied.
+status_output="$("$wrangler_bin" deployments status --json 2>/dev/null)" || {
   echo "$worker: cannot read the current deployment; refusing to upload" >&2
   exit 1
 }
-previous="$(printf '%s\n' "$list_output" | grep -oE "$version_pattern" | head -n 1 || true)"
-if [[ -z $previous ]]; then
-  echo "$worker: no current deployment; use the explicit first-deploy bootstrap path" >&2
+previous="$(printf '%s' "$status_output" | python3 -c '
+import json, sys
+try:
+    versions = json.load(sys.stdin).get("versions") or []
+except (ValueError, AttributeError):
+    versions = []
+serving = [v.get("version_id", "") for v in versions if isinstance(v, dict) and v.get("percentage") == 100]
+print(serving[0] if len(serving) == 1 else "")
+' 2>/dev/null || true)"
+if [[ ! $previous =~ ^$version_pattern$ ]]; then
+  echo "$worker: no single version serves 100% of traffic; use the explicit first-deploy bootstrap path or finish the current rollout first" >&2
   exit 1
 fi
 
@@ -179,16 +190,26 @@ if [[ $seen_version_checker == true ]]; then
   fi
 fi
 
+# Print the tail of a failed wrangler command's error output, so a failed
+# release says why without echoing its normal output.
+show_wrangler_error() {
+  local label="$1" output="$2"
+  [[ -n $output ]] || return 0
+  printf '%s\n' "$output" | tail -n 20 | sed "s/^/$worker: $label: /" >&2
+}
+
 restore_previous() {
-  local reason="$1"
-  if ! "$wrangler_bin" versions deploy "${previous}@100" --yes \
-    --message "restore previous version after $reason" >/dev/null 2>&1; then
+  local reason="$1" restore_error
+  if ! restore_error="$("$wrangler_bin" versions deploy "${previous}@100" --yes \
+    --message "restore previous version after $reason" 2>&1 >/dev/null)"; then
+    show_wrangler_error "restore" "$restore_error"
     echo "$worker: restore command failed; inspect the active deployment immediately" >&2
   fi
 }
 
-if ! "$wrangler_bin" versions deploy "${previous}@100" "${candidate}@0" --yes \
-  --message "stage $commit at 0 percent before health gate" >/dev/null 2>&1; then
+if ! stage_error="$("$wrangler_bin" versions deploy "${previous}@100" "${candidate}@0" --yes \
+  --message "stage $commit at 0 percent before health gate" 2>&1 >/dev/null)"; then
+  show_wrangler_error "stage" "$stage_error"
   restore_previous "staging failure"
   echo "$worker: could not stage candidate at 0 percent; no candidate traffic was promoted" >&2
   exit 1
