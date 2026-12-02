@@ -864,6 +864,8 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="xpl-recs"'); // recommendations engine
     expect(html).toContain('data-rec="speedPriority"');
     expect(html).toContain('data-recpreset="fast"');
+    expect(html).toContain("function tuneBlock(band)"); // per-band tuning (#1400)
+    expect(html).toContain("S.recBand");
     expect(html).toContain('id="xpl-bandgroups"'); // band comparisons
     expect(html).toContain('id="xf-bandscale"');
     expect(html).toContain('bandGroup("Fastest within each score band"');
