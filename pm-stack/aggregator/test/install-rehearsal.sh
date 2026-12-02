@@ -22,16 +22,22 @@ REAL_CP="$(command -v cp)"
 REAL_MV="$(command -v mv)"
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
+fixture_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT=0 GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null -C "$HOME_TEST/git/code" "$@"
+}
 mkdir -p "$BIN" "$HOME_TEST/pm-stack" "$STATE" "$(dirname "$INSTALL_SRC")" "$INSTALL_SRC"
 for path in package.json bun.lock tsconfig.json install.sh src test scripts opencode-tools systemd; do
   [ ! -e "$PKG/$path" ] || cp -a "$PKG/$path" "$INSTALL_SRC/"
 done
-git -C "$HOME_TEST/git/code" init -q
-git -C "$HOME_TEST/git/code" config user.name "Install Rehearsal"
-git -C "$HOME_TEST/git/code" config user.email "install-rehearsal@example.invalid"
-git -C "$HOME_TEST/git/code" config commit.gpgsign false
-git -C "$HOME_TEST/git/code" add pm-stack/aggregator
-git -C "$HOME_TEST/git/code" commit -qm "isolated install rehearsal fixture"
+fixture_git init -q
+fixture_git config user.name "Install Rehearsal"
+fixture_git config user.email "install-rehearsal@example.invalid"
+fixture_git config commit.gpgsign false
+fixture_git add pm-stack/aggregator
+fixture_git commit -qm "isolated install rehearsal fixture"
 ln -s "$PKG/../systemd" "$HOME_TEST/git/code/pm-stack/systemd"
 ln -s "$STATE" "$HOME_TEST/pm-stack/aggregator"
 UNIT_DST="$HOME_TEST/.config/systemd/user/pm-aggregator.service"
@@ -129,13 +135,13 @@ printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations
 TEST_LOG="$LOG" \
   TEST_UNIT_DST="$UNIT_DST" \
   TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" \
   HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install.out"
 TEST_LOG="$LOG" \
   TEST_UNIT_DST="$UNIT_DST" \
   TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" \
   HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install-second.out"
 
@@ -200,7 +206,7 @@ grep -F 'DEST_DIR="~/.local/state/pm-aggregator"' "$PKG/scripts/push-fleet-feed.
 printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations.json"
 mkdir -p "$HOME_TEST/secrets"
 printf 'dummy: not-a-real-secret\n' >"$HOME_TEST/secrets/pm-stack.sops.yaml"
-if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-failed.out" 2>&1; then
+if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-failed.out" 2>&1; then
   echo 'install unexpectedly succeeded with a failing sops' >&2
   exit 1
 fi
@@ -220,7 +226,7 @@ grep -Fx "PM_AGG_ROADMAP_ANNOTATIONS_FILE=$STATE/roadmap-annotations.json" "$STA
 printf '%s\n' '{"kept":"legacy annotations"}' >"$INSTALL_SRC/roadmap-annotations.json"
 mv "$STATE/roadmap-annotations.json" "$TMP/state-annotations-aside.json"
 printf 'dummy: changed-again\n' >"$HOME_TEST/secrets/pm-stack.sops.yaml"
-if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_MV_FAIL=1 TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-rollback-failed.out" 2>&1; then
+if TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" TEST_MV_FAIL=1 TEST_SOPS_FAIL=1 TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" bash "$INSTALL_SRC/install.sh" >"$TMP/install-rollback-failed.out" 2>&1; then
   echo 'install unexpectedly succeeded with failing sops and mv' >&2
   exit 1
 fi
@@ -239,7 +245,7 @@ rm -f "$HOME_TEST/secrets/pm-stack.sops.yaml"
 TEST_CLOUDFLARE_ACCOUNT_ID="fedcba9876543210fedcba9876543210"
 export TEST_CLOUDFLARE_ACCOUNT_ID
 TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install-account-change.out"
 grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev/null
 test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 2
@@ -250,7 +256,7 @@ cat >"$D1_GATEWAY_MANIFEST" <<JSONC
 }
 JSONC
 TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
-  TEST_LIVE_VERSION="$(git -C "$HOME_TEST/git/code" rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
+  TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install-d1-change.out"
 grep -Fx "PM_AGG_D1_DATABASE_ID=$TEST_D1_DATABASE_ID_CHANGED" "$STATE/.env" >/dev/null
 test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 3
