@@ -397,6 +397,32 @@ mod tests {
         assert_eq!(ids.len(), 8, "candidate ids are unique: {got:?}");
     }
 
+    // Oracle (design #13752 §1.3): an iroh offer yields its direct-peer
+    // invocation forms, one candidate for the fleet and raw command shapes.
+    #[test]
+    fn iroh_offer_yields_direct_peer_invocation_forms() {
+        const IROH_OFFERS: &[TransportOffer] = &[TransportOffer {
+            name: "iroh-peer",
+            kind: "iroh",
+        }];
+        const IROH_ENROLLMENT: &[(&str, &[&str])] = &[("opencode-lanes", &["iroh-peer"])];
+        const SYNTHETIC_HOST: HostRecord = HostRecord {
+            id: "iroh-test-host",
+            names: &["iroh-test-host"],
+            offers: IROH_OFFERS,
+            enrollment: IROH_ENROLLMENT,
+        };
+
+        let got = candidates(&SYNTHETIC_HOST, "opencode-lanes");
+        assert_eq!(
+            got.iter().map(|candidate| candidate.form).collect::<Vec<_>>(),
+            ["I1", "I2"],
+            "one iroh offer has fleet and raw invocation forms: {got:?}"
+        );
+        assert_eq!(got[0].id, "iroh-test-host/iroh-peer/I1");
+        assert_eq!(got[1].id, "iroh-test-host/iroh-peer/I2");
+    }
+
     // Oracle (design §1.2): enrollment gates offers per agent
     // class — hosted MCP clients speak HTTPS only and get the
     // public door alone.
