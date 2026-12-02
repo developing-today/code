@@ -75,6 +75,8 @@ pub struct FlowState {
     /// Account-management sessions (#16655), established by door
     /// logins completed with an active identity.
     pub sessions: SessionStore,
+    /// Open account-merge offers (#13975 slice 2b), by code.
+    pub merge_offers: crate::merge::MergeOfferStore,
     /// Rate limiter guarding session establishment and the
     /// account surface (#16655).
     pub rate_limiter: RateLimiter,
@@ -186,6 +188,7 @@ impl FlowState {
             pending_doors: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
             sessions: SessionStore::new(),
+            merge_offers: crate::merge::MergeOfferStore::new(),
             rate_limiter: RateLimiter::new(),
             issuer,
             passkeys,
@@ -249,7 +252,11 @@ impl FlowState {
         ) {
             return None;
         }
-        let token = self.sessions.create(account_id, identity_key)?;
+        // A credential pinned to a merged account (a passkey stored
+        // against the secondary) acts for the account it was merged
+        // into (#13975); a broken merge chain mints nothing.
+        let account_id = self.identities.resolve_account_id(account_id).ok()?;
+        let token = self.sessions.create(&account_id, identity_key)?;
         Some(crate::session::session_cookie_header(&token))
     }
 }
