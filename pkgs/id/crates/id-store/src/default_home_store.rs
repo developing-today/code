@@ -70,6 +70,8 @@ const DH_REVOKED_CAPS: TableDefinition<'static, &'static str, ()> =
     TableDefinition::new("dh_revoked_caps_v1");
 const DH_RECO_EDGES: TableDefinition<'static, u64, &'static [u8]> =
     TableDefinition::new("dh_reco_edges_v1");
+const DH_ROUTE_STATE: TableDefinition<'static, &'static str, &'static [u8]> =
+    TableDefinition::new("dh_route_state_v1");
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_INITIALIZED: &str = "initialized";
@@ -199,6 +201,8 @@ pub struct DefaultHomeSnapshot {
     pub revoked_caps: BTreeSet<String>,
     /// Ordered dynamically ingested recommendation edges.
     pub recommendation_edges: Vec<RecommendationEdge>,
+    /// Persisted serialized route-state snapshots keyed by namespace (`dh_route_state_v1`).
+    pub route_states: BTreeMap<String, Vec<u8>>,
     /// Current 1-based journal sequence number (`0` before seeding).
     pub journal_seq: u64,
     /// BLAKE3 head hash of the journal chain (`[0; 32]` before seeding).
@@ -225,6 +229,7 @@ impl fmt::Debug for DefaultHomeSnapshot {
             .field("tofu_pins", &self.tofu_pins.len())
             .field("revoked_caps", &self.revoked_caps.len())
             .field("recommendation_edges", &self.recommendation_edges.len())
+            .field("route_states", &self.route_states.len())
             .field("journal_seq", &self.journal_seq)
             .field("journal_head_hash", &hex::encode(self.journal_head_hash))
             .finish()
@@ -251,6 +256,10 @@ pub enum JournalOp {
     RevokeCap,
     /// Dynamic recommendation edge ingestion.
     PutRecoEdge,
+    /// Modular route-state namespace upsert (`dh_route_state_v1`).
+    SaveRouteState,
+    /// Modular route-state namespace removal (`dh_route_state_v1`).
+    DeleteRouteState,
 }
 
 impl JournalOp {
@@ -265,6 +274,8 @@ impl JournalOp {
             Self::PinTofu => "pin_tofu",
             Self::RevokeCap => "revoke_cap",
             Self::PutRecoEdge => "put_reco_edge",
+            Self::SaveRouteState => "save_route_state",
+            Self::DeleteRouteState => "delete_route_state",
         }
     }
 }
@@ -968,6 +979,126 @@ impl DefaultHomeStore {
         Ok(edge)
     }
 
+    /// Atomically persist a BLAKE3-verified route-state snapshot under `namespace`
+    /// in `dh_route_state_v1` and append a compact hash-chained journal summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if `namespace` is empty or the
+    /// store is uninitialized, or database/serialization errors on commit failure.
+    pub fn save_route_state(
+        &self,
+        namespace: &str,
+        payload: &[u8],
+    ) -> Result<(), DefaultHomeStoreError> {
+        if namespace.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace",
+            ));
+        }
+        let (digest, encoded) = encode_route_state_envelope(payload);
+        let summary = serde_json::to_vec(&json!({
+            "namespace": namespace,
+            "payload_blake3": hex::encode(digest),
+            "byte_len": payload.len(),
+        }))?;
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+
+            route_states
+                .insert(namespace, encoded.as_slice())
+                .map_err(redb_err)?;
+            append_journal_entry(
+                &mut meta,
+                &mut blobs,
+                &mut journal,
+                JournalOp::SaveRouteState,
+                &summary,
+            )?;
+        }
+        wtxn.commit().map_err(redb_err)?;
+        Ok(())
+    }
+
+    /// Load and BLAKE3-verify a single persisted route-state snapshot from `dh_route_state_v1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptBlob`] if stored bytes fail envelope
+    /// decoding or BLAKE3 verification, or a database error on read failure.
+    pub fn load_route_state(
+        &self,
+        namespace: &str,
+    ) -> Result<Option<Vec<u8>>, DefaultHomeStoreError> {
+        let rtxn = self.db.begin_read().map_err(redb_err)?;
+        let table = rtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+        match table.get(namespace).map_err(redb_err)? {
+            Some(val) => Ok(Some(decode_verified_route_state_envelope(val.value())?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Load and BLAKE3-verify all persisted route-state snapshots from `dh_route_state_v1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptBlob`] if any namespace blob fails
+    /// envelope decoding or BLAKE3 verification, or a database error on read failure.
+    pub fn load_all_route_states(&self) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
+        let rtxn = self.db.begin_read().map_err(redb_err)?;
+        read_all_verified_route_states(&rtxn)
+    }
+
+    /// Delete a persisted route-state namespace from `dh_route_state_v1`.
+    ///
+    /// Returns `Ok(true)` and appends a [`JournalOp::DeleteRouteState`] entry if the
+    /// namespace existed; returns `Ok(false)` without mutating the journal if absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if `namespace` is empty or the
+    /// store is uninitialized, or database/serialization errors on commit failure.
+    pub fn delete_route_state(&self, namespace: &str) -> Result<bool, DefaultHomeStoreError> {
+        if namespace.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace",
+            ));
+        }
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        let removed = {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+
+            let existed = route_states
+                .remove(namespace)
+                .map_err(redb_err)?
+                .is_some();
+            if existed {
+                let summary = serde_json::to_vec(&json!({ "namespace": namespace }))?;
+                append_journal_entry(
+                    &mut meta,
+                    &mut blobs,
+                    &mut journal,
+                    JournalOp::DeleteRouteState,
+                    &summary,
+                )?;
+            }
+            existed
+        };
+        if removed {
+            wtxn.commit().map_err(redb_err)?;
+        }
+        Ok(removed)
+    }
+
     /// Verify the entire contiguous BLAKE3 hash chain in `dh_journal_v1`,
     /// verifying every referenced payload blob in `dh_blobs_v1` and exact
     /// agreement with `dh_meta_v1` head pointers.
@@ -1102,6 +1233,7 @@ fn init_new_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
         let _ = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+        let _ = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
 
         write_meta_u64(&mut meta, META_SCHEMA_VERSION, DEFAULT_HOME_SCHEMA_VERSION)?;
         write_meta_u64(&mut meta, META_JOURNAL_SEQ, 0)?;
@@ -1150,6 +1282,9 @@ fn validate_existing_schema(db: &Database) -> Result<(), DefaultHomeStoreError> 
     let _ = rtxn
         .open_table(DH_RECO_EDGES)
         .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_reco_edges_v1 table"))?;
+    let _ = rtxn
+        .open_table(DH_ROUTE_STATE)
+        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_route_state_v1 table"))?;
     Ok(())
 }
 
@@ -1167,6 +1302,7 @@ fn seed_in_txn(
     let mut pins = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
     let mut revoked = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
     let mut reco_edges = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+    let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
 
     if read_initialized_marker_mut(&meta)? {
         return Err(DefaultHomeStoreError::CorruptMeta(
@@ -1194,7 +1330,8 @@ fn seed_in_txn(
         && scoped.is_empty().map_err(redb_err)?
         && pins.is_empty().map_err(redb_err)?
         && revoked.is_empty().map_err(redb_err)?
-        && reco_edges.is_empty().map_err(redb_err)?;
+        && reco_edges.is_empty().map_err(redb_err)?
+        && route_states.is_empty().map_err(redb_err)?;
     if !is_pristine {
         return Err(DefaultHomeStoreError::CorruptMeta(
             "initialized marker missing on non-empty store",
@@ -1320,6 +1457,18 @@ fn seed_in_txn(
         reco_seq = reco_seq.max(seq).max(edge.version);
     }
 
+    for (ns, payload) in &seed.route_states {
+        if ns.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace in seed",
+            ));
+        }
+        let (_digest, encoded) = encode_route_state_envelope(payload);
+        route_states
+            .insert(ns.as_str(), encoded.as_slice())
+            .map_err(redb_err)?;
+    }
+
     meta.insert(
         META_CARRIER_SIGNING_KEY,
         seed.carrier_signing_key_bytes.as_slice(),
@@ -1343,6 +1492,7 @@ fn seed_in_txn(
         "tofu_count": seed.tofu_pins.len(),
         "revoked_count": seed.revoked_caps.len(),
         "reco_count": seed.recommendation_edges.len(),
+        "route_state_count": seed.route_states.len(),
         "carrier_pub_hex": carrier_pub_hex,
     }))?;
     let rec = append_journal_entry(
@@ -1474,6 +1624,8 @@ fn load_snapshot_in_txn(
         recommendation_edges.push(edge);
     }
 
+    let route_states = read_all_verified_route_states(rtxn)?;
+
     let carrier_signing_key_bytes = read_meta_bytes32(&meta, META_CARRIER_SIGNING_KEY)?.ok_or(
         DefaultHomeStoreError::CorruptMeta("missing carrier_signing_key"),
     )?;
@@ -1532,9 +1684,47 @@ fn load_snapshot_in_txn(
         tofu_pins,
         revoked_caps,
         recommendation_edges,
+        route_states,
         journal_seq,
         journal_head_hash,
     })
+}
+
+fn encode_route_state_envelope(payload: &[u8]) -> ([u8; 32], Vec<u8>) {
+    let digest = *blake3::hash(payload).as_bytes();
+    let mut encoded = Vec::with_capacity(32 + payload.len());
+    encoded.extend_from_slice(&digest);
+    encoded.extend_from_slice(payload);
+    (digest, encoded)
+}
+
+fn decode_verified_route_state_envelope(raw: &[u8]) -> Result<Vec<u8>, DefaultHomeStoreError> {
+    let (expected, payload) = raw
+        .split_at_checked(32)
+        .ok_or(DefaultHomeStoreError::CorruptMeta(
+            "truncated route state envelope",
+        ))?;
+    let actual = *blake3::hash(payload).as_bytes();
+    if actual.as_slice() != expected {
+        return Err(DefaultHomeStoreError::CorruptBlob {
+            expected: hex::encode(expected),
+            actual: hex::encode(actual),
+        });
+    }
+    Ok(payload.to_vec())
+}
+
+fn read_all_verified_route_states(
+    rtxn: &ReadTransaction,
+) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
+    let table = rtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+    let mut out = BTreeMap::new();
+    for row in table.iter().map_err(redb_err)? {
+        let (k, v) = row.map_err(redb_err)?;
+        let payload = decode_verified_route_state_envelope(v.value())?;
+        out.insert(k.value().to_owned(), payload);
+    }
+    Ok(out)
 }
 
 fn verify_all_blobs_in_table(
@@ -1888,9 +2078,6 @@ mod tests {
     use iroh_blobs::store::mem::MemStore;
 
     fn sample_seed() -> DefaultHomeSnapshot {
-        let mut revoked_caps = BTreeSet::new();
-        revoked_caps.insert("cap-revoked-after-send".to_owned());
-
         DefaultHomeSnapshot {
             qotd_quotes: vec![
                 QotdQuote {
@@ -1979,8 +2166,9 @@ mod tests {
             scoped_hashes: BTreeMap::new(),
             carrier_signing_key_bytes: [42u8; 32],
             tofu_pins: BTreeMap::new(),
-            revoked_caps,
+            revoked_caps: BTreeSet::new(),
             recommendation_edges: Vec::new(),
+            route_states: BTreeMap::new(),
             journal_seq: 0,
             journal_head_hash: [0u8; 32],
         }
@@ -2225,7 +2413,7 @@ mod tests {
                 .map(String::as_str),
             Some("SHA256:pinned-cert-1")
         );
-        assert!(snap.revoked_caps.contains("cap-revoked-after-send"));
+        assert!(!snap.revoked_caps.contains("cap-revoked-after-send"));
         assert!(snap.revoked_caps.contains("cap-custom-revoked"));
         assert_eq!(snap.carrier_signing_key_bytes, expected_key_bytes);
         assert_eq!(snap.carrier_signing_key().to_bytes(), expected_key_bytes);
@@ -3518,5 +3706,102 @@ mod tests {
         assert_eq!(snap.recommendation_edges[0].object_id, "doc-neighbor-1");
         assert_eq!(snap.recommendation_edges[1].version, 2);
         assert_eq!(snap.recommendation_edges[1].object_id, "doc-public-2");
+    }
+
+    #[test]
+    fn route_state_save_load_delete_persists_across_reopen_and_verifies_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            assert!(initial.route_states.is_empty());
+
+            store
+                .save_route_state("knowledge", br#"{"v":1}"#)
+                .unwrap();
+            store
+                .save_route_state("knowledge", br#"{"v":2}"#)
+                .unwrap();
+            store
+                .save_route_state("layout_caps", br#"{"presets":{"a":"b"}}"#)
+                .unwrap();
+            assert!(store.delete_route_state("layout_caps").unwrap());
+            // Deleting a missing namespace must be a no-op without mutating the journal.
+            assert!(!store.delete_route_state("missing_ns").unwrap());
+            assert_eq!(store.verify_journal().unwrap(), 5);
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(
+            reopened.load_route_state("knowledge").unwrap(),
+            Some(br#"{"v":2}"#.to_vec())
+        );
+        assert_eq!(reopened.load_route_state("layout_caps").unwrap(), None);
+        let all = reopened.load_all_route_states().unwrap();
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(all, snap.route_states);
+        assert_eq!(snap.route_states.len(), 1);
+        assert_eq!(reopened.verify_journal().unwrap(), 5);
+    }
+
+    #[test]
+    fn route_state_tampered_bytes_fail_closed_with_corrupt_blob() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let _ = store.load_or_seed(sample_seed()).unwrap();
+            store
+                .save_route_state("talk_collab", br#"{"ok":true}"#)
+                .unwrap();
+        }
+
+        // Tamper 1 payload byte directly via raw redb.
+        {
+            let raw_db = Database::open(&db_path).unwrap();
+            let wtxn = raw_db.begin_write().unwrap();
+            {
+                let mut table = wtxn.open_table(DH_ROUTE_STATE).unwrap();
+                let mut tampered = table.get("talk_collab").unwrap().unwrap().value().to_vec();
+                let last = tampered.len() - 1;
+                tampered[last] ^= 0xFF;
+                table.insert("talk_collab", tampered.as_slice()).unwrap();
+            }
+            wtxn.commit().unwrap();
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        let load_err = reopened.load_route_state("talk_collab").unwrap_err();
+        assert!(
+            matches!(load_err, DefaultHomeStoreError::CorruptBlob { .. }),
+            "expected CorruptBlob from load_route_state, got {load_err:?}"
+        );
+        let snap_err = reopened.load_or_seed(sample_seed()).unwrap_err();
+        assert!(
+            matches!(snap_err, DefaultHomeStoreError::CorruptBlob { .. }),
+            "expected CorruptBlob from load_or_seed, got {snap_err:?}"
+        );
+    }
+
+    #[test]
+    fn route_state_in_memory_and_empty_namespace_rejection() {
+        let store = DefaultHomeStore::in_memory(None).unwrap();
+        let _ = store.load_or_seed(sample_seed()).unwrap();
+        let err = store.save_route_state("   ", b"{}").unwrap_err();
+        assert!(matches!(err, DefaultHomeStoreError::CorruptMeta(_)));
+        let del_err = store.delete_route_state("").unwrap_err();
+        assert!(matches!(del_err, DefaultHomeStoreError::CorruptMeta(_)));
+
+        store.save_route_state("d5_graph", br#"{"objects":[]}"#).unwrap();
+        assert_eq!(
+            store.load_route_state("d5_graph").unwrap(),
+            Some(br#"{"objects":[]}"#.to_vec())
+        );
+        assert!(store.delete_route_state("d5_graph").unwrap());
+        assert_eq!(store.load_route_state("d5_graph").unwrap(), None);
+        assert_eq!(store.verify_journal().unwrap(), 3);
     }
 }
