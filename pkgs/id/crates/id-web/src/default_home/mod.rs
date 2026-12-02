@@ -4122,4 +4122,137 @@ mod tests {
             assert!(ids.contains(&"co-1"));
         }
     }
+
+    #[tokio::test]
+    async fn recommendations_enforce_unconditional_self_edge_exclusion_and_top1_cap_across_all_surfaces() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        // Ingest 1 self-edge + 4 normal public edges + 3 top1_pct public edges
+        let payload = json!({
+            "edges": [
+                { "subject_id": "self-doc-99", "object_id": "self-doc-99", "title": "Self Reco Leak", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 10, "score": 0.99 },
+                { "subject_id": "self-doc-99", "object_id": "n1", "title": "Normal One", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 12, "score": 0.80 },
+                { "subject_id": "self-doc-99", "object_id": "n2", "title": "Normal Two", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 12, "score": 0.75 },
+                { "subject_id": "self-doc-99", "object_id": "n3", "title": "Normal Three", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 12, "score": 0.70 },
+                { "subject_id": "self-doc-99", "object_id": "n4", "title": "Normal Four", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 12, "score": 0.65 },
+                { "subject_id": "self-doc-99", "object_id": "t1", "title": "Top1 First", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 50, "top1_pct": true, "score": 0.98 },
+                { "subject_id": "self-doc-99", "object_id": "t2", "title": "Top1 Second", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 50, "top1_pct": true, "score": 0.97 },
+                { "subject_id": "self-doc-99", "object_id": "t3", "title": "Top1 Third", "signal": "cooccur", "is_public": true, "age_hours": 1, "cohort_k": 50, "top1_pct": true, "score": 0.96 }
+            ]
+        });
+        let (s, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/recommendations/edges")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+
+        // 1. Unscoped GET /api/recommendations?viewer=outsider:
+        //    - self-doc-99 MUST be excluded from items, envelopes, and sidebar.recommendations
+        //    - top1_pct MUST be capped to 1/5 (<= 20%): t1 kept, t2 & t3 excluded across ALL outputs
+        for uri in [
+            "/api/recommendations?viewer=outsider",
+            "/api/recommendations?viewer=outsider&subject=self-doc-99",
+        ] {
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder().uri(uri).body(Body::empty()).unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "expected 200 for {uri}");
+            let res: Value = serde_json::from_slice(&b).unwrap();
+
+            let item_ids: Vec<&str> = res["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x["object_id"].as_str())
+                .collect();
+            assert_eq!(item_ids.len(), 5, "items len for {uri}");
+            assert!(!item_ids.contains(&"self-doc-99"), "self-edge in items for {uri}");
+            assert!(item_ids.contains(&"t1"), "highest-scored top1 missing in items for {uri}");
+            assert!(!item_ids.contains(&"t2"), "excess top1 t2 in items for {uri}");
+            assert!(!item_ids.contains(&"t3"), "excess top1 t3 in items for {uri}");
+            let top1_items = res["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|x| x["top1_pct"] == true)
+                .count();
+            assert_eq!(top1_items, 1, "top1 count in items for {uri}");
+
+            let env_ids: Vec<&str> = res["envelopes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x["object_id"].as_str())
+                .collect();
+            assert_eq!(env_ids.len(), 5, "envelopes len for {uri}");
+            assert!(!env_ids.contains(&"self-doc-99"), "self-edge in envelopes for {uri}");
+            assert!(env_ids.contains(&"t1"), "t1 missing in envelopes for {uri}");
+            assert!(!env_ids.contains(&"t2"), "excess top1 t2 in envelopes for {uri}");
+            assert!(!env_ids.contains(&"t3"), "excess top1 t3 in envelopes for {uri}");
+
+            // Monotonic ascending envelope version order preserved
+            let versions: Vec<u64> = res["envelopes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x["version"].as_u64())
+                .collect();
+            assert!(versions.windows(2).all(|w| w[0] < w[1]), "ascending versions for {uri}");
+
+            let sb_ids: Vec<&str> = res["sidebar"]["recommendations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x["object_id"].as_str())
+                .collect();
+            assert_eq!(sb_ids, env_ids, "sidebar.recommendations must match capped envelopes for {uri}");
+        }
+
+        // 2. GET /api/home/sidebar?viewer=outsider
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/home/sidebar?viewer=outsider")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let sb: Value = serde_json::from_slice(&b).unwrap();
+        let sb_rec_ids: Vec<&str> = sb["recommendations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["object_id"].as_str())
+            .collect();
+        assert_eq!(sb_rec_ids.len(), 5);
+        assert!(!sb_rec_ids.contains(&"self-doc-99"));
+        assert!(sb_rec_ids.contains(&"t1"));
+        assert!(!sb_rec_ids.contains(&"t2"));
+        assert!(!sb_rec_ids.contains(&"t3"));
+
+        // 3. SSR GET / (#region-discover)
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder().uri("/").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let html = String::from_utf8(b).unwrap();
+        for expected in ["data-reco-id=\"n1\"", "data-reco-id=\"n2\"", "data-reco-id=\"n3\"", "data-reco-id=\"n4\"", "data-reco-id=\"t1\""] {
+            assert!(html.contains(expected), "SSR GET / missing {expected}");
+        }
+        for forbidden in ["data-reco-id=\"self-doc-99\"", "data-reco-id=\"t2\"", "data-reco-id=\"t3\""] {
+            assert!(!html.contains(forbidden), "SSR GET / leaked {forbidden}");
+        }
+    }
 }

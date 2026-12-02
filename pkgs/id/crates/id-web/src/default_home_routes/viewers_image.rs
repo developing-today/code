@@ -873,7 +873,7 @@ fn decode_pnm_rgb(raw: &[u8]) -> Result<RgbGrid, &'static str> {
     }
     let scale = |v: u32| -> u8 { u8::try_from((v.min(maxval) * 255) / maxval).unwrap_or(255) };
 
-    let mut rgb = Vec::with_capacity(total_px * 3);
+    let mut rgb = Vec::with_capacity(total_px.min(65_536) * 3);
     match magic {
         "P6" | "P5" => {
             if pos >= raw.len() || !raw[pos].is_ascii_whitespace() {

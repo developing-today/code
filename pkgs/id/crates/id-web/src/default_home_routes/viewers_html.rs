@@ -447,9 +447,9 @@ fn parse_tag_attributes(input: &str, start: usize) -> (Vec<(String, String)>, bo
             break;
         }
         if bytes[i] == b'/' {
-            self_closing = true;
             i += 1;
             if i < bytes.len() && bytes[i] == b'>' {
+                self_closing = true;
                 i += 1;
                 break;
             }

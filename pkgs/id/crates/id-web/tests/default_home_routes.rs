@@ -678,6 +678,31 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert!(j_san["stripped_attrs"].as_u64().unwrap() >= 2);
     assert!(j_san["neutralized_urls"].as_u64().unwrap() >= 4);
 
+    // WHATWG HTML5 slash-before-attribute tokenization: `<script/x>alert(1)</script>` must
+    // enter rawtext drop mode and emit "" (zero "alert(1)" text), while void tags `<br/>`
+    // and `<img src="/a.png" alt="ok"/>` remain valid.
+    let (s, j_slash, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": "<script/x>alert(1)</script>" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_slash["ok"], true);
+    assert_eq!(j_slash["sanitized_html"], "");
+
+    let (s, j_void, _) = post_json(
+        &router,
+        "/api/html-viewer/sanitize",
+        json!({ "html": "<p>Line<br/><img src=\"/a.png\" alt=\"ok\"/></p>" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        j_void["sanitized_html"],
+        "<p>Line<br><img src=\"/a.png\" alt=\"ok\"></p>"
+    );
+
     // Hermetic WASM fixture (#18697): the real `<app>-web.wasm` modules are
     // Roc build artifacts (gitignored — see `apps/<app>/web/build.sh`), so a
     // fresh checkout has none on disk and the disk-delivery route below
@@ -2399,4 +2424,75 @@ async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["restored"][0]["effective_policy"], "private");
+}
+
+#[tokio::test]
+async fn recommendations_drop_self_edges_and_cap_top1_consistently_across_all_surfaces() {
+    let (router, _dir) = make_router().await;
+
+    let (s, _, _) = post_json(
+        &router,
+        "/api/recommendations/edges",
+        json!({
+            "edges": [
+                { "subject_id": "self-doc-99", "object_id": "self-doc-99", "title": "Self Leak", "is_public": true, "score": 0.99 },
+                { "subject_id": "self-doc-99", "object_id": "norm-1", "title": "Norm 1", "is_public": true, "score": 0.85 },
+                { "subject_id": "self-doc-99", "object_id": "norm-2", "title": "Norm 2", "is_public": true, "score": 0.80 },
+                { "subject_id": "self-doc-99", "object_id": "norm-3", "title": "Norm 3", "is_public": true, "score": 0.75 },
+                { "subject_id": "self-doc-99", "object_id": "norm-4", "title": "Norm 4", "is_public": true, "score": 0.70 },
+                { "subject_id": "self-doc-99", "object_id": "top1-a", "title": "Top1 A", "is_public": true, "top1_pct": true, "score": 0.98 },
+                { "subject_id": "self-doc-99", "object_id": "top1-b", "title": "Top1 B", "is_public": true, "top1_pct": true, "score": 0.96 },
+                { "subject_id": "self-doc-99", "object_id": "top1-c", "title": "Top1 C", "is_public": true, "top1_pct": true, "score": 0.94 }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    // Unscoped /api/recommendations?viewer=outsider
+    let (s, _, b) = get_req(&router, "/api/recommendations?viewer=outsider").await;
+    assert_eq!(s, StatusCode::OK);
+    let rec: Value = serde_json::from_slice(&b).unwrap();
+    let item_ids: Vec<&str> = rec["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["object_id"].as_str())
+        .collect();
+    let env_ids: Vec<&str> = rec["envelopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["object_id"].as_str())
+        .collect();
+    assert_eq!(item_ids.len(), 5);
+    assert_eq!(env_ids.len(), 5);
+    for forbidden in ["self-doc-99", "top1-b", "top1-c"] {
+        assert!(!item_ids.contains(&forbidden), "items leaked {forbidden}");
+        assert!(!env_ids.contains(&forbidden), "envelopes leaked {forbidden}");
+    }
+    assert!(item_ids.contains(&"top1-a"));
+    assert!(env_ids.contains(&"top1-a"));
+
+    // /api/home/sidebar?viewer=outsider
+    let (s, _, b) = get_req(&router, "/api/home/sidebar?viewer=outsider").await;
+    assert_eq!(s, StatusCode::OK);
+    let sb: Value = serde_json::from_slice(&b).unwrap();
+    let sb_ids: Vec<&str> = sb["recommendations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["object_id"].as_str())
+        .collect();
+    assert_eq!(sb_ids, env_ids);
+
+    // SSR GET / (#region-discover)
+    let (s, _, b) = get_req(&router, "/").await;
+    assert_eq!(s, StatusCode::OK);
+    let home_html = String::from_utf8(b).unwrap();
+    assert!(home_html.contains("data-reco-id=\"top1-a\""));
+    assert!(home_html.contains("data-reco-id=\"norm-1\""));
+    assert!(!home_html.contains("data-reco-id=\"self-doc-99\""));
+    assert!(!home_html.contains("data-reco-id=\"top1-b\""));
+    assert!(!home_html.contains("data-reco-id=\"top1-c\""));
 }
