@@ -34,6 +34,6 @@ jq -e '
 ' <<<"$timer" >/dev/null
 grep -Fq '`pm-stack-follow-main.timer`' "$repo_root/doc/fleet-schedule-registry.md"
 grep -Fq '04:00–06:00 America/Chicago' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Fq 'active local interactive session' "$repo_root/doc/fleet-schedule-registry.md"
+grep -Fq 'active interactive session' "$repo_root/doc/fleet-schedule-registry.md"
 
 echo "PM follow-main timer NixOS evaluation passed."
