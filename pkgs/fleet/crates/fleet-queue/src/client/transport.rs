@@ -408,10 +408,10 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 
 /// The verbs the hosted door serves: a mirror of QUEUE_VERBS in
 /// pkgs/fleet/hosted-worker/src/queue.ts. Anything else the native
-/// broker serves (the /claim-flow composite, the sweep and
-/// merge-intent stacks) has no hosted counterpart and is refused
-/// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
+/// broker serves (the /claim-flow composite, the sweep) has no
+/// hosted counterpart and is refused here by name rather than
+/// sent to a door 404.
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 57] = [
     "validate",
     "enqueue",
     "claim",
@@ -490,6 +490,13 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
     "actions-exec-extend-request",
     "actions-exec-extend-decide",
     "actions-exec-close",
+    // #18276: the merge-intent stack family; the door serves all
+    // four verbs over the merge_intents rows its store models
+    // (slice of #18230).
+    "stack-record",
+    "stack-list",
+    "stack-transition",
+    "stack-restack",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
