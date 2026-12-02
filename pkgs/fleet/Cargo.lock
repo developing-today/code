@@ -1442,6 +1442,7 @@ dependencies = [
  "sha2",
  "tiny_http",
  "ureq",
+ "x509-parser",
 ]
 
 [[package]]

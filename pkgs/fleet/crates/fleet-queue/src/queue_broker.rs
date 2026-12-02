@@ -1738,8 +1738,16 @@ fn sha256_identity(bytes: &[u8]) -> String {
     hex_identity(&Sha256::digest(bytes))
 }
 
-fn phase2_pairing_log_line(request: &crate::uds_http::HttpRequest) -> Option<String> {
-    if request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+fn phase2_pairing_log_line(
+    request: &crate::uds_http::HttpRequest,
+    enabled: bool,
+    precheck: &str,
+) -> Option<String> {
+    let path = request.target.split('?').next().unwrap_or("");
+    if !enabled
+        || request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls
+        || (request.method == "GET" && path == "/healthz")
+    {
         return None;
     }
     let cert_identity = request
@@ -1753,12 +1761,12 @@ fn phase2_pairing_log_line(request: &crate::uds_http::HttpRequest) -> Option<Str
         .map(|token| sha256_identity(token.as_bytes()))
         .unwrap_or_else(|| "missing".to_string());
     Some(format!(
-        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity}"
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
     ))
 }
 
-fn log_phase2_pairing(request: &crate::uds_http::HttpRequest) {
-    if let Some(line) = phase2_pairing_log_line(request) {
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
+    if let Some(line) = phase2_pairing_log_line(request, enabled, precheck) {
         let _ = crate::log::info("queue-broker", &line);
     }
 }
@@ -2063,7 +2071,6 @@ pub fn run() -> i32 {
                 crate::uds_http::serve_with_precheck(
                     listener,
                     move |head| {
-                        log_phase2_pairing(head);
                         // #6515: same pre-body gate as the TCP loop.
                         let content_length = head
                             .header("Content-Length")
@@ -2135,28 +2142,28 @@ pub fn run() -> i32 {
             "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
         );
     }
-    if broker_tls
-        .as_ref()
-        .is_some_and(|server| server.client_auth_optional())
-    {
-        crate::log::info(
-            "queue-broker",
-            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
-        );
-    }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        log_phase2_pairing(head);
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -2220,10 +2227,19 @@ mod tests {
                 client_cert_fingerprint: Some(fingerprint),
             },
         };
-        let line = phase2_pairing_log_line(&request).unwrap();
-        assert!(line.contains(&sha256_identity(&fingerprint)));
+        let line = phase2_pairing_log_line(&request, true, "passed").unwrap();
+        assert!(line.contains(&hex_identity(&fingerprint)));
         assert!(line.contains(&sha256_identity(token.as_bytes())));
+        assert!(line.contains("precheck=passed"));
         assert!(!line.contains(token));
+        assert_eq!(phase2_pairing_log_line(&request, false, "passed"), None);
+
+        let health = crate::uds_http::HttpRequest {
+            method: "GET".into(),
+            target: "/healthz".into(),
+            ..request.clone()
+        };
+        assert_eq!(phase2_pairing_log_line(&health, true, "passed"), None);
 
         let plaintext = crate::uds_http::HttpRequest {
             transport: crate::uds_http::RequestTransport {
@@ -2233,7 +2249,7 @@ mod tests {
             },
             ..request
         };
-        assert_eq!(phase2_pairing_log_line(&plaintext), None);
+        assert_eq!(phase2_pairing_log_line(&plaintext, true, "passed"), None);
     }
 
     // Oracle (#14716 acceptance, criterion 1): the overlay is

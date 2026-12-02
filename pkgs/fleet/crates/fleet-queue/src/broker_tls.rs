@@ -361,8 +361,61 @@ mod server {
                 );
                 return None;
             }
+            if let Some(peer_certs) = tls.conn.peer_certificates() {
+                if let Some(leaf) = peer_certs.first()
+                    && !is_broker_client_leaf(leaf.as_ref())
+                {
+                    crate::log::info(
+                        "queue-broker",
+                        "TLS accept: verified client certificate does not satisfy the broker-client profile",
+                    );
+                    return None;
+                }
+            }
             Some(BrokerStream::Tls(Box::new(tls)))
         }
+    }
+
+    /// The trust verifier checks the chain and clientAuth EKU. The
+    /// profile-specific SAN rule is separate: a broker-client leaf must
+    /// name an internal component and at least one tailnet address.
+    fn is_broker_client_leaf(der: &[u8]) -> bool {
+        use x509_parser::extensions::{GeneralName, ParsedExtension};
+
+        let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
+            return false;
+        };
+        let Some(san) = cert
+            .tbs_certificate
+            .extensions()
+            .iter()
+            .find_map(|extension| match extension.parsed_extension() {
+                ParsedExtension::SubjectAlternativeName(san) => Some(san),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        let mut dns_names = Vec::new();
+        let mut ip_addresses = Vec::new();
+        for name in &san.general_names {
+            match name {
+                GeneralName::DNSName(name) => dns_names.push(name.to_owned()),
+                GeneralName::IPAddress(bytes) => match bytes.len() {
+                    4 => ip_addresses.push(std::net::IpAddr::from([
+                        bytes[0], bytes[1], bytes[2], bytes[3],
+                    ])),
+                    16 => {
+                        let octets: [u8; 16] = bytes.try_into().expect("length checked");
+                        ip_addresses.push(std::net::IpAddr::from(octets));
+                    }
+                    _ => return false,
+                },
+                _ => {}
+            }
+        }
+        fleet_cert::profile::check_broker_sans("broker-client", None, &dns_names, &ip_addresses)
+            .is_ok()
     }
 }
 
@@ -374,7 +427,7 @@ mod client {
     use rustls::ClientConfig;
     use rustls::StreamOwned;
     use rustls::client::ClientConnection;
-    use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
     use std::net::TcpStream;
     use std::path::Path;
     use std::sync::Arc;
@@ -412,6 +465,20 @@ mod client {
             match self {
                 Self::QueueBroker => "REPO_QUEUE_TLS_TRUST_STORE",
                 Self::SecretsBroker => "SECRETS_BROKER_TLS_TRUST_STORE",
+            }
+        }
+
+        fn client_cert_var(self) -> &'static str {
+            match self {
+                Self::QueueBroker => "REPO_QUEUE_TLS_CLIENT_CERT_FILE",
+                Self::SecretsBroker => "SECRETS_BROKER_TLS_CLIENT_CERT_FILE",
+            }
+        }
+
+        fn client_key_var(self) -> &'static str {
+            match self {
+                Self::QueueBroker => "REPO_QUEUE_TLS_CLIENT_KEY_FILE",
+                Self::SecretsBroker => "SECRETS_BROKER_TLS_CLIENT_KEY_FILE",
             }
         }
     }
@@ -496,10 +563,11 @@ mod client {
         /// or enables it), wins over the leg's trust-store
         /// variable, which wins over the Phase 0 default.
         pub fn from_env_for(leg: BrokerTlsLeg) -> Result<Self, String> {
+            let client_identity = Self::client_identity_from_env(leg)?;
             if let Ok(v) = std::env::var(leg.break_glass_var()) {
                 let v = v.trim();
                 if v == leg.display() {
-                    return Ok(Self::break_glass_for(leg));
+                    return Self::break_glass_with_identity(leg, client_identity.as_deref());
                 }
                 if !v.is_empty() {
                     return Err(format!(
@@ -512,10 +580,63 @@ mod client {
             }
             if let Ok(store) = std::env::var(leg.trust_store_var()) {
                 if !store.trim().is_empty() {
-                    return Self::validate_from_store_for(Path::new(store.trim()), leg);
+                    return Self::validate_from_store_with_identity_for(
+                        Path::new(store.trim()),
+                        leg,
+                        client_identity.as_deref(),
+                    );
                 }
             }
+            if client_identity.is_some() {
+                return Err(format!(
+                    "{} and {} require {} or the named TLS break-glass setting",
+                    leg.client_cert_var(),
+                    leg.client_key_var(),
+                    leg.trust_store_var()
+                ));
+            }
             Ok(Self::Plain)
+        }
+
+        fn client_identity_from_env(
+            leg: BrokerTlsLeg,
+        ) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
+            let cert = std::env::var(leg.client_cert_var())
+                .ok()
+                .filter(|value| !value.trim().is_empty());
+            let key = std::env::var(leg.client_key_var())
+                .ok()
+                .filter(|value| !value.trim().is_empty());
+            match (cert, key) {
+                (None, None) => Ok(None),
+                (Some(cert), Some(key)) => {
+                    let cert_pem = std::fs::read(cert.trim()).map_err(|error| {
+                        format!(
+                            "{} {}: cannot read: {error}",
+                            leg.client_cert_var(),
+                            cert.trim()
+                        )
+                    })?;
+                    let key_pem = std::fs::read(key.trim()).map_err(|error| {
+                        format!(
+                            "{} {}: cannot read: {error}",
+                            leg.client_key_var(),
+                            key.trim()
+                        )
+                    })?;
+                    Ok(Some((cert_pem, key_pem)))
+                }
+                (Some(_), None) => Err(format!(
+                    "{} is set but {}; broker client identity needs the leaf chain and key together",
+                    leg.client_cert_var(),
+                    leg.client_key_var()
+                )),
+                (None, Some(_)) => Err(format!(
+                    "{} is set but {}; broker client identity needs the leaf chain and key together",
+                    leg.client_key_var(),
+                    leg.client_cert_var()
+                )),
+            }
         }
 
         /// Validate against the active anchors of the BT-2
@@ -531,6 +652,25 @@ mod client {
         /// against its recorded content hash on every read and
         /// fails closed on drift).
         pub fn validate_from_store_for(store: &Path, leg: BrokerTlsLeg) -> Result<Self, String> {
+            Self::validate_from_store_with_identity_for(store, leg, None)
+        }
+
+        /// Validate the broker certificate and optionally present a
+        /// machine-local broker-client leaf on the same TLS connection.
+        pub fn validate_from_store_with_client_identity(
+            store: &Path,
+            leg: BrokerTlsLeg,
+            cert_chain_pem: &[u8],
+            key_pem: &[u8],
+        ) -> Result<Self, String> {
+            Self::validate_from_store_with_identity_for(store, leg, Some((cert_chain_pem, key_pem)))
+        }
+
+        fn validate_from_store_with_identity_for(
+            store: &Path,
+            leg: BrokerTlsLeg,
+            identity: Option<(&[u8], &[u8])>,
+        ) -> Result<Self, String> {
             let (bundle, anchors_pem) =
                 active_anchors(store, TrustSelection::Classical).map_err(|e| {
                     format!("{} TLS trust store {}: {e}", leg.display(), store.display())
@@ -560,11 +700,28 @@ mod client {
                 ));
             }
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = ClientConfig::builder_with_provider(provider)
+            let builder = ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .map_err(|e| format!("TLS protocol versions: {e}"))?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+                .with_root_certificates(roots);
+            let config = if let Some((cert_chain_pem, key_pem)) = identity {
+                let certs = CertificateDer::pem_slice_iter(cert_chain_pem)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| {
+                        format!("cannot parse broker-client certificate PEM: {error}")
+                    })?;
+                if certs.is_empty() {
+                    return Err("broker-client certificate chain is empty".into());
+                }
+                let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|error| {
+                    format!("cannot parse broker-client private key PEM: {error}")
+                })?;
+                builder.with_client_auth_cert(certs, key).map_err(|error| {
+                    format!("broker-client certificate and key do not match: {error}")
+                })?
+            } else {
+                builder.with_no_client_auth()
+            };
             Ok(Self::Validate {
                 config: Arc::new(config),
                 bundle,
@@ -581,17 +738,41 @@ mod client {
         /// The break-glass posture for one leg: encrypt,
         /// validate nothing.
         pub fn break_glass_for(leg: BrokerTlsLeg) -> Self {
+            Self::break_glass_with_identity(leg, None).expect("no client identity cannot fail")
+        }
+
+        fn break_glass_with_identity(
+            leg: BrokerTlsLeg,
+            identity: Option<(&[u8], &[u8])>,
+        ) -> Result<Self, String> {
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = ClientConfig::builder_with_provider(provider)
+            let builder = ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
-                .expect("rustls default protocol versions")
+                .map_err(|error| format!("TLS protocol versions: {error}"))?
                 .dangerous()
-                .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCert))
-                .with_no_client_auth();
-            Self::BreakGlass {
+                .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCert));
+            let config = if let Some((cert_chain_pem, key_pem)) = identity {
+                let certs = CertificateDer::pem_slice_iter(cert_chain_pem)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| {
+                        format!("cannot parse broker-client certificate PEM: {error}")
+                    })?;
+                if certs.is_empty() {
+                    return Err("broker-client certificate chain is empty".into());
+                }
+                let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|error| {
+                    format!("cannot parse broker-client private key PEM: {error}")
+                })?;
+                builder.with_client_auth_cert(certs, key).map_err(|error| {
+                    format!("broker-client certificate and key do not match: {error}")
+                })?
+            } else {
+                builder.with_no_client_auth()
+            };
+            Ok(Self::BreakGlass {
                 config: Arc::new(config),
                 leg,
-            }
+            })
         }
 
         /// The acknowledged trust-bundle stamp this posture
@@ -965,7 +1146,7 @@ mod tests {
         Ok(String::from_utf8_lossy(&raw).to_string())
     }
 
-    fn client_identity_material() -> (Vec<CertificateDer<'static>>, String, Vec<u8>, [u8; 32]) {
+    fn client_identity_material() -> (Vec<u8>, String, Vec<u8>, [u8; 32]) {
         let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut ca_params =
             CertificateParams::new(vec!["broker-client-issuer.internal".into()]).unwrap();
@@ -983,57 +1164,14 @@ mod tests {
             .push(rcgen::SanType::IpAddress("100.99.113.104".parse().unwrap()));
         let client_cert = client_params.signed_by(&client_key, &issuer).unwrap();
         let fingerprint = Sha256::digest(client_cert.der().as_ref()).into();
-        let chain = vec![client_cert.der().clone(), ca_cert.der().clone()];
+        let mut chain_pem = client_cert.pem().into_bytes();
+        chain_pem.extend(ca_cert.pem().as_bytes());
         (
-            chain,
+            chain_pem,
             client_key.serialize_pem(),
             ca_cert.pem().into_bytes(),
             fingerprint,
         )
-    }
-
-    fn client_config_with_identity(
-        estate: &Estate,
-        chain: Vec<CertificateDer<'static>>,
-        key_pem: &str,
-    ) -> Arc<ClientConfig> {
-        let (_, anchors_pem) = active_anchors(&estate.store, TrustSelection::Classical).unwrap();
-        let mut roots = RootCertStore::empty();
-        for cert in CertificateDer::pem_slice_iter(&anchors_pem) {
-            roots.add(cert.unwrap()).unwrap();
-        }
-        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
-        Arc::new(
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_root_certificates(roots)
-                .with_client_auth_cert(chain, key)
-                .unwrap(),
-        )
-    }
-
-    fn roundtrip_with_client_config(
-        addr: std::net::SocketAddr,
-        config: Arc<ClientConfig>,
-        token: &str,
-    ) -> String {
-        let stream = TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
-        let name = ServerName::try_from("queue-broker.internal".to_string()).unwrap();
-        let conn = ClientConnection::new(config, name).unwrap();
-        let mut stream = StreamOwned::new(conn, stream);
-        let body = b"{}";
-        write!(stream, "POST /test HTTP/1.1\r\nHost: queue-broker.internal\r\nX-Agent-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
-        stream.write_all(body).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
     }
 
     #[test]
@@ -1093,8 +1231,26 @@ mod tests {
         // certificate without the required token is refused.
         let tmp = TempDir::new("phase2-client-identity");
         let estate = build_estate(&tmp, "server", "Test Org A LLC");
-        let (client_chain, client_key, client_roots, expected_fingerprint) =
+        let (client_chain_pem, client_key, client_roots, expected_fingerprint) =
             client_identity_material();
+        let client_leaf = CertificateDer::pem_slice_iter(&client_chain_pem)
+            .next()
+            .unwrap()
+            .unwrap();
+        assert!(super::server::is_broker_client_leaf(client_leaf.as_ref()));
+
+        // Oracle: an otherwise clientAuth-capable certificate lacking the
+        // broker profile's tailnet IP SAN is not recorded as broker-client.
+        let generic_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut generic_params =
+            CertificateParams::new(vec!["generic-client.internal".into()]).unwrap();
+        generic_params.is_ca = IsCa::ExplicitNoCa;
+        generic_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let generic = generic_params.self_signed(&generic_key).unwrap();
+        assert!(!super::server::is_broker_client_leaf(
+            generic.der().as_ref()
+        ));
+
         let (tx, rx) = std::sync::mpsc::channel();
         let addr = serve_estate_observing_transport(&estate, Some(&client_roots), tx);
 
@@ -1108,9 +1264,15 @@ mod tests {
             .expect("handler observes the anonymous TLS request");
         assert_eq!(anonymous_transport.client_cert_fingerprint, None);
 
-        let config = client_config_with_identity(&estate, client_chain, &client_key);
+        let config = BrokerTlsClient::validate_from_store_with_client_identity(
+            &estate.store,
+            BrokerTlsLeg::QueueBroker,
+            &client_chain_pem,
+            client_key.as_bytes(),
+        )
+        .unwrap();
 
-        let accepted = roundtrip_with_client_config(addr, Arc::clone(&config), TOKEN);
+        let accepted = roundtrip(addr, &config, TOKEN).unwrap();
         assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
         let (transport, _) = rx
             .recv_timeout(Duration::from_secs(5))
@@ -1120,7 +1282,7 @@ mod tests {
             Some(expected_fingerprint)
         );
 
-        let refused = roundtrip_with_client_config(addr, config, "wrong-token");
+        let refused = roundtrip(addr, &config, "wrong-token").unwrap();
         assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
     }
 
