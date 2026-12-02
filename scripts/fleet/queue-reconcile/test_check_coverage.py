@@ -1133,6 +1133,42 @@ class VerdictCoverageTest(unittest.TestCase):
             "still_blocked",
         )
 
+    def test_verdict_value_stops_at_the_next_header_field(self):
+        # The verdict value ends at a following `key=` field, the same
+        # rule as lane_guard: `verdict=tracker resume=...` reads as
+        # `tracker`, and `verdict=none resume=...` stays a non-verdict
+        # instead of becoming `none_resume`.
+        def note(verdict):
+            return [
+                {
+                    "body": (
+                        "<!-- agent-note:v1 agent=claude lane=7 state=triaged "
+                        f"verdict={verdict} resume=dependency_closed:9458 -->"
+                    ),
+                    "user": {"type": "User"},
+                }
+            ]
+
+        self.assertEqual(
+            check_coverage.verdict_from_comments(note("tracker"))["verdict"],
+            "tracker",
+        )
+        self.assertEqual(
+            check_coverage.verdict_from_comments(note("still blocked"))["verdict"],
+            "still_blocked",
+        )
+        found = check_coverage.verdict_from_comments(note("none"))
+        self.assertEqual(found["verdict"], "none")
+        self.assertIsNone(
+            check_coverage.verdict_coverage(
+                {
+                    "labels": [{"name": "effort/l"}],
+                    "verdict": found["verdict"],
+                    "resume_condition": found["resume_condition"],
+                }
+            )
+        )
+
     def test_draft_and_young_prs_get_nothing(self):
         pulls = [
             ready_pr(951, "2026-11-01T00:00:00Z", draft=True),  # old but draft
