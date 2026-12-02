@@ -5346,6 +5346,7 @@ dependencies = [
  "anyhow",
  "bevy",
  "id",
+ "id-core",
  "id-worlds",
  "iroh",
  "iroh-blobs",
