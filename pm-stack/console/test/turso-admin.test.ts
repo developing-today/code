@@ -141,7 +141,6 @@ test("the organisation token comes from the scoped Fleet OIDC lookup", () => {
     [
       `.github/workflows/${TURSO_ADMIN_WORKFLOW}`,
       "pm-stack/console/src/turso-admin.ts",
-      "pm-stack/console/test/turso-admin.test.ts",
     ].sort(),
   );
   // The console names it (documentation of the split) but never reads a secret value.

@@ -29,7 +29,7 @@ function isTursoOperation(value: unknown): value is TursoOperation {
 const DATABASE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 const EXPIRY = /^([0-9]+[dwmy]|never)$/;
-const FORBIDDEN_SECRET_NAMES = new Set([TURSO_ORG_TOKEN_SECRET, "REPO_AUTOMATION_TOKEN"]);
+const FORBIDDEN_SECRET_NAMES = new Set([TURSO_ORG_TOKEN_SECRET, "TURSO_PLATFORM_API_TOKEN", "REPO_AUTOMATION_TOKEN"]);
 
 function validSecretName(value: string): boolean {
   return (
