@@ -2924,4 +2924,93 @@ async fn c4b2_pdf_parse_content_roundtrip_and_escapes() {
     assert_eq!(bad_j["error"], "corrupt_pdf");
 }
 
+#[tokio::test]
+async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
+    let (router, _dir) = make_router().await;
+
+    // 1. Allowlisted roc-web-wasm browser host assets return 200 with exact headers
+    for (file, expected_ct, needle) in [
+        ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
+        ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
+        ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+        ("styles.css", "text/css; charset=utf-8", ":root"),
+    ] {
+        let (status, headers, body) = get_req(&router, &format!("/static/roc-web-wasm/{file}")).await;
+        assert_eq!(status, StatusCode::OK, "expected 200 for {file}");
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_ct)
+        );
+        assert_eq!(
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains(needle), "expected {needle} in {file}");
+        if file == "embed.mjs" {
+            assert!(text.contains("data-app"));
+            assert!(text.contains("data-mode"));
+        }
+    }
+
+    // 2. Non-allowlisted / traversal paths return 404 with nosniff
+    for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+        let (status, headers, _) = get_req(&router, &format!("/static/roc-web-wasm/{rejected}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "expected 404 for {rejected}");
+        assert_eq!(
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+    }
+
+    // 3. /embed/tic-tac-toe references /static/roc-web-wasm/embed.mjs and /static/tic-tac-toe-web.wasm
+    let (embed_s, _, embed_body) = get_req(&router, "/embed/tic-tac-toe").await;
+    assert_eq!(embed_s, StatusCode::OK);
+    let embed_html = String::from_utf8(embed_body).unwrap();
+    assert!(embed_html.contains("src=\"/static/roc-web-wasm/embed.mjs\""));
+    assert!(embed_html.contains("data-app=\"tic-tac-toe\""));
+    assert!(embed_html.contains("data-slot=\"main\""));
+    assert!(embed_html.contains("data-mode=\"embed\""));
+    assert!(embed_html.contains("src=\"/static/tic-tac-toe-web.wasm\""));
+
+    // 4. Scoped FS listing excludes .archive.N files symmetrically with /api/files/read 403
+    let scoped = tempfile::tempdir().unwrap();
+    std::fs::write(scoped.path().join("notes.md"), "visible note").unwrap();
+    std::fs::write(scoped.path().join("notes.md.archive.1"), "archived secret").unwrap();
+    let (scoped_router, _dir2) = make_router_with_scoped_fs(scoped.path().to_path_buf()).await;
+
+    let (list_s, _, list_body) =
+        get_req(&scoped_router, "/api/files/list?grant=client.file.read").await;
+    assert_eq!(list_s, StatusCode::OK);
+    let list_json: Value = serde_json::from_slice(&list_body).unwrap();
+    let local_names: Vec<&str> = list_json["localFiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(local_names.contains(&"notes.md"));
+    assert!(!local_names.contains(&"notes.md.archive.1"));
+
+    let (read_s, _, _) = get_req(
+        &scoped_router,
+        "/api/files/read?path=notes.md.archive.1&grant=client.file.read",
+    )
+    .await;
+    assert_eq!(read_s, StatusCode::FORBIDDEN);
+}
+
+
 

@@ -562,6 +562,53 @@ async fn embed_app_get(Path(app): Path<String>) -> impl IntoResponse {
     Html(lowered)
 }
 
+/// Serve strictly allowlisted `roc-web-wasm` browser host assets embedded at compile time
+/// for `<roc-wasm-app>` pages (`/embed/{app}` and semantic HTML embed slots).
+pub async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
+    const EMBED_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/embed.mjs"
+    ));
+    const RUNTIME_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/runtime.mjs"
+    ));
+    const RENDERER_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/renderer.mjs"
+    ));
+    const STYLES_CSS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/styles.css"
+    ));
+
+    let (content_type, body) = match file.as_str() {
+        "embed.mjs" => ("text/javascript; charset=utf-8", EMBED_MJS),
+        "runtime.mjs" => ("text/javascript; charset=utf-8", RUNTIME_MJS),
+        "renderer.mjs" => ("text/javascript; charset=utf-8", RENDERER_MJS),
+        "styles.css" => ("text/css; charset=utf-8", STYLES_CSS),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
+                "not found",
+            )
+                .into_response();
+        }
+    };
+
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 fn render_compat_gopher_html(app: &str, selector: &str) -> String {
     let doc = build_app_semantic_doc(app, Some(selector));
     let raw_menu = lower_semantic_gopher(
@@ -798,6 +845,9 @@ async fn api_files_list(
                     .collect();
                 names.sort();
                 for name in names {
+                    if is_archive_suffix(&name) {
+                        continue;
+                    }
                     let full = root_real.join(&name);
                     let Ok(cand_real) = std::fs::canonicalize(&full) else {
                         continue;
@@ -960,6 +1010,10 @@ pub(super) fn router() -> Router<AppState> {
         .route("/scope/{scope}/file/{alias}", get(scope_file_get))
         .route("/native/{app}", get(native_app_get).post(native_app_post))
         .route("/embed/{app}", get(embed_app_get))
+        .route(
+            "/static/roc-web-wasm/{file}",
+            get(static_roc_web_wasm_handler),
+        )
         .route("/compat/gopher/{app}/", get(compat_gopher_root_handler))
         .route(
             "/compat/gopher/{app}/{*selector}",

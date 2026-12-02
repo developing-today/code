@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use axum::Router;
 use axum::extract::{Form, Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use id_core::world_presentation::{
@@ -196,12 +196,17 @@ impl HtmlPlatformState {
     }
 }
 
-/// Build an Axum [`Router`] serving registered apps natively at `/native/{app}`
+/// Build an Axum [`Router`] serving registered apps natively at `/native/{app}`,
+/// allowlisted `roc-web-wasm` embed assets at `/static/roc-web-wasm/{file}`,
 /// and an index page at `/`.
 pub fn html_platform_router(state: HtmlPlatformState) -> Router {
     Router::new()
         .route("/", get(index_handler))
         .route("/native/{app}", get(get_app_handler).post(post_app_handler))
+        .route(
+            "/static/roc-web-wasm/{file}",
+            get(static_roc_web_wasm_handler),
+        )
         .with_state(state)
 }
 
@@ -283,6 +288,53 @@ async fn post_app_handler(
     let raw = driver.handle_input(&payload);
     let route = format!("/native/{app_id}");
     Html(render_view_to_html(&app_id, &raw, &route)).into_response()
+}
+
+/// Serve strictly allowlisted `roc-web-wasm` browser host assets embedded at compile time
+/// for semantic HTML documents containing `<embed-slot kind="wasm">`.
+async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
+    const EMBED_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/embed.mjs"
+    ));
+    const RUNTIME_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/runtime.mjs"
+    ));
+    const RENDERER_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/renderer.mjs"
+    ));
+    const STYLES_CSS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/styles.css"
+    ));
+
+    let (content_type, body) = match file.as_str() {
+        "embed.mjs" => ("text/javascript; charset=utf-8", EMBED_MJS),
+        "runtime.mjs" => ("text/javascript; charset=utf-8", RUNTIME_MJS),
+        "renderer.mjs" => ("text/javascript; charset=utf-8", RENDERER_MJS),
+        "styles.css" => ("text/css; charset=utf-8", STYLES_CSS),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
+                "not found",
+            )
+                .into_response();
+        }
+    };
+
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -453,5 +505,77 @@ mod tests {
         }
 
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn serves_allowlisted_roc_web_wasm_assets_and_rejects_unknown_files() {
+        let app = html_platform_router(HtmlPlatformState::new());
+
+        for (file, expected_ct, needle) in [
+            ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
+            ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
+            ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+            ("styles.css", "text/css; charset=utf-8", ":root"),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/static/roc-web-wasm/{file}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {file}");
+            assert_eq!(
+                resp.headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok()),
+                Some(expected_ct)
+            );
+            assert_eq!(
+                resp.headers()
+                    .get(header::X_CONTENT_TYPE_OPTIONS)
+                    .and_then(|v| v.to_str().ok()),
+                Some("nosniff")
+            );
+            assert_eq!(
+                resp.headers()
+                    .get(header::CACHE_CONTROL)
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-cache")
+            );
+            let body = String::from_utf8(
+                to_bytes(resp.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap();
+            assert!(body.contains(needle), "expected {needle} in {file}");
+        }
+
+        for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/static/roc-web-wasm/{rejected}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {rejected}"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get(header::X_CONTENT_TYPE_OPTIONS)
+                    .and_then(|v| v.to_str().ok()),
+                Some("nosniff")
+            );
+        }
     }
 }
