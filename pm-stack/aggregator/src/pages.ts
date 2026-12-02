@@ -246,6 +246,16 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "ask",
+    title: "Ask",
+    route: "/ask",
+    api: "/api/ask.json",
+    blurb:
+      "The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "program",
     title: "Program status",
     route: "/program",
