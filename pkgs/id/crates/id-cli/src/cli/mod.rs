@@ -529,6 +529,18 @@ pub struct ServeArgs {
     /// then goes through the gallery's admission like any other.
     #[arg(long, env = "ID_GALLERY_ACCEPT_PUBLISH", requires = "gallery_dir")]
     pub gallery_accept_publish: bool,
+    /// Serve this signed registry list, or every list in this directory,
+    /// read-only under `/api/registry` with `--web` (#18467): browse,
+    /// search and detail with every list's standing on every row, the
+    /// same view `id registry` prints. Repeat for several; the order given
+    /// is the attribution order. Every list is verified when the server
+    /// starts, and only aggregate request counters are kept.
+    #[arg(long = "registry-list", value_name = "PATH", requires = "web")]
+    pub registry_lists: Vec<std::path::PathBuf>,
+    /// Serve only registry lists signed by this registry key (hex). Repeat
+    /// for several.
+    #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
+    pub registry_keys: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,

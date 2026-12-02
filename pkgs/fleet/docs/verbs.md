@@ -294,10 +294,11 @@ the Cloudflare worker surface (pkgs/atlas-search/worker) forwards to it.
 
 ## `orgs` — GitHub organization registry
 
-| Command           | Purpose                                                                                                                          |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet orgs list` | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
-| `fleet orgs sync` | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| Command                   | Purpose                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet orgs list`         | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
+| `fleet orgs sync`         | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| `fleet orgs list --drift` | Re-read GitHub and name every installation whose granted permissions differ from its App's declared set; exits 1 on any drift.   |
 
 The registry only makes coverage claims from `GET /app/installations` authenticated
 with that App's JWT and follows every Link page. OAuth-token
@@ -488,6 +489,13 @@ unhealthy offers excluded, measured load feeding least-loaded), while
 no answer or an empty view leaves registry-only selection unchanged.
 Unknown hosts or classes with no enrolled offers exit 1;
 usage errors exit 2; a build without the laptop capability exits 69.
+
+Direct iroh offers use I1 (fleet subcommand shape) and I2 (raw command
+shape), separate from the T0–T7 laptop route forms. The resolver only
+emits them for an iroh offer that is present in the host registry and
+enrolled for the requested class. The production `amd` record remains
+without an iroh offer until the host-identity and relay deployment
+criteria are ready.
 
 ## `commander` — tier T1 (commander/fleet)
 

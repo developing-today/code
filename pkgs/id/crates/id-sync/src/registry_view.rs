@@ -325,13 +325,47 @@ pub fn detail(
     }
 }
 
+/// The served lists, with their keys, freshness and policies, and the
+/// lists refused as stale with the reason, each in the order given.
+#[must_use]
+pub fn statements(
+    registries: &[SignedRegistryList],
+    now: u64,
+) -> (Vec<ListView>, Vec<RefusedList>) {
+    let (fresh, stale, served) = split_fresh(registries, now);
+    let lists = fresh
+        .iter()
+        .zip(&served)
+        .map(|(freshness, list)| ListView {
+            registry_key: hex_encode(&freshness.registry_key),
+            seq: freshness.seq,
+            published_at: freshness.published_at,
+            copy_age: freshness.copy_age,
+            policy: list.list.policy.clone(),
+        })
+        .collect();
+    let refused = stale
+        .iter()
+        .map(|refusal| RefusedList {
+            registry_key: hex_encode(&refusal.list.registry_key),
+            seq: refusal.list.seq,
+            published_at: refusal.list.published_at,
+            copy_age: refusal.list.copy_age,
+            bound: refusal.bound,
+            reason: refusal.to_string(),
+        })
+        .collect();
+    (lists, refused)
+}
+
 fn view_where(
     registries: &[SignedRegistryList],
     filter: &RegistryFilter,
     now: u64,
     also: impl Fn(&RegistryEntry) -> bool,
 ) -> RegistryView {
-    let (fresh, stale, served) = split_fresh(registries, now);
+    let (lists, refused) = statements(registries, now);
+    let (_, _, served) = split_fresh(registries, now);
     // Lookalikes are judged over every live world served, so a filter
     // never hides the other half of a collision.
     let everyone: Vec<(String, String)> = search_where(&served, |_| true, now)
@@ -352,28 +386,8 @@ fn view_where(
     RegistryView {
         now,
         filter: filter.clone(),
-        lists: fresh
-            .iter()
-            .zip(&served)
-            .map(|(freshness, list)| ListView {
-                registry_key: hex_encode(&freshness.registry_key),
-                seq: freshness.seq,
-                published_at: freshness.published_at,
-                copy_age: freshness.copy_age,
-                policy: list.list.policy.clone(),
-            })
-            .collect(),
-        refused: stale
-            .iter()
-            .map(|refusal| RefusedList {
-                registry_key: hex_encode(&refusal.list.registry_key),
-                seq: refusal.list.seq,
-                published_at: refusal.list.published_at,
-                copy_age: refusal.list.copy_age,
-                bound: refusal.bound,
-                reason: refusal.to_string(),
-            })
-            .collect(),
+        lists,
+        refused,
         rows,
     }
 }
@@ -658,6 +672,13 @@ mod tests {
                 .reason
                 .contains("refusing to serve a stale copy")
         );
+    }
+
+    #[test]
+    fn statements_are_the_views_lists_and_refusals() {
+        let lists = lists();
+        let view = query(&lists, &RegistryFilter::default(), NOW);
+        assert_eq!(statements(&lists, NOW), (view.lists, view.refused));
     }
 
     #[test]
