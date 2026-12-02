@@ -46,6 +46,19 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Propose which asleep worlds to archive to bring asleep storage
+    /// within a budget, least recently changed first, never a pinned
+    /// world. Proposes only: nothing is archived until you run
+    /// `id host archive`.
+    ProposeArchive {
+        /// The data root.
+        root: PathBuf,
+        /// The asleep storage budget, in bytes.
+        asleep_bytes: u64,
+        /// Print the proposals as JSON instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start an asleep world on the running host: asleep to live, by
     /// replay. An archived world is refused until it is restored.
     Start {
