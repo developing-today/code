@@ -505,6 +505,9 @@ impl SearchParametersV1 {
                 return Err(format!("{name} must be between 1 and 400"));
             }
         }
+        if self.jaccard_depth > 4000 {
+            return Err("jaccard_depth must be between 0 and 4000".to_string());
+        }
         if self.rrf_k == 0 || self.rrf_k > 10_000 {
             return Err("rrf_k must be between 1 and 10000".to_string());
         }
@@ -1142,6 +1145,11 @@ mod tests {
         let mut p = defaults.clone();
         p.jaccard_depth = 10;
         assert!(p.validate(0).is_ok());
+        // The JSON path carries the same guard-rail as the CLI (#5774).
+        p.jaccard_depth = 4000;
+        assert!(p.validate(0).is_ok());
+        p.jaccard_depth = 4001;
+        assert!(p.validate(0).unwrap_err().contains("jaccard_depth"));
         let mut p = defaults.clone();
         p.jaccard_threshold = 1.5;
         assert!(p.validate(0).unwrap_err().contains("jaccard_threshold"));

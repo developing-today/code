@@ -334,6 +334,7 @@ fn run_search_impl(
     // stored sets drop into rescore_fused unchanged when the ingest
     // side store lands. Off unless jaccard_depth is set.
     let mut jaccard_note: Option<String> = None;
+    let mut rescore_trace: Option<crate::trace::RescoreTrace> = None;
     if opts.parameters.jaccard_depth > 0 && !ranked.is_empty() {
         let depth = opts.parameters.jaccard_depth.min(ranked.len());
         let ids: Vec<i64> = ranked[..depth].iter().map(|e| e.chunk_id).collect();
@@ -343,11 +344,14 @@ fn run_search_impl(
             .values()
             .map(|d| (d.chunk_id, crate::shingles::ShingleSet::from_text(&d.text)))
             .collect();
-        let threshold = if opts.parameters.jaccard_threshold == 0.0 {
-            crate::shingles::DEFAULT_NEAR_EXACT_THRESHOLD
-        } else {
-            opts.parameters.jaccard_threshold
-        };
+        // The threshold is a query parameter like any other (#5774):
+        // its shipped default lives in query-parameters-v1.json, and
+        // the value used here is the value provenance records.
+        let threshold = opts.parameters.jaccard_threshold;
+        rescore_trace = Some(crate::trace::RescoreTrace {
+            fused: ranked.clone(),
+            depth,
+        });
         let report =
             crate::shingles::rescore_fused(&mut ranked, &query_set, &sets, depth, threshold);
         jaccard_note = Some(format!(
@@ -563,6 +567,7 @@ fn run_search_impl(
             backend.name(),
             &pools,
             &ranked,
+            rescore_trace.as_ref(),
             &vec_dist,
             details,
             &served,
@@ -1447,6 +1452,71 @@ mod trace_tests {
         assert_eq!(qp["jaccard_threshold"], json!(0.5));
         assert_eq!(qp["variant"], json!("raw"));
         assert_eq!(qp["raw_mode"], json!("off"));
+        assert_eq!(params["weights"]["rescore"], json!("jaccard"));
+    }
+
+    #[test]
+    fn traced_rescore_records_fusion_order_and_which_hits_were_rescored() {
+        // #5774: with the Jaccard rescore on, the trace keeps the
+        // fusion rank and score each entrant had before the rescore
+        // reordered the pool, and marks exactly the rescored ones.
+        let sink = VecSink::default();
+        let mut opts = fts_opts(2);
+        opts.parameters.jaccard_depth = 2;
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let record = &records[0];
+        let results = record["results"].as_array().unwrap();
+        let merged = record["pool_counts"]["merged"].as_u64().unwrap();
+        let depth = merged.min(2);
+        assert_eq!(record["pool_counts"]["rescored"], json!(depth));
+        let mut fusion_ranks: Vec<u64> = Vec::new();
+        for hit in results {
+            let fusion_rank = hit["stages"]["merge"]["rank_after_fusion"]
+                .as_u64()
+                .unwrap();
+            fusion_ranks.push(fusion_rank);
+            let rescore = &hit["stages"]["rescore"];
+            if fusion_rank <= depth {
+                assert_eq!(rescore["applied"], json!(true));
+                assert_eq!(rescore["kind"], json!("jaccard"));
+                assert!(rescore["score"].is_number());
+            } else {
+                assert_eq!(rescore["applied"], json!(false));
+                assert_eq!(rescore["kind"], json!("none"));
+            }
+        }
+        fusion_ranks.sort_unstable();
+        assert_eq!(fusion_ranks, (1..=merged).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn traced_search_without_rescore_marks_no_hit_rescored() {
+        let sink = VecSink::default();
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &fts_opts(2),
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let record = &records[0];
+        assert_eq!(record["pool_counts"]["rescored"], json!(0));
+        assert_eq!(record["parameters"]["weights"]["rescore"], json!("none"));
+        for hit in record["results"].as_array().unwrap() {
+            assert_eq!(hit["stages"]["rescore"]["applied"], json!(false));
+        }
     }
 
     #[test]
