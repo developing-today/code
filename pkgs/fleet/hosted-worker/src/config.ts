@@ -209,6 +209,16 @@ export interface HostedEnv {
    * value: present when the deployed shape carries it (wrangler.toml
    * declares it; local dev and tests inject their own or none). */
   BRIDGE?: { fetch(request: Request): Promise<Response> };
+  /** The decision-events Worker, by service binding (#18231): the
+   * decisions door's publishing leg (definitions + the set.created
+   * push) reaches it through this binding when the deployed shape
+   * carries it — a Worker's public fetch to another Worker's
+   * workers.dev URL in the same account is refused at the edge and
+   * never reaches the target Worker, so the public webhook URL
+   * alone cannot carry the door's publishes. A binding, not a
+   * value: wrangler.toml declares it; local dev and tests inject
+   * their own or none (and fall back to public fetch). */
+  DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
   /** The secrets door's Cloudflare-side store (#17180): a KV
    * namespace binding holding the by-name secret entries the sync
    * path keeps current from the vaults. A binding, not a value:
