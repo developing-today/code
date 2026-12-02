@@ -1448,6 +1448,8 @@ async fn threads_page(
     draft: &ThreadsPageDraft,
     notice: Option<Result<String, (StatusCode, String)>>,
 ) -> Response {
+    use std::fmt::Write as _;
+
     let escape = super::templates::html_escape;
     let mut content = String::from(
         "<h1>Threads</h1>\
@@ -1469,13 +1471,14 @@ async fn threads_page(
         }
         None => {}
     }
-    content.push_str(&format!(
+    let _ = write!(
+        content,
         "<form method=\"get\" action=\"/talk/threads\">\
          <label>Group <input name=\"group\" value=\"{}\" size=\"66\" \
          placeholder=\"64 hex characters\"></label> <button type=\"submit\">Show</button>\
          </form>",
         escape(raw)
-    ));
+    );
     if !raw.is_empty() {
         match read_thread_lines(state, raw).await {
             Ok((_, lines)) if lines.is_empty() => {
@@ -1498,7 +1501,8 @@ async fn threads_page(
                 content.push_str("</p>");
             }
         }
-        content.push_str(&format!(
+        let _ = write!(
+            content,
             "<h2>Send a step</h2>\
              <p>One line, as <code>id talk</code> writes it: \
              <code>propose &lt;object&gt; base &lt;revision&gt; content &lt;blob&gt; thread \
@@ -1513,13 +1517,14 @@ async fn threads_page(
              <button type=\"submit\">Send</button></form>",
             escape(raw),
             escape(&draft.line)
-        ));
+        );
         let media_type = if draft.media_type.is_empty() {
             DEFAULT_ACCEPT_MEDIA_TYPE
         } else {
             draft.media_type.as_str()
         };
-        content.push_str(&format!(
+        let _ = write!(
+            content,
             "<h2>Accept a proposal</h2>\
              <p>Accepting revises the proposal's note with the content below, citing the \
              proposal, on the revision the proposal was made against. It counts when this \
@@ -1535,7 +1540,7 @@ async fn threads_page(
             escape(&draft.proposal),
             escape(media_type),
             escape(&draft.content)
-        ));
+        );
     }
     (
         status,

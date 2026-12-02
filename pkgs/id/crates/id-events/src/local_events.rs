@@ -2497,14 +2497,14 @@ mod chat_tests {
                 .accept_thread_proposal(group, unknown, "text/markdown", b"taken", &[])
                 .is_err()
         );
-        let accepting = node_a
+        let outcome = node_a
             .accept_thread_proposal(group, accepted, "text/markdown", b"taken", &[])
             .unwrap();
-        assert_eq!(accepting.note, note);
-        assert_eq!(accepting.line, format!("accept {}", accepted.to_hex()));
+        assert_eq!(outcome.note, note);
+        assert_eq!(outcome.line, format!("accept {}", accepted.to_hex()));
         // The proposal's content is the blob of `take`, so `taken` is an edit of it.
-        assert!(!accepting.matches_proposal);
-        let edit = accepting.revision;
+        assert!(!outcome.matches_proposal);
+        let edit = outcome.revision;
         let resolution = node_a
             .send_thread_event(
                 group,
