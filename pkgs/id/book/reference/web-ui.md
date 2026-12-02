@@ -30,21 +30,21 @@ Body limits: a router-wide default body limit applies, and `/api/upload` overrid
 
 Full HTML pages in the main router:
 
-| Method | Path                                      | Purpose                                                                                                                       |
-| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/`                                       | Index / home: world list, globally-tagged documents, and a global-chat iframe.                                                |
-| GET    | `/.well-known/id-transport-advertisement` | The transport advertisement document.                                                                                         |
-| GET    | `/files`                                  | File browser page.                                                                                                            |
-| GET    | `/world`                                  | World page: the adapter surface for the hosted world. The path is the default; `AppState.web_route` parameterises it per app. |
-| GET    | `/settings`                               | Settings page.                                                                                                                |
-| GET    | `/peers`                                  | Discovered peers page.                                                                                                        |
-| GET    | `/blocks`                                 | Operator block-list page.                                                                                                     |
-| GET    | `/talk/threads`                           | A group's thread resolutions and change proposals, read-only (#7849).                                                         |
-| GET    | `/groups`                                 | Groups page.                                                                                                                  |
-| GET    | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                              |
-| GET    | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                               |
-| GET    | `/view/{*name}`                           | Read-only view of a file by name.                                                                                             |
-| GET    | `/blob/{hash}`                            | Raw blob bytes with a `Content-Type`.                                                                                         |
+| Method    | Path                                      | Purpose                                                                                                                       |
+| --------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| GET       | `/`                                       | Index / home: world list, globally-tagged documents, and a global-chat iframe.                                                |
+| GET       | `/.well-known/id-transport-advertisement` | The transport advertisement document.                                                                                         |
+| GET       | `/files`                                  | File browser page.                                                                                                            |
+| GET       | `/world`                                  | World page: the adapter surface for the hosted world. The path is the default; `AppState.web_route` parameterises it per app. |
+| GET       | `/settings`                               | Settings page.                                                                                                                |
+| GET       | `/peers`                                  | Discovered peers page.                                                                                                        |
+| GET       | `/blocks`                                 | Operator block-list page.                                                                                                     |
+| GET, POST | `/talk/threads`                           | A group's thread resolutions and change proposals, and a form that sends a step (#7849).                                      |
+| GET       | `/groups`                                 | Groups page.                                                                                                                  |
+| GET       | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                              |
+| GET       | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                               |
+| GET       | `/view/{*name}`                           | Read-only view of a file by name.                                                                                             |
+| GET       | `/blob/{hash}`                            | Raw blob bytes with a `Content-Type`.                                                                                         |
 
 ### Correct route spellings (WEB-1)
 
@@ -65,7 +65,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 | GET               | `/api/peers`             | Peers partial.                                                                                                                                                                                  |
 | GET, POST         | `/api/blocks`            | List blocks / create a block.                                                                                                                                                                   |
 | POST              | `/api/blocks/remove`     | Remove a block.                                                                                                                                                                                 |
-| GET               | `/api/talk/threads`      | This node's view of a group's thread resolutions and change proposals, as the lines `id talk threads` prints; 403 when this node is not a member (#7849).                                       |
+| GET, POST         | `/api/talk/threads`      | A group's thread lines as `id talk threads` prints them; POST `{group, line}` signs the step the line names. 403 when this node is not a member (#7849).                                        |
 | POST              | `/api/save`              | Save editor content to the blob store.                                                                                                                                                          |
 | POST              | `/api/new`               | Create a new named file.                                                                                                                                                                        |
 | POST              | `/api/rename`            | Rename, with optional archive of the original or replaced file.                                                                                                                                 |

@@ -7,8 +7,9 @@
 //! is a new post that supersedes the old one.
 //!
 //! A thread step is one terminal line ([`id_store::thread_text`]). Each subcommand writes its
-//! arguments as that line and parses it with [`parse_command`], so the event it signs passes
-//! the fold's own field checks, and only a member of the group can write one. `accept` is the
+//! arguments as that line and signs it with
+//! [`id_events::local_events::LocalEvents::send_thread_line`], which parses it, so the event it
+//! signs passes the fold's own field checks, and only a member of the group can write one. `accept` is the
 //! note revision that cites the proposal. `threads` prints this node's view of the group
 //! ([`id_events::local_events::LocalEvents::thread_lines`]): a
 //! proposal still open against a revision that is no longer a head of its note is marked stale.
@@ -92,7 +93,8 @@ fn word<'a>(text: &'a str, what: &str) -> Result<&'a str> {
     Ok(text)
 }
 
-/// Parses a thread line, signs its event as this node in `group`, and prints the step.
+/// Signs the step `line` names as this node in `group`
+/// ([`LocalEvents::send_thread_line`]), and prints it.
 ///
 /// # Errors
 ///
@@ -106,21 +108,15 @@ fn send_step(
     line: &str,
 ) -> Result<()> {
     let group = hash_from_hex(group)?;
-    let command = parse_command(line)?;
-    let line = format_command(&command)?;
-    let ThreadCommand::Event(event) = command else {
-        bail!("{step} names no thread event");
-    };
-    let kind = event.kind();
-    let id = events.send_thread_event(group, *event)?;
+    let sent = events.send_thread_line(group, line)?;
     print_action(
         json,
         step,
         vec![
             ("group", json!(group.to_hex())),
-            ("kind", json!(kind)),
-            ("event", json!(id.to_hex())),
-            ("line", json!(line)),
+            ("kind", json!(sent.kind)),
+            ("event", json!(sent.event.to_hex())),
+            ("line", json!(sent.line)),
         ],
     );
     Ok(())
