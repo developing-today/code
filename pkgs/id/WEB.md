@@ -288,6 +288,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/settings`                               | GET    | Settings page                                           |
 | `/peers`                                  | GET    | Discovered peers (auto-refreshes)                       |
 | `/blocks`                                 | GET    | Operator block-list page                                |
+| `/talk/threads`                           | GET    | A group's thread view page (#7849)                      |
 | `/groups`                                 | GET    | Groups page                                             |
 | `/edit/{*name}`                           | GET    | Editor/viewer for a file by name (wildcard)             |
 | `/hash/{hash}`                            | GET    | Redirect from a content hash to its named file          |
