@@ -44,7 +44,7 @@
 
 use std::fmt;
 
-use crate::announcement::{Occupancy, Visibility, MAX_LIFETIME_SECONDS};
+use crate::announcement::{MAX_LIFETIME_SECONDS, Occupancy, Visibility};
 use crate::registry::{RegistryEntry, RegistryList, SignedRegistryList};
 
 /// What one queried registry says about a row's world.
@@ -100,7 +100,7 @@ impl AttributedRow<'_> {
     /// The row's `seq` and age since `issued_at` at `now`, computed
     /// from the shown announcement alone.
     #[must_use]
-    pub fn freshness(&self, now: u64) -> RowFreshness {
+    pub const fn freshness(&self, now: u64) -> RowFreshness {
         let announcement = &self.shown.announcement.announcement;
         RowFreshness {
             seq: announcement.seq,
@@ -172,10 +172,11 @@ pub struct ListFreshness {
     pub copy_age: u64,
 }
 
-/// A list refused because its copy is older than the longest
-/// announcement lifetime it contains (§11 breakage 3): every entry it
-/// could hold has had time to expire, so serving it would show a
-/// registry's opinion that no longer stands.
+/// A list refused as stale (§11 breakage 3).
+///
+/// Its copy is older than the longest announcement lifetime it
+/// contains: every entry it could hold has had time to expire, so
+/// serving it would show a registry's opinion that no longer stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StaleList {
     /// What the list states, as it would have been shown.
@@ -635,7 +636,10 @@ mod tests {
         ));
 
         // At exactly the bound the copy is still served.
-        assert_eq!(fresh_search(&lists, "", None, NOW + 150).refused, Vec::new());
+        assert_eq!(
+            fresh_search(&lists, "", None, NOW + 150).refused,
+            Vec::new()
+        );
 
         // Past it, list a is refused with its stated reason, and its
         // old tombstone no longer speaks on the row.
@@ -663,7 +667,7 @@ mod tests {
     #[test]
     fn an_empty_list_is_bounded_by_the_maximum_lifetime() {
         let mut c = registry(3);
-        let lists = vec![c.publish(NOW).unwrap()];
+        let lists = [c.publish(NOW).unwrap()];
         assert_eq!(staleness_bound(&lists[0].list), MAX_LIFETIME_SECONDS);
         assert!(list_freshness(&lists[0], NOW + MAX_LIFETIME_SECONDS).is_ok());
         assert!(list_freshness(&lists[0], NOW + MAX_LIFETIME_SECONDS + 1).is_err());
