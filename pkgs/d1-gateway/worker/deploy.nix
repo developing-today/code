@@ -4,6 +4,7 @@
   git,
   jq,
   nodejs,
+  python3,
   wrangler,
   d1Gateway,
 }:
@@ -17,6 +18,7 @@ writeShellApplication {
     git
     jq
     nodejs
+    python3
     wrangler
   ];
   text = ''

@@ -60,17 +60,17 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
             wrangler = fake_bin / "wrangler"
             wrangler.write_text(
                 "#!/usr/bin/env bash\n"
-                "printf '%s\\n' "$*" >> "$WRANGLER_LOG"\n"
-                "if [[ "$1 $2" == 'deployments list' ]]; then exit 7; fi\n"
-                "if [[ "$1" == deploy ]]; then echo 'Current Version ID: 33333333-3333-4333-8333-333333333333'; exit 0; fi\n"
+                'printf \'%s\\n\' "$*" >> "$WRANGLER_LOG"\n'
+                'if [[ "$1 $2" == \'deployments list\' ]]; then exit 7; fi\n'
+                'if [[ "$1" == deploy ]]; then echo \'Current Version ID: 33333333-3333-4333-8333-333333333333\'; exit 0; fi\n'
                 "exit 0\n"
             )
             wrangler.chmod(0o755)
             curl = fake_bin / "curl"
             curl.write_text(
                 "#!/usr/bin/env bash\n"
-                "for arg in "$@"; do if [[ "$arg" == '%{http_code}' ]]; then echo 404; exit 0; fi; done\n"
-                "printf '{\"version\":\"%s\"}' "$GITHUB_SHA"\n"
+                'for arg in "$@"; do if [[ "$arg" == \'%{http_code}\' ]]; then echo 404; exit 0; fi; done\n'
+                'printf \'{"version":"%s"}\' "$GITHUB_SHA"\n'
             )
             curl.chmod(0o755)
             sleep = fake_bin / "sleep"
@@ -97,7 +97,8 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
     def test_normal_deploy_uses_the_shared_staged_commit_gate(self):
         source = DEPLOY.read_text()
         self.assertIn("cf-worker-version-release.sh", source)
-        self.assertIn("--worker d1-gateway", source)
+        self.assertIn('worker="d1-gateway"', source)
+        self.assertIn('--worker "$worker"', source)
         self.assertIn("/version", source)
         self.assertIn("GITHUB_OUTPUT", source)
         deploy_nix = (ROOT / "pkgs" / "d1-gateway" / "worker" / "deploy.nix").read_text()
@@ -106,10 +107,10 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
     def test_main_push_workflow_runs_release_contract_before_deploy(self):
         workflow = WORKFLOW.read_text()
         self.assertIn('branches: [main]', workflow)
-        test_step = workflow.index("python3 scripts/tests/test_d1_gateway_release.py")
-        build_step = workflow.index("nix build .#d1Gateway .#d1GatewayDeploy")
-        deploy_step = workflow.index("nix run .#d1-gateway-deploy")
-        self.assertLess(test_step, deploy_step)
+        test_step = workflow.index("run: python3 scripts/tests/test_d1_gateway_release.py")
+        build_step = workflow.index("run: nix build .#d1Gateway .#d1GatewayDeploy")
+        deploy_step = workflow.index("        run: |\n          if [ -n \"${ROLLBACK_VERSION:-}\" ]")
+        self.assertLess(test_step, build_step)
         self.assertLess(build_step, deploy_step)
         self.assertIn(".github/scripts/record-worker-deploy.sh", workflow)
 
