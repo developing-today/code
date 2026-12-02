@@ -2812,4 +2812,280 @@ mod tests {
         drop(endpoint2);
         fs_store2.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn sheets_and_notebook_bound_eval_ops_failed_depth_and_lazy_ranges() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let post_json = |uri: &'static str, payload: Value| {
+            let router = router.clone();
+            async move {
+                let (status, _, body) = send_req(
+                    &router,
+                    Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "POST {uri} HTTP status");
+                serde_json::from_slice::<Value>(&body).unwrap()
+            }
+        };
+
+        let assert_no_dup_eval_order = |v: &Value, label: &str| {
+            let order = v["evalOrder"].as_array().unwrap();
+            let uniq: BTreeSet<&str> = order.iter().filter_map(Value::as_str).collect();
+            assert_eq!(
+                uniq.len(),
+                order.len(),
+                "{label}: evalOrder must not contain duplicates"
+            );
+        };
+
+        // 1. T2_3z_sum_100x50 control (cached) vs 18-byte depth-exceeded fan-in attack
+        let sum_50 = vec!["A1:A1001"; 50].join(",");
+        let mk_t2_cells = |z002: &str| {
+            let mut cells = serde_json::Map::with_capacity(1105);
+            for r in 1..=1001 {
+                cells.insert(format!("A{r}"), json!("1"));
+            }
+            cells.insert(
+                "Z000".to_owned(),
+                json!(format!(
+                    "=SUM({sum_50},{}Z001{})",
+                    "(".repeat(60),
+                    ")".repeat(60)
+                )),
+            );
+            cells.insert(
+                "Z001".to_owned(),
+                json!(format!("={}Z002{}", "(".repeat(60), ")".repeat(60))),
+            );
+            cells.insert("Z002".to_owned(), json!(z002));
+            for i in 0..100 {
+                cells.insert(format!("B{i:04}"), json!("=Z000"));
+            }
+            cells
+        };
+
+        let ctrl_res = post_json("/api/sheets/eval", json!({ "cells": mk_t2_cells("=(1)") })).await;
+        assert_eq!(ctrl_res["values"]["B0000"], 50_051);
+        assert_eq!(ctrl_res["values"]["B0099"], 50_051);
+        assert_eq!(ctrl_res["errors"].as_object().unwrap().len(), 0);
+        assert_no_dup_eval_order(&ctrl_res, "T2_control");
+
+        let fanin_res = post_json(
+            "/api/sheets/eval",
+            json!({ "cells": mk_t2_cells("=((((((((((1))))))))))") }),
+        )
+        .await;
+        assert_eq!(
+            fanin_res["values"]["B0000"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(
+            fanin_res["values"]["B0099"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert!(
+            fanin_res["errors"].get("Z000").is_some(),
+            "T2_3z_sum_100x50 Z000 exceeds depth/budget even at depth 0"
+        );
+        assert_eq!(fanin_res["values"]["A1"], 1);
+        assert_no_dup_eval_order(&fanin_res, "T2_3z_sum_100x50");
+
+        // 2. Decreasing-depth staircase fan-in (B00 calls Z000 at depth 60, B01 at 59, ..., B59 at 1)
+        //    forces MAX_EVAL_OPS budget enforcement while literal cells still populate cleanly.
+        let mut stair_cells = serde_json::Map::with_capacity(1195);
+        for r in 1..=1001 {
+            stair_cells.insert(format!("A{r}"), json!("1"));
+        }
+        let sum_15 = vec!["A1:A1001"; 15].join(",");
+        stair_cells.insert("Z000".to_owned(), json!(format!("=SUM({sum_15},Z001)")));
+        for i in 1..127 {
+            stair_cells.insert(format!("Z{i:03}"), json!(format!("=Z{:03}", i + 1)));
+        }
+        stair_cells.insert("Z127".to_owned(), json!("1"));
+        for i in 0..60 {
+            let parens = 60 - i;
+            stair_cells.insert(
+                format!("B{i:02}"),
+                json!(format!(
+                    "={}Z000{}",
+                    "(".repeat(parens),
+                    ")".repeat(parens)
+                )),
+            );
+        }
+        let stair_res = post_json("/api/sheets/eval", json!({ "cells": stair_cells })).await;
+        assert_eq!(stair_res["values"]["A1"], 1);
+        assert_eq!(stair_res["values"]["A1001"], 1);
+        assert_eq!(stair_res["values"]["Z127"], 1);
+        assert!(
+            stair_res["errors"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|e| e == "#ERR: evaluation budget exceeded"),
+            "staircase fan-in must trigger per-request evaluation budget"
+        );
+        assert_no_dup_eval_order(&stair_res, "staircase_fan_in");
+
+        // 3. C1_amp: 200 callers x 50 SUM(A1:A1001) + Z001..Z127 depth chain
+        let mut amp_cells = serde_json::Map::with_capacity(1330);
+        for r in 1..=1001 {
+            amp_cells.insert(format!("A{r}"), json!("1"));
+        }
+        amp_cells.insert("Z000".to_owned(), json!(format!("=SUM({sum_50},Z001)")));
+        for i in 1..127 {
+            amp_cells.insert(format!("Z{i:03}"), json!(format!("=Z{:03}", i + 1)));
+        }
+        amp_cells.insert("Z127".to_owned(), json!("1"));
+        for i in 0..200 {
+            amp_cells.insert(format!("B{i:04}"), json!("=Z000"));
+        }
+        let amp_res = post_json("/api/sheets/eval", json!({ "cells": amp_cells })).await;
+        assert_eq!(
+            amp_res["values"]["B0000"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(
+            amp_res["values"]["B0199"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(amp_res["values"]["A1"], 1);
+        assert_no_dup_eval_order(&amp_res, "C1_amp");
+
+        // 4. T1_arith: pure arithmetic 500 callers x 5,000 '+1' terms + depth chain
+        let mut arith_cells = serde_json::Map::with_capacity(630);
+        let arith_5k = vec!["1"; 5_000].join("+");
+        arith_cells.insert("Z000".to_owned(), json!(format!("={arith_5k}+Z001")));
+        for i in 1..127 {
+            arith_cells.insert(format!("Z{i:03}"), json!(format!("=Z{:03}", i + 1)));
+        }
+        arith_cells.insert("Z127".to_owned(), json!("1"));
+        for i in 0..500 {
+            arith_cells.insert(format!("B{i:04}"), json!("=Z000"));
+        }
+        let arith_res = post_json("/api/sheets/eval", json!({ "cells": arith_cells })).await;
+        assert_eq!(
+            arith_res["values"]["B0000"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(
+            arith_res["values"]["B0499"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(arith_res["values"]["Z000"], 5_001);
+        assert_no_dup_eval_order(&arith_res, "T1_arith");
+
+        // 5. Empty-sheet 500x SUM(A1:Z1001) lazy fail-fast + range boundary checks
+        let mut empty_sheet = serde_json::Map::with_capacity(500);
+        for i in 0..500 {
+            empty_sheet.insert(format!("C{i:04}"), json!("=SUM(A1:Z1001)"));
+        }
+        let v_empty_sheet = post_json("/api/sheets/eval", json!({ "cells": empty_sheet })).await;
+        assert_eq!(v_empty_sheet["values"]["C0000"], "#ERR: NameError: A1");
+        assert_eq!(v_empty_sheet["values"]["C0499"], "#ERR: NameError: A1");
+
+        let v_bounds = post_json(
+            "/api/sheets/eval",
+            json!({
+                "cells": {
+                    "A1": "10",
+                    "X1": "=SUM(A1:Z10000)",
+                    "X2": "=SUM(A1:ZZ9999)",
+                    "X3": "=SUM(A1:Z1001)",
+                    "E2": "=A1 * 4"
+                }
+            }),
+        )
+        .await;
+        assert_eq!(v_bounds["values"]["X1"], "#ERR: SyntaxError: expected ')'");
+        assert_eq!(v_bounds["values"]["X2"], "#ERR: SyntaxError: expected ')'");
+        assert_eq!(v_bounds["values"]["X3"], "#ERR: NameError: A2");
+        assert_eq!(v_bounds["values"]["E2"], 40);
+
+        // 6. Empty-notebook 500x SUM(A1:Z1001) lazy fail-fast + populated-notebook op budget
+        let empty_nb_cells: Vec<Value> = (0..500)
+            .map(|i| {
+                json!({
+                    "id": format!("c{i}"),
+                    "cell_type": "code",
+                    "source": "SUM(A1:Z1001)"
+                })
+            })
+            .collect();
+        let v_empty_nb = post_json(
+            "/api/notebook/run",
+            json!({ "mode": "ipynb", "cells": empty_nb_cells }),
+        )
+        .await;
+        assert_eq!(v_empty_nb["ok"], true);
+        let nb_cells = v_empty_nb["cells"].as_array().unwrap();
+        assert_eq!(nb_cells.len(), 500);
+        assert_eq!(
+            nb_cells[0]["outputs"][0]["evalue"],
+            "NameError: name 'A1' is not defined"
+        );
+        assert_eq!(
+            nb_cells[499]["outputs"][0]["evalue"],
+            "NameError: name 'A1' is not defined"
+        );
+
+        let mut pop_nb_cells: Vec<Value> = (1..=1001)
+            .map(|r| {
+                json!({
+                    "id": format!("init_{r}"),
+                    "cell_type": "code",
+                    "source": format!("A{r} = 1")
+                })
+            })
+            .collect();
+        for i in 0..150 {
+            pop_nb_cells.push(json!({
+                "id": format!("sum_{i}"),
+                "cell_type": "code",
+                "source": "SUM(A1:A1001)"
+            }));
+        }
+        let v_pop_nb = post_json(
+            "/api/notebook/run",
+            json!({ "mode": "ipynb", "cells": pop_nb_cells }),
+        )
+        .await;
+        let pop_out = v_pop_nb["cells"].as_array().unwrap();
+        assert_eq!(pop_out[1001]["outputs"][0]["data"]["text/plain"], "1001");
+        assert_eq!(
+            pop_out.last().unwrap()["outputs"][0]["evalue"],
+            "evaluation budget exceeded"
+        );
+
+        // 7. Diamond DAG (R1..R60) + non-budget-exhausting 200-cell chain tail verification
+        let mut diamond = serde_json::Map::with_capacity(60);
+        for i in 1..60 {
+            diamond.insert(format!("R{i}"), json!(format!("=R{}+R{}", i + 1, i + 1)));
+        }
+        diamond.insert("R60".to_owned(), json!("1"));
+        let v_diamond = post_json("/api/sheets/eval", json!({ "cells": diamond })).await;
+        assert_eq!(v_diamond["errors"].as_object().unwrap().len(), 0);
+        assert_eq!(v_diamond["values"]["R1"].as_f64(), Some(2.0_f64.powi(59)));
+
+        let mut chain_200 = serde_json::Map::with_capacity(200);
+        for i in 1..200 {
+            chain_200.insert(format!("R{i}"), json!(format!("=R{}", i + 1)));
+        }
+        chain_200.insert("R200".to_owned(), json!("42"));
+        let v_chain_200 = post_json("/api/sheets/eval", json!({ "cells": chain_200 })).await;
+        assert_eq!(
+            v_chain_200["values"]["R1"],
+            "#ERR: cell reference depth exceeded"
+        );
+        assert_eq!(v_chain_200["values"]["R199"], 42);
+        assert_eq!(v_chain_200["values"]["R200"], 42);
+    }
 }

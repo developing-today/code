@@ -43,29 +43,41 @@ fn contains_sandbox_forbidden(src: &str) -> bool {
     false
 }
 
-fn expand_sheet_range(range: &str) -> Option<Vec<String>> {
+fn parse_sheet_range_bounds(range: &str) -> Option<(u8, u32, u8, u32)> {
     let (start, end) = range.split_once(':')?;
     let (c1, r1) = split_cell_ref(start.trim())?;
     let (c2, r2) = split_cell_ref(end.trim())?;
     if c1 > c2 || r1 > r2 || (r2 - r1) > 1000 {
         return None;
     }
-    let mut out = Vec::new();
-    for c in c1..=c2 {
-        for r in r1..=r2 {
-            out.push(format!("{c}{r}"));
-        }
-    }
-    Some(out)
+    Some((c1, r1, c2, r2))
 }
 
-fn split_cell_ref(s: &str) -> Option<(char, u32)> {
-    let mut chars = s.chars();
-    let col = chars.next()?;
+fn format_cell_ref(col: u8, row: u32, buf: &mut [u8; 16]) -> &str {
+    let mut digits = [0u8; 10];
+    let mut n = row;
+    let mut dlen = 0usize;
+    loop {
+        digits[dlen] = b'0' + u8::try_from(n % 10).unwrap_or(0);
+        dlen += 1;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf[0] = col;
+    for i in 0..dlen {
+        buf[1 + i] = digits[dlen - 1 - i];
+    }
+    std::str::from_utf8(&buf[..=dlen]).unwrap_or("")
+}
+
+fn split_cell_ref(s: &str) -> Option<(u8, u32)> {
+    let &col = s.as_bytes().first()?;
     if !col.is_ascii_uppercase() {
         return None;
     }
-    let row: u32 = chars.as_str().parse().ok()?;
+    let row: u32 = s[1..].parse().ok()?;
     if row == 0 {
         return None;
     }
@@ -82,27 +94,50 @@ const MAX_SHEET_DEPTH: usize = 128;
 /// and [`ExprParser`] frames so cell chains and expression nesting cannot multiply.
 const MAX_COMBINED_DEPTH: usize = 128;
 
+/// Maximum cumulative evaluation operations permitted per `/api/sheets/eval` or
+/// `/api/notebook/run` request to bound synchronous CPU work and prevent worker starvation.
+const MAX_EVAL_OPS: usize = 100_000;
+
 /// Error returned when a formula evaluation exceeds [`MAX_SHEET_DEPTH`] or [`MAX_COMBINED_DEPTH`].
 const CELL_DEPTH_EXCEEDED_ERR: &str = "cell reference depth exceeded";
 
-struct ExprParser<'a> {
+/// Error returned when a request exceeds [`MAX_EVAL_OPS`].
+const EVAL_BUDGET_EXCEEDED_ERR: &str = "evaluation budget exceeded";
+
+fn charge_ops(ops: &mut usize, cost: usize) -> Result<(), String> {
+    *ops = ops.saturating_add(cost);
+    if *ops > MAX_EVAL_OPS {
+        return Err(EVAL_BUDGET_EXCEEDED_ERR.to_owned());
+    }
+    Ok(())
+}
+
+fn charge_op(ops: &mut usize) -> Result<(), String> {
+    charge_ops(ops, 1)
+}
+
+type IdentResolver<'r> = &'r mut dyn FnMut(&str, usize, &mut usize) -> Result<f64, String>;
+
+struct ExprParser<'a, 'b> {
     input: &'a [u8],
     pos: usize,
     base_depth: usize,
     depth: usize,
+    ops: &'b mut usize,
 }
 
-impl<'a> ExprParser<'a> {
-    const fn new(s: &'a str) -> Self {
-        Self::with_base_depth(s, 0)
+impl<'a, 'b> ExprParser<'a, 'b> {
+    const fn new(s: &'a str, ops: &'b mut usize) -> Self {
+        Self::with_base_depth(s, 0, ops)
     }
 
-    const fn with_base_depth(s: &'a str, base_depth: usize) -> Self {
+    const fn with_base_depth(s: &'a str, base_depth: usize, ops: &'b mut usize) -> Self {
         Self {
             input: s.as_bytes(),
             pos: 0,
             base_depth,
             depth: 0,
+            ops,
         }
     }
 
@@ -111,6 +146,7 @@ impl<'a> ExprParser<'a> {
     }
 
     fn enter_depth(&mut self) -> Result<(), String> {
+        charge_op(self.ops)?;
         if self.depth >= MAX_EXPR_DEPTH {
             return Err("expression nesting depth exceeded".to_owned());
         }
@@ -136,23 +172,18 @@ impl<'a> ExprParser<'a> {
         }
     }
 
-    fn parse_expr(
-        &mut self,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_expr(&mut self, resolve: IdentResolver<'_>) -> Result<f64, String> {
         self.enter_depth()?;
         let res = self.parse_expr_inner(resolve);
         self.depth -= 1;
         res
     }
 
-    fn parse_expr_inner(
-        &mut self,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_expr_inner(&mut self, resolve: IdentResolver<'_>) -> Result<f64, String> {
         let mut lhs = self.parse_term(resolve)?;
         while let Some(op) = self.peek() {
             if op == b'+' || op == b'-' {
+                charge_op(self.ops)?;
                 self.pos += 1;
                 let rhs = self.parse_term(resolve)?;
                 lhs = if op == b'+' { lhs + rhs } else { lhs - rhs };
@@ -163,13 +194,11 @@ impl<'a> ExprParser<'a> {
         Ok(lhs)
     }
 
-    fn parse_term(
-        &mut self,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_term(&mut self, resolve: IdentResolver<'_>) -> Result<f64, String> {
         let mut lhs = self.parse_unary(resolve)?;
         while let Some(op) = self.peek() {
             if op == b'*' || op == b'/' {
+                charge_op(self.ops)?;
                 self.pos += 1;
                 let rhs = self.parse_unary(resolve)?;
                 if op == b'/' {
@@ -187,10 +216,7 @@ impl<'a> ExprParser<'a> {
         Ok(lhs)
     }
 
-    fn parse_unary(
-        &mut self,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_unary(&mut self, resolve: IdentResolver<'_>) -> Result<f64, String> {
         if self.peek() == Some(b'-') {
             self.enter_depth()?;
             self.pos += 1;
@@ -208,10 +234,7 @@ impl<'a> ExprParser<'a> {
         self.parse_primary(resolve)
     }
 
-    fn parse_primary(
-        &mut self,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_primary(&mut self, resolve: IdentResolver<'_>) -> Result<f64, String> {
         match self.peek() {
             Some(b'(') => {
                 self.pos += 1;
@@ -254,33 +277,27 @@ impl<'a> ExprParser<'a> {
                     Ok(res)
                 } else {
                     let call_depth = self.current_depth();
-                    resolve(ident, call_depth)
+                    resolve(ident, call_depth, self.ops)
                 }
             }
             _ => Err("SyntaxError".to_owned()),
         }
     }
 
-    fn parse_call(
-        &mut self,
-        name: &str,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_call(&mut self, name: &str, resolve: IdentResolver<'_>) -> Result<f64, String> {
         self.enter_depth()?;
         let res = self.parse_call_inner(name, resolve);
         self.depth -= 1;
         res
     }
 
-    fn parse_call_inner(
-        &mut self,
-        name: &str,
-        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
-    ) -> Result<f64, String> {
+    fn parse_call_inner(&mut self, name: &str, resolve: IdentResolver<'_>) -> Result<f64, String> {
         let lower = name.to_ascii_lowercase();
         if lower == "sum" {
             let mut total = 0.0;
+            let mut cell_buf = [0u8; 16];
             loop {
+                charge_op(self.ops)?;
                 self.skip_ws();
                 let save = self.pos;
                 let mut range_end = self.pos;
@@ -292,12 +309,16 @@ impl<'a> ExprParser<'a> {
                 }
                 let candidate = std::str::from_utf8(&self.input[save..range_end]).unwrap_or("");
                 if candidate.contains(':')
-                    && let Some(refs) = expand_sheet_range(candidate)
+                    && let Some((c1, r1, c2, r2)) = parse_sheet_range_bounds(candidate)
                 {
                     self.pos = range_end;
                     let call_depth = self.current_depth();
-                    for r in refs {
-                        total += resolve(&r, call_depth)?;
+                    for c in c1..=c2 {
+                        for r in r1..=r2 {
+                            charge_op(self.ops)?;
+                            let cell_ref = format_cell_ref(c, r, &mut cell_buf);
+                            total += resolve(cell_ref, call_depth, self.ops)?;
+                        }
                     }
                 } else {
                     total += self.parse_expr(resolve)?;
@@ -331,57 +352,116 @@ impl<'a> ExprParser<'a> {
     }
 }
 
+enum VisitState {
+    Visiting,
+    Value(f64),
+    Error(String),
+}
+
+struct SheetEvalCtx<'a> {
+    raw_index: HashMap<&'a str, &'a str>,
+    visit_state: HashMap<&'a str, VisitState>,
+    min_depth_exceeded: HashMap<&'a str, usize>,
+    values: BTreeMap<String, Value>,
+    errors: BTreeMap<String, String>,
+    eval_order: Vec<String>,
+}
+
+fn eval_literal_cell<'a>(id: &'a str, raw: &str, ctx: &mut SheetEvalCtx<'a>) {
+    let trimmed = raw.trim();
+    let numeric = if trimmed.is_empty() {
+        ctx.values.insert(id.to_owned(), number_to_json(0.0));
+        0.0
+    } else if let Ok(n) = trimmed.parse::<f64>() {
+        ctx.values.insert(id.to_owned(), number_to_json(n));
+        if n.is_finite() { n } else { 0.0 }
+    } else {
+        ctx.values
+            .insert(id.to_owned(), Value::String(trimmed.to_owned()));
+        0.0
+    };
+    ctx.visit_state.insert(id, VisitState::Value(numeric));
+    ctx.eval_order.push(id.to_owned());
+}
+
+fn record_budget_exceeded<'a>(id: &'a str, ctx: &mut SheetEvalCtx<'a>) -> String {
+    let formatted = format!("#ERR: {EVAL_BUDGET_EXCEEDED_ERR}");
+    ctx.values
+        .insert(id.to_owned(), Value::String(formatted.clone()));
+    ctx.errors.insert(id.to_owned(), formatted.clone());
+    ctx.visit_state
+        .insert(id, VisitState::Error(formatted.clone()));
+    ctx.eval_order.push(id.to_owned());
+    formatted
+}
+
 fn eval_sheet_cell<'a>(
     id: &'a str,
-    raw_cells: &'a BTreeMap<String, String>,
-    visit_state: &mut HashMap<&'a str, u8>,
-    values: &mut BTreeMap<String, Value>,
-    errors: &mut BTreeMap<String, String>,
-    eval_order: &mut Vec<String>,
+    ctx: &mut SheetEvalCtx<'a>,
     depth: usize,
+    ops: &mut usize,
 ) -> Result<f64, String> {
-    match visit_state.get(id).copied().unwrap_or(0) {
-        2 => {
-            if let Some(err) = errors.get(id) {
-                return Err(err.clone());
-            }
-            return Ok(values.get(id).and_then(Value::as_f64).unwrap_or(0.0));
-        }
-        1 => {
-            values.insert(id.to_owned(), Value::String("#CYCLE!".to_owned()));
-            errors.insert(id.to_owned(), "#CYCLE!".to_owned());
+    let max_depth = MAX_SHEET_DEPTH.min(MAX_COMBINED_DEPTH);
+    match ctx.visit_state.get(id) {
+        Some(VisitState::Visiting) => {
+            ctx.values
+                .insert(id.to_owned(), Value::String("#CYCLE!".to_owned()));
+            ctx.errors.insert(id.to_owned(), "#CYCLE!".to_owned());
             return Err("#CYCLE!".to_owned());
         }
-        _ => {}
+        Some(VisitState::Value(v)) => {
+            if depth >= max_depth {
+                return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
+            }
+            return Ok(*v);
+        }
+        Some(VisitState::Error(err)) => {
+            if depth >= max_depth {
+                return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
+            }
+            return Err(err.clone());
+        }
+        None => {
+            if depth >= max_depth {
+                return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
+            }
+        }
     }
 
-    let max_depth = MAX_SHEET_DEPTH.min(MAX_COMBINED_DEPTH);
-    if depth >= max_depth {
+    if let Err(e) = charge_op(ops) {
+        if depth == 0 {
+            return Err(record_budget_exceeded(id, ctx));
+        }
+        return Err(e);
+    }
+
+    if ctx
+        .min_depth_exceeded
+        .get(id)
+        .is_some_and(|&min_d| depth >= min_d)
+    {
         return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
     }
 
-    visit_state.insert(id, 1);
-    let raw = raw_cells.get(id).map_or("", String::as_str).trim();
+    ctx.visit_state.insert(id, VisitState::Visiting);
+    let raw = ctx.raw_index.get(id).copied().unwrap_or("").trim();
 
     let result: Result<f64, String> = if let Some(formula) = raw.strip_prefix('=') {
-        if contains_sandbox_forbidden(formula) {
+        let scan_cost = formula.len() / 64;
+        if scan_cost > 0
+            && let Err(e) = charge_ops(ops, scan_cost)
+        {
+            Err(e)
+        } else if contains_sandbox_forbidden(formula) {
             Err("#ERR: sandbox_forbidden".to_owned())
         } else {
-            let mut parser = ExprParser::with_base_depth(formula, depth);
-            let mut resolver = |dep: &str, call_depth: usize| {
+            let mut parser = ExprParser::with_base_depth(formula, depth, ops);
+            let mut resolver = |dep: &str, call_depth: usize, ops: &mut usize| {
                 if dep == id {
                     return Err("#CYCLE!".to_owned());
                 }
-                if let Some((dep_key, _)) = raw_cells.get_key_value(dep) {
-                    eval_sheet_cell(
-                        dep_key.as_str(),
-                        raw_cells,
-                        visit_state,
-                        values,
-                        errors,
-                        eval_order,
-                        call_depth,
-                    )
+                if let Some((&dep_key, _)) = ctx.raw_index.get_key_value(dep) {
+                    eval_sheet_cell(dep_key, ctx, call_depth, ops)
                 } else {
                     Err(format!("NameError: {dep}"))
                 }
@@ -403,24 +483,32 @@ fn eval_sheet_cell<'a>(
     } else if let Ok(n) = raw.parse::<f64>() {
         Ok(n)
     } else {
-        values.insert(id.to_owned(), Value::String(raw.to_owned()));
-        visit_state.insert(id, 2);
-        eval_order.push(id.to_owned());
+        ctx.values
+            .insert(id.to_owned(), Value::String(raw.to_owned()));
+        ctx.visit_state.insert(id, VisitState::Value(0.0));
+        ctx.eval_order.push(id.to_owned());
         return Ok(0.0);
     };
 
     match result {
         Ok(n) => {
-            values.insert(id.to_owned(), number_to_json(n));
-            visit_state.insert(id, 2);
-            eval_order.push(id.to_owned());
+            ctx.values.insert(id.to_owned(), number_to_json(n));
+            ctx.visit_state
+                .insert(id, VisitState::Value(if n.is_finite() { n } else { 0.0 }));
+            ctx.eval_order.push(id.to_owned());
             Ok(n)
         }
         Err(e) if depth > 0 && e == CELL_DEPTH_EXCEEDED_ERR => {
             // Transient caller-budget exhaustion at `depth > 0`: clear the
             // active visiting mark without caching an error so evaluating `id`
-            // directly at a shallower depth (e.g. `depth == 0`) still succeeds.
-            visit_state.remove(id);
+            // directly at a shallower depth (e.g. `depth == 0`) still succeeds,
+            // while memoizing the minimum failed depth so callers at `>= depth`
+            // fail immediately in O(1).
+            ctx.visit_state.remove(id);
+            ctx.min_depth_exceeded
+                .entry(id)
+                .and_modify(|min_d| *min_d = (*min_d).min(depth))
+                .or_insert(depth);
             Err(e)
         }
         Err(e) => {
@@ -429,10 +517,12 @@ fn eval_sheet_cell<'a>(
             } else {
                 format!("#ERR: {e}")
             };
-            values.insert(id.to_owned(), Value::String(formatted.clone()));
-            errors.insert(id.to_owned(), formatted.clone());
-            visit_state.insert(id, 2);
-            eval_order.push(id.to_owned());
+            ctx.values
+                .insert(id.to_owned(), Value::String(formatted.clone()));
+            ctx.errors.insert(id.to_owned(), formatted.clone());
+            ctx.visit_state
+                .insert(id, VisitState::Error(formatted.clone()));
+            ctx.eval_order.push(id.to_owned());
             Err(formatted)
         }
     }
@@ -448,7 +538,7 @@ fn number_to_json(n: f64) -> Value {
     }
 }
 
-async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoResponse {
+fn eval_sheets_sync(req: SheetsEvalRequest) -> Value {
     let mut raw_cells = BTreeMap::new();
     for (k, v) in req.cells.into_iter().chain(req.mutations) {
         let s = match v {
@@ -458,31 +548,63 @@ async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoRespons
         raw_cells.insert(k, s);
     }
 
-    let mut visit_state = HashMap::new();
-    let mut values = BTreeMap::new();
-    let mut errors = BTreeMap::new();
-    let mut eval_order = Vec::new();
-    for id in raw_cells.keys() {
-        let _ = eval_sheet_cell(
-            id.as_str(),
-            &raw_cells,
-            &mut visit_state,
-            &mut values,
-            &mut errors,
-            &mut eval_order,
-            0,
-        );
+    let raw_index: HashMap<&str, &str> = raw_cells
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mut ctx = SheetEvalCtx {
+        raw_index,
+        visit_state: HashMap::with_capacity(raw_cells.len()),
+        min_depth_exceeded: HashMap::new(),
+        values: BTreeMap::new(),
+        errors: BTreeMap::new(),
+        eval_order: Vec::with_capacity(raw_cells.len()),
+    };
+    let mut ops = 0usize;
+
+    // Evaluate cheap literal (non-formula) cells first so they always populate
+    // cleanly even if later pathological formulas exhaust MAX_EVAL_OPS.
+    for (id, raw) in &raw_cells {
+        if !raw.trim().starts_with('=') {
+            eval_literal_cell(id.as_str(), raw.as_str(), &mut ctx);
+        }
     }
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "values": values,
-            "errors": errors,
-            "evalOrder": eval_order
-        })),
-    )
+    for (id, raw) in &raw_cells {
+        if !raw.trim().starts_with('=')
+            || matches!(
+                ctx.visit_state.get(id.as_str()),
+                Some(VisitState::Value(_) | VisitState::Error(_))
+            )
+        {
+            continue;
+        }
+        if ops >= MAX_EVAL_OPS {
+            let _ = record_budget_exceeded(id.as_str(), &mut ctx);
+            continue;
+        }
+        let _ = eval_sheet_cell(id.as_str(), &mut ctx, 0, &mut ops);
+    }
+
+    json!({
+        "ok": true,
+        "values": ctx.values,
+        "errors": ctx.errors,
+        "evalOrder": ctx.eval_order
+    })
+}
+
+async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || eval_sheets_sync(req)).await {
+        Ok(body) => (StatusCode::OK, Json(body)),
+        Err(err) => {
+            tracing::error!(error = %err, "sheets evaluation worker task failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "sheets_eval_failed" })),
+            )
+        }
+    }
 }
 
 // =============================================================================
@@ -570,7 +692,7 @@ fn dfs_notebook<'a>(
     }
 }
 
-async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoResponse {
+fn run_notebook_sync(req: &NotebookRunRequest) -> Value {
     let mode = req.mode.as_deref().unwrap_or("ipynb");
     let by_id: HashMap<&str, &NotebookCellInput> =
         req.cells.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -599,6 +721,7 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
     let mut env: HashMap<String, f64> = HashMap::new();
     let mut exec_counter = 0u64;
     let mut executed: HashMap<String, Value> = HashMap::new();
+    let mut ops = 0usize;
 
     for id in &order {
         let Some(&cell) = by_id.get(id.as_str()) else {
@@ -629,6 +752,17 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
                     "SandboxError: ambient access forbidden"
                 ]
             })]
+        } else if ops >= MAX_EVAL_OPS {
+            vec![json!({
+                "output_type": "error",
+                "ename": "EvalError",
+                "evalue": EVAL_BUDGET_EXCEEDED_ERR,
+                "traceback": [
+                    "Traceback (most recent call last):",
+                    format!("  Cell {id}, line 1"),
+                    format!("EvalError: {EVAL_BUDGET_EXCEEDED_ERR}")
+                ]
+            })]
         } else {
             let trimmed = src.trim();
             let (assign_var, expr_str) = trimmed.split_once('=').map_or((None, trimmed), |(l, r)| {
@@ -643,13 +777,22 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
                     (None, trimmed)
                 }
             });
-            let mut parser = ExprParser::new(expr_str);
-            let mut resolver = |var: &str, _depth: usize| {
-                env.get(var)
-                    .copied()
-                    .ok_or_else(|| format!("NameError: name '{var}' is not defined"))
-            };
-            match parser.parse_expr(&mut resolver) {
+            let scan_cost = expr_str.len() / 64;
+            let eval_res = if scan_cost > 0 {
+                charge_ops(&mut ops, scan_cost)
+            } else {
+                Ok(())
+            }
+            .and_then(|()| {
+                let mut parser = ExprParser::new(expr_str, &mut ops);
+                let mut resolver = |var: &str, _depth: usize, _ops: &mut usize| {
+                    env.get(var)
+                        .copied()
+                        .ok_or_else(|| format!("NameError: name '{var}' is not defined"))
+                };
+                parser.parse_expr(&mut resolver)
+            });
+            match eval_res {
                 Ok(val) if val.is_finite() => {
                     if let Some(var_name) = assign_var {
                         env.insert(var_name, val);
@@ -738,24 +881,34 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
         order.join(" -> ")
     );
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "nbformat": 4,
-            "nbformat_minor": 5,
-            "metadata": { "kernel": "roclet-python-sandbox" },
-            "executionOrder": order,
-            "cycleDetected": cycle_detected,
-            "cycleNodes": cycle_nodes,
-            "cells": out_cells,
-            "exports": {
-                "ipynb": ipynb_export,
-                "html": html_export,
-                "roc": roc_export
-            }
-        })),
-    )
+    json!({
+        "ok": true,
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": { "kernel": "roclet-python-sandbox" },
+        "executionOrder": order,
+        "cycleDetected": cycle_detected,
+        "cycleNodes": cycle_nodes,
+        "cells": out_cells,
+        "exports": {
+            "ipynb": ipynb_export,
+            "html": html_export,
+            "roc": roc_export
+        }
+    })
+}
+
+async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || run_notebook_sync(&req)).await {
+        Ok(body) => (StatusCode::OK, Json(body)),
+        Err(err) => {
+            tracing::error!(error = %err, "notebook execution worker task failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "notebook_run_failed" })),
+            )
+        }
+    }
 }
 
 
