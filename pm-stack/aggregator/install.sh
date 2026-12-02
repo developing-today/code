@@ -41,6 +41,25 @@ PROJECTOR_ENV="$HOME/.local/state/pm-projector/.env"
 UNIT_SRC="$(dirname "$SRC")/systemd/pm-aggregator.service"
 UNIT_DST="$HOME/.config/systemd/user/pm-aggregator.service"
 TAILNET_IP="${TAILNET_IP:-100.99.113.103}"
+# D1's account ID is a non-secret platform environment value; the
+# fleet-platform database ID has one source of truth in the D1 gateway
+# manifest. Render both into the service env so the local D1 API client
+# does not silently see an unset database ID after the backend flip.
+CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$(systemctl --user show-environment | sed -n 's/^CLOUDFLARE_ACCOUNT_ID=//p' | head -n 1)}"
+D1_GATEWAY_MANIFEST="$HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
+if [ ! -r "$D1_GATEWAY_MANIFEST" ]; then
+  echo "ERROR: cannot read the D1 gateway manifest at $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
+PM_AGG_D1_DATABASE_ID="$(sed -nE '/"database_name"[[:space:]]*:[[:space:]]*"fleet-platform"/{s/.*"database_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p;}' "$D1_GATEWAY_MANIFEST")"
+if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
+  echo "ERROR: CLOUDFLARE_ACCOUNT_ID is unavailable from the process or systemd user environment" >&2
+  exit 1
+fi
+if [[ ! "$PM_AGG_D1_DATABASE_ID" =~ ^[a-fA-F0-9-]{36}$ ]]; then
+  echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
 
 mkdir -p "$STATE_DIR/snapshots" "$HOME/.config/systemd/user"
 chmod 700 "$STATE_DIR"
@@ -183,6 +202,8 @@ if [ "$CHANGED" -eq 1 ]; then
     echo "PM_AGG_QUOTA_CURRENT_FILE=${STATE_DIR}/quota-current.json"
     echo "PM_AGG_COVERAGE_SNAPSHOT_FILE=${STATE_DIR}/coverage-snapshot.json"
     echo "PM_AGG_ROADMAP_ANNOTATIONS_FILE=${STATE_DIR}/roadmap-annotations.json"
+    echo "CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}"
+    echo "PM_AGG_D1_DATABASE_ID=${PM_AGG_D1_DATABASE_ID}"
     # #6815: the four stores that used to be laptop-local files
     # (actions, activity-ingestion, usage snapshots, aa-last-good) are
     # canonical in Turso (src/turso-stores.ts); the local files remain a
