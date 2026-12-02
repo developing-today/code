@@ -72,30 +72,50 @@ fn split_cell_ref(s: &str) -> Option<(char, u32)> {
     Some((col, row))
 }
 
-/// Maximum recursive expression nesting depth permitted in [`ExprParser`].
+/// Maximum recursive expression nesting depth permitted in a single [`ExprParser`].
 const MAX_EXPR_DEPTH: usize = 64;
 
 /// Maximum acyclic cell-reference evaluation chain depth permitted in [`eval_sheet_cell`].
 const MAX_SHEET_DEPTH: usize = 128;
 
+/// Maximum cumulative call-stack depth shared across nested [`eval_sheet_cell`]
+/// and [`ExprParser`] frames so cell chains and expression nesting cannot multiply.
+const MAX_COMBINED_DEPTH: usize = 128;
+
+/// Error returned when a formula evaluation exceeds [`MAX_SHEET_DEPTH`] or [`MAX_COMBINED_DEPTH`].
+const CELL_DEPTH_EXCEEDED_ERR: &str = "cell reference depth exceeded";
+
 struct ExprParser<'a> {
     input: &'a [u8],
     pos: usize,
+    base_depth: usize,
     depth: usize,
 }
 
 impl<'a> ExprParser<'a> {
     const fn new(s: &'a str) -> Self {
+        Self::with_base_depth(s, 0)
+    }
+
+    const fn with_base_depth(s: &'a str, base_depth: usize) -> Self {
         Self {
             input: s.as_bytes(),
             pos: 0,
+            base_depth,
             depth: 0,
         }
+    }
+
+    const fn current_depth(&self) -> usize {
+        self.base_depth.saturating_add(self.depth)
     }
 
     fn enter_depth(&mut self) -> Result<(), String> {
         if self.depth >= MAX_EXPR_DEPTH {
             return Err("expression nesting depth exceeded".to_owned());
+        }
+        if self.current_depth() >= MAX_COMBINED_DEPTH {
+            return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
         }
         self.depth += 1;
         Ok(())
@@ -118,7 +138,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_expr(
         &mut self,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         self.enter_depth()?;
         let res = self.parse_expr_inner(resolve);
@@ -128,7 +148,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_expr_inner(
         &mut self,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         let mut lhs = self.parse_term(resolve)?;
         while let Some(op) = self.peek() {
@@ -145,7 +165,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_term(
         &mut self,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         let mut lhs = self.parse_unary(resolve)?;
         while let Some(op) = self.peek() {
@@ -169,7 +189,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_unary(
         &mut self,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         if self.peek() == Some(b'-') {
             self.enter_depth()?;
@@ -190,7 +210,7 @@ impl<'a> ExprParser<'a> {
 
     fn parse_primary(
         &mut self,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         match self.peek() {
             Some(b'(') => {
@@ -233,7 +253,8 @@ impl<'a> ExprParser<'a> {
                     self.pos += 1;
                     Ok(res)
                 } else {
-                    resolve(ident)
+                    let call_depth = self.current_depth();
+                    resolve(ident, call_depth)
                 }
             }
             _ => Err("SyntaxError".to_owned()),
@@ -243,7 +264,7 @@ impl<'a> ExprParser<'a> {
     fn parse_call(
         &mut self,
         name: &str,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         self.enter_depth()?;
         let res = self.parse_call_inner(name, resolve);
@@ -254,7 +275,7 @@ impl<'a> ExprParser<'a> {
     fn parse_call_inner(
         &mut self,
         name: &str,
-        resolve: &mut dyn FnMut(&str) -> Result<f64, String>,
+        resolve: &mut dyn FnMut(&str, usize) -> Result<f64, String>,
     ) -> Result<f64, String> {
         let lower = name.to_ascii_lowercase();
         if lower == "sum" {
@@ -274,8 +295,9 @@ impl<'a> ExprParser<'a> {
                     && let Some(refs) = expand_sheet_range(candidate)
                 {
                     self.pos = range_end;
+                    let call_depth = self.current_depth();
                     for r in refs {
-                        total += resolve(&r)?;
+                        total += resolve(&r, call_depth)?;
                     }
                 } else {
                     total += self.parse_expr(resolve)?;
@@ -309,10 +331,10 @@ impl<'a> ExprParser<'a> {
     }
 }
 
-fn eval_sheet_cell(
-    id: &str,
-    raw_cells: &BTreeMap<String, String>,
-    visit_state: &mut HashMap<String, u8>,
+fn eval_sheet_cell<'a>(
+    id: &'a str,
+    raw_cells: &'a BTreeMap<String, String>,
+    visit_state: &mut HashMap<&'a str, u8>,
     values: &mut BTreeMap<String, Value>,
     errors: &mut BTreeMap<String, String>,
     eval_order: &mut Vec<String>,
@@ -333,31 +355,32 @@ fn eval_sheet_cell(
         _ => {}
     }
 
-    if depth >= MAX_SHEET_DEPTH {
-        return Err("cell reference depth exceeded".to_owned());
+    let max_depth = MAX_SHEET_DEPTH.min(MAX_COMBINED_DEPTH);
+    if depth >= max_depth {
+        return Err(CELL_DEPTH_EXCEEDED_ERR.to_owned());
     }
 
-    visit_state.insert(id.to_owned(), 1);
+    visit_state.insert(id, 1);
     let raw = raw_cells.get(id).map_or("", String::as_str).trim();
 
     let result: Result<f64, String> = if let Some(formula) = raw.strip_prefix('=') {
         if contains_sandbox_forbidden(formula) {
             Err("#ERR: sandbox_forbidden".to_owned())
         } else {
-            let mut parser = ExprParser::new(formula);
-            let mut resolver = |dep: &str| {
+            let mut parser = ExprParser::with_base_depth(formula, depth);
+            let mut resolver = |dep: &str, call_depth: usize| {
                 if dep == id {
                     return Err("#CYCLE!".to_owned());
                 }
-                if raw_cells.contains_key(dep) {
+                if let Some((dep_key, _)) = raw_cells.get_key_value(dep) {
                     eval_sheet_cell(
-                        dep,
+                        dep_key.as_str(),
                         raw_cells,
                         visit_state,
                         values,
                         errors,
                         eval_order,
-                        depth + 1,
+                        call_depth,
                     )
                 } else {
                     Err(format!("NameError: {dep}"))
@@ -381,7 +404,7 @@ fn eval_sheet_cell(
         Ok(n)
     } else {
         values.insert(id.to_owned(), Value::String(raw.to_owned()));
-        visit_state.insert(id.to_owned(), 2);
+        visit_state.insert(id, 2);
         eval_order.push(id.to_owned());
         return Ok(0.0);
     };
@@ -389,9 +412,16 @@ fn eval_sheet_cell(
     match result {
         Ok(n) => {
             values.insert(id.to_owned(), number_to_json(n));
-            visit_state.insert(id.to_owned(), 2);
+            visit_state.insert(id, 2);
             eval_order.push(id.to_owned());
             Ok(n)
+        }
+        Err(e) if depth > 0 && e == CELL_DEPTH_EXCEEDED_ERR => {
+            // Transient caller-budget exhaustion at `depth > 0`: clear the
+            // active visiting mark without caching an error so evaluating `id`
+            // directly at a shallower depth (e.g. `depth == 0`) still succeeds.
+            visit_state.remove(id);
+            Err(e)
         }
         Err(e) => {
             let formatted = if e == "#CYCLE!" || e.starts_with("#ERR:") {
@@ -401,7 +431,7 @@ fn eval_sheet_cell(
             };
             values.insert(id.to_owned(), Value::String(formatted.clone()));
             errors.insert(id.to_owned(), formatted.clone());
-            visit_state.insert(id.to_owned(), 2);
+            visit_state.insert(id, 2);
             eval_order.push(id.to_owned());
             Err(formatted)
         }
@@ -432,10 +462,9 @@ async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoRespons
     let mut values = BTreeMap::new();
     let mut errors = BTreeMap::new();
     let mut eval_order = Vec::new();
-    let keys: Vec<String> = raw_cells.keys().cloned().collect();
-    for id in keys {
+    for id in raw_cells.keys() {
         let _ = eval_sheet_cell(
-            &id,
+            id.as_str(),
             &raw_cells,
             &mut visit_state,
             &mut values,
@@ -615,7 +644,7 @@ async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoRespo
                 }
             });
             let mut parser = ExprParser::new(expr_str);
-            let mut resolver = |var: &str| {
+            let mut resolver = |var: &str, _depth: usize| {
                 env.get(var)
                     .copied()
                     .ok_or_else(|| format!("NameError: name '{var}' is not defined"))

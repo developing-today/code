@@ -2317,6 +2317,12 @@ mod tests {
 
     #[tokio::test]
     async fn sheets_and_notebook_reject_deep_recursion_without_stack_overflow() {
+        struct FormulaCase {
+            label: &'static str,
+            chain_len: usize,
+            mk_formula: fn(usize) -> String,
+        }
+
         let (state, _dir) = test_app_state().await;
         let router = create_router(state, WebSecurity::default());
 
@@ -2450,6 +2456,149 @@ mod tests {
         assert_eq!(v4["values"]["R1"], "#ERR: cell reference depth exceeded");
         assert_eq!(v4["errors"]["R1"], "#ERR: cell reference depth exceeded");
         assert_eq!(v4["values"]["R10000"], 42);
+
+        // 5. Plain 127-hop cell chain (128 cells: R1 -> ... -> R128 = 42) still succeeds
+        let mut ok_chain = serde_json::Map::with_capacity(128);
+        for i in 1..128 {
+            ok_chain.insert(format!("R{i}"), json!(format!("=R{}", i + 1)));
+        }
+        ok_chain.insert("R128".to_owned(), json!("42"));
+        let (s5, _, b5) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sheets/eval")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "cells": ok_chain })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s5, StatusCode::OK);
+        let v5: Value = serde_json::from_slice(&b5).unwrap();
+        assert_eq!(v5["values"]["R1"], 42);
+        assert_eq!(v5["values"]["R128"], 42);
+        assert_eq!(v5["errors"].as_object().unwrap().len(), 0);
+
+        // 6. Multiplicative eval_sheet_cell x ExprParser payloads must share cumulative depth
+        //    and NEVER overflow the stack or poison healthy lower/sibling cells:
+        //    (a) 15 cells x 60 parens
+        //    (b) 20 cells x 30 nested SUM(...)
+        //    (c) 127 cells x 10 parens
+        //    (d) 100 cells x 60 unary '-'
+        //    (e) 127 cells x 62 parens (~17.7 KB)
+        //    (f) 80 cells x SUM(range)
+        let multiplicative_cases = [
+            FormulaCase {
+                label: "15x60_parens",
+                chain_len: 15,
+                mk_formula: |i| format!("={}R{}{}", "(".repeat(60), i + 1, ")".repeat(60)),
+            },
+            FormulaCase {
+                label: "20x30_sum",
+                chain_len: 20,
+                mk_formula: |i| format!("={}R{}{}", "SUM(".repeat(30), i + 1, ")".repeat(30)),
+            },
+            FormulaCase {
+                label: "127x10_parens",
+                chain_len: 127,
+                mk_formula: |i| format!("={}R{}{}", "(".repeat(10), i + 1, ")".repeat(10)),
+            },
+            FormulaCase {
+                label: "100x60_unary",
+                chain_len: 100,
+                mk_formula: |i| format!("={}R{}", "-".repeat(60), i + 1),
+            },
+            FormulaCase {
+                label: "127x62_parens",
+                chain_len: 127,
+                mk_formula: |i| format!("={}R{}{}", "(".repeat(62), i + 1, ")".repeat(62)),
+            },
+            FormulaCase {
+                label: "80x_sum_range",
+                chain_len: 80,
+                mk_formula: |i| format!("=SUM(R{}:R{})", i + 1, i + 1),
+            },
+        ];
+
+        for FormulaCase {
+            label,
+            chain_len,
+            mk_formula,
+        } in multiplicative_cases
+        {
+            let mut cells = serde_json::Map::with_capacity(chain_len + 3);
+            for i in 1..=chain_len {
+                cells.insert(format!("R{i}"), json!(mk_formula(i)));
+            }
+            let tail_key = format!("R{}", chain_len + 1);
+            let penultimate_key = format!("R{chain_len}");
+            cells.insert(tail_key.clone(), json!("42"));
+            cells.insert("E1".to_owned(), json!("7"));
+            cells.insert("E2".to_owned(), json!("=E1 * 6"));
+
+            let (status, _, body) = send_req(
+                &router,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sheets/eval")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({ "cells": cells })).unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "case {label} HTTP status");
+            let val: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                val["values"]["R1"], "#ERR: cell reference depth exceeded",
+                "case {label} R1 value"
+            );
+            assert_eq!(
+                val["errors"]["R1"], "#ERR: cell reference depth exceeded",
+                "case {label} R1 error"
+            );
+            assert_eq!(val["values"][&tail_key], 42, "case {label} tail {tail_key}");
+            assert_eq!(
+                val["values"][&penultimate_key], 42,
+                "case {label} penultimate {penultimate_key} must not be memo-poisoned"
+            );
+            assert_eq!(val["values"]["E2"], 42, "case {label} sibling E2");
+        }
+
+        // 7. Explicit memo non-poisoning: R1 fails cumulative depth when descending into R2 -> R3,
+        //    but R2 and R3 both succeed cleanly when evaluated directly at depth == 0.
+        let (s7, _, b7) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/sheets/eval")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "cells": {
+                            "R1": format!("={}R2{}", "(".repeat(60), ")".repeat(60)),
+                            "R2": format!("={}R3{}", "(".repeat(60), ")".repeat(60)),
+                            "R3": format!("={}R4{}", "(".repeat(10), ")".repeat(10)),
+                            "R4": "42"
+                        }
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s7, StatusCode::OK);
+        let v7: Value = serde_json::from_slice(&b7).unwrap();
+        assert_eq!(v7["values"]["R1"], "#ERR: cell reference depth exceeded");
+        assert_eq!(v7["errors"]["R1"], "#ERR: cell reference depth exceeded");
+        assert_eq!(v7["values"]["R2"], 42);
+        assert_eq!(v7["values"]["R3"], 42);
+        assert_eq!(v7["values"]["R4"], 42);
+        assert!(v7["errors"].get("R2").is_none());
+        assert!(v7["errors"].get("R3").is_none());
     }
 
     #[tokio::test]
