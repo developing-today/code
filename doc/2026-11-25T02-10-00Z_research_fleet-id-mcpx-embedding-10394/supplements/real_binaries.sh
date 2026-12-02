@@ -31,7 +31,10 @@ build() {
   for ref in "$@"; do
     nix eval --raw "$ref.outPath" >/dev/null 2>&1 || continue
     start=$(date +%s)
-    out=$(nix build --no-link --print-out-paths "$ref" | tail -n1)
+    if ! out=$(nix build --no-link --print-out-paths "$ref" | tail -n1) || [ -z "$out" ]; then
+      echo "$name: $ref failed to build" >&2
+      return 1
+    fi
     end=$(date +%s)
     echo "$name: $ref built in $((end - start)) s (includes any cache hits): $out" >&2
     printf '%s\n' "$out"
