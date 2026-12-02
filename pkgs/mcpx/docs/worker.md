@@ -241,7 +241,7 @@ Where the values live, by name only:
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | fleet secrets                        | `cloudflare.access.mcpx-link-client-id`, `cloudflare.access.mcpx-link-client-secret` (the bridge-door token), `mcpx.machine-bearer`, `cloudflare.api-token-mcpx-worker` (the scoped deploy token), `cloudflare.tunnel.sandbox-link-token` (the tunnel the bridge door rides) |
 | GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN`, `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                                                                                                                                                                           |
-| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by the publish workflow, from the environment secrets                                                                                                                                    |
+| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `mcpx-auto-release.yml` from the environment secrets                                                                                                                                    |
 
 Fixed in code, not configuration: the issuer and resource
 (`https://mcpx.security.cab` and `…/mcp`), the scope `mcpx`, the owner
@@ -271,39 +271,31 @@ email (`OWNER_EMAIL`), and the lifetimes — code and pending approval
 `mcpx-worker-tests.yml` workflow runs them on pushes and pull requests
 that touch the directory.
 
-**Publishing** is a two-step versions flow, modelled on the
-desktop-commander and id-mail publisher–promoter pairs, and uploading
-never moves traffic by itself:
+Main pushes under `pkgs/mcpx/worker/` use
+`mcpx-auto-release.yml`. The workflow typechecks and tests the Worker,
+uploads the merge SHA with the existing `mcpx-production` environment
+secrets, verifies the candidate retains its three required secrets and
+the configured `OAUTH_KV` namespace, stages at 0%, requires the
+version-overridden `/version` answer to equal the merge SHA, then
+promotes and records it. Production run
+[46955901160](https://github.com/developing-today/code/actions/runs/46955901160)
+deployed `1ad8dc675ff2739fe66d944828766a94972cb4f0`; live `/version`
+and the platform registry report the same SHA. The first-deploy and
+publish-workflow issues #13770 and #13754 are resolved.
 
-1. _Publish_ — `mcpx-worker-publish.yml`, manual dispatch on `main`
-   with `confirm_upload`: tests, a credential-free dry run, then
-   `upload-version.mjs` creates a Worker version with the version
-   secrets file. The run emits a provenance artifact
-   (`mcpx-worker-upload-<run_id>-<run_attempt>`) naming
-   the version, its tag (`mcpx-<sha12>-run-<id>-attempt-<n>`)
-   and the baseline it was built against.
-2. _Promote_ — `mcpx-worker-promote.yml`, manual dispatch naming the
-   publish run and attempt, with `confirm_promotion`:
-   `verify-upload-run.mjs` vouches that the run was a successful manual
-   publish on `main`; `promote.mjs` checks the live deployment still
-   matches the manifest baseline (or already serves exactly this
-   version, an idempotent no-op) and deploys that one version at 100%.
-
-As of this chapter's writing the publish step is the known break in
-the chain: the workflow has failed on `main`
-([#13754](https://github.com/developing-today/code/issues/13754))
-because the Worker does not yet exist on the Cloudflare account —
-a versions upload cannot be a Worker's first deployment
-([#13770](https://github.com/developing-today/code/issues/13770)).
-Until a first full deployment exists, treat every "live" statement in
-this chapter as describing the code's behaviour, verified by its test
-suite, not a probed endpoint.
+To roll back, dispatch `mcpx-auto-release.yml` from `main`, choose
+`rollback`, enter the full version UUID, and confirm the action. The
+workflow verifies the version bindings before deployment, checks
+`/version` and `/healthz`, restores the prior version if the check
+fails, and records the commit serving after rollback. To deploy rotated
+Worker secret values, dispatch the workflow with `deploy` and
+confirmation; it uses the same exact-SHA gate as a main push.
 
 **Revocation and rotation.** Revoke an OAuth client by deleting its
 `at:` / `rt:` entries (and its `client:` record) from `OAUTH_KV`.
 Rotate the machine bearer or the bridge service token in fleet
 secrets, update the `mcpx-production` environment from them, and
-publish + promote a new version — the Worker-side values are
+dispatch the confirmed `deploy` operation. Worker-side values are
 per-version secrets, so rotation is a deployment, not an edit.
 
 **Client setup.** Hosted clients add the custom connector
@@ -320,21 +312,19 @@ shape as the programme's issue map, narrowed to this Worker:
 
 | Order | Issue                                                                                                                                                      | What it is                                                                                                                                                                                                                                      | Depends on                                                                                                 |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 1     | [#13770](https://github.com/developing-today/code/issues/13770) — mcpx Worker does not exist on the Cloudflare account                                     | the publish workflow cannot upload a first version; a first full deployment has to happen before the versions flow can run                                                                                                                      | nothing in code; it is an account/deployment step                                                          |
-| 2     | [#13754](https://github.com/developing-today/code/issues/13754) — main CI failure: mcpx worker publish workflow                                            | the recorded `main` failure of that publish step                                                                                                                                                                                                | #13770 resolved, then a green publish + promote run                                                        |
-| 3     | [#13657](https://github.com/developing-today/code/issues/13657) — public endpoint at mcpx.security.cab with OAuth/Google-SSO front door and machine bearer | the door's specification and acceptance list: discovery documents, registration, authorize/token behaviour, machine-bearer access from outside, `/` ≡ `/mcp`, the 401 shape, the service-token-only bridge door, the pipeline proven end to end | the implementation (#13697, closed) and a live deployment (order 1–2) to check the acceptance list against |
+| 1 | [#13770](https://github.com/developing-today/code/issues/13770) — mcpx Worker does not exist on the Cloudflare account | Resolved: the first production release is live and the registry records its exact SHA (run #46955901160). | — |
+| 2 | [#13754](https://github.com/developing-today/code/issues/13754) — main CI failure: mcpx worker publish workflow | Resolved: `mcpx-auto-release.yml` runs on main pushes, verifies the exact candidate SHA, promotes, and records it. | — |
+| 3 | [#13657](https://github.com/developing-today/code/issues/13657) — public endpoint at mcpx.security.cab with OAuth/Google-SSO front door and machine bearer | The live endpoint and automatic exact-SHA release are available; the issue remains open for its OAuth, Access, and client-setup acceptance checks. | The implementation (#13697, closed) is live; interactive connector setup remains a separate hands action. |
 | 4     | [#13659](https://github.com/developing-today/code/issues/13659) — per-user/per-key authentication in the daemon                                            | moves authentication into the Go daemon and resolves each identity to a CapabilityCeiling / PolicySession; the `ns` selector then _maps onto_ a ceiling instead of being enforced by Worker-side filtering                                      | #13657's door as the interim boundary; its own design record first. Does not block the door                |
 | —     | [#13697](https://github.com/developing-today/code/issues/13697) — public front-door Worker with OAuth and selector enforcement                             | the implementation of #13657, including this Worker's source and tests — **closed**                                                                                                                                                             | —                                                                                                          |
 | —     | [#13404](https://github.com/developing-today/code/issues/13404) — self-hosted Desktop Commander MCP endpoint                                               | the proven pattern this door mirrors: Worker front door, Access gate, laptop bridge (covered in the fleet book)                                                                                                                                 | —                                                                                                          |
 
 Dependency map, in words: #13404 proved the shape; #13697 built the
-mcpx door from it for #13657; #13770 blocks #13754's workflow, and
-both block the live half of #13657's acceptance; #13659 is the
+mcpx door from it for #13657; U6 verified the automatic release and
+live version record, resolving #13770 and #13754. Issue #13659 is the
 follow-on that retires this chapter's central assumption — that
 exposure policy lives in the proxy — once the daemon can hold it
-itself. The Google identity behind the `/authorize` Access application
-rests on the Access Google OAuth client recorded in
-[#12417](https://github.com/developing-today/code/issues/12417).
+itself.
 
 ## Disagreement rulings (register #13965, items M2–M6)
 
