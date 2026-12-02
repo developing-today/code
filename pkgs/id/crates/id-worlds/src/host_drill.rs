@@ -14,9 +14,11 @@
 //! drill never needs the serving host and never mutates the source world.
 //! `id host drill` is the operator surface. Every attempt appends one
 //! typed [`DrillRecord`] to [`DRILL_RECORD_FILE_NAME`] beside the data
-//! root, readable locally first; scheduling cadence and the
-//! missing-success alarm stay follow-ups on #13744, as does cross-host
-//! adoption (a drill restores into scratch outside every data root, so the
+//! root, readable locally first. [`drill_status`] is the missing-success
+//! alarm over that record (slice 2): a world with no passing drill inside
+//! the allowed age is stale, and `id host drill-status` fails on it.
+//! Scheduling the drill itself and cross-host adoption stay follow-ups on
+//! #13744 (a drill restores into scratch outside every data root, so the
 //! import collision question does not arise here).
 
 use std::path::{Path, PathBuf};
@@ -190,6 +192,93 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
         records.push(record);
     }
     Ok(records)
+}
+
+/// How long a world may go without a passing drill before the
+/// missing-success alarm fires, unless the operator says otherwise: one
+/// week. A drill that passed exactly this long ago still counts.
+pub const DEFAULT_DRILL_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// One world's standing against the missing-success alarm (#13744).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrillFreshness {
+    /// The world.
+    pub world: String,
+    /// When its newest passing drill finished, if it ever passed.
+    pub last_pass_at_secs: Option<u64>,
+    /// When its newest drill attempt of any outcome finished.
+    pub last_attempt_at_secs: Option<u64>,
+    /// The outcome of that newest attempt.
+    pub last_attempt_outcome: Option<DrillOutcome>,
+    /// The allowed age of the newest pass, in seconds.
+    pub max_age_secs: u64,
+    /// Whether a pass falls inside `max_age_secs` of the check time.
+    /// False is the alarm: never passed, or the last pass is too old.
+    pub fresh: bool,
+}
+
+/// Judge `world` against the missing-success alarm from `records` at
+/// `now_secs`. Only passes count toward freshness; a newer failure does
+/// not hide an older pass that is still inside the window, and it is
+/// reported as the last attempt so the operator still sees it. Records
+/// are judged by their timestamps, not their order in the file.
+#[must_use]
+pub fn drill_freshness(
+    records: &[DrillRecord],
+    world: &str,
+    now_secs: u64,
+    max_age_secs: u64,
+) -> DrillFreshness {
+    let mine = records.iter().filter(|record| record.world == world);
+    let last_pass_at_secs = mine
+        .clone()
+        .filter(|record| record.outcome == DrillOutcome::Pass)
+        .map(|record| record.at_secs)
+        .max();
+    let last_attempt = mine.max_by_key(|record| record.at_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
+    DrillFreshness {
+        world: world.to_owned(),
+        last_pass_at_secs,
+        last_attempt_at_secs: last_attempt.map(|record| record.at_secs),
+        last_attempt_outcome: last_attempt.map(|record| record.outcome),
+        max_age_secs,
+        fresh,
+    }
+}
+
+/// The missing-success alarm for the data root `root`: one
+/// [`DrillFreshness`] per world, sorted by name. With `world`, only that
+/// world; without, every world the host file records, whatever its
+/// lifecycle state, since an archived world's backup matters as much as
+/// a live one's. Reads only the host file and [`DRILL_RECORD_FILE_NAME`].
+///
+/// # Errors
+///
+/// Fails when the host file or the drill record cannot be read, and for a
+/// `world` the host file does not record.
+pub fn drill_status(
+    root: &Path,
+    world: Option<&str>,
+    now_secs: u64,
+    max_age_secs: u64,
+) -> Result<Vec<DrillFreshness>> {
+    let file = HostFile::read_or_rebuild(root)
+        .with_context(|| format!("reading data root {}", root.display()))?;
+    let worlds: Vec<&str> = match world {
+        Some(name) => {
+            if !file.worlds.contains_key(name) {
+                bail!("no world {name:?} in data root {}", root.display());
+            }
+            vec![name]
+        }
+        None => file.worlds.keys().map(String::as_str).collect(),
+    };
+    let records = read_drill_records(root)?;
+    Ok(worlds
+        .into_iter()
+        .map(|name| drill_freshness(&records, name, now_secs, max_age_secs))
+        .collect())
 }
 
 /// Append `record` to the data root's drill record file.
@@ -542,5 +631,59 @@ mod tests {
             format!("{error:#}").contains("not durable"),
             "creation sync failure must propagate, got {error:#}"
         );
+    }
+
+    fn record_for(world: &str, at_secs: u64, outcome: DrillOutcome) -> DrillRecord {
+        DrillRecord {
+            world: world.to_owned(),
+            outcome,
+            ..drill_record(at_secs)
+        }
+    }
+
+    // Oracle (#13744 slice 2): no record at all is the alarm, not a pass.
+    #[test]
+    fn a_world_that_never_drilled_is_stale() {
+        let status = drill_freshness(&[], "w", 1_000, 100);
+        assert!(!status.fresh);
+        assert_eq!(status.last_pass_at_secs, None);
+        assert_eq!(status.last_attempt_at_secs, None);
+        assert_eq!(status.last_attempt_outcome, None);
+    }
+
+    // Oracle (#13744 slice 2): a pass counts until exactly max_age has
+    // passed, and is stale one second later.
+    #[test]
+    fn a_pass_is_fresh_through_the_window_and_stale_after_it() {
+        let records = [record_for("w", 900, DrillOutcome::Pass)];
+        assert!(drill_freshness(&records, "w", 1_000, 100).fresh);
+        assert!(!drill_freshness(&records, "w", 1_001, 100).fresh);
+        // A record from the future (clock skew) is not stale.
+        assert!(drill_freshness(&records, "w", 800, 100).fresh);
+    }
+
+    // Oracle (#13744 slice 2): only passes keep a world fresh; a newer
+    // failure is reported as the last attempt without hiding the pass,
+    // failures alone never satisfy the alarm, and other worlds' records
+    // do not count. File order does not matter.
+    #[test]
+    fn only_this_worlds_passes_keep_it_fresh() {
+        let records = [
+            record_for("w", 990, DrillOutcome::Fail),
+            record_for("w", 950, DrillOutcome::Pass),
+            record_for("other", 999, DrillOutcome::Pass),
+        ];
+        let status = drill_freshness(&records, "w", 1_000, 100);
+        assert!(status.fresh);
+        assert_eq!(status.last_pass_at_secs, Some(950));
+        assert_eq!(status.last_attempt_at_secs, Some(990));
+        assert_eq!(status.last_attempt_outcome, Some(DrillOutcome::Fail));
+
+        let failures_only = [record_for("w", 999, DrillOutcome::Fail)];
+        let status = drill_freshness(&failures_only, "w", 1_000, 100);
+        assert!(!status.fresh);
+        assert_eq!(status.last_attempt_outcome, Some(DrillOutcome::Fail));
+
+        assert!(!drill_freshness(&records, "third", 1_000, 100).fresh);
     }
 }
