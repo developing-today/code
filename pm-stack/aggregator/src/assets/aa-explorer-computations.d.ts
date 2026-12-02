@@ -35,7 +35,7 @@ export function bandIndex(value: number, edges: number[]): number;
 export const BAND_OVERRIDE_KEYS: string[];
 export function bandSettings(
   settings: Record<string, string | number>,
-  overrides: Record<string, Record<string, string | number>> | null | undefined,
+  overrides: Record<string, Record<string, string | number | null>> | null | undefined,
   tier: number | string,
 ): { settings: Record<string, string | number>; overridden: string[] };
 export function computeRecommendations<
@@ -45,7 +45,7 @@ export function computeRecommendations<
   settings: Record<string, string | number>,
   bandCount: number | string,
   scoreName: string,
-  overrides?: Record<string, Record<string, string | number>> | null,
+  overrides?: Record<string, Record<string, string | number | null>> | null,
 ): {
   bands: Array<{
     members: T[];
