@@ -938,6 +938,8 @@ def ready_shepherd_candidates(
     fail-closed rule as the fetch paths.
     """
     now = _parse_ts(checked_at)
+    if now is None or now.utcoffset() is None:
+        return []
     candidates: list[dict] = []
     for pr in pulls:
         number = pr.get("number")
@@ -950,7 +952,10 @@ def ready_shepherd_candidates(
         created = pr.get("created_at")
         if not created:
             continue
-        age = now - _parse_ts(created)
+        created_at = _parse_ts(created)
+        if created_at is None or created_at.utcoffset() is None:
+            continue
+        age = now - created_at
         if age.total_seconds() < SHEPHERD_MIN_AGE_HOURS * 3600:
             continue
         candidates.append(pr)

@@ -1037,6 +1037,24 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.fleet.calls(), [])
 
+    def test_shepherd_age_fails_closed_when_timestamps_are_invalid(self):
+        # Oracle: without comparable timezone-aware timestamps, age is
+        # unproven, so the fallback must not file a shepherd packet.
+        cases = [
+            ("not-a-timestamp", "2026-11-07T00:00:00Z"),
+            ("2026-11-08T13:00:00Z", "not-a-timestamp"),
+            ("2026-11-08T13:00:00Z", "2026-11-07T00:00:00"),
+        ]
+        for checked_at, created_at in cases:
+            with self.subTest(checked_at=checked_at, created_at=created_at):
+                candidates = check_coverage.ready_shepherd_candidates(
+                    [ready_pr(955, created_at)],
+                    {955},
+                    set(),
+                    checked_at,
+                )
+                self.assertEqual(candidates, [])
+
     def test_pr_with_a_live_task_naming_it_gets_nothing(self):
         pulls = [ready_pr(953, "2026-11-07T00:00:00Z")]
         fx = fixture([], [], pulls)
