@@ -219,16 +219,43 @@ describe("buildWeeklyReview + renderWeeklyReview (oracle: design §7 report cont
       weekEndMs: WEEK_END,
       generatedAt: iso(WEEK_END),
       reweight: run,
-      openedPrs: [{ key: proposal().key, url: "https://example.invalid/pr/1" }],
+      proposalPrs: [{ key: proposal().key, url: "https://example.invalid/pr/1", disposition: "created" }],
     });
     expect(review.noChangeFinding).toBeNull();
     const md = renderWeeklyReview(review);
     expect(md).toContain("# Quota forecast weekly review");
     expect(md).toContain("caution-margin/NEAR_PCT/80-to-85");
     expect(md).toContain("https://example.invalid/pr/1");
+    expect(review.proposals[0]?.prDisposition).toBe("created");
     expect(md).toContain("burn spike one");
     // S4 is not live: the pace_hold section names the absence.
     expect(md).toContain("#12698");
+  });
+
+  test("a closed unmerged proposal is recorded without claiming it was reopened", () => {
+    const run: ReweightRun = { proposals: [proposal()], gaps: [], examined: ["caution-margin class"] };
+    const closedUrl = "https://github.com/developing-today/code/pull/13265";
+    const review = buildWeeklyReview({
+      ledger: ledger(),
+      facts: FACTS,
+      findings: FINDINGS,
+      weekStartMs: WEEK_START,
+      weekEndMs: WEEK_END,
+      generatedAt: iso(WEEK_END),
+      reweight: run,
+      proposalPrs: [{
+        key: proposal().key,
+        branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
+        url: closedUrl,
+        disposition: "closed_unmerged",
+      }],
+    });
+
+    expect(review.proposals[0]).toMatchObject({ prUrl: closedUrl, prDisposition: "closed_unmerged" });
+    const md = renderWeeklyReview(review);
+    expect(md).toContain("closed unmerged");
+    expect(md).toContain("no new proposal PR was opened");
+    expect(md).toContain(closedUrl);
   });
 
   test("no proposal yields an explicit no-change finding carrying the week's numbers", () => {

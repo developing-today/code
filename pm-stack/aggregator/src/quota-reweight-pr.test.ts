@@ -155,13 +155,41 @@ describe("openProposalPr over a fake runner", () => {
     scratch = await mkdtemp(join(tmpdir(), "reweight-pr-"));
     const calls: { cmd: string; args: string[] }[] = [];
     const res = await openProposalPr({
-      runner: fakeRunner(calls, JSON.stringify([{ url: "https://github.com/developing-today/code/pull/88888" }])),
+      runner: fakeRunner(
+        calls,
+        JSON.stringify([{ url: "https://github.com/developing-today/code/pull/88888", state: "OPEN", mergedAt: null }]),
+      ),
       ghPath: "/usr/bin/gh",
       repoRoot: join(scratch, "repo"),
       scratchDir: join(scratch, "out"),
       proposal: MARGIN_PROPOSAL,
     });
     expect(res.url).toBe("https://github.com/developing-today/code/pull/88888");
+    expect(res.disposition).toBe("open");
     expect(calls).toHaveLength(1); // the pr list only
+  });
+
+  test("a closed unmerged PR is recorded without reopening or recreating the proposal", async () => {
+    // Oracle: the PR list's state/mergedAt fields decide the disposition;
+    // the command trace proves no worktree, push, or second PR was attempted.
+    scratch = await mkdtemp(join(tmpdir(), "reweight-pr-"));
+    const calls: { cmd: string; args: string[] }[] = [];
+    const closedUrl = "https://github.com/developing-today/code/pull/13265";
+    const res = await openProposalPr({
+      runner: fakeRunner(calls, JSON.stringify([{ url: closedUrl, state: "CLOSED", mergedAt: null }])),
+      ghPath: "/usr/bin/gh",
+      repoRoot: join(scratch, "repo"),
+      scratchDir: join(scratch, "out"),
+      proposal: MARGIN_PROPOSAL,
+    });
+
+    expect(res).toEqual({
+      branch: "quota-proposal/caution-margin/NEAR_PCT/85-to-90",
+      url: closedUrl,
+      disposition: "closed_unmerged",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toContain("all");
+    expect(calls.every((c) => c.cmd.endsWith("gh"))).toBe(true);
   });
 });
