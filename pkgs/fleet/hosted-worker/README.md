@@ -397,7 +397,12 @@ npm run typecheck
 npm run dev     # wrangler dev (set RP_ISSUER / TENANCY_FIXTURE_JSON first)
 ```
 
-Deployment uses `wrangler.toml` and the Cloudflare versions release workflow.
+Deployment uses `wrangler.toml` and `.github/workflows/cf-worker-versions-release.yml`.
+Changes under `pkgs/fleet/hosted-worker/` on `main` run its typecheck and test
+suite, then stage the candidate at 0% while the live version stays at 100%.
+The release checks that `/version` reports the exact merge SHA before it
+promotes the candidate and records the commit in `pm-stack/platform/workers.json`.
+The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
