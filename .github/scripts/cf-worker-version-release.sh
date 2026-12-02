@@ -131,7 +131,7 @@ restore_previous() {
   local reason="$1"
   if ! "$wrangler_bin" versions deploy "${previous}@100" --yes \
     --message "restore previous version after $reason" >/dev/null 2>&1; then
-    echo "$worker: restore command failed; the staged deployment still assigns 100% to the previous version" >&2
+    echo "$worker: restore command failed; inspect the active deployment immediately" >&2
   fi
 }
 
