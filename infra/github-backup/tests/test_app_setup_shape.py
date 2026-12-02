@@ -86,6 +86,10 @@ class AppSetupImportTests(unittest.TestCase):
         manifest = app_setup.app_manifest("https://worker.example")
         self.assertEqual(manifest["name"], "developing-today-backup")
         self.assertTrue(manifest["hook_attributes"]["url"].endswith("/github"))
+        self.assertEqual(
+            manifest["default_permissions"], app_setup.CFG["app"]["permissions"]
+        )
+        self.assertEqual(manifest["default_permissions"]["administration"], "write")
 
     def test_import_with_wrong_shape_config_exits_cleanly(self):
         driver = (
