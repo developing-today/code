@@ -2673,7 +2673,7 @@ export async function startViewersHttpServer({
   faults = {},
 } = {}) {
   const scopedFsRoot = stateDir ? path.join(stateDir, 'scoped-fs') : null;
-  const defaultDataset = createDefaultD5Dataset();
+  let defaultDataset = createDefaultD5Dataset();
   const carrierKeyPair = crypto.generateKeyPairSync('ed25519');
   const carrierPubHex = Buffer.from(
     carrierKeyPair.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32),
@@ -3467,6 +3467,23 @@ export async function startViewersHttpServer({
     }
 
     // ---- #39 Graph Explorer (D5 #13888) ----
+    if (method === 'POST' && pathname === '/api/graph/dataset') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
+      const incomingObjects = Array.isArray(body.objects) ? body.objects : [];
+      const incomingLinks = Array.isArray(body.links) ? body.links : [];
+      if (body.replace) {
+        defaultDataset = { objects: incomingObjects, links: incomingLinks };
+      } else {
+        const objMap = new Map(defaultDataset.objects.map((o) => [o.id, o]));
+        for (const o of incomingObjects) objMap.set(o.id, o);
+        const lnkMap = new Map(defaultDataset.links.map((l) => [l.id, l]));
+        for (const l of incomingLinks) lnkMap.set(l.id, l);
+        defaultDataset = { objects: [...objMap.values()], links: [...lnkMap.values()] };
+      }
+      sendJson(res, 200, { ok: true, object_count: defaultDataset.objects.length, link_count: defaultDataset.links.length });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/graph/frame') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
       const ds = body.dataset || defaultDataset;
@@ -3831,6 +3848,14 @@ export async function startViewersHttpServer({
       const payloadBuf = Buffer.from(JSON.stringify(body.payload ?? {}), 'utf8');
       const sigHex = crypto.sign(null, payloadBuf, carrierKeyPair.privateKey).toString('hex');
       sendJson(res, 200, { ok: true, sigHex, signerPubHex: carrierPubHex });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/transport/revoke') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
+      const tok = String(body.cap_token ?? body.capability_ref ?? '').trim();
+      if (tok) revokedCaps.add(tok);
+      sendJson(res, 200, { ok: true, revoked: tok });
       return;
     }
 

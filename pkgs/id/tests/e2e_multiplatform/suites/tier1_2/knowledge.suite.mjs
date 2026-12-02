@@ -324,10 +324,22 @@ export function getTests() {
         ctx.assert.assert((await session.verifySnapshotRoundTrip()).ok, 'core-graph wasm snapshot round-trip');
 
         const baseUrl = requireAppsHttp(ctx);
+        // Seed source & private target objects dynamically via REST API
+        for (const obj of [
+          { id: 'pub-post', title: 'Public Post', body: 'Public body', owner: 'alice', actor: 'alice', area: 'area:public', object_policy: 'public', managers: ['alice'] },
+          { id: 'priv-doc', title: 'SECRET-PROJECT-OMEGA', body: 'TOP-SECRET-TOKEN-99421', owner: 'bob', actor: 'bob', area: 'area:vault-7', object_policy: 'private', managers: ['bob'] },
+        ]) {
+          const rSeed = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/object`, {
+            method: 'POST',
+            body: obj,
+          });
+          ctx.assert.assertEqual(rSeed.status, 200, `core-graph object ${obj.id} seeded`);
+        }
+
         // Create public mutable object
         const rObj1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/object`, {
           method: 'POST',
-          body: { id: 'cg-doc-1', title: 'Live Source', body: 'Version 1 text', owner: 'alice', object_policy: 'public' },
+          body: { id: 'cg-doc-1', title: 'Live Source', body: 'Version 1 text', owner: 'alice', actor: 'alice', object_policy: 'public' },
         });
         ctx.assert.assertEqual(rObj1.json().uri, 'id://cg-doc-1', 'D1 id:// URI format');
 
@@ -465,10 +477,41 @@ export function getTests() {
         const baseUrl = requireAppsHttp(ctx);
 
         // --- Interchange Export & Re-import Round-Trip (#28) ---
+        for (const obj of [
+          {
+            id: 'p1',
+            namespace: 'work',
+            title: 'Café / 東京',
+            body: 'Hello [[p2]]',
+            tags: ['notes'],
+            owner: 'alice',
+            actor: 'alice',
+            object_policy: 'public',
+            revision: 'rev-1',
+            attachment: { name: 'diagram.txt', body: 'Diagram content' },
+          },
+          {
+            id: 'p2',
+            namespace: 'personal',
+            title: 'Café / 東京',
+            body: 'Same title in second namespace',
+            tags: ['notes'],
+            owner: 'alice',
+            actor: 'alice',
+            object_policy: 'public',
+            revision: 'rev-2',
+          },
+        ]) {
+          const rObj = await ctx.probes.http.httpRequest(`${baseUrl}/api/interchange/object`, {
+            method: 'POST',
+            body: obj,
+          });
+          ctx.assert.assertEqual(rObj.status, 200, `interchange object ${obj.id} seeded`);
+        }
         const expDir = ctx.mkTempDir('interchange-t1-');
         const rExp = await ctx.probes.http.httpRequest(`${baseUrl}/api/interchange/export`, {
           method: 'POST',
-          body: { actor: 'alice', out_dir: expDir, profile: 'obsidian' },
+          body: { actor: 'alice', out_dir: expDir, profile: 'obsidian', object_ids: ['p1', 'p2'] },
         });
         ctx.assert.assertEqual(rExp.status, 200, 'interchange export succeeds');
         const manifest = rExp.json().manifest;
@@ -734,6 +777,37 @@ export function getTests() {
             ctx.assert.assertNotIncludes(rawText, secret, `${label} MUST NOT leak "${secret}"`);
           }
         };
+
+        // Seed Core Graph objects & collection dynamically via REST APIs
+        for (const obj of [
+          { id: 'pub-post', title: 'Public Post', body: 'Public body', owner: 'alice', actor: 'alice', area: 'area:public', object_policy: 'public', managers: ['alice'] },
+          { id: 'priv-doc', title: 'SECRET-PROJECT-OMEGA', body: 'TOP-SECRET-TOKEN-99421', owner: 'bob', actor: 'bob', area: 'area:vault-7', object_policy: 'private', managers: ['bob'] },
+          { id: 'priv-inner', title: 'INNER-SECRET-DELTA', body: 'INNER-SECRET-VALUE-777', owner: 'carol', actor: 'carol', area: 'area:vault-9', object_policy: 'private', managers: ['carol'] },
+          {
+            id: 'priv-outer-with-inner',
+            title: 'Outer Granted Doc',
+            body: 'Outer granted content',
+            owner: 'bob',
+            actor: 'bob',
+            area: 'area:vault-7',
+            object_policy: 'private',
+            managers: ['bob'],
+            inner_embeds: [{ link_id: 'inner-link-1', target_id: 'priv-inner', kind: 'snapshot' }],
+          },
+          { id: 'pub-item', title: 'Public Item', body: 'Visible member', owner: 'alice', actor: 'alice', area: 'area:public', object_policy: 'public', managers: ['alice'] },
+          { id: 'priv-member-new', title: 'POST-GRANT-SECRET-MEMBER', body: 'ADDED-LATER-SECRET', owner: 'bob', actor: 'bob', area: 'area:vault-7', object_policy: 'private', managers: ['bob'] },
+        ]) {
+          const rObj = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/object`, {
+            method: 'POST',
+            body: obj,
+          });
+          ctx.assert.assertEqual(rObj.status, 200, `core-graph object ${obj.id} seeded`);
+        }
+        const rColMixed = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/collection`, {
+          method: 'POST',
+          body: { id: 'col-mixed', owner: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] },
+        });
+        ctx.assert.assertEqual(rColMixed.status, 200, 'core-graph collection col-mixed seeded');
 
         // A1: Private doc & collection w/ private member embedded in public post -> unavailable with ZERO mode/scope/title/count leak!
         const rA1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/transclude`, {
@@ -1034,6 +1108,61 @@ export function getTests() {
       tags: ['knowledge', 'interchange', 'acl', 'fail-closed', 'negative'],
       async run(ctx) {
         const baseUrl = requireAppsHttp(ctx);
+
+        // Seed Interchange public + private objects and signed closure events via REST APIs
+        for (const obj of [
+          {
+            id: 'p1',
+            namespace: 'work',
+            title: 'Café / 東京',
+            body: 'Hello [[p2]]',
+            tags: ['notes'],
+            owner: 'alice',
+            actor: 'alice',
+            object_policy: 'public',
+            revision: 'rev-1',
+            attachment: { name: 'diagram.txt', body: 'Diagram content' },
+          },
+          {
+            id: 'p2',
+            namespace: 'personal',
+            title: 'Café / 東京',
+            body: 'Same title in second namespace',
+            tags: ['notes'],
+            owner: 'alice',
+            actor: 'alice',
+            object_policy: 'public',
+            revision: 'rev-2',
+          },
+          {
+            id: 'page-p4-secret',
+            namespace: 'vault',
+            title: 'PRIVATE-P4-SECRET',
+            body: 'CLASSIFIED-BODY-P4',
+            tags: ['secret'],
+            owner: 'bob',
+            actor: 'bob',
+            object_policy: 'private',
+            revision: 'rev-p4',
+            attachment: { name: 'p4-classified.pdf', body: 'PDF-SECRET' },
+          },
+        ]) {
+          const rObj = await ctx.probes.http.httpRequest(`${baseUrl}/api/interchange/object`, {
+            method: 'POST',
+            body: obj,
+          });
+          ctx.assert.assertEqual(rObj.status, 200, `interchange object ${obj.id} seeded`);
+        }
+        for (const ev of [
+          { object_id: 'p1', refs: ['p2'] },
+          { object_id: 'p2', refs: ['page-p4-secret'] },
+        ]) {
+          const rEv = await ctx.probes.http.httpRequest(`${baseUrl}/api/interchange/event`, {
+            method: 'POST',
+            body: ev,
+          });
+          ctx.assert.assertEqual(rEv.status, 200, `interchange event ${ev.object_id} seeded`);
+        }
 
         // 1. R1: Denied page P4 (PRIVATE-P4-SECRET / page-p4-secret / p4-classified.pdf) 100% absent from interchange export!
         const expDir = ctx.mkTempDir('interchange-r1-');

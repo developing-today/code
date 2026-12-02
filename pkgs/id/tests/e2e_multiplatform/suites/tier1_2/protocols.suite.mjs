@@ -769,6 +769,12 @@ export function getTests() {
         ctx.assert.assertEqual(spoofed.json().error, 'spoofed_carrier_identity_rejected', 'Spoofed carrier identity rejected');
 
         // 3. Receipt-time revocation: store-and-forward capability revoked before receipt MUST fail
+        const revSetup = await safeHttp(ctx, `${baseUrl}/api/transport/revoke`, {
+          method: 'POST',
+          body: { cap_token: 'cap-revoked-after-send' },
+        });
+        ctx.assert.assertEqual(revSetup.status, 200, 'Revoking capability via /api/transport/revoke returns HTTP 200');
+
         const revoked = await safeHttp(ctx, `${baseUrl}/api/transport/dispatch`, {
           method: 'POST',
           body: {

@@ -5154,6 +5154,14 @@ export async function startAppsHttpServer(faults = {}) {
       state.twitter.petnames.set(`${viewer}:${target_did}`, petname);
       return sendJson(res, 200, { ok: true });
     }
+    if (pathname === '/api/twitter/profile' && method === 'POST') {
+      const body = await readJson();
+      const did = String(body.did ?? '').trim();
+      const displayName = String(body.display_name ?? body.self_claimed_name ?? '').trim();
+      if (!did || !displayName) return sendJson(res, 400, { ok: false, error: 'invalid_profile' });
+      state.twitter.profiles.set(did, { did, display_name: displayName });
+      return sendJson(res, 200, { ok: true, did, display_name: displayName, self_claimed_name: displayName });
+    }
     if (pathname === '/api/twitter/profile' && method === 'GET') {
       const viewer = u.searchParams.get('viewer') || 'bob';
       const did = u.searchParams.get('did') || 'did:plc:alice';
@@ -5426,6 +5434,13 @@ export async function startAppsHttpServer(faults = {}) {
       };
       state.proxy.adapters.set(m.name, stored);
       return sendJson(res, 200, { ok: true, adapter: stored });
+    }
+    if (pathname === '/api/proxy/revoke' && method === 'POST') {
+      const body = await readJson();
+      const tok = String(body.token ?? body.revocation_token ?? body.cap_token ?? '').trim();
+      if (!tok) return sendJson(res, 400, { ok: false, error: 'invalid_token' });
+      state.proxy.revokedTokens.add(tok);
+      return sendJson(res, 200, { ok: true, revoked: tok });
     }
     if (pathname === '/api/proxy/inbound' && method === 'POST') {
       const { adapter_name, envelope } = await readJson();
@@ -5771,13 +5786,45 @@ export async function startAppsHttpServer(faults = {}) {
       return resolved;
     };
 
+    if (pathname === '/api/interchange/object' && method === 'POST') {
+      const body = await readJson();
+      const id = String(body.id ?? '').trim();
+      const ns = String(body.namespace ?? 'default').trim() || 'default';
+      const rev = String(body.revision ?? 'rev-1').trim() || 'rev-1';
+      state.interchange.objects.set(id, {
+        id,
+        namespace: ns,
+        title: String(body.title ?? id),
+        body: String(body.body ?? ''),
+        tags: Array.isArray(body.tags) ? body.tags : [],
+        owner: String(body.owner ?? 'alice'),
+        object_policy: body.object_policy ?? 'private',
+        revision: rev,
+        attachment: body.attachment
+          ? { name: String(body.attachment.name), data: String(body.attachment.body ?? body.attachment.data ?? '') }
+          : null,
+      });
+      return sendJson(res, 200, { ok: true, id, namespace: ns, revision: rev });
+    }
+    if (pathname === '/api/interchange/event' && method === 'POST') {
+      const body = await readJson();
+      const oid = String(body.object_id ?? '').trim();
+      const refs = Array.isArray(body.refs) ? body.refs : [];
+      const dup = state.interchange.signedEvents.some(
+        (e) => e.object_id === oid && JSON.stringify(e.refs || []) === JSON.stringify(refs),
+      );
+      if (!dup) state.interchange.signedEvents.push({ object_id: oid, refs });
+      return sendJson(res, 200, { ok: true, object_id: oid, refs, event_count: state.interchange.signedEvents.length });
+    }
     if (pathname === '/api/interchange/export' && method === 'POST') {
-      const { actor = 'alice', out_dir, profile = 'obsidian' } = await readJson();
+      const { actor = 'alice', out_dir, profile = 'obsidian', object_ids = null } = await readJson();
       const safeOut = ensureSafeTempOutDir(out_dir);
       if (!safeOut) return sendJson(res, 400, { ok: false, error: 'invalid_out_dir' });
+      const filterSet = Array.isArray(object_ids) ? new Set(object_ids) : null;
       const exported = [];
       const attachDir = path.join(safeOut, '_attachments');
       for (const obj of state.interchange.objects.values()) {
+        if (filterSet && !filterSet.has(obj.id)) continue;
         // R1: Read-authority filter + zero existence oracle!
         if (!resolveReadAuthority(obj, actor, 'deny').allowed) continue;
         const safeTitle = obj.title.normalize('NFC');
