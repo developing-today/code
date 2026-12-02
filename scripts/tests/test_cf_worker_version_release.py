@@ -158,6 +158,13 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
         self.assertIn(".github/scripts/cf-worker-version-release.sh", generic)
         self.assertNotIn("npx wrangler deploy --var", github_ci)
 
+    def test_github_ci_release_uses_its_worker_config_directory(self):
+        github_ci = GITHUB_CI_WORKFLOW.read_text()
+        release_step = github_ci.split("- name: Stage, verify, then promote the exact commit", 1)[1].split("\n  record:", 1)[0]
+        self.assertIn("working-directory: pkgs/github-ci/worker", release_step)
+        self.assertIn('bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"', release_step)
+        self.assertIn('--wrangler-bin "$PWD/node_modules/.bin/wrangler"', release_step)
+
     def test_pm_dispatch_keeps_its_owned_release_path(self):
         generic = GENERIC_WORKFLOW.read_text()
         self.assertIn('if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -n "$previous" ]; then', generic)
