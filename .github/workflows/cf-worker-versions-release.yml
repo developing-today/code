@@ -271,6 +271,14 @@ jobs:
             chmod +x "$wrangler_bin"
           fi
           echo "WRANGLER_BIN=$wrangler_bin" >> "$GITHUB_ENV"
+      - name: Install cold-store local-proof tools
+        if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'cold-store-rehydrator'
+        run: |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y zstd
+          fi
       - name: Build the Worker bundle
         if: steps.secrets.outputs.ready == 'true' && steps.row.outputs.build != ''
         working-directory: ${{ steps.row.outputs.dir }}

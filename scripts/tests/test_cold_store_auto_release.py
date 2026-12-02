@@ -25,6 +25,7 @@ class ColdStoreAutoReleaseContractTest(unittest.TestCase):
         self.assertIn('cold-store-rehydrator)', shared)
         self.assertIn('build="npm test && npm run build"', shared)
         self.assertIn('version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"', shared)
+        self.assertIn("sudo apt-get install -y zstd", shared)
         self.assertIn("record_workflow:", shared)
         self.assertIn("inputs.record_workflow || 'cf-worker-versions-release.yml'", shared)
 
