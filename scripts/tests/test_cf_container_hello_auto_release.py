@@ -33,7 +33,7 @@ class CfContainerHelloAutoReleaseContractTest(unittest.TestCase):
         package = json.loads(PACKAGE.read_text())
         self.assertIn('cf-container-hello)', shared)
         self.assertIn(
-            'dir="pkgs/cf-container-hello"; build="python3 -m pip install -r container/requirements.txt && npm test"',
+            'dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"',
             shared,
         )
         self.assertIn("Set up Python for cf-container-hello tests", shared)

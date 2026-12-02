@@ -229,7 +229,7 @@ jobs:
               health_marker="lab-ops-hub"
               version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
             cf-container-hello)
-              dir="pkgs/cf-container-hello"; build="python3 -m pip install -r container/requirements.txt && npm test"
+              dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker=""
               version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
