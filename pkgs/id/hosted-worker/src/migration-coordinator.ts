@@ -29,7 +29,7 @@ import {
   type Jurisdiction,
   type ObjectNamespaceLike,
 } from "./routing.ts";
-import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "./user-do.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey, checkStoredBlob } from "./user-do.ts";
 
 /** What the coordinator needs from the world; production wiring is
  * `workerMigrationPorts`, tests pass fakes. */
@@ -47,7 +47,16 @@ export interface MigrationPorts {
   ): Promise<Response>;
   /** Copy one blob's bytes between the jurisdictions' buckets.
    * Idempotent: copying a blob already there is fine. */
-  copyBlob(bindingId: string, hash: string, cse: boolean, from: Jurisdiction, to: Jurisdiction): Promise<void>;
+  /** Copy one blob's bytes to the target bucket, verified against
+   * its hash and size on both sides (#5523). */
+  copyBlob(
+    bindingId: string,
+    hash: string,
+    size: number,
+    cse: boolean,
+    from: Jurisdiction,
+    to: Jurisdiction,
+  ): Promise<void>;
   now(): number;
 }
 
@@ -162,6 +171,7 @@ async function driveMigrationLoop(
           await ports.copyBlob(
             record.bindingId,
             String(row.hash),
+            Number(row.size),
             snapshot.client_side_encryption,
             record.jurisdiction,
             other,
@@ -329,19 +339,30 @@ export function workerMigrationPorts(
         }),
       );
     },
-    async copyBlob(bindingId, hash, cse, from, to) {
+    async copyBlob(bindingId, hash, size, cse, from, to) {
       const key = blobObjectKey(bindingId, hash, cse);
       const destination = blobsBindingFor(env, to);
-      if ((await destination.head(key)) !== null) return;
-      const object = await blobsBindingFor(env, from).get(key);
-      if (!object) {
+      // An existing key is skipped only once its bytes verify; a
+      // wrong object under the key is replaced from the source.
+      if ((await checkStoredBlob(destination, key, hash, size)).ok) return;
+      const source = await checkStoredBlob(blobsBindingFor(env, from), key, hash, size);
+      if (!source.ok) {
         throw new FailClosed(
           409,
           "migration_step_failed",
-          `blob copy failed: ${hash} is missing from the source bucket`,
+          source.problem === "missing"
+            ? `blob copy failed: ${hash} is missing from the source bucket`
+            : `blob copy failed: ${hash} in the source bucket does not match its hash or size`,
         );
       }
-      await destination.put(key, new Uint8Array(await new Response(object.body).arrayBuffer()));
+      await destination.put(key, source.bytes);
+      if (!(await checkStoredBlob(destination, key, hash, size)).ok) {
+        throw new FailClosed(
+          503,
+          "migration_step_failed",
+          `blob copy failed: ${hash} did not verify in the target bucket after the write`,
+        );
+      }
     },
     now: () => Date.now(),
   };
