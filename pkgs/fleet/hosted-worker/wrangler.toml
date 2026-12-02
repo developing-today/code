@@ -17,6 +17,15 @@ workers_dev = true
 # live in this file.
 [vars]
 RP_AUDIENCE = "fleet-hosted"
+# Decision-events publishing (#18231 items 2+3, activated 2026-12-01):
+# the decisions door publishes a door-raised set's definitions to the
+# decision-events Worker and ships its set.created push event to the
+# same Worker's /events endpoint (this URL), when
+# DECISION_EVENTS_WEBHOOK_SECRET — a Worker secret, resolved by name
+# `cloudflare.decision-events.webhook-secret` and installed via
+# `wrangler versions secret put`, never in this file — is also
+# configured. Absent either, the door publishes nothing.
+DECISION_EVENTS_WEBHOOK_URL = "https://decision-events.developing-today.workers.dev/events"
 # VERSION is deliberately not set here: cf-worker-versions-release.yml
 # stamps it per deploy with the deployed commit (#15793), and the
 # Worker's /version route reports it (src/health.ts versionAnswer).
@@ -76,14 +85,10 @@ id = "88d6c91485c9492bb51b04ba914fc76b"
 # call fails closed.
 # INGESTION_REPOS = "developing-today/code"
 
-# Decision-events publishing (#18231 item 2): the decisions door
-# publishes a door-raised set's definitions to the decision-events
-# Worker when DECISION_EVENTS_WEBHOOK_URL (a plain var, set per
-# environment at deployment) and DECISION_EVENTS_WEBHOOK_SECRET
-# (a Worker secret, resolved by name
-# `cloudflare.decision-events.webhook-secret` and installed via
-# `wrangler versions secret put`, never in this file) are both
-# configured. Absent either, the door publishes nothing.
+# Decision-events publishing (#18231 items 2+3): configured in
+# [vars] above (DECISION_EVENTS_WEBHOOK_URL) plus the
+# DECISION_EVENTS_WEBHOOK_SECRET Worker secret. See the [vars]
+# comment for the full contract.
 
 # No cron triggers: the scheduled ingestion sweep (the Worker
 # half of dual ingestion, #12590; design §7.3) is retired
