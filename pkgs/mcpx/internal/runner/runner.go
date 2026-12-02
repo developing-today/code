@@ -159,7 +159,9 @@ type Options struct {
 	AllowRepeat []string
 	// PlaceholderFiles declare additional @names a launcher may use.
 	PlaceholderFiles []string
-	// TypeCheck resolves and checks the generated program before running it.
+	// TypeCheck checks the program before running it: "syntax" asks the
+	// selected runtime's parser only, "types" and "strict" resolve
+	// imports and check types under Deno.
 	TypeCheck string
 	// TypeCheckOnError selects how a failed checker affects execution.
 	TypeCheckOnError string
@@ -756,10 +758,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// programPath is the program itself, before a launcher takes its
+	// place as what the runtime is handed: the syntax check parses the
+	// program, not the generated launcher around it (#1911 slice 3).
+	var programPath string
+
 	// A module with a default export is a program with an entry point; one
 	// without is a program that ran on import. Supporting both is what lets a
 	// single file be imported as a library and still invoked directly.
 	{
+		programPath = scriptPath
 		launcher, lerr := writeLauncher(workDir, scriptPath, opts.Export,
 			opts.Phases, opts.CaptureConsole, opts)
 		if lerr != nil {
@@ -823,7 +831,28 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if checkEntry == "" {
 		checkEntry = scriptPath
 	}
-	if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
+	if opts.TypeCheck == string(preflight.TypeCheckSyntax) {
+		// Syntax only (#1911 slice 3): the selected runtime's own
+		// parser reads the program, with no import resolved and no
+		// type checked. script.checkJs is about type checking
+		// JavaScript, so it does not gate a parse.
+		timeout := opts.TypeCheckTimeout
+		if timeout == 0 {
+			timeout = defaults.TypecheckTimeout
+		}
+		entry := programPath
+		if entry == "" {
+			entry = scriptPath
+		}
+		rep := preflight.SyntaxCheck(ctx, preflight.SyntaxRuntime{Kind: rt.Kind, Bin: rt.Bin}, entry, timeout, opts.Dir,
+			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported, !opts.TypeCheckDefaulted)
+		if err := rep.Err(); err != nil {
+			return nil, err
+		}
+		for _, w := range rep.Warnings() {
+			reportWarning(opts, w)
+		}
+	} else if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
 		!preflight.ShouldSkipJSCheck(checkEntry, opts.CheckJs) {
 		timeout := opts.TypeCheckTimeout
 		if timeout == 0 {
