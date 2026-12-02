@@ -43,6 +43,26 @@ export const PROBES = Object.freeze({
   gitDrive: gitDriveProbe,
 });
 
+const ACTIVE_TEST_TMP_DIRS = new Set();
+let activeTmpExitHookInstalled = false;
+
+export function cleanupActiveTestTempDirsSync() {
+  for (const dir of Array.from(ACTIVE_TEST_TMP_DIRS)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+    ACTIVE_TEST_TMP_DIRS.delete(dir);
+  }
+}
+
+function ensureActiveTmpExitHook() {
+  if (activeTmpExitHookInstalled) return;
+  activeTmpExitHookInstalled = true;
+  process.on('exit', cleanupActiveTestTempDirsSync);
+}
+
 /**
  * Construct the uniform opaque-box test context passed to every test `run(ctx)`.
  * CRITICAL INTEGRITY INVARIANT: No `isSelfTest` boolean exists anywhere on `ctx`;
@@ -77,6 +97,10 @@ export function createTestContext({
 
   const effectiveTmpDir = tmpDir || fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-test-ctx-'));
   const ownsRootTmp = !tmpDir;
+  if (ownsRootTmp) {
+    ensureActiveTmpExitHook();
+    ACTIVE_TEST_TMP_DIRS.add(effectiveTmpDir);
+  }
 
   return {
     repoRoot: resolvedRepo,
@@ -109,7 +133,11 @@ export function createTestContext({
       }
       ownedTmpDirs.length = 0;
       if (ownsRootTmp) {
-        fs.rmSync(effectiveTmpDir, { recursive: true, force: true });
+        try {
+          fs.rmSync(effectiveTmpDir, { recursive: true, force: true });
+        } finally {
+          ACTIVE_TEST_TMP_DIRS.delete(effectiveTmpDir);
+        }
       }
     },
   };
@@ -134,7 +162,9 @@ function classifyError(err) {
 async function runSingleTest(test, baseCtxOptions) {
   const startedAt = Date.now();
   const notes = [];
+  ensureActiveTmpExitHook();
   const perTestTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-case-'));
+  ACTIVE_TEST_TMP_DIRS.add(perTestTmp);
   const timeoutMs = baseCtxOptions.timeoutMs ?? 30000;
 
   let ctx = null;
@@ -196,7 +226,11 @@ async function runSingleTest(test, baseCtxOptions) {
         // ignore
       }
     }
-    fs.rmSync(perTestTmp, { recursive: true, force: true });
+    try {
+      fs.rmSync(perTestTmp, { recursive: true, force: true });
+    } finally {
+      ACTIVE_TEST_TMP_DIRS.delete(perTestTmp);
+    }
   }
 }
 

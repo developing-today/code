@@ -1059,9 +1059,16 @@ export async function spawnIdServe({
   stopSignal = 'SIGINT',
   extraArgs = [],
   timeoutMs = 20000,
+  signal = null,
+  onSpawn = null,
 } = {}) {
   if (!binaryPath || !fs.existsSync(binaryPath)) {
     throw new MissingArtifactError('id binary', binaryPath);
+  }
+  if (signal?.aborted) {
+    throw (signal.reason instanceof Error
+      ? signal.reason
+      : new E2EAssertionError(`id serve startup aborted: ${String(signal.reason ?? 'aborted')}`));
   }
 
   const ownsDataDir = !dataDir;
@@ -1137,14 +1144,58 @@ export async function spawnIdServe({
   let stderrAll = '';
   let exited = false;
   const exitPromise = new Promise((resolve) => {
-    const done = (code, signal) => {
+    const done = (code, exitSig) => {
       if (exited) return;
       exited = true;
-      resolve({ code, signal });
+      resolve({ code, signal: exitSig });
     };
-    child.once('exit', (code, signal) => done(code, signal));
+    child.once('exit', (code, exitSig) => done(code, exitSig));
     child.once('error', () => done(null, null));
   });
+
+  const killSync = () => {
+    if (!exited) {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    }
+    if (ownsDataDir) {
+      try { fs.rmSync(effectiveDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  };
+
+  let stopPromise = null;
+  const stop = () => {
+    if (stopPromise) return stopPromise;
+    stopPromise = (async () => {
+      if (!exited) {
+        try { child.kill(stopSignal); } catch { /* ignore */ }
+        const termTimer = setTimeout(() => {
+          if (!exited && stopSignal !== 'SIGTERM') {
+            try { child.kill('SIGTERM'); } catch { /* ignore */ }
+          }
+        }, 1500);
+        const killTimer = setTimeout(() => {
+          if (!exited) {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          }
+        }, 4000);
+        try {
+          await exitPromise;
+        } finally {
+          clearTimeout(termTimer);
+          clearTimeout(killTimer);
+        }
+      }
+      if (ownsDataDir) {
+        await fs.promises.rm(effectiveDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    })();
+    return stopPromise;
+  };
+
+  const onParentExit = () => {
+    killSync();
+  };
+  process.once('exit', onParentExit);
 
   const info = {
     nodeId: null,
@@ -1235,12 +1286,53 @@ export async function spawnIdServe({
   };
 
   try {
+    if (typeof onSpawn === 'function') {
+      onSpawn({
+        pid: child.pid,
+        process: child,
+        dataDir: effectiveDataDir,
+        killSync,
+        stop,
+      });
+    }
+
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new TimeoutError('id serve startup', timeoutMs, { stdout: stdoutAll, stderr: stderrAll, info }));
+      let settled = false;
+      let timer = null;
+
+      const onError = (err) => {
+        finish(reject, err);
+      };
+      const onExit = (code, exitSig) => {
+        finish(
+          reject,
+          new E2EAssertionError(`id serve exited early with code ${code}${exitSig ? ` (${exitSig})` : ''}: ${stderrAll.slice(-500)}`),
+        );
+      };
+      const onAbort = () => {
+        killSync();
+        const reason = signal?.reason instanceof Error
+          ? signal.reason
+          : new E2EAssertionError(`id serve startup aborted: ${String(signal?.reason ?? 'aborted')}`);
+        finish(reject, reason);
+      };
+
+      function finish(fn, val) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        child.removeListener('error', onError);
+        child.removeListener('exit', onExit);
+        fn(val);
+      }
+
+      timer = setTimeout(() => {
+        finish(reject, new TimeoutError('id serve startup', timeoutMs, { stdout: stdoutAll, stderr: stderrAll, info }));
       }, timeoutMs);
 
       const checkReady = () => {
+        if (settled) return;
         const nodeOk = Boolean(info.nodeId);
         const webOk = !web || Boolean(info.webUrl);
         const worldBrowserOk = !expectsWorldBrowser || Boolean(info.worldBrowserUrl);
@@ -1250,8 +1342,7 @@ export async function spawnIdServe({
         const geminiOk = !expectsGemini || (info.geminiPort !== null && Boolean(info.geminiFingerprint));
         const telnetOk = !expectsTelnet || info.telnetPort !== null;
         if (nodeOk && webOk && worldBrowserOk && sshOk && htmlOk && gopherOk && geminiOk && telnetOk) {
-          clearTimeout(timer);
-          resolve();
+          finish(resolve);
         }
       };
 
@@ -1284,15 +1375,16 @@ export async function spawnIdServe({
         stderrAll += chunk.toString('utf8');
       });
 
-      child.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
+      child.once('error', onError);
+      child.once('exit', onExit);
 
-      child.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new E2EAssertionError(`id serve exited early with code ${code}: ${stderrAll.slice(-500)}`));
-      });
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
     });
   } catch (err) {
     if (!exited) {
@@ -1300,49 +1392,22 @@ export async function spawnIdServe({
       await exitPromise;
     }
     if (ownsDataDir) {
-      fs.rmSync(effectiveDataDir, { recursive: true, force: true });
+      try { fs.rmSync(effectiveDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
     throw err;
+  } finally {
+    process.removeListener('exit', onParentExit);
   }
 
-  let stopped = false;
   return {
     ...info,
+    pid: child.pid,
     dataDir: effectiveDataDir,
     ownsDataDir,
     process: child,
     getStdout: () => stdoutAll,
     getStderr: () => stderrAll,
-    killSync() {
-      if (!exited) {
-        try { child.kill('SIGKILL'); } catch { /* ignore */ }
-      }
-      if (ownsDataDir) {
-        try { fs.rmSync(effectiveDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
-      }
-    },
-    async stop() {
-      if (stopped) return;
-      stopped = true;
-      if (!exited) {
-        try { child.kill(stopSignal); } catch { /* ignore */ }
-        const termTimer = setTimeout(() => {
-          if (!exited && stopSignal !== 'SIGTERM') {
-            try { child.kill('SIGTERM'); } catch { /* ignore */ }
-          }
-        }, 1500);
-        const killTimer = setTimeout(() => {
-          if (!exited) {
-            try { child.kill('SIGKILL'); } catch { /* ignore */ }
-          }
-        }, 4000);
-        await exitPromise;
-        clearTimeout(termTimer);
-        clearTimeout(killTimer);
-      }
-      if (ownsDataDir) {
-        await fs.promises.rm(effectiveDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      }
-    },
+    killSync,
+    stop,
   };
 }

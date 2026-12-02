@@ -554,6 +554,8 @@ export function getTests() {
         const malRestore = sess.verifyMalformedRestoreTotal();
         ctx.assert.assert(malRestore.ok, `Malformed restore trapped: ${malRestore.error}`);
 
+        const recordsRaw = sess.recordsRaw();
+        ctx.assert.assert(typeof recordsRaw === 'string' && recordsRaw.length > 0, 'Game WASM recordsRaw() must be non-empty');
         const recs = sess.records();
         const appResult = recs?.app_result;
         ctx.assert.assert(appResult && typeof appResult === 'object', 'Game WASM records() must emit app_result');
@@ -563,8 +565,8 @@ export function getTests() {
         ctx.assert.assert(typeof appResult.outcome === 'string' && appResult.outcome.length > 0, 'app_result.outcome required');
         const attestedResult = typeof appResult.audit_hash === 'string' && appResult.audit_hash.length > 0
           ? appResult
-          : { ...appResult, audit_hash: `blake3:${blake3Hex(sess.recordsRaw())}` };
-        ctx.assert.assert(typeof attestedResult.audit_hash === 'string' && attestedResult.audit_hash.length > 0, 'app_result.audit_hash required');
+          : { ...appResult, audit_hash: `blake3:${blake3Hex(recordsRaw)}` };
+        ctx.assert.assertMatch(attestedResult.audit_hash, /^blake3:[0-9a-f]{64}$/, 'app_result.audit_hash must match blake3:<64-hex>');
 
         // Verify unattested badge rule
         const unatt = await postJson(ctx, baseUrl, '/api/stream/post', {
@@ -733,6 +735,20 @@ export function getTests() {
         const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'Repeated PDF exports of identical report must be byte-for-byte deterministic');
         assertValidPdf14Structure(ctx, pdf1);
+        const pdf1Latin1 = pdf1.toString('latin1');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Quarterly Report', 'Exported PDF bytes must embed Quarterly Report title');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Reactive Sheets B1=130', 'Exported PDF bytes must embed Sheets summary');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Notebook y=42', 'Exported PDF bytes must embed Notebook summary');
+
+        const parsedPdf = await postJson(ctx, baseUrl, '/api/docs/parse', {
+          kind: 'pdf',
+          bytesBase64: pdf1.toString('base64'),
+        });
+        ctx.assert.assertEqual(parsedPdf.status, 200, 'POST /api/docs/parse must accept exported Quarterly Report PDF');
+        ctx.assert.assertEqual(parsedPdf.data.ok, true, 'Parsed Quarterly Report PDF ok must be true');
+        ctx.assert.assertEqual(parsedPdf.data.byteLength, pdf1.length, 'Parsed PDF byteLength must match exported PDF length');
+        ctx.assert.assertIncludes(parsedPdf.data.title, 'Quarterly Report', 'Parsed PDF title must roundtrip Quarterly Report');
+        ctx.assert.assertIncludes(parsedPdf.data.text, 'Notebook y=42', 'Parsed PDF text must roundtrip Notebook y=42');
       },
     },
 

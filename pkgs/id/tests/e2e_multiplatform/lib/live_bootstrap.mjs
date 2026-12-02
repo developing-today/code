@@ -334,20 +334,30 @@ function shortTmpBase() {
  */
 export function buildLiveTestInputArtifacts({ targets, workDir, geminiAlt = null }) {
   const overrides = {};
-  const hasRealApps = Boolean(targets?.appsDir && fs.existsSync(targets.appsDir) && Object.keys(targets.apps ?? {}).length > 0);
+  const appEntries = Object.values(targets?.apps ?? {});
+  const hasRealApps = Boolean(targets?.appsDir && fs.existsSync(targets.appsDir) && appEntries.length > 0);
   if (!hasRealApps) {
     return overrides;
   }
 
-  const inputsDir = path.join(workDir, 'live-inputs');
-  fs.mkdirSync(inputsDir, { recursive: true });
-
+  const hasCompiledAppArtifact = appEntries.some(
+    (app) => Boolean(app?.webWasm || app?.plazaWasm || app?.stdioBin),
+  );
+  const hasRealCrates = Boolean(
+    targets?.cratesDir
+    && fs.existsSync(targets.cratesDir)
+    && Object.keys(targets.crates ?? {}).length > 0,
+  );
   const idPdfDir = targets.packagesDir ? path.join(targets.packagesDir, 'id-pdf') : null;
   const idQrDir = targets.packagesDir ? path.join(targets.packagesDir, 'id-qr') : null;
   const hasPdfAndQr = Boolean(
     idPdfDir && fs.existsSync(path.join(idPdfDir, 'package.roc'))
     && idQrDir && fs.existsSync(path.join(idQrDir, 'package.roc')),
   );
+  const canBuildE2eSuite = hasCompiledAppArtifact && hasRealCrates;
+  if (!hasPdfAndQr && !canBuildE2eSuite) {
+    return overrides;
+  }
 
   // 1. viewersSuite inputs (only when real id-pdf & id-qr packages exist)
   if (hasPdfAndQr) {
@@ -418,64 +428,69 @@ export function buildLiveTestInputArtifacts({ targets, workDir, geminiAlt = null
     };
   }
 
-  // 2. e2eSuite inputs (valid + unknown-critical IDBUNDLE files, valid + spoofed PNG files, rotated Gemini endpoint)
-  const e2eKeyPair = crypto.generateKeyPairSync('ed25519');
-  const notePayload = Buffer.from(
-    JSON.stringify({ kind: 'note', title: 'Airgapped Field Report', body: 'Verified offline.' }),
-    'utf8',
-  );
-  const noteDigest = blake3Hex(notePayload);
-  const danglingTarget = `id://any/graph/v2/obj/raw-blake3-256.${'f'.repeat(64)}`;
-  const linkPayload = Buffer.from(
-    JSON.stringify({
-      kind: 'link',
-      verb: 'mention',
-      source: `id://any/graph/v2/obj/raw-blake3-256.${noteDigest}`,
-      target: danglingTarget,
-    }),
-    'utf8',
-  );
+  // 2. e2eSuite inputs (only when real compiled app artifacts AND workspace crates exist)
+  if (canBuildE2eSuite) {
+    const inputsDir = path.join(workDir, 'live-inputs');
+    fs.mkdirSync(inputsDir, { recursive: true });
 
-  const signedBundle = buildIdBundleV1({
-    keyPair: e2eKeyPair,
-    creatorIdentity: 'did:id:alice',
-    createdAt: 1764500000n,
-    objects: [
-      { kind: 1, data: notePayload },
-      { kind: 2, data: linkPayload },
-    ],
-    extraTlvs: [{ tag: 0x82, val: Buffer.from('ext=sneakernet-preview', 'utf8') }],
-  });
-  const bundlePath = path.join(inputsDir, 'sample.idbundle');
-  fs.writeFileSync(bundlePath, signedBundle.bytes);
+    const e2eKeyPair = crypto.generateKeyPairSync('ed25519');
+    const notePayload = Buffer.from(
+      JSON.stringify({ kind: 'note', title: 'Airgapped Field Report', body: 'Verified offline.' }),
+      'utf8',
+    );
+    const noteDigest = blake3Hex(notePayload);
+    const danglingTarget = `id://any/graph/v2/obj/raw-blake3-256.${'f'.repeat(64)}`;
+    const linkPayload = Buffer.from(
+      JSON.stringify({
+        kind: 'link',
+        verb: 'mention',
+        source: `id://any/graph/v2/obj/raw-blake3-256.${noteDigest}`,
+        target: danglingTarget,
+      }),
+      'utf8',
+    );
 
-  const unknownCritBundle = buildIdBundleV1({
-    keyPair: e2eKeyPair,
-    creatorIdentity: 'did:id:alice',
-    createdAt: 1764500000n,
-    objects: [{ kind: 1, data: notePayload }],
-    extraTlvs: [{ tag: 0x7e, val: Buffer.from('critical-unknown', 'utf8') }],
-  });
-  const unknownCritBundlePath = path.join(inputsDir, 'unknown-critical.idbundle');
-  fs.writeFileSync(unknownCritBundlePath, unknownCritBundle.bytes);
+    const signedBundle = buildIdBundleV1({
+      keyPair: e2eKeyPair,
+      creatorIdentity: 'did:id:alice',
+      createdAt: 1764500000n,
+      objects: [
+        { kind: 1, data: notePayload },
+        { kind: 2, data: linkPayload },
+      ],
+      extraTlvs: [{ tag: 0x82, val: Buffer.from('ext=sneakernet-preview', 'utf8') }],
+    });
+    const bundlePath = path.join(inputsDir, 'sample.idbundle');
+    fs.writeFileSync(bundlePath, signedBundle.bytes);
 
-  const validPngPath = path.join(inputsDir, 'valid.png');
-  fs.writeFileSync(validPngPath, buildValidPngBytes(1, 1));
-  const spoofedPngPath = path.join(inputsDir, 'spoofed-as-png.html');
-  fs.writeFileSync(spoofedPngPath, '<html><body><script>alert("xss")</script></body></html>', 'utf8');
+    const unknownCritBundle = buildIdBundleV1({
+      keyPair: e2eKeyPair,
+      creatorIdentity: 'did:id:alice',
+      createdAt: 1764500000n,
+      objects: [{ kind: 1, data: notePayload }],
+      extraTlvs: [{ tag: 0x7e, val: Buffer.from('critical-unknown', 'utf8') }],
+    });
+    const unknownCritBundlePath = path.join(inputsDir, 'unknown-critical.idbundle');
+    fs.writeFileSync(unknownCritBundlePath, unknownCritBundle.bytes);
 
-  overrides.e2eSuite = {
-    bundlePath,
-    unknownCritBundlePath,
-    bundleUri: signedBundle.bundleUri,
-    bundleObjectCount: signedBundle.objectCount,
-    signingPubKeyHex: signedBundle.rawPubHex,
-    media: {
-      validPngPath,
-      spoofedPngPath,
-    },
-    ...(geminiAlt ? { geminiAlt } : {}),
-  };
+    const validPngPath = path.join(inputsDir, 'valid.png');
+    fs.writeFileSync(validPngPath, buildValidPngBytes(1, 1));
+    const spoofedPngPath = path.join(inputsDir, 'spoofed-as-png.html');
+    fs.writeFileSync(spoofedPngPath, '<html><body><script>alert("xss")</script></body></html>', 'utf8');
+
+    overrides.e2eSuite = {
+      bundlePath,
+      unknownCritBundlePath,
+      bundleUri: signedBundle.bundleUri,
+      bundleObjectCount: signedBundle.objectCount,
+      signingPubKeyHex: signedBundle.rawPubHex,
+      media: {
+        validPngPath,
+        spoofedPngPath,
+      },
+      ...(geminiAlt ? { geminiAlt } : {}),
+    };
+  }
 
   return overrides;
 }
@@ -491,7 +506,12 @@ export function buildLiveTestInputArtifacts({ targets, workDir, geminiAlt = null
  *
  * Fails closed (spawns 0 processes) when `targets.idBinary` does not exist.
  */
-export async function bootstrapLiveIdServers({ targets, timeoutMs = 30000 } = {}) {
+export async function bootstrapLiveIdServers({
+  targets,
+  timeoutMs = 30000,
+  signal = null,
+  onCleanupReady = null,
+} = {}) {
   if (!targets?.idBinary || !fs.existsSync(targets.idBinary)) {
     return {
       booted: false,
@@ -500,6 +520,11 @@ export async function bootstrapLiveIdServers({ targets, timeoutMs = 30000 } = {}
       cleanupSync() {},
       async cleanup() {},
     };
+  }
+  if (signal?.aborted) {
+    throw (signal.reason instanceof Error
+      ? signal.reason
+      : new Error(`bootstrapLiveIdServers aborted: ${String(signal.reason ?? 'aborted')}`));
   }
 
   const workRoot = fs.mkdtempSync(path.join(shortTmpBase(), 'id-e2e-live-'));
@@ -519,69 +544,185 @@ export async function bootstrapLiveIdServers({ targets, timeoutMs = 30000 } = {}
 
   const absAppsDir = targets.appsDir ? path.resolve(targets.appsDir) : null;
   const handles = [];
-  let cleaned = false;
+  const spawnedHandles = [];
+  const internalAc = new AbortController();
+  let cleaning = false;
+  let fullyCleaned = false;
+  let cleanupPromise = null;
+  let exitHookAttached = false;
+
+  const onExternalAbort = () => {
+    if (!internalAc.signal.aborted) {
+      try {
+        internalAc.abort(signal?.reason ?? new Error('bootstrapLiveIdServers aborted'));
+      } catch { /* ignore */ }
+    }
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onExternalAbort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const detachExternalAbort = () => {
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+  };
+
+  const detachExitHook = () => {
+    if (exitHookAttached) {
+      process.removeListener('exit', cleanupSync);
+      exitHookAttached = false;
+    }
+  };
+
+  const registerSpawn = (spawnHandle) => {
+    spawnedHandles.push(spawnHandle);
+    if (cleaning || fullyCleaned || internalAc.signal.aborted) {
+      try { spawnHandle.killSync(); } catch { /* ignore */ }
+    }
+  };
 
   const cleanupSync = () => {
-    if (cleaned) return;
-    cleaned = true;
-    for (const h of handles) {
+    if (fullyCleaned) return;
+    cleaning = true;
+    detachExternalAbort();
+    if (!internalAc.signal.aborted) {
+      try { internalAc.abort(new Error('cleanupSync')); } catch { /* ignore */ }
+    }
+    for (const h of [...handles, ...spawnedHandles]) {
       try { h.killSync(); } catch { /* ignore */ }
     }
     try { fs.rmSync(workRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+    fullyCleaned = true;
+    detachExitHook();
   };
 
-  const cleanup = async () => {
-    if (cleaned) return;
-    cleaned = true;
-    await Promise.allSettled(handles.map((h) => h.stop()));
-    await fs.promises.rm(workRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  const cleanup = () => {
+    if (fullyCleaned) return Promise.resolve();
+    if (cleanupPromise) return cleanupPromise;
+    cleaning = true;
+    detachExternalAbort();
+    if (!internalAc.signal.aborted) {
+      try { internalAc.abort(new Error('cleanup')); } catch { /* ignore */ }
+    }
+    cleanupPromise = (async () => {
+      try {
+        const stoppedSet = new Set();
+        while (true) {
+          const pending = [...handles, ...spawnedHandles].filter((h) => !stoppedSet.has(h));
+          if (pending.length === 0) break;
+          for (const h of pending) stoppedSet.add(h);
+          await Promise.allSettled(pending.map((h) => h.stop()));
+        }
+        for (const h of [...handles, ...spawnedHandles]) {
+          try { h.killSync(); } catch { /* ignore */ }
+        }
+        await fs.promises.rm(workRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        if (fs.existsSync(workRoot)) {
+          try { fs.rmSync(workRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+      } finally {
+        fullyCleaned = true;
+        detachExitHook();
+      }
+    })();
+    return cleanupPromise;
   };
+
+  process.on('exit', cleanupSync);
+  exitHookAttached = true;
+
+  if (typeof onCleanupReady === 'function') {
+    onCleanupReady({ cleanup, cleanupSync });
+  }
 
   try {
-    const [primary, alt] = await Promise.all([
-      spawnIdServe({
-        binaryPath: targets.idBinary,
-        ephemeral: true,
-        dataDir: primaryDataDir,
-        bind: '127.0.0.1',
-        appsDir: absAppsDir,
-        web: true,
-        webPort: 0,
-        world: true,
-        worldAdminToken: 'e2e-world-admin-token',
-        sshPort: 0,
-        htmlPort: 0,
-        gopherPort: 0,
-        geminiPort: 0,
-        telnetPort: 0,
-        telnetLineMode: true,
-        env: {
-          ...(absAppsDir ? { ID_APPS_DIR: absAppsDir } : {}),
-          ID_SCOPED_FS_ROOT: scopedFsDir,
-        },
-        stopSignal: 'SIGINT',
-        timeoutMs,
-      }).then((h) => {
+    const pPrimary = spawnIdServe({
+      binaryPath: targets.idBinary,
+      ephemeral: true,
+      dataDir: primaryDataDir,
+      bind: '127.0.0.1',
+      appsDir: absAppsDir,
+      web: true,
+      webPort: 0,
+      world: true,
+      worldAdminToken: 'e2e-world-admin-token',
+      sshPort: 0,
+      htmlPort: 0,
+      gopherPort: 0,
+      geminiPort: 0,
+      telnetPort: 0,
+      telnetLineMode: true,
+      env: {
+        ...(absAppsDir ? { ID_APPS_DIR: absAppsDir } : {}),
+        ID_SCOPED_FS_ROOT: scopedFsDir,
+      },
+      stopSignal: 'SIGINT',
+      timeoutMs,
+      signal: internalAc.signal,
+      onSpawn: registerSpawn,
+    }).then(
+      (h) => {
         handles.push(h);
+        if (cleaning || fullyCleaned || internalAc.signal.aborted) {
+          try { h.killSync(); } catch { /* ignore */ }
+        }
         return h;
-      }),
-      spawnIdServe({
-        binaryPath: targets.idBinary,
-        ephemeral: true,
-        dataDir: altDataDir,
-        bind: '127.0.0.1',
-        appsDir: absAppsDir,
-        web: false,
-        world: false,
-        sshPort: null,
-        geminiPort: 0,
-        stopSignal: 'SIGINT',
-        timeoutMs,
-      }).then((h) => {
+      },
+      (err) => {
+        if (!internalAc.signal.aborted) {
+          try { internalAc.abort(err); } catch { /* ignore */ }
+        }
+        throw err;
+      },
+    );
+
+    const pAlt = spawnIdServe({
+      binaryPath: targets.idBinary,
+      ephemeral: true,
+      dataDir: altDataDir,
+      bind: '127.0.0.1',
+      appsDir: absAppsDir,
+      web: false,
+      world: false,
+      sshPort: null,
+      geminiPort: 0,
+      stopSignal: 'SIGINT',
+      timeoutMs,
+      signal: internalAc.signal,
+      onSpawn: registerSpawn,
+    }).then(
+      (h) => {
         handles.push(h);
+        if (cleaning || fullyCleaned || internalAc.signal.aborted) {
+          try { h.killSync(); } catch { /* ignore */ }
+        }
         return h;
-      }),
-    ]);
+      },
+      (err) => {
+        if (!internalAc.signal.aborted) {
+          try { internalAc.abort(err); } catch { /* ignore */ }
+        }
+        throw err;
+      },
+    );
+
+    const [resPrimary, resAlt] = await Promise.allSettled([pPrimary, pAlt]);
+    detachExternalAbort();
+
+    if (resPrimary.status === 'rejected' || resAlt.status === 'rejected') {
+      const firstErr = resPrimary.status === 'rejected' ? resPrimary.reason : resAlt.reason;
+      throw firstErr;
+    }
+    if (cleaning || fullyCleaned || internalAc.signal.aborted) {
+      throw new Error('Live id serve bootstrap aborted during startup');
+    }
+
+    const primary = resPrimary.value;
+    const alt = resAlt.value;
 
     const httpUrl = (primary.webLoopbackUrl || primary.webUrl).replace(/\/+$/, '');
     const htmlUrl = primary.htmlUrl.replace(/\/+$/, '');
@@ -645,6 +786,7 @@ export async function bootstrapLiveIdServers({ targets, timeoutMs = 30000 } = {}
       cleanup,
     };
   } catch (err) {
+    detachExternalAbort();
     await cleanup();
     throw err;
   }

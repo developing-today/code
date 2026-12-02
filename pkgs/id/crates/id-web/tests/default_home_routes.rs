@@ -2814,4 +2814,114 @@ async fn c4b2_crosspost_digest_live_fingerprints_and_loopback_hardening() {
     }
 }
 
+#[tokio::test]
+async fn c4b2_pdf_parse_content_roundtrip_and_escapes() {
+    let (router, _dir) = make_router().await;
+
+    // 1. Two distinct equal-length PDFs must roundtrip distinct title & text with exact byteLength.
+    let req_a = json!({ "title": "EQUAL_LEN_AAA_1111", "blocks": ["Body AAA 1111"] });
+    let req_b = json!({ "title": "EQUAL_LEN_BBB_2222", "blocks": ["Body BBB 2222"] });
+    let (sa, _, bytes_a) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/api/docs/pdf")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&req_a).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    let (sb, _, bytes_b) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/api/docs/pdf")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&req_b).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(sa, StatusCode::OK);
+    assert_eq!(sb, StatusCode::OK);
+    assert_eq!(bytes_a.len(), bytes_b.len());
+    assert_ne!(bytes_a, bytes_b);
+
+    let (pa_s, pa, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_a) }),
+    )
+    .await;
+    let (pb_s, pb, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_b) }),
+    )
+    .await;
+    assert_eq!(pa_s, StatusCode::OK);
+    assert_eq!(pb_s, StatusCode::OK);
+    assert_eq!(pa["ok"], true);
+    assert_eq!(pa["kind"], "pdf");
+    assert_eq!(pa["pages"], 1);
+    assert_eq!(pa["byteLength"], bytes_a.len());
+    assert_eq!(pa["title"], "EQUAL_LEN_AAA_1111");
+    assert_eq!(pa["text"], "EQUAL_LEN_AAA_1111\nBody AAA 1111");
+    assert_eq!(pb["byteLength"], bytes_b.len());
+    assert_eq!(pb["title"], "EQUAL_LEN_BBB_2222");
+    assert_eq!(pb["text"], "EQUAL_LEN_BBB_2222\nBody BBB 2222");
+    assert_ne!(pa, pb);
+
+    // 2. Escaped parentheses and backslashes roundtrip cleanly through /api/docs/pdf -> /api/docs/parse.
+    let esc_req = json!({
+        "title": "Report (escaped) a\\b",
+        "blocks": ["Path C:\\tmp\\(demo)", "Q4 Revenue = 120"]
+    });
+    let (se, _, bytes_e) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/api/docs/pdf")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&esc_req).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(se, StatusCode::OK);
+    let (pe_s, pe, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(&bytes_e) }),
+    )
+    .await;
+    assert_eq!(pe_s, StatusCode::OK);
+    assert_eq!(pe["title"], "Report (escaped) a\\b");
+    assert_eq!(
+        pe["text"],
+        "Report (escaped) a\\b\nPath C:\\tmp\\(demo)\nQ4 Revenue = 120"
+    );
+
+    // 3. Nested balanced parentheses and [...] TJ kerning arrays parse cleanly.
+    let tj_pdf = b"%PDF-1.4\n1 0 obj\n<< /Length 74 >>\nstream\nBT\n(Outer (nested) Title) Tj\n[(Kerning ) -20 (Array \\(ok\\) \\\\done)] TJ\nET\nendstream\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n130\n%%EOF\n";
+    let (ptj_s, ptj, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(tj_pdf) }),
+    )
+    .await;
+    assert_eq!(ptj_s, StatusCode::OK);
+    assert_eq!(ptj["title"], "Outer (nested) Title");
+    assert_eq!(ptj["text"], "Outer (nested) Title\nKerning Array (ok) \\done");
+
+    // 4. Corrupt PDF still returns 422 corrupt_pdf.
+    let (bad_s, bad_j, _) = post_json(
+        &router,
+        "/api/docs/parse",
+        json!({ "kind": "pdf", "bytesBase64": BASE64_STD.encode(b"NOT_A_PDF_AT_ALL") }),
+    )
+    .await;
+    assert_eq!(bad_s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_j["ok"], false);
+    assert_eq!(bad_j["error"], "corrupt_pdf");
+}
+
 

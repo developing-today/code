@@ -261,7 +261,7 @@ export function getTests() {
         const sessA = await ctx.probes.wasm.WasmAppSession.open(gameWasm, { prefix: 'web', seed: 99n });
         const sessB = await ctx.probes.wasm.WasmAppSession.open(gameWasm, { prefix: 'web', seed: 99n });
         ctx.assert.assertEqual(sessA.abiVersion(), 1, 'Game WASM ABI v1 required');
-        for (const [seat, move] of [[1, 'e2e4'], [2, 'c7c5'], [1, 'Nf3']]) {
+        for (const [seat, move] of [[1, 'e2e4'], [2, 'c7c5'], [1, 'g1f3']]) {
           sessA.update(seat, move);
           sessB.update(seat, move);
         }
@@ -641,6 +641,9 @@ export function getTests() {
         const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'PDF export must be byte-for-byte deterministic');
         assertValidPdf14Bytes(ctx, pdf1);
+        const pdf1Latin1 = pdf1.toString('latin1');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Q4 Executive Brief', 'Exported PDF bytes must embed report title');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Revenue doubled to 120', 'Exported PDF bytes must embed report body text');
 
         const parsedPdf = await postJson(ctx, baseUrl, '/api/docs/parse', {
           kind: 'pdf',
@@ -650,6 +653,9 @@ export function getTests() {
         ctx.assert.assertEqual(parsedPdf.data.ok, true, 'Parsed PDF ok must be true');
         ctx.assert.assertEqual(parsedPdf.data.kind, 'pdf', 'Parsed kind must be pdf');
         ctx.assert.assert(parsedPdf.data.pages >= 1, 'Parsed PDF must report at least 1 page');
+        ctx.assert.assertEqual(parsedPdf.data.byteLength, pdf1.length, 'Parsed PDF byteLength must match exact exported PDF length');
+        ctx.assert.assertIncludes(parsedPdf.data.title, 'Q4 Executive Brief', 'Docs Viewer must extract PDF report title');
+        ctx.assert.assertIncludes(parsedPdf.data.text, 'Revenue doubled to 120', 'Docs Viewer must extract PDF report body text');
 
         // 4. Drive real Docs Viewer & Decks Viewer over line-stdio (0 ESC)
         const docRun = await ctx.probes.stdio.runStdioSession({

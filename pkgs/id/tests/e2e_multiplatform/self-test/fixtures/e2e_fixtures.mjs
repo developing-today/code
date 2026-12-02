@@ -159,6 +159,147 @@ export function blake3Hex(input) {
   return blake3Bytes(input).toString('hex');
 }
 
+function isPdfWsByte(b) {
+  return b === 0x20 || b === 0x09 || b === 0x0d || b === 0x0a || b === 0x0c || b === 0x00;
+}
+
+function isPdfDelimByte(b) {
+  return b === 0x28 || b === 0x29 || b === 0x3c || b === 0x3e
+    || b === 0x5b || b === 0x5d || b === 0x7b || b === 0x7d
+    || b === 0x2f || b === 0x25;
+}
+
+function parsePdfLiteralString(buf, start) {
+  if (buf[start] !== 0x28) return null;
+  let i = start + 1;
+  let depth = 1;
+  let out = '';
+  while (i < buf.length) {
+    const b = buf[i++];
+    if (b === 0x5c) {
+      if (i >= buf.length) break;
+      const esc = buf[i];
+      if (esc === 0x0d) {
+        i += 1 + (buf[i + 1] === 0x0a ? 1 : 0);
+      } else if (esc === 0x0a) {
+        i += 1;
+      } else if (esc >= 0x30 && esc <= 0x37) {
+        let val = esc - 0x30;
+        i += 1;
+        for (let k = 0; k < 2 && i < buf.length && buf[i] >= 0x30 && buf[i] <= 0x37; k++) {
+          val = ((val * 8) + (buf[i++] - 0x30)) & 0xff;
+        }
+        out += String.fromCharCode(val);
+      } else {
+        i += 1;
+        if (esc === 0x6e) out += '\n';
+        else if (esc === 0x72) out += '\r';
+        else if (esc === 0x74) out += '\t';
+        else if (esc === 0x62) out += '\b';
+        else if (esc === 0x66) out += '\f';
+        else out += String.fromCharCode(esc);
+      }
+    } else if (b === 0x28) {
+      depth += 1;
+      out += '(';
+    } else if (b === 0x29) {
+      depth -= 1;
+      if (depth === 0) return { text: out, next: i };
+      out += ')';
+    } else {
+      out += String.fromCharCode(b);
+    }
+  }
+  return null;
+}
+
+function extractPdfStreamTextRuns(streamBuf, out) {
+  let i = 0;
+  let inArray = false;
+  let arrayBuf = '';
+  let pendingLit = null;
+  let pendingArr = null;
+  while (i < streamBuf.length) {
+    const b = streamBuf[i];
+    if (isPdfWsByte(b)) {
+      i += 1;
+    } else if (b === 0x25) {
+      while (i < streamBuf.length && streamBuf[i] !== 0x0a && streamBuf[i] !== 0x0d) i += 1;
+    } else if (b === 0x28) {
+      const parsed = parsePdfLiteralString(streamBuf, i);
+      if (!parsed) break;
+      if (inArray) {
+        arrayBuf += parsed.text;
+      } else {
+        pendingLit = parsed.text;
+        pendingArr = null;
+      }
+      i = parsed.next;
+    } else if (b === 0x5b && !inArray) {
+      inArray = true;
+      arrayBuf = '';
+      pendingLit = null;
+      pendingArr = null;
+      i += 1;
+    } else if (b === 0x5d && inArray) {
+      inArray = false;
+      pendingArr = arrayBuf;
+      arrayBuf = '';
+      i += 1;
+    } else if ((b === 0x27 || b === 0x22) && !inArray) {
+      if (pendingLit && pendingLit.length > 0) out.push(pendingLit);
+      pendingLit = null;
+      pendingArr = null;
+      i += 1;
+    } else if (b === 0x2f || isPdfDelimByte(b)) {
+      i += 1;
+      if (b === 0x2f) {
+        while (i < streamBuf.length && !isPdfWsByte(streamBuf[i]) && !isPdfDelimByte(streamBuf[i])) i += 1;
+      }
+      if (!inArray) {
+        pendingLit = null;
+        pendingArr = null;
+      }
+    } else {
+      const start = i;
+      while (i < streamBuf.length && !isPdfWsByte(streamBuf[i]) && !isPdfDelimByte(streamBuf[i])) i += 1;
+      if (!inArray) {
+        const tok = streamBuf.subarray(start, i).toString('latin1');
+        const shown = tok === 'Tj' ? pendingLit : (tok === 'TJ' ? pendingArr : null);
+        if (shown && shown.length > 0) out.push(shown);
+        pendingLit = null;
+        pendingArr = null;
+      }
+    }
+  }
+}
+
+export function extractPdfTextRuns(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  const extracted = [];
+  const streamKw = Buffer.from('stream', 'ascii');
+  const endstreamKw = Buffer.from('endstream', 'ascii');
+  let cursor = 0;
+  while (cursor < buf.length) {
+    const pos = buf.indexOf(streamKw, cursor);
+    if (pos < 0) break;
+    const afterKw = pos + 6;
+    const boundaryOk = pos === 0 || isPdfWsByte(buf[pos - 1]) || buf[pos - 1] === 0x3e;
+    let bodyStart = -1;
+    if (buf[afterKw] === 0x0d && buf[afterKw + 1] === 0x0a) bodyStart = afterKw + 2;
+    else if (buf[afterKw] === 0x0a || buf[afterKw] === 0x0d) bodyStart = afterKw + 1;
+    if (!boundaryOk || bodyStart < 0) {
+      cursor = afterKw;
+      continue;
+    }
+    const endPos = buf.indexOf(endstreamKw, bodyStart);
+    if (endPos < 0) break;
+    extractPdfStreamTextRuns(buf.subarray(bodyStart, endPos), extracted);
+    cursor = endPos + 9;
+  }
+  return extracted;
+}
+
 // ---------------------------------------------------------------------------
 // Real IDBUNDLE v1 Binary Encoder & Verify-Before-Merge Parser
 // ---------------------------------------------------------------------------
@@ -2417,7 +2558,12 @@ export async function startE2eServiceServer({
 
     if (req.method === 'POST' && urlPath === '/api/docs/pdf') {
       const { json } = await readJsonBody(req);
-      const safeTitle = String(json.title || 'Report').replace(/[()\\]/g, '');
+      const escapePdf = (s) => String(s)
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+      const safeTitle = escapePdf(json.title || 'Report');
       const blocks = Array.isArray(json.blocks) ? json.blocks : [];
       const streamLines = [
         'BT',
@@ -2425,7 +2571,7 @@ export async function startE2eServiceServer({
         '72 720 Td',
         `(${safeTitle}) Tj`,
         '/F1 12 Tf',
-        ...blocks.flatMap((b) => ['0 -22 Td', `(${String(b).replace(/[()\\]/g, '')}) Tj`]),
+        ...blocks.flatMap((b) => ['0 -22 Td', `(${escapePdf(typeof b === 'string' ? b : (b?.text ?? ''))}) Tj`]),
         'ET',
       ];
       const streamText = `${streamLines.join('\n')}\n`;
@@ -2467,7 +2613,11 @@ export async function startE2eServiceServer({
           sendJson(res, 422, { ok: false, error: 'corrupt_pdf' });
           return;
         }
-        sendJson(res, 200, { ok: true, kind: 'pdf', pages: 1, byteLength: raw.length });
+        const extracted = extractPdfTextRuns(raw);
+        const title = extracted.find((s) => s.trim().length > 0) ?? '';
+        const text = extracted.join('\n');
+        const pageCount = Math.max(1, (txt.match(/\/Type \/Page\b/g) || []).length - (txt.match(/\/Type \/Pages\b/g) || []).length);
+        sendJson(res, 200, { ok: true, kind: 'pdf', pages: pageCount, byteLength: raw.length, title, text });
         return;
       }
       sendJson(res, 400, { ok: false, error: 'unsupported_doc_kind' });

@@ -7,6 +7,7 @@ import {
   buildLiveTestInputArtifacts,
 } from '../lib/live_bootstrap.mjs';
 import {
+  cleanupActiveTestTempDirsSync,
   formatHumanSummary,
   runTests,
 } from '../lib/runner.mjs';
@@ -360,6 +361,20 @@ function parseCliArgs(argv) {
   if ((opts.driveMode === 'local-dir' || opts.driveMode === 'mock-json') && !opts.drivePath && !opts.selfTest && !opts.list && !opts.help) {
     throw new Error(`--drive-mode ${opts.driveMode} requires --drive-path <path>`);
   }
+  if (!opts.help) {
+    if (opts.geminiAltAddr && !opts.geminiAddr) {
+      throw new Error('--gemini-alt-addr requires --gemini-addr <host:port>');
+    }
+    if (opts.geminiFingerprint && !opts.geminiAddr) {
+      throw new Error('--gemini-fingerprint requires --gemini-addr <host:port>');
+    }
+    if (opts.geminiAltFingerprint && !opts.geminiAddr) {
+      throw new Error('--gemini-alt-fingerprint requires --gemini-addr <host:port>');
+    }
+    if (opts.sshHostKey && !opts.sshAddr) {
+      throw new Error('--ssh-host-key requires --ssh-addr <host:port>');
+    }
+  }
 
   return opts;
 }
@@ -544,39 +559,73 @@ async function main() {
   const allPipelineOnly = selected.every((t) => t.suite === 'pipeline');
   const discoveredTargets = discoverTargets(opts.targetRepo, opts.fleetRepo);
 
+  const bootAc = new AbortController();
   let liveEnv = null;
+  let liveCleanupHooks = null;
   let explicitInputsDir = null;
+  let cleanupPromise = null;
+  let signalCount = 0;
   let endpoints = explicitEndpoints;
   let targetsOverrides = {};
 
-  const cleanupAll = async () => {
-    if (liveEnv) {
-      await liveEnv.cleanup();
-      liveEnv = null;
-    }
-    if (explicitInputsDir) {
-      await fs.promises.rm(explicitInputsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      explicitInputsDir = null;
-    }
-  };
   const cleanupAllSync = () => {
-    if (liveEnv) {
-      try { liveEnv.cleanupSync(); } catch { /* ignore */ }
+    if (!bootAc.signal.aborted) {
+      try { bootAc.abort(new Error('cleanupAllSync')); } catch { /* ignore */ }
+    }
+    const hooks = liveEnv || liveCleanupHooks;
+    if (hooks) {
+      try { hooks.cleanupSync(); } catch { /* ignore */ }
     }
     if (explicitInputsDir) {
       try { fs.rmSync(explicitInputsDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
+    try { cleanupActiveTestTempDirsSync(); } catch { /* ignore */ }
+  };
+
+  const cleanupAll = () => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = (async () => {
+      if (!bootAc.signal.aborted) {
+        try { bootAc.abort(new Error('cleanupAll')); } catch { /* ignore */ }
+      }
+      const hooks = liveEnv || liveCleanupHooks;
+      if (hooks) {
+        try { await hooks.cleanup(); } catch { /* ignore */ }
+        liveEnv = null;
+        liveCleanupHooks = null;
+      }
+      if (explicitInputsDir) {
+        try {
+          await fs.promises.rm(explicitInputsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        } catch { /* ignore */ }
+        explicitInputsDir = null;
+      }
+      try { cleanupActiveTestTempDirsSync(); } catch { /* ignore */ }
+    })();
+    return cleanupPromise;
   };
 
   const onSignal = (sig) => {
+    const exitCode = sig === 'SIGINT' ? 130 : 143;
+    signalCount += 1;
+    if (!bootAc.signal.aborted) {
+      try { bootAc.abort(new Error(`Received ${sig}`)); } catch { /* ignore */ }
+    }
+    if (signalCount > 1) {
+      cleanupAllSync();
+      process.exit(exitCode);
+    }
     cleanupAll()
-      .catch(() => {})
+      .catch(() => {
+        cleanupAllSync();
+      })
       .finally(() => {
-        process.exit(sig === 'SIGINT' ? 130 : 143);
+        cleanupAllSync();
+        process.exit(exitCode);
       });
   };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   process.on('exit', cleanupAllSync);
 
   let report;
@@ -585,6 +634,10 @@ async function main() {
       liveEnv = await bootstrapLiveIdServers({
         targets: discoveredTargets,
         timeoutMs: Math.max(25000, Math.min(liveTimeoutMs, 60000)),
+        signal: bootAc.signal,
+        onCleanupReady: (hooks) => {
+          liveCleanupHooks = hooks;
+        },
       });
       endpoints = liveEnv.endpoints;
       targetsOverrides = liveEnv.targetsOverrides;
