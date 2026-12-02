@@ -5140,6 +5140,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
+ "futures-util",
  "idna",
  "iroh",
  "iroh-base",
