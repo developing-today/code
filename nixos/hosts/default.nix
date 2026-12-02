@@ -177,10 +177,7 @@ in
         # Darwin flake; laptop services live in this flake.)
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
-          services.laptop-backups = {
-            enable = true;
-            fleetPackage = inputs.self.packages.x86_64-linux.fleet;
-          };
+          services.laptop-backups.enable = true;
         };
       }
       {
@@ -223,10 +220,7 @@ in
         # observe-only until the import mode file is explicitly set.
         home-manager.users.user = {
           imports = [ ../home/queue-coverage-reconcile.nix ];
-          services.queue-coverage-reconcile = {
-            enable = true;
-            fleetPackage = inputs.self.packages.x86_64-linux.fleet;
-          };
+          services.queue-coverage-reconcile.enable = true;
         };
       }
       {
