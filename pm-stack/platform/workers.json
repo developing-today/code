@@ -206,10 +206,10 @@
       "does": "The read path of the Drive cold store: given an object's hash, pulls it out of its bundle, checks it and returns it.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "ca2bac970c7793afed4f66a70ee1f05a4e5ee738"
+      "lastDeployedCommit": "9fad988713bd94f41595d15d02823fd07c53946a"
     },
     {
       "name": "developing-today-backup",
