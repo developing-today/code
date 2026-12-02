@@ -118,11 +118,10 @@ let
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
   atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
-  # The fleet multicall binary, for the atlas-backup unit's switch to
-  # `fleet search backup` (code#14129). doCheck = false, as in
-  # home/common: the fleet workspace has its own CI test workflow, and
-  # compiling its test binaries is not part of a system activation.
-  fleetPkgs = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+  # The same root-flake Fleet output that serves the laptop CLI and
+  # brokers (U3 of #14134). Runtime NixOS switches must not create a
+  # second Fleet derivation from the host's unrelated nixpkgs pin.
+  fleetPackage = cfg.fleetPackage;
   statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
     builtins.readFile ./laptop-state-backup.sh
   );
@@ -160,6 +159,11 @@ in
 {
   options.services.laptop-backups = {
     enable = lib.mkEnableOption "the laptop backup jobs (dashboard, repo archive, openclaw, cold-store, atlas)";
+    fleetPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+      description = "Root flake Fleet package used by Fleet-backed backup jobs.";
+    };
 
     dashboard = {
       enable = lib.mkOption {
@@ -376,7 +380,7 @@ in
             # token from ~/.config/bws/access-token itself and finds
             # bws via ~/tools/bin in the PATH below, exactly as the
             # shell original did.
-            ExecStart = "${fleetPkgs.fleet}/bin/fleet search backup";
+            ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
           };
