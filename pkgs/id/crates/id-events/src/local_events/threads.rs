@@ -33,7 +33,18 @@ use id_store::notes::accepting_edits;
 use id_store::thread_resolution::{
     ThreadAuthority, ThreadEvent, ThreadEventRecord, ThreadProjection, project_threads,
 };
-use id_store::thread_text::render_projection;
+use id_store::thread_text::{ThreadCommand, format_command, parse_command, render_projection};
+
+/// One thread step that [`LocalEvents::send_thread_line`] signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentThreadStep {
+    /// The event's kind, as [`ThreadEvent::kind`] names it.
+    pub kind: &'static str,
+    /// The signed event's ID.
+    pub event: Hash,
+    /// The step's terminal line in its canonical form.
+    pub line: String,
+}
 
 /// This node's answer to the fold's authority questions for one group (see the module
 /// documentation).
@@ -205,5 +216,29 @@ impl LocalEvents {
         let object_heads = |object: &ObjectRef| heads.get(object).cloned();
         let text = render_projection(&view, &object_heads);
         Ok(text.lines().map(str::to_owned).collect())
+    }
+
+    /// Signs the thread step one terminal line names ([`id_store::thread_text`]) in
+    /// `group`, so `id talk` and the web form write the same events by the same rules.
+    ///
+    /// The line is parsed and written back in its canonical form, so the signed event
+    /// passes the fold's own field checks. `accept` names no event of its own (accepting
+    /// is the note revision that cites the proposal), so it is refused here.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the line breaks the grammar or a field rule, names no thread event, or
+    /// [`Self::send_thread_event`] refuses the write.
+    pub fn send_thread_line(&mut self, group: Hash, line: &str) -> Result<SentThreadStep> {
+        let command = parse_command(line)?;
+        let line = format_command(&command)?;
+        let ThreadCommand::Event(event) = command else {
+            bail!(
+                "`{line}` names no thread event: accepting a proposal is a revision of its note, which takes the new content"
+            );
+        };
+        let kind = event.kind();
+        let event = self.send_thread_event(group, *event)?;
+        Ok(SentThreadStep { kind, event, line })
     }
 }

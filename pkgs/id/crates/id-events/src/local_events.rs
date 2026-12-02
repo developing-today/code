@@ -50,6 +50,7 @@ mod talk;
 mod threads;
 
 pub use talk::TalkEntry;
+pub use threads::SentThreadStep;
 
 /// The directory the event store lives in, under the data directory, unless `--event-store` names
 /// another.
@@ -2543,6 +2544,52 @@ mod chat_tests {
         assert!(node_c.thread_lines(group).is_err());
         assert!(node_a.is_member(group).unwrap());
         assert!(!node_c.is_member(group).unwrap());
+    }
+
+    #[test]
+    fn test_a_thread_line_signs_the_step_it_names_and_only_for_a_member() {
+        use id_store::thread_resolution::CHAT_RESOLUTION_KIND;
+
+        let (alice, bob, carol) = (key(74), key(75), key(76));
+        let (create, body) = create_event(&alice, &bob);
+        let group = create.id;
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_c = tempfile::tempdir().unwrap();
+        let mut node_a = node(dir_a.path(), alice, &create, &body);
+        let mut node_c = node(dir_c.path(), carol, &create, &body);
+        let thread = Hash::digest(b"a thread to close").to_hex();
+
+        // The line is written back in its canonical form, and the step it names is
+        // signed and shows in the member's thread view.
+        let step = node_a
+            .send_thread_line(group, &format!("  resolve {thread}   no-action "))
+            .unwrap();
+        assert_eq!(step.kind, CHAT_RESOLUTION_KIND);
+        assert_eq!(step.line, format!("resolve {thread} no-action"));
+        let lines = node_a.thread_lines(group).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&format!("thread {thread} resolved: no action"))),
+            "{lines:?}"
+        );
+
+        // `accept` names no event of its own, a malformed line is refused before
+        // anything is signed, and a non-member's step is refused at admission.
+        let accept = node_a.send_thread_line(group, &format!("accept {thread}"));
+        assert!(
+            accept
+                .unwrap_err()
+                .to_string()
+                .contains("names no thread event")
+        );
+        assert!(node_a.send_thread_line(group, "resolve nonsense").is_err());
+        assert!(
+            node_c
+                .send_thread_line(group, &format!("resolve {thread} no-action"))
+                .is_err()
+        );
+        assert_eq!(node_a.thread_lines(group).unwrap(), lines);
     }
 
     #[test]
