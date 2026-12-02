@@ -2287,6 +2287,7 @@ mod tests {
             let transport = crate::uds_http::RequestTransport {
                 kind,
                 peer_ip: has_peer.then_some(client_ip),
+                client_cert_fingerprint: None,
             };
             let mut headers = has_header
                 .then(|| {
@@ -2354,6 +2355,7 @@ mod tests {
                 transport: crate::uds_http::RequestTransport {
                     kind,
                     peer_ip: Some(client_ip),
+                    client_cert_fingerprint: None,
                 },
             }
         };
@@ -2427,6 +2429,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::TcpPlain,
                 peer_ip: Some(client_ip),
+                client_cert_fingerprint: None,
             },
         };
 
@@ -2681,6 +2684,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2719,6 +2723,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2746,6 +2751,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2845,6 +2851,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2941,6 +2948,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -3017,6 +3025,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
 
@@ -3054,6 +3063,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -3153,6 +3163,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);

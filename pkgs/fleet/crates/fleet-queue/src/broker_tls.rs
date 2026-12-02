@@ -94,6 +94,7 @@ mod server {
             crate::uds_http::RequestTransport {
                 kind,
                 peer_ip: peer.ok().map(|address| address.ip()),
+                client_cert_fingerprint: None,
             }
         }
     }
@@ -569,8 +570,14 @@ mod tests {
     };
     use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
     use fleet_cert::trust::{
-        TrustExportRequest, acknowledge, activate, export_trust_bundle, stage_bundle,
+        TrustExportRequest, TrustSelection, acknowledge, activate, active_anchors,
+        export_trust_bundle, stage_bundle,
     };
+    use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
+    use rustls::client::ClientConnection;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
+    use rustls::{ClientConfig, RootCertStore, StreamOwned};
+    use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::{Path, PathBuf};
@@ -840,6 +847,77 @@ mod tests {
         Ok(String::from_utf8_lossy(&raw).to_string())
     }
 
+    fn client_identity_material() -> (Vec<CertificateDer<'static>>, String, Vec<u8>, [u8; 32]) {
+        let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut ca_params =
+            CertificateParams::new(vec!["broker-client-issuer.internal".into()]).unwrap();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let issuer = rcgen::Issuer::new(ca_params, &ca_key);
+
+        let client_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut client_params =
+            CertificateParams::new(vec!["queue-client.fleet.internal".into()]).unwrap();
+        client_params.is_ca = IsCa::ExplicitNoCa;
+        client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        client_params
+            .subject_alt_names
+            .push(rcgen::SanType::IpAddress("100.99.113.104".parse().unwrap()));
+        let client_cert = client_params.signed_by(&client_key, &issuer).unwrap();
+        let fingerprint = Sha256::digest(client_cert.der().as_ref()).into();
+        let chain = vec![client_cert.der().clone(), ca_cert.der().clone()];
+        (
+            chain,
+            client_key.serialize_pem(),
+            ca_cert.pem().into_bytes(),
+            fingerprint,
+        )
+    }
+
+    fn client_config_with_identity(
+        estate: &Estate,
+        chain: Vec<CertificateDer<'static>>,
+        key_pem: &str,
+    ) -> Arc<ClientConfig> {
+        let (_, anchors_pem) = active_anchors(&estate.store, TrustSelection::Classical).unwrap();
+        let mut roots = RootCertStore::empty();
+        for cert in CertificateDer::pem_slice_iter(&anchors_pem) {
+            roots.add(cert.unwrap()).unwrap();
+        }
+        let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        Arc::new(
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_client_auth_cert(chain, key)
+                .unwrap(),
+        )
+    }
+
+    fn roundtrip_with_client_config(
+        addr: std::net::SocketAddr,
+        config: Arc<ClientConfig>,
+        token: &str,
+    ) -> String {
+        let stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let name = ServerName::try_from("queue-broker.internal".to_string()).unwrap();
+        let conn = ClientConnection::new(config, name).unwrap();
+        let mut stream = StreamOwned::new(conn, stream);
+        let body = b"{}";
+        write!(stream, "POST /test HTTP/1.1\r\nHost: queue-broker.internal\r\nX-Agent-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+        stream.write_all(body).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
     #[test]
     fn validated_roundtrip_and_token_gate_over_tls() {
         let tmp = TempDir::new("roundtrip");
@@ -887,6 +965,34 @@ mod tests {
         );
         assert_eq!(transport.peer_ip, Some("127.0.0.1".parse().unwrap()));
         assert_eq!(version.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn phase2_optional_client_certificate_is_observed_but_token_remains_required() {
+        // Oracle: a verified broker-client certificate appears in the
+        // server-observed transport metadata; a valid token with an as-yet
+        // unpaired certificate identity is accepted, while the same
+        // certificate without the required token is refused.
+        let tmp = TempDir::new("phase2-client-identity");
+        let estate = build_estate(&tmp, "server", "Test Org A LLC");
+        let (client_chain, client_key, _client_roots, expected_fingerprint) =
+            client_identity_material();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let addr = serve_estate_observing_transport(&estate, tx);
+        let config = client_config_with_identity(&estate, client_chain, &client_key);
+
+        let accepted = roundtrip_with_client_config(addr, Arc::clone(&config), TOKEN);
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        let (transport, _) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("authorized TLS handler observes the request");
+        assert_eq!(
+            transport.client_cert_fingerprint,
+            Some(expected_fingerprint)
+        );
+
+        let refused = roundtrip_with_client_config(addr, config, "wrong-token");
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
     }
 
     #[test]

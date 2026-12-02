@@ -1708,7 +1708,7 @@ mod tests {
             let request = HttpRequest {
                 method: "GET".into(), target: "/health".into(), body: vec![],
                 headers: vec![("X-Agent-Token".into(), if authenticated { "tok" } else { "wrong" }.into()), ("X-Fleet-Trust-Bundle-Version".into(), version.to_string())],
-                transport: RequestTransport { kind: if uds { RequestTransportKind::Uds } else if tls { RequestTransportKind::TcpTls } else { RequestTransportKind::TcpPlain }, peer_ip: Some("127.0.0.1".parse().unwrap()) },
+                transport: RequestTransport { kind: if uds { RequestTransportKind::Uds } else if tls { RequestTransportKind::TcpTls } else { RequestTransportKind::TcpPlain }, peer_ip: Some("127.0.0.1".parse().unwrap()), client_cert_fingerprint: None },
             };
             handle_http(&state, "tok", &request);
             proptest::prop_assert_eq!(state.trust_bundle_clients.lock().unwrap().len(), usize::from(authenticated && tls && !uds));
