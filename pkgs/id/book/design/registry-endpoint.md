@@ -29,8 +29,11 @@ hints and freshness, plus each served list's policy and each refused list's
 reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`:
 `id registry --list <file or dir> browse`, `search [Q] --tag T --occupancy
 X` and `detail <world_id or prefix>`. The read-only HTTP routes (#18467)
-answer the same view under `/api/registry` in `id-web`; wiring them into
-`id serve` is the next step.
+answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
+`lists` and `counters`). An operator serves them with `id serve --web
+--registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
+lists signed by chosen registries. Every list is verified when the server
+starts, and a list that does not verify stops the start.
 
 ## The views (design §9)
 
