@@ -19,6 +19,8 @@
 
 use std::future::Future;
 
+use futures_util::{stream::FuturesUnordered, StreamExt};
+
 use crate::swarm::{ByteRange, SchedEvent, Scheduler};
 
 /// Size of one bao chunk in bytes: [`CHUNK_GROUP_BYTES`](crate::swarm::CHUNK_GROUP_BYTES)
@@ -101,22 +103,41 @@ where
             break;
         }
         stats.waves += 1;
-        for a in &assignments {
-            for r in &a.ranges {
-                let (outcome, delivered) = fetch(a.holder, *r).await;
+        // The scheduler caps assignments at MAX_SOURCES. Drive one future
+        // per holder concurrently, while keeping that holder's own ranges
+        // ordered. This gives independent sources a chance to make progress
+        // in the same wave without spawning an unbounded task per range.
+        let mut in_flight = FuturesUnordered::new();
+        for assignment in assignments {
+            let holder = assignment.holder;
+            let requests = assignment
+                .ranges
+                .into_iter()
+                .map(|range| (range, fetch(holder, range)))
+                .collect::<Vec<_>>();
+            in_flight.push(async move {
+                let mut completed = Vec::with_capacity(requests.len());
+                for (range, future) in requests {
+                    completed.push((range, future.await));
+                }
+                (holder, completed)
+            });
+        }
+        while let Some((holder, completed)) = in_flight.next().await {
+            for (range, (outcome, delivered)) in completed {
                 seen_bytes += delivered;
                 let event = match outcome {
                     FetchOutcome::Verified => SchedEvent::Verified {
-                        holder: a.holder,
-                        range: *r,
+                        holder,
+                        range,
                     },
                     FetchOutcome::BadGroup => SchedEvent::BadGroup {
-                        holder: a.holder,
-                        range: *r,
+                        holder,
+                        range,
                     },
                     FetchOutcome::Unavailable => SchedEvent::Missing {
-                        holder: a.holder,
-                        range: *r,
+                        holder,
+                        range,
                     },
                 };
                 sched.apply(event);
