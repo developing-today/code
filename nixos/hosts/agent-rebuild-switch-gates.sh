@@ -2,10 +2,11 @@
 # Caller provides `say` and `run_logged`.
 
 agent_rebuild_inside_window() {
-  local now
+  local now minutes
   now="$(date +%H%M)" || return 2
   [[ $now =~ ^[0-9]{4}$ ]] || return 2
-  [[ $now > 0400 || $now == 0400 ]] && [[ $now < 0600 || $now == 0600 ]]
+  minutes=$((10#${now:0:2} * 60 + 10#${now:2:2}))
+  ((minutes >= 240 && minutes <= 360))
 }
 
 agent_rebuild_has_property() {
