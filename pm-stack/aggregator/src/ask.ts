@@ -112,7 +112,7 @@ function tokens(text: string): string[] {
 /** Score a row against the question: an exact canonical-ref mention is
  *  decisive; otherwise shared title/text tokens. Zero = no match. */
 export function scoreRow(question: string, row: AskSourceRow): number {
-  const refs = question.match(REF_PATTERN) ?? [];
+  const refs: string[] = question.match(REF_PATTERN) ?? [];
   if (refs.includes(row.ref)) return 1000;
   const wanted = new Set(tokens(question));
   if (wanted.size === 0) return 0;
@@ -180,7 +180,7 @@ export class AskService {
       return {
         kind: "unavailable",
         source: source.name,
-        freshness: freshness === "fixture" ? "missing" : freshness === "current" ? "missing" : freshness,
+        freshness: "missing",
         observedAt: null,
         message: `The ${source.label} source returned no records, so there is nothing citable to answer from.`,
         items: [],
