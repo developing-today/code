@@ -498,6 +498,7 @@ pub fn bind_native_endpoint(tag: &str) -> Result<NativeListener, NativeTransport
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::world::{DO_WRITE_LEASE_HOLDER, JOURNAL_VERSION_MIRROR_RECEIPT};
