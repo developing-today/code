@@ -46,12 +46,62 @@ class D1GatewayReleaseContractTest(unittest.TestCase):
         self.assertIn("unexpected argument", result.stderr)
         self.assertNotIn("CLOUDFLARE_API_TOKEN is required", result.stderr)
 
+    def test_deployment_list_failure_never_falls_back_to_direct_deploy(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="d1-gateway-release-contract-") as tmp:
+            root = Path(tmp)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            package = root / "package"
+            package.mkdir()
+            (package / "wrangler.jsonc").write_text('{"name":"d1-gateway"}\n')
+            wrangler_log = root / "wrangler.log"
+            wrangler = fake_bin / "wrangler"
+            wrangler.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' "$*" >> "$WRANGLER_LOG"\n"
+                "if [[ "$1 $2" == 'deployments list' ]]; then exit 7; fi\n"
+                "if [[ "$1" == deploy ]]; then echo 'Current Version ID: 33333333-3333-4333-8333-333333333333'; exit 0; fi\n"
+                "exit 0\n"
+            )
+            wrangler.chmod(0o755)
+            curl = fake_bin / "curl"
+            curl.write_text(
+                "#!/usr/bin/env bash\n"
+                "for arg in "$@"; do if [[ "$arg" == '%{http_code}' ]]; then echo 404; exit 0; fi; done\n"
+                "printf '{\"version\":\"%s\"}' "$GITHUB_SHA"\n"
+            )
+            curl.chmod(0o755)
+            sleep = fake_bin / "sleep"
+            sleep.write_text("#!/usr/bin/env bash\nexit 0\n")
+            sleep.chmod(0o755)
+            env = dict(os.environ)
+            env.update(
+                {
+                    "CLOUDFLARE_API_TOKEN": "fixture-token",
+                    "CLOUDFLARE_ACCOUNT_ID": "fixture-account",
+                    "D1_GATEWAY_PKG": str(package),
+                    "GITHUB_SHA": "a" * 40,
+                    "WRANGLER_LOG": str(wrangler_log),
+                    "PATH": str(fake_bin) + ":" + env.get("PATH", ""),
+                }
+            )
+            result = subprocess.run(
+                ["bash", str(DEPLOY)], cwd=ROOT, env=env, capture_output=True, text=True
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("cannot read the current deployment", result.stderr)
+            self.assertNotIn("deploy --var", wrangler_log.read_text())
+
     def test_normal_deploy_uses_the_shared_staged_commit_gate(self):
         source = DEPLOY.read_text()
         self.assertIn("cf-worker-version-release.sh", source)
         self.assertIn("--worker d1-gateway", source)
         self.assertIn("/version", source)
         self.assertIn("GITHUB_OUTPUT", source)
+        deploy_nix = (ROOT / "pkgs" / "d1-gateway" / "worker" / "deploy.nix").read_text()
+        self.assertIn("python3", deploy_nix)
 
     def test_main_push_workflow_runs_release_contract_before_deploy(self):
         workflow = WORKFLOW.read_text()
