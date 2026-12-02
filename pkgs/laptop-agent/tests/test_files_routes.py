@@ -65,6 +65,7 @@ class FilesRoutesTest(unittest.TestCase):
             LAPTOP_AGENT_PORT=str(self.port),
             LAPTOP_AGENT_STATE=str(self.work / "state"),
         )
+        self.env = env
         self.proc = subprocess.Popen(
             [sys.executable, str(AGENT)],
             env=env,
@@ -99,6 +100,25 @@ class FilesRoutesTest(unittest.TestCase):
         payload = r.read()
         c.close()
         return r.status, json.loads(payload) if payload else {}
+
+    def restart_agent(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        self.proc = subprocess.Popen(
+            [sys.executable, str(AGENT)],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                status, body = self.rpc_get("/health")
+                if status == 200 and body.get("ok"):
+                    return
+            except Exception:
+                time.sleep(0.1)
+        self.fail("agent did not restart")
 
     def rpc(self, route, body, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
@@ -312,6 +332,7 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), data)
         self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
 
+        self.restart_agent()
         status, replay = self.rpc(
             "/files/delegated/begin",
             {
@@ -355,6 +376,33 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertIn("error", reply, reply)
         self.assertIn("scope mismatch", reply["error"])
         self.assertEqual(denied.read_bytes(), b"keep this")
+
+    def test_destination_capability_expires_and_mint_ttl_is_bounded(self):
+        dest = self.work / "expired-capability.bin"
+        data = b"expires"
+        request = {
+            "path": str(dest),
+            "sha256": sha_hex(data),
+            "size": len(data),
+            "ttl_s": 1,
+        }
+        capability = self.ok("/files/delegation/mint", request)["capability"]
+        too_long = dict(request, ttl_s=301)
+        self.assertIn("ttl_s", self.err("/files/delegation/mint", too_long)["error"])
+        time.sleep(1.1)
+        status, reply = self.rpc(
+            "/files/delegated/begin",
+            {
+                "capability": capability,
+                "path": str(dest),
+                "sha256": sha_hex(data),
+                "size": len(data),
+            },
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200, reply)
+        self.assertIn("capability expired", reply.get("error", ""))
+        self.assertFalse(dest.exists())
 
     # -- AC1: whole-file round trips are sha256-identical ---------------
     #
