@@ -24,8 +24,9 @@
 //! - **The generator asserts nothing.** It reports counts, errors
 //!   and latencies; verdicts belong to the consumers (#5894
 //!   baselines, #5892 scenarios). The measurement header/summary
-//!   writer of record §4 is step 2; this step provides the header
-//!   fields and the per-family summary the writer will print.
+//!   writer of record §4 is [`report_lines`] (step 2): one header
+//!   line carrying the #5894 harness fields, one summary line per
+//!   operation family, and one run-level line.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -412,6 +413,46 @@ impl RunSpec {
     }
 }
 
+/// The error classes of the record §4 summary. A surface that can
+/// tell why an operation failed reports it with
+/// [`OpError::Rejected`]; [`OpError::Failed`] is counted as
+/// `unclassified`, never guessed into one of the four.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ErrorClass {
+    /// The server refused the operation (rate limit, quota,
+    /// capability denial, admission).
+    Refused,
+    /// The operation did not complete within its deadline.
+    Timeout,
+    /// The connection or stream failed underneath the operation.
+    Transport,
+    /// The server answered with something the protocol does not
+    /// allow, or the client could not decode the answer.
+    Protocol,
+    /// The surface reported a failure without a class.
+    Unclassified,
+}
+
+impl ErrorClass {
+    pub const ALL: [ErrorClass; 5] = [
+        ErrorClass::Refused,
+        ErrorClass::Timeout,
+        ErrorClass::Transport,
+        ErrorClass::Protocol,
+        ErrorClass::Unclassified,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ErrorClass::Refused => "refused",
+            ErrorClass::Timeout => "timeout",
+            ErrorClass::Transport => "transport",
+            ErrorClass::Protocol => "protocol",
+            ErrorClass::Unclassified => "unclassified",
+        }
+    }
+}
+
 /// Why an operation or a run failed at the surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpError {
@@ -422,9 +463,13 @@ pub enum OpError {
     /// open-loop pacing is the DoS consumers' executor work
     /// (record implementation order, step 4).
     UnsupportedPacing,
-    /// The operation itself failed; the run records it by class and
+    /// The operation itself failed; the run records it and
     /// continues (record §4: errors are measurement, not verdicts).
+    /// Counted as [`ErrorClass::Unclassified`].
     Failed(String),
+    /// The operation failed for a known reason; the run records it
+    /// under that class and continues.
+    Rejected { class: ErrorClass, message: String },
 }
 
 impl fmt::Display for OpError {
@@ -441,6 +486,9 @@ impl fmt::Display for OpError {
                 write!(f, "this step's scheduler executes closed-loop runs only")
             }
             OpError::Failed(msg) => write!(f, "operation failed: {msg}"),
+            OpError::Rejected { class, message } => {
+                write!(f, "operation failed ({}): {message}", class.name())
+            }
         }
     }
 }
@@ -485,6 +533,8 @@ pub trait Target<S> {
 pub struct OpStats {
     pub count: u64,
     pub errors: u64,
+    /// `errors`, split by record §4 class.
+    pub errors_by_class: BTreeMap<ErrorClass, u64>,
     pub latencies: Vec<Duration>,
 }
 
@@ -500,6 +550,35 @@ impl OpStats {
             return Duration::ZERO;
         }
         self.total() / u32::try_from(self.latencies.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Errors of one class.
+    pub fn errors_of(&self, class: ErrorClass) -> u64 {
+        self.errors_by_class.get(&class).copied().unwrap_or(0)
+    }
+
+    /// The nearest-rank percentile of the measured latencies in
+    /// whole microseconds, with the percentile in per-mille (`500`
+    /// is p50, `990` is p99; values above `1000` count as `1000`),
+    /// or `None` when nothing was measured.
+    pub fn percentile_us(&self, per_mille: u32) -> Option<u128> {
+        if self.latencies.is_empty() {
+            return None;
+        }
+        let mut sorted = self.latencies.clone();
+        sorted.sort_unstable();
+        let len = sorted.len();
+        // Nearest rank: the smallest value with at least the given
+        // share of the samples at or below it.
+        let share = u128::from(per_mille.min(1_000));
+        let rank = (share * len as u128).div_ceil(1_000);
+        let index = usize::try_from(rank).unwrap_or(len).clamp(1, len) - 1;
+        Some(sorted[index].as_micros())
+    }
+
+    fn record_error(&mut self, class: ErrorClass) {
+        self.errors += 1;
+        *self.errors_by_class.entry(class).or_insert(0) += 1;
     }
 }
 
@@ -570,13 +649,19 @@ where
                     outcome = Err(OpError::Unsupported(kind));
                     break;
                 }
-                Err(OpError::Failed(msg)) => {
+                Err(OpError::Failed(_)) => {
                     if index >= spec.workload.warm_up_ops {
                         let stats = summary.per_kind.entry(kind).or_default();
-                        stats.errors += 1;
+                        stats.record_error(ErrorClass::Unclassified);
                         summary.errors += 1;
                     }
-                    let _ = msg;
+                }
+                Err(OpError::Rejected { class, .. }) => {
+                    if index >= spec.workload.warm_up_ops {
+                        let stats = summary.per_kind.entry(kind).or_default();
+                        stats.record_error(class);
+                        summary.errors += 1;
+                    }
                 }
                 Err(other) => {
                     outcome = Err(other);
@@ -589,6 +674,168 @@ where
         teardown?;
     }
     Ok(summary)
+}
+
+/// What the harness that owns the server process adds to the run
+/// header (record §4, and the #5894 baseline record §1/§5): the
+/// fields that make a number citable. Every value is one token —
+/// no whitespace, no `=` — so the key=value line stays parseable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessInfo {
+    /// The server build's commit.
+    pub server_commit: String,
+    /// The #5894 machine-class tag (e.g. `fleet-laptop`,
+    /// `ci-ubuntu-latest`). Series of different classes are never
+    /// compared.
+    pub machine_class: String,
+    /// The baseline version the run is measured under (e.g.
+    /// `v1.0`), or `none` for a run that is not a baseline run.
+    pub baseline: String,
+    /// The configuration: `baseline`, or the labelled #5895
+    /// technique the run compares.
+    pub configuration: String,
+    /// The server build profile (e.g. `release`).
+    pub build_profile: String,
+    /// The toolchain (e.g. `rustc-1.99.0`).
+    pub toolchain: String,
+    /// The flake lock state (e.g. the lock file's hash), or
+    /// `unknown` when the harness cannot read it.
+    pub flake_lock: String,
+}
+
+/// Resource counters the surface or harness can report (record
+/// §4). A counter the harness does not own is `None` and is left
+/// out of the run line rather than printed as zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceCounters {
+    pub peak_connections: Option<u64>,
+    pub peak_memory_bytes: Option<u64>,
+}
+
+/// Why a measurement report cannot be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReportError {
+    /// A harness field is empty or would break the key=value line.
+    BadField { field: &'static str, value: String },
+}
+
+impl fmt::Display for ReportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReportError::BadField { field, value } => write!(
+                f,
+                "harness field {field}={value:?} must be one non-empty token without whitespace or '='"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReportError {}
+
+impl HarnessInfo {
+    fn fields(&self) -> [(&'static str, &str); 7] {
+        [
+            ("server_commit", &self.server_commit),
+            ("machine_class", &self.machine_class),
+            ("baseline", &self.baseline),
+            ("configuration", &self.configuration),
+            ("build_profile", &self.build_profile),
+            ("toolchain", &self.toolchain),
+            ("flake_lock", &self.flake_lock),
+        ]
+    }
+
+    fn validate(&self) -> Result<(), ReportError> {
+        for (field, value) in self.fields() {
+            if value.is_empty() || value.contains(|c: char| c.is_whitespace() || c == '=') {
+                return Err(ReportError::BadField {
+                    field,
+                    value: value.to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The record §4 measurement report for one run, in the key=value
+/// style `world_bench` emits:
+///
+/// 1. the header: the generator's [`RunSpec::header_line`] followed
+///    by the harness fields, in a fixed order;
+/// 2. one `loadgen-family` line per operation family that ran, in
+///    family order: count, errors by class, and latency p50/p95/p99
+///    in microseconds (`-` when no operation of the family
+///    succeeded);
+/// 3. one `loadgen-run` line: total ops and errors, the summed
+///    measured latency in microseconds, ops/sec over that measured
+///    time, and the resource counters the harness reported.
+///
+/// Units are part of the contract: changing one is a
+/// [`GENERATOR_VERSION`] event.
+///
+/// # Errors
+///
+/// [`ReportError::BadField`] for a harness field that is empty or
+/// not a single token.
+pub fn report_lines(
+    summary: &RunSummary,
+    harness: &HarnessInfo,
+    counters: ResourceCounters,
+) -> Result<Vec<String>, ReportError> {
+    harness.validate()?;
+    let mut header = summary.header.clone();
+    for (field, value) in harness.fields() {
+        header.push_str(&format!(" {field}={value}"));
+    }
+    let mut lines = vec![header];
+
+    let mut measured = Duration::ZERO;
+    for (kind, stats) in &summary.per_kind {
+        measured += stats.total();
+        let mut line = format!(
+            "loadgen-family family={} count={} errors={}",
+            kind.name(),
+            stats.count,
+            stats.errors
+        );
+        for class in ErrorClass::ALL {
+            line.push_str(&format!(
+                " errors_{}={}",
+                class.name(),
+                stats.errors_of(class)
+            ));
+        }
+        for (label, per_mille) in [("p50_us", 500), ("p95_us", 950), ("p99_us", 990)] {
+            match stats.percentile_us(per_mille) {
+                Some(value) => line.push_str(&format!(" {label}={value}")),
+                None => line.push_str(&format!(" {label}=-")),
+            }
+        }
+        lines.push(line);
+    }
+
+    let measured_us = measured.as_micros();
+    // ops/sec over the measured time, to three decimals, in integer
+    // arithmetic so the unit cannot drift with float formatting.
+    let ops_per_sec = if measured.is_zero() {
+        "-".to_owned()
+    } else {
+        let milli = u128::from(summary.ops) * 1_000_000_000_000 / measured.as_nanos();
+        format!("{}.{:03}", milli / 1_000, milli % 1_000)
+    };
+    let mut run_line = format!(
+        "loadgen-run ops={} errors={} measured_us={measured_us} ops_per_sec={ops_per_sec}",
+        summary.ops, summary.errors
+    );
+    if let Some(peak) = counters.peak_connections {
+        run_line.push_str(&format!(" peak_connections={peak}"));
+    }
+    if let Some(peak) = counters.peak_memory_bytes {
+        run_line.push_str(&format!(" peak_memory_bytes={peak}"));
+    }
+    lines.push(run_line);
+    Ok(lines)
 }
 
 #[cfg(test)]
@@ -790,6 +1037,177 @@ mod tests {
             "generator=1",
         ] {
             assert!(line.contains(field), "header {line:?} lacks {field}");
+        }
+    }
+
+    fn harness() -> HarnessInfo {
+        HarnessInfo {
+            server_commit: "abc123".to_owned(),
+            machine_class: "ci-ubuntu-latest".to_owned(),
+            baseline: "v1.0".to_owned(),
+            configuration: "baseline".to_owned(),
+            build_profile: "release".to_owned(),
+            toolchain: "rustc-1.99.0".to_owned(),
+            flake_lock: "unknown".to_owned(),
+        }
+    }
+
+    /// A target whose latencies and failures are scripted by op
+    /// index, so the report's numbers are known in advance.
+    struct ScriptedTarget {
+        index: u64,
+    }
+
+    impl Target<()> for ScriptedTarget {
+        fn connect(&mut self, _seed: u64, _actor: &Actor) -> Result<(), OpError> {
+            Ok(())
+        }
+
+        fn execute(
+            &mut self,
+            _session: &mut (),
+            op: OpKind,
+            _payload: &[u8],
+        ) -> Result<Duration, OpError> {
+            self.index += 1;
+            match (op, self.index % 5) {
+                (OpKind::WorldSync, 0) => Err(OpError::Rejected {
+                    class: ErrorClass::Refused,
+                    message: "rate limited".to_owned(),
+                }),
+                (OpKind::WorldSync, 1) => Err(OpError::Failed("boom".to_owned())),
+                _ => Ok(Duration::from_micros(self.index * 10)),
+            }
+        }
+
+        fn disconnect(&mut self, _session: ()) -> Result<(), OpError> {
+            Ok(())
+        }
+    }
+
+    /// One actor running a full 1,000-op period, so every family of
+    /// the mix appears.
+    fn full_period_spec(seed: u64) -> RunSpec {
+        let mut spec = spec(seed);
+        spec.workload.ops_per_actor = 1_000;
+        spec.workload.warm_up_ops = 0;
+        spec.actors = 1;
+        spec
+    }
+
+    #[test]
+    fn errors_are_counted_by_class() {
+        let summary = run(&mut ScriptedTarget { index: 0 }, &full_period_spec(3)).unwrap();
+        let sync = summary.stats(OpKind::WorldSync);
+        assert!(sync.errors_of(ErrorClass::Refused) > 0);
+        assert!(sync.errors_of(ErrorClass::Unclassified) > 0);
+        assert_eq!(
+            sync.errors,
+            ErrorClass::ALL
+                .iter()
+                .map(|c| sync.errors_of(*c))
+                .sum::<u64>()
+        );
+        assert_eq!(summary.stats(OpKind::JournalAppend).errors, 0);
+        let total: u64 = summary.per_kind.values().map(|s| s.errors).sum();
+        assert_eq!(summary.errors, total);
+    }
+
+    #[test]
+    fn percentiles_are_nearest_rank_in_microseconds() {
+        let stats = OpStats {
+            count: 100,
+            latencies: (1..=100).rev().map(Duration::from_micros).collect(),
+            ..OpStats::default()
+        };
+        assert_eq!(stats.percentile_us(500), Some(50));
+        assert_eq!(stats.percentile_us(950), Some(95));
+        assert_eq!(stats.percentile_us(990), Some(99));
+        assert_eq!(stats.percentile_us(1_000), Some(100));
+        assert_eq!(stats.percentile_us(2_000), Some(100));
+        assert_eq!(stats.percentile_us(0), Some(1));
+        assert_eq!(OpStats::default().percentile_us(500), None);
+    }
+
+    #[test]
+    fn report_writes_header_family_and_run_lines() {
+        let summary = run(&mut ScriptedTarget { index: 0 }, &full_period_spec(3)).unwrap();
+        let counters = ResourceCounters {
+            peak_connections: Some(1),
+            peak_memory_bytes: None,
+        };
+        let lines = report_lines(&summary, &harness(), counters).unwrap();
+        assert_eq!(summary.per_kind.len(), 2);
+        assert_eq!(lines.len(), 1 + 2 + 1);
+        assert!(lines[0].starts_with(&summary.header));
+        assert!(lines[0].ends_with(
+            " server_commit=abc123 machine_class=ci-ubuntu-latest baseline=v1.0 configuration=baseline build_profile=release toolchain=rustc-1.99.0 flake_lock=unknown"
+        ));
+        let sync = lines
+            .iter()
+            .find(|l| l.starts_with("loadgen-family family=world_sync "))
+            .unwrap();
+        for field in [
+            "errors_refused=",
+            "errors_timeout=0",
+            "errors_transport=0",
+            "errors_protocol=0",
+            "errors_unclassified=",
+            "p50_us=",
+            "p95_us=",
+            "p99_us=",
+        ] {
+            assert!(sync.contains(field), "{sync:?} lacks {field}");
+        }
+        let run_line = lines.last().unwrap();
+        assert!(run_line.starts_with(&format!(
+            "loadgen-run ops={} errors={} measured_us=",
+            summary.ops, summary.errors
+        )));
+        assert!(run_line.contains(" peak_connections=1"));
+        assert!(!run_line.contains("peak_memory_bytes"));
+        // Every token after the line's tag is key=value.
+        for line in &lines {
+            for token in line.split(' ').skip(1) {
+                assert_eq!(token.matches('=').count(), 1, "{token:?} in {line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn report_marks_a_family_with_no_successes() {
+        let mut summary = run(&mut RecordingTarget::default(), &spec(3)).unwrap();
+        summary.per_kind.insert(
+            OpKind::BlobGet,
+            OpStats {
+                errors: 2,
+                errors_by_class: BTreeMap::from([(ErrorClass::Timeout, 2)]),
+                ..OpStats::default()
+            },
+        );
+        let lines = report_lines(&summary, &harness(), ResourceCounters::default()).unwrap();
+        let blob = lines
+            .iter()
+            .find(|l| l.contains("family=blob_get"))
+            .unwrap();
+        assert!(blob.contains("count=0 errors=2"));
+        assert!(blob.contains("errors_timeout=2"));
+        assert!(blob.ends_with("p50_us=- p95_us=- p99_us=-"));
+    }
+
+    #[test]
+    fn report_refuses_fields_that_break_the_line() {
+        let summary = run(&mut RecordingTarget::default(), &spec(3)).unwrap();
+        for bad in ["", "two words", "a=b"] {
+            let mut info = harness();
+            info.machine_class = bad.to_owned();
+            assert_eq!(
+                report_lines(&summary, &info, ResourceCounters::default()),
+                Err(ReportError::BadField {
+                    field: "machine_class",
+                    value: bad.to_owned(),
+                })
+            );
         }
     }
 }
