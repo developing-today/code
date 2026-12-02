@@ -393,7 +393,108 @@ pub struct RunSpec {
     pub actors: u32,
 }
 
+/// One of the #5894 scales, as data (standard server baseline
+/// record §4). The figures are the record's table verbatim; changing
+/// one is a MAJOR baseline version event there, so they live in one
+/// place here.
+///
+/// The generator drives `connected_clients` actors (the scale's
+/// concurrent sessions); the remaining fields are the dataset shape
+/// the harness seeds before the run, from the run's seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    /// The scale's name as recorded in run headers.
+    pub name: &'static str,
+    pub identities: u64,
+    pub worlds: u64,
+    /// Members in the largest world.
+    pub max_members_per_world: u64,
+    /// Journal history in the largest world, in events.
+    pub journal_events_largest_world: u64,
+    /// W4 catch-up replay length, in committed events.
+    pub catch_up_replay_events: u64,
+    /// Clients connected during W4; the run's actor count.
+    pub connected_clients: u32,
+    pub blobs_preseeded: u64,
+}
+
+impl Scale {
+    /// S0, single user.
+    pub const S0: Self = Self {
+        name: "S0",
+        identities: 1,
+        worlds: 1,
+        max_members_per_world: 1,
+        journal_events_largest_world: 2_000,
+        catch_up_replay_events: 2_000,
+        connected_clients: 1,
+        blobs_preseeded: 10,
+    };
+
+    /// S1, small community.
+    pub const S1: Self = Self {
+        name: "S1",
+        identities: 50,
+        worlds: 5,
+        max_members_per_world: 50,
+        journal_events_largest_world: 10_000,
+        catch_up_replay_events: 10_000,
+        connected_clients: 32,
+        blobs_preseeded: 500,
+    };
+
+    /// S2, large world.
+    pub const S2: Self = Self {
+        name: "S2",
+        identities: 5_000,
+        worlds: 20,
+        max_members_per_world: 1_000,
+        journal_events_largest_world: 100_000,
+        catch_up_replay_events: 10_000,
+        connected_clients: 256,
+        blobs_preseeded: 10_000,
+    };
+
+    /// The three scales, smallest first.
+    pub const ALL: [Self; 3] = [Self::S0, Self::S1, Self::S2];
+
+    /// The scale a run header names, if it is one of the three.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scale| scale.name == name)
+    }
+
+    /// The dataset shape in the header's key=value style, so a run's
+    /// report can carry the shape it was measured at.
+    pub fn shape_line(&self) -> String {
+        format!(
+            "loadgen-scale scale={} identities={} worlds={} max_members_per_world={} journal_events_largest_world={} catch_up_replay_events={} connected_clients={} blobs_preseeded={}",
+            self.name,
+            self.identities,
+            self.worlds,
+            self.max_members_per_world,
+            self.journal_events_largest_world,
+            self.catch_up_replay_events,
+            self.connected_clients,
+            self.blobs_preseeded,
+        )
+    }
+}
+
 impl RunSpec {
+    /// An honest run (generator record §3): the workload at `scale`,
+    /// closed-loop with no modifier, one actor per connected client
+    /// of the scale.
+    pub fn honest(seed: u64, workload: Workload, scale: Scale, surface: Surface) -> Self {
+        Self {
+            seed,
+            workload,
+            profile: Profile::honest(format!("honest-{}", scale.name.to_lowercase())),
+            scale: scale.name.to_owned(),
+            surface,
+            actors: scale.connected_clients,
+        }
+    }
+
     /// The run header in the key=value style `world_bench` emits
     /// and `BASELINES.md` parses (record §4). The writer that prints
     /// it as part of a run is step 2; the fields and their order are
@@ -1209,6 +1310,57 @@ mod tests {
                     value: bad.to_owned(),
                 })
             );
+        }
+    }
+
+    #[test]
+    fn scales_are_the_baseline_record_table() {
+        assert_eq!(Scale::ALL.map(|scale| scale.name), ["S0", "S1", "S2"]);
+        assert_eq!(Scale::named("S1"), Some(Scale::S1));
+        assert_eq!(Scale::named("S3"), None);
+        // The record's own consistency rules: S0 replays its whole
+        // history (the #1403 lesson), S1 and S2 replay 10,000 events,
+        // and every dimension grows with the scale.
+        assert_eq!(
+            Scale::S0.catch_up_replay_events,
+            Scale::S0.journal_events_largest_world
+        );
+        assert_eq!(Scale::S1.catch_up_replay_events, 10_000);
+        assert_eq!(Scale::S2.catch_up_replay_events, 10_000);
+        for pair in Scale::ALL.windows(2) {
+            let (small, large) = (pair[0], pair[1]);
+            assert!(small.identities < large.identities);
+            assert!(small.worlds < large.worlds);
+            assert!(small.connected_clients < large.connected_clients);
+            assert!(small.blobs_preseeded < large.blobs_preseeded);
+            assert!(small.journal_events_largest_world < large.journal_events_largest_world);
+        }
+        for scale in Scale::ALL {
+            assert!(scale.catch_up_replay_events <= scale.journal_events_largest_world);
+            assert!(scale.max_members_per_world <= scale.identities);
+        }
+    }
+
+    #[test]
+    fn honest_spec_takes_its_actors_from_the_scale() {
+        let workload = spec(1).workload;
+        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::LocalSocket);
+        assert_eq!(honest.actors, 32);
+        assert_eq!(honest.scale, "S1");
+        assert_eq!(honest.profile, Profile::honest("honest-s1"));
+        let header = honest.header_line();
+        for field in [
+            "scale=S1",
+            "actors=32",
+            "pacing=closed_loop",
+            "modifier=none",
+        ] {
+            assert!(header.contains(field), "{header:?} lacks {field}");
+        }
+        let shape = Scale::S2.shape_line();
+        assert!(shape.starts_with("loadgen-scale scale=S2 identities=5000 "));
+        for token in shape.split(' ').skip(1) {
+            assert_eq!(token.matches('=').count(), 1, "{token:?}");
         }
     }
 }
