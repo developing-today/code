@@ -27,6 +27,7 @@ class FleetHostedAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("github.event_name == 'push' && 'fleet-hosted' || inputs.worker", workflow)
         self.assertIn("github.event_name == 'push' && 'deploy' || inputs.operation", workflow)
         self.assertIn("github.event_name == 'push' || inputs.operation == 'deploy'", workflow)
+        self.assertIn('dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"', workflow)
         self.assertIn("cf-worker-version-release.sh", workflow)
         self.assertIn('version_url="https://fleet-hosted.developing-today.workers.dev/version"', workflow)
 

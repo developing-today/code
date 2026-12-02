@@ -5,6 +5,9 @@ name: cf-worker versions release
 # doc/2026-11-25_design_cloudflare-first-migration.md §4. The
 # github-ci Worker also has an automatic main-push workflow; both paths
 # use .github/scripts/cf-worker-version-release.sh.
+# fleet-hosted also runs this workflow on main pushes limited to its own
+# source path; other shared-workflow Workers remain manual until their U6
+# slices add their own scoped trigger.
 #
 # Other workers already have bespoke release workflows (message-bridge,
 # voice-line, muse-agent-handoff, desktop-commander,
@@ -50,6 +53,10 @@ name: cf-worker versions release
 # pm-console-edge pattern). Secrets are referenced by name only.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/fleet/hosted-worker/**"
   workflow_dispatch:
     inputs:
       worker:
@@ -83,7 +90,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cf-worker-versions-release-${{ inputs.worker }}
+  group: cf-worker-versions-release-${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
   cancel-in-progress: false
 
 jobs:
@@ -95,6 +102,7 @@ jobs:
       - name: Releases run from main; rollback needs a version id
         env:
           GH_REF: ${{ github.ref }}
+          GH_EVENT: ${{ github.event_name }}
           OPERATION: ${{ inputs.operation }}
           VERSION_ID: ${{ inputs.version_id }}
         run: |
@@ -102,6 +110,9 @@ jobs:
           if [[ "$GH_REF" != "refs/heads/main" ]]; then
             echo "Releases must be dispatched from main (got $GH_REF)." >&2
             exit 1
+          fi
+          if [[ "$GH_EVENT" == "push" ]]; then
+            exit 0
           fi
           case "$OPERATION" in
             deploy)
@@ -123,7 +134,7 @@ jobs:
           esac
 
   release:
-    name: release ${{ inputs.worker }}
+    name: release ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
     needs: request-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -155,7 +166,7 @@ jobs:
         id: row
         if: steps.secrets.outputs.ready == 'true'
         env:
-          WORKER: ${{ inputs.worker }}
+          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
         run: |
           set -euo pipefail
           # dir | bootstrap/rollback health URL | health marker | exact-version URL
@@ -166,7 +177,7 @@ jobs:
               health_marker="github-ci worker ok"
               version_url="https://github-ci.developing-today.workers.dev/version" ;;
             fleet-hosted)
-              dir="pkgs/fleet/hosted-worker"; build=""
+              dir="pkgs/fleet/hosted-worker"; build="npm run typecheck && npm test"
               health_url="https://fleet-hosted.developing-today.workers.dev/health"
               health_marker='"ok"'
               version_url="https://fleet-hosted.developing-today.workers.dev/version" ;;
@@ -239,10 +250,11 @@ jobs:
         working-directory: ${{ steps.row.outputs.dir }}
         run: ${{ steps.row.outputs.build }}
       - name: Test the release gate fixtures
-        if: steps.secrets.outputs.ready == 'true' && inputs.worker != 'pm-dispatch-hosted'
+        if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.worker != 'pm-dispatch-hosted')
         run: |
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
+          python3 scripts/tests/test_fleet_hosted_auto_release.py
       - name: Upload, deploy, and health-gate the version
         id: deploy
         if: steps.secrets.outputs.ready == 'true'
@@ -250,8 +262,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WORKER: ${{ inputs.worker }}
-          OPERATION: ${{ inputs.operation }}
+          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
+          OPERATION: ${{ github.event_name == 'push' && 'deploy' || inputs.operation }}
           ROLLBACK_VERSION: ${{ inputs.version_id }}
           HEALTH_URL: ${{ steps.row.outputs.health_url }}
           HEALTH_MARKER: ${{ steps.row.outputs.health_marker }}
@@ -385,7 +397,7 @@ jobs:
   record:
     name: record the deploy in workers.json
     needs: release
-    if: inputs.operation == 'deploy' && needs.release.outputs.deployed_commit != ''
+    if: (github.event_name == 'push' || inputs.operation == 'deploy') && needs.release.outputs.deployed_commit != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -396,6 +408,6 @@ jobs:
           ref: main
       - name: Write, commit, and push the record (push-race retrying, #15041)
         env:
-          WORKER: ${{ inputs.worker }}
+          WORKER: ${{ github.event_name == 'push' && 'fleet-hosted' || inputs.worker }}
           DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
         run: bash .github/scripts/record-worker-deploy.sh
