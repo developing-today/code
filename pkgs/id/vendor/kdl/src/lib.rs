@@ -207,6 +207,7 @@ pub use kdlx::*;
 pub use node::*;
 // pub use query::*;
 pub use value::*;
+pub use xml::*;
 
 mod canonical;
 mod document;
@@ -221,6 +222,7 @@ mod node;
 // mod query_parser;
 // mod v1_parser;
 mod value;
+mod xml;
 
 mod v2_parser;
 
