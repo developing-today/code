@@ -668,6 +668,19 @@ def broker_coverage(
 # ---------------------------------------------------------------------------
 
 
+# The verdict-note form a triage lane records when the issue stays
+# open (#12233 F2b). Coverage parks an effort/m or effort/l issue only
+# on a note in this form; a free-text triage comment does not park it,
+# so the next pass imports the issue for triage again (on 2026-12-02 a
+# run of plan indexes and blocked designs was re-triaged within hours
+# for this reason). The packet's acceptance carries this template.
+VERDICT_NOTE_TEMPLATE = (
+    "<!-- agent-note:v1 state=triaged task=<task-id> "
+    "resume=<slice_landed|dependency_closed|owner_decision>:<number> "
+    "verdict=<token> -->"
+)
+
+
 def triage_packet(repo: str, issue: dict, checked_at: str) -> dict:
     number = issue["number"]
     title = issue.get("title") or f"issue {number}"
@@ -706,6 +719,10 @@ def triage_packet(repo: str, issue: dict, checked_at: str) -> dict:
                 "Issue triaged per the standing triage doctrine: annotate, validate, and "
                 "either fix it in a small edit (merge with a closing keyword) or return it "
                 "to the queue for real work",
+                "If the issue stays open, start the verdict comment with this line so "
+                "coverage parks it (#12233 F2b; a free-text comment is re-imported on the "
+                f"next pass): {VERDICT_NOTE_TEMPLATE}. owner_decision names this issue "
+                "itself; the issue needs an effort/m or effort/l label.",
             ],
             "tests": [
                 "Triage verdict recorded on the issue; if a small fix, the merged PR "
