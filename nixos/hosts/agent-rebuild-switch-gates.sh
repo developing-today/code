@@ -1,0 +1,132 @@
+# Helpers shared by the NixOS activation path and its oracle tests.
+# Caller provides `say` and `run_logged`.
+
+agent_rebuild_inside_window() {
+  local now
+  now="$(date +%H%M)" || return 2
+  [[ $now =~ ^[0-9]{4}$ ]] || return 2
+  [[ $now > 0400 || $now == 0400 ]] && [[ $now < 0600 || $now == 0600 ]]
+}
+
+agent_rebuild_has_property() {
+  local properties="$1" expected="$2" line
+  while IFS= read -r line; do
+    [[ $line == "$expected" ]] && return 0
+  done <<<"$properties"
+  return 1
+}
+
+agent_rebuild_has_active_interactive_session() {
+  local sessions session properties
+  sessions="$(loginctl list-sessions --no-legend 2>/dev/null)" || return 2
+  while IFS= read -r session _; do
+    [[ $session =~ ^[0-9]+$ ]] || continue
+    properties="$(loginctl show-session "$session" -p Active -p Remote -p Type -p Class 2>/dev/null)" || return 2
+    agent_rebuild_has_property "$properties" 'Active=yes' || continue
+    agent_rebuild_has_property "$properties" 'Class=user' || continue
+    if agent_rebuild_has_property "$properties" 'Type=tty' ||
+      agent_rebuild_has_property "$properties" 'Type=x11' ||
+      agent_rebuild_has_property "$properties" 'Type=wayland'; then
+      return 0
+    fi
+  done <<<"$sessions"
+  return 1
+}
+
+agent_rebuild_health_probes() {
+  local unit
+  for unit in \
+    nix-daemon.service \
+    dhcpcd.service \
+    tailscaled.service \
+    systemd-logind.service \
+    display-manager.service \
+    user@1000.service; do
+    if ! systemctl is-active --quiet "$unit"; then
+      say "agent-rebuild-switch: post-switch health probe failed: $unit is not active"
+      return 1
+    fi
+    say "agent-rebuild-switch: post-switch health probe passed: $unit"
+  done
+}
+
+agent_rebuild_run() {
+  local flake_url="$1" gate_rc before_system after_system switch_rc locked_rev flake_ref
+
+  if agent_rebuild_inside_window; then
+    :
+  else
+    gate_rc=$?
+    if ((gate_rc == 1)); then
+      say "agent-rebuild-switch: outside the 04:00–06:00 America/Chicago window; deferring to the next maintenance window"
+      return 0
+    fi
+    say "agent-rebuild-switch: could not read the local maintenance-window clock; leaving the running generation untouched"
+    return 1
+  fi
+
+  if agent_rebuild_has_active_interactive_session; then
+    say "agent-rebuild-switch: an active interactive session is present; deferring to the next maintenance window"
+    return 0
+  else
+    gate_rc=$?
+    if ((gate_rc != 1)); then
+      say "agent-rebuild-switch: could not determine active interactive sessions; leaving the running generation untouched"
+      return 1
+    fi
+  fi
+
+  # Resolve main only after the time and session gates pass, then use that
+  # exact commit for build, dry activation, and switch. A main update during
+  # the run cannot make the activated flake differ from the tested one.
+  if ! locked_rev="$(nix flake metadata --json --refresh "$flake_url" | jq -er '.locked.rev')" ||
+    [[ ! $locked_rev =~ ^[a-f0-9]{40}$ ]]; then
+    say "agent-rebuild-switch: could not resolve a full main revision; leaving the running generation untouched"
+    return 1
+  fi
+  flake_ref="github:developing-today/code/$locked_rev#amd"
+
+  say "agent-rebuild-switch: building $flake_ref before activation"
+  if ! run_logged nixos-rebuild build --accept-flake-config --flake "$flake_ref"; then
+    say "agent-rebuild-switch: pre-switch build failed; the running generation is unchanged"
+    return 1
+  fi
+  if ! run_logged nixos-rebuild dry-activate --accept-flake-config --flake "$flake_ref"; then
+    say "agent-rebuild-switch: pre-switch dry activation failed; the running generation is unchanged"
+    return 1
+  fi
+
+  if ! before_system="$(readlink -f /run/current-system)" || [[ -z $before_system ]]; then
+    say "agent-rebuild-switch: could not identify the current generation; refusing to switch"
+    return 1
+  fi
+  if run_logged nixos-rebuild switch --accept-flake-config --flake "$flake_ref"; then
+    :
+  else
+    switch_rc=$?
+    if after_system="$(readlink -f /run/current-system)" &&
+      [[ -n $after_system && $after_system != "$before_system" ]]; then
+      say "agent-rebuild-switch: switch failed after changing the generation; restoring the previous generation"
+      if run_logged nixos-rebuild switch --rollback; then
+        say "agent-rebuild-switch: previous generation restored after switch failure"
+      else
+        say "agent-rebuild-switch: rollback failed after switch failure; inspect the system journal"
+      fi
+    else
+      say "agent-rebuild-switch: switch failed before changing the active generation; current generation remains in place"
+    fi
+    return "$switch_rc"
+  fi
+
+  if ! agent_rebuild_health_probes; then
+    say "agent-rebuild-switch: rolling back after a failed post-switch health probe"
+    if run_logged nixos-rebuild switch --rollback; then
+      say "agent-rebuild-switch: previous generation restored after the health failure"
+    else
+      say "agent-rebuild-switch: rollback failed after the health failure; inspect the system journal"
+    fi
+    return 1
+  fi
+
+  say "agent-rebuild-switch: $flake_ref passed post-switch health probes"
+}

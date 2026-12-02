@@ -10,7 +10,7 @@ let
   # agent running as `user`, so a passwordless switch from it would let
   # any of them become root. Building from main means only reviewed,
   # merged changes can reach the running system through this path.
-  flakeRef = "github:developing-today/code/main#amd";
+  flakeUrl = "github:developing-today/code/main";
 
   # Same token file ./rebuild (lib/auth.sh) already uses. Read as root
   # inside the command, validated as a bare token so a stray line in it
@@ -28,6 +28,7 @@ let
       pkgs.git
       pkgs.coreutils
       pkgs.curl
+      pkgs.jq
       pkgs.util-linux
       pkgs.systemd
     ];
@@ -92,6 +93,24 @@ let
         fi
       }
 
+      source ${./agent-rebuild-switch-gates.sh}
+
+      # Send command output to the run log and journal/terminal. The
+      # command's status, never tee's status, decides the gate.
+      run_logged() {
+        local rc
+        set +e
+        if [[ -n $log_file ]]; then
+          "$@" 2>&1 | { tee -a "$log_file" || true; }
+          rc=''${PIPESTATUS[0]}
+        else
+          "$@"
+          rc=$?
+        fi
+        set -e
+        return "$rc"
+      }
+
       # lib/auth.sh raises this for large evaluations too.
       ulimit -n "$(ulimit -Hn)" || true
 
@@ -123,28 +142,21 @@ let
       # so evaluation refused those packages. Set it here for parity.
       export NIXPKGS_ALLOW_UNFREE=1
 
-      logger -t agent-rebuild-switch "switch to ${flakeRef} started by ''${SUDO_USER:-unknown}; log: ''${log_file:-none}"
+      logger -t agent-rebuild-switch "gated switch started by ''${SUDO_USER:-unknown}; log: ''${log_file:-none}"
       # Nix resolves an installable that contains a slash against the
       # cwd, following a symlink there into the store. Run from root-owned
       # / so no caller can plant an entry that stands in for the flake
       # reference (the unit also sets WorkingDirectory=/).
       cd /
-      set +e
-      if [[ -n $log_file ]]; then
-        # stdout+stderr into the log and on to stdout (terminal/journal).
-        # The tee never decides the status; nixos-rebuild's does.
-        nixos-rebuild switch --refresh --accept-flake-config --flake ${flakeRef} 2>&1 |
-          { tee -a "$log_file" || true; }
-        rc=''${PIPESTATUS[0]}
+      if agent_rebuild_run "${flakeUrl}"; then
+        rc=0
       else
-        nixos-rebuild switch --refresh --accept-flake-config --flake ${flakeRef}
         rc=$?
       fi
-      set -e
       if ((rc == 0)); then
-        logger -t agent-rebuild-switch "switch to ${flakeRef} succeeded"
+        logger -t agent-rebuild-switch "gated rebuild completed or was safely deferred"
       else
-        logger -t agent-rebuild-switch "switch to ${flakeRef} failed (exit $rc)"
+        logger -t agent-rebuild-switch "gated rebuild failed (exit $rc)"
       fi
       if [[ -n $log_file ]]; then
         printf '# agent-rebuild-switch log: finished %s exit status %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$rc" >>"$log_file" || true
@@ -193,8 +205,8 @@ in
     stopIfChanged = false;
   };
 
-  # CF-9 (#14949, #14107 M2): the laptop PM edition follows main hourly
-  # through this switch. The timer itself, pm-stack-follow-main, is
+  # CF-9 (#14949, #14107 M2): the laptop PM edition follows main daily
+  # through this gated switch. The timer itself, pm-stack-follow-main, is
   # defined once, in nixos/services/pm-stack (its schedule of record is
   # the doc/fleet-schedule-registry.md row); defining it here too made
   # the amd evaluation fail on conflicting values.
