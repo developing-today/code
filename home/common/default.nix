@@ -569,6 +569,15 @@ in
       package = inputs.nixpkgs-unstable.legacyPackages.${pkgs.system}.activitywatch;
     };
   };
+  # #18542: the OpenCode 2 client's own settings (theme, diffs, session)
+  # are read from the GLOBAL client config, not the project directory, so
+  # the repo's .opencode/cli.json is installed at ~/.config/opencode/
+  # cli.json on every fleet host running the V2 client. The source is the
+  # repo file itself, so the two can never drift apart.
+  xdg.configFile."opencode/cli.json" = {
+    source = ../../.opencode/cli.json;
+  };
+
   # Every opencode on this machine is the 2.x fork (CLI and server), whose
   # canonical config keys are the v2 `plugins` / `agents`: the v1 `plugin` /
   # `agent` spellings are decoded as legacy and migrated in memory (the
