@@ -262,6 +262,34 @@ describe("atlas-search MCP endpoint", () => {
     expect(counts.search).toBe(s0 + 1);
   });
 
+  it("tools/list advertises the cache flags and tools/call honours no_cache (#18629)", async () => {
+    const list = await rpc({ jsonrpc: "2.0", id: 30, method: "tools/list" });
+    const tools = ((await list.json()) as RpcResponse).result?.tools as Array<Record<string, any>>;
+    expect(tools[0].inputSchema.properties.no_cache.type).toBe("boolean");
+    expect(tools[0].inputSchema.properties.realtime.type).toBe("boolean");
+    expect(tools[0].inputSchema.required).toEqual(["query"]);
+
+    // Same shared path as REST: the first call fills the DO
+    // entry, a plain repeat is a hit, and a no_cache call runs
+    // the fan-out again under the identical cache key.
+    const call = (id: number, args: Record<string, unknown>) =>
+      rpc({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "search", arguments: args } });
+    const s0 = counts.search;
+    const first = (await (await call(31, { query: "mcp cache flag target" })).json()) as RpcResponse;
+    expect(first.result?.isError).toBe(false);
+    expect(first.result?.structuredContent.cache).toBe("miss");
+    const repeat = (await (await call(32, { query: "mcp cache flag target" })).json()) as RpcResponse;
+    expect(repeat.result?.structuredContent.cache).toBe("hit");
+    expect(counts.search).toBe(s0 + 1);
+    const bypass = (await (await call(33, { query: "mcp cache flag target", no_cache: true })).json()) as RpcResponse;
+    expect(bypass.result?.structuredContent.cache).toBe("miss");
+    expect(bypass.result?.structuredContent.key).toBe(first.result?.structuredContent.key);
+    expect(counts.search).toBe(s0 + 2);
+
+    const badFlag = await call(34, { query: "mcp cache flag target", realtime: "yes" });
+    expect(((await badFlag.json()) as RpcResponse).error?.code).toBe(-32602);
+  });
+
   it("tools/call validates the tool name and arguments", async () => {
     const badTool = await rpc({
       jsonrpc: "2.0",
