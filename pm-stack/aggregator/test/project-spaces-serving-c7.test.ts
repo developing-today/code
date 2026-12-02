@@ -51,7 +51,7 @@ function record(kind: "daily" | "weekly" | "monthly" | "quarterly", id: string, 
       templateVersion: "c7/v1",
       sourceCursor: cursor,
       sources: [],
-      blocks: [{ id: `b-${cursor}`, text: `block ${cursor}`, relatedAt: "2026-11-24T17:00:00.000Z" }],
+      blocks: [{ id: `b-${cursor}`, text: `block ${cursor} <note>`, relatedAt: "2026-11-24T17:00:00.000Z" }],
     },
     "2026-11-24T18:00:00.000Z",
   );
@@ -158,7 +158,8 @@ describe("reports timeline serving (#12351)", () => {
     const week = month.weeks.find((w) => w.week === "2026-11-23")!;
     const day = week.days.find((d) => d.day === "2026-11-24")!;
     expect(day.recordIds).toContain(dailyRecordId);
-    expect(JSON.stringify(day)).toContain("block d1");
+    expect(JSON.stringify(day)).toContain("block d1 <note>");
+    expect(JSON.stringify(week)).toContain("block w1 <note>");
 
     expect(body.missingLinks).toEqual([]);
     const entryIds = body.entries.map((e) => e.id);
@@ -176,6 +177,8 @@ describe("reports timeline serving (#12351)", () => {
     expect(body).toContain("(current)");
     expect(body).toContain("2026-Q4");
     expect(body).toContain("2026-11-24");
-    expect(body).toContain("block d1");
+    expect(body).toContain("block d1 &lt;note&gt;");
+    expect(body).toContain("block w1 &lt;note&gt;");
+    expect(body).not.toContain("<note>");
   });
 });
