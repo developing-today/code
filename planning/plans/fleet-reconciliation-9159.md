@@ -235,6 +235,7 @@ blanket prerequisite or production permission.
 ## Progress
 
 - 2026-12-02: dispatch-26810 resumes existing draft #9245 at preserved head; read-only Summit map/dedup done; scoped contract and granular plan drafted. #9159/#9155 stay open.
+- 2026-12-02: independent Summit acceptance and cold handoff reviews agree after must-fixes; 11 native children/35 hard edges and live tasks 26812–26822 verified, including independent parent readback. #9159 design criteria checked, implementation open; PR #9245 remains draft. Progress: [domain](https://github.com/developing-today/code/issues/9159#issuecomment-7343949548), [programme](https://github.com/developing-today/code/issues/9155#issuecomment-7343949662).
 
 ## Delivery table
 

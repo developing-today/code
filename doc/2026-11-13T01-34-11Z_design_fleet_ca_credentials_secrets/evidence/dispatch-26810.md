@@ -55,6 +55,15 @@ and refuses implicit reuse of dual_put/value_anchor as protected reconciliation.
   step-1 public event types, withheld history-authorization token on partial mirror,
   injected initial-backup proof (no reverse edge to recovery), anchored-mode wording,
   and red→green receipts in each worker's own PR.
+- Parent's independent final Summit auditor `ses_e5dc983fd95ffe4OYeIFSuSOqw`:
+  no substantive design/plan contradiction; required explicit argparse abbreviation
+  refusal, then **agreed/no remaining must-fixes** after the one-line correction.
+  Verified usage rejection precedes artifact resolution/read/model calls.
+- Parent logistics independently repeated live GitHub and broker readbacks
+  (shell `sh_5ucpozam`): all 11 children present; each exact native hard edge set
+  equals broker blocked_deps; payload kind/issue/dedupe/pilot queue correct; one
+  queued foundation plus 10 blocked, all worker IDs/leases null. This is independent
+  observed coverage, not just publisher acknowledgements.
 
 ## Executed local verification (not implementation proof)
 
@@ -108,7 +117,7 @@ not a new duplicate epic. No final 157-proposal/global enriched manifest is emit
 or approved.
 
 Additional local checks: `research_workflow.py check --repo-root .` → `ok: true`;
-changed-file relative Markdown links 31/31 valid; JSON syntax passes; old independent
+changed-file relative Markdown links 32/32 valid; JSON syntax passes; old independent
 review's four hashes still match; `git diff --check` initial→reviewed head passes.
 `fleet gh pr checks 9245` reports only external `Proof` skipping, not a basic-tier or
 full-suite pass. Local `.github/workflows/proxy-port-fallbacks.yml` declares the
@@ -123,4 +132,19 @@ status and final manifest approval are not resolved by this scoped pass. Exact
 current global counts are not recomputed here. Other domains/full audit remain
 #9156/#9155 work; no false whole-program completion claim.
 
-Start progress: <https://github.com/developing-today/code/issues/9159#issuecomment-7343139429>.
+## Durable checkpoints and progress links
+
+- `4075b55a09a`: substantive acceptance/schema/model/plan checkpoint.
+- `fc6f7b7ccf0b2b85774e43b6f13ca857a9796ec1`: independent review fixes;
+  implementation issues pin this design snapshot.
+- `78c3636308fe32b9e59bb3f246fd2f3502b305fc`: native dependency/live queue
+  publication receipts plus strict-CLI abbreviation correction.
+- Start progress: <https://github.com/developing-today/code/issues/9159#issuecomment-7343139429>.
+- Domain acceptance/progress: <https://github.com/developing-today/code/issues/9159#issuecomment-7343949548>.
+- Programme scoped progress: <https://github.com/developing-today/code/issues/9155#issuecomment-7343949662>.
+- PR #9245 body updated additively with scoped evidence; original programme/footer
+  context preserved. Remains draft/open/unmerged. #18358 disposition and dispatch
+  task26810 finalization belong to parent logistics, not this writer.
+
+The final receipt-only commit follows the publication checkpoint; no reviewed
+architecture/source/proposal/global mapping change is hidden in closeout.

@@ -50,7 +50,11 @@ missing `--check` all exit 2; intended `--check` still returns 864/256/24/198/85
 Current checker SHA-256 after that one-line correction:
 `b2c195f398a83236779e1026039e672079db8b549367e9f869bc822d3c70565b`.
 The earlier checker digest above remains the pre-correction review witness, not a
-claim that its parser was strict enough. Parent obtains targeted final re-review.
+claim that its parser was strict enough. Parent's targeted final auditor then
+returned **agreed/no remaining must-fixes**, independently verifying abbreviated/
+unknown flags fail before artifact-resolution/read/model calls. Parent independently
+read back all native children/edges and exact live broker coverage; no outstanding
+review comment or hidden owner-answer gate remains for this scoped deliverable.
 
 The plan later gains only numeric publication/progress receipts. Reviewed original
 `designs/reconciliation.md`, `designs/secrets.md` and old global mappings/rulings are
