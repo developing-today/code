@@ -8,9 +8,10 @@ name: message-bridge deploy
 # repo: every push to main that touches the Worker, or a manual run,
 # runs its tests (the flake package's checkPhase) and then
 #   nix run .#message-bridge-deploy -- --code-only
-# which uploads a cf Worker version tagged with the commit, using the
-# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets,
-# and deploys it. The version keeps the Worker's ACCESS_TOKEN, so the
+# which uploads a cf Worker version tagged with the commit, stages the
+# candidate at 0% while the live version stays at 100%, checks the exact
+# `/version` commit and token fingerprint via version override, and only
+# then promotes it. The version keeps the Worker's ACCESS_TOKEN, so the
 # connector URL never changes and no Bitwarden or sops access is
 # needed here. A manual run with rollback_version deploys that existing
 # version instead (--deploy-version). Rotating the access token stays a
@@ -44,6 +45,8 @@ jobs:
   deploy:
     name: deploy message-bridge
     runs-on: ubuntu-latest
+    outputs:
+      deployed_commit: ${{ steps.release.outputs.deployed_commit }}
     timeout-minutes: 20
     steps:
       - name: Check deploy secrets
@@ -65,6 +68,8 @@ jobs:
       # laptop allows and a fresh runner refuses (run 44465718979).
       # Allow it here the way nix-ci.yml does; NIXPKGS_ALLOW_UNFREE is
       # only honoured with --impure. --code-only never runs bws.
+      - name: Test the message-bridge release contract
+        run: python3 scripts/tests/test_message_bridge_release.py
       - name: Build and test the Worker package
         env:
           NIXPKGS_ALLOW_UNFREE: "1"
@@ -86,3 +91,43 @@ jobs:
             nix run --impure .#message-bridge-deploy -- --code-only
             echo "Deployed message-bridge from ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Verify and expose deployed commit
+        id: release
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          ROLLBACK_VERSION: ${{ inputs.rollback_version }}
+          VERSION_URL: https://message-bridge.developing-today.workers.dev/version
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error --max-time 15 "$VERSION_URL")"
+          deployed="$(printf '%s' "$response" | jq -r '.version // empty')"
+          if [[ ! "$deployed" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "message-bridge /version did not report a full deployed commit" >&2
+            exit 1
+          fi
+          if [ -z "${ROLLBACK_VERSION:-}" ] && [ "$deployed" != "$GITHUB_SHA" ]; then
+            echo "message-bridge /version reported $deployed, expected merge commit $GITHUB_SHA" >&2
+            exit 1
+          fi
+          echo "deployed_commit=$deployed" >> "$GITHUB_OUTPUT"
+          echo "Verified message-bridge deployed commit $deployed." >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    name: record the deploy in workers.json
+    needs: deploy
+    if: needs.deploy.outputs.deployed_commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Record the exact deployed commit
+        env:
+          WORKER: message-bridge
+          WORKFLOW: message-bridge-deploy.yml
+          DEPLOYED_COMMIT: ${{ needs.deploy.outputs.deployed_commit }}
+        run: bash .github/scripts/record-worker-deploy.sh
