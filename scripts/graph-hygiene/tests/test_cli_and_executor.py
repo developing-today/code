@@ -254,6 +254,20 @@ class TestGraphQLClientAndErrors(unittest.TestCase):
                 }
                 return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
 
+            if ": issue(number:" in query and "labels(first: 100)" in query:
+                # Ref-label enrichment fetch: ref-only endpoints carry no labels here.
+                import re as _re
+
+                aliases = _re.findall(r"i(\d+): issue\(number:", query)
+                payload = {
+                    "data": {
+                        "repository": {
+                            f"i{n}": {"labels": {"nodes": []}} for n in aliases
+                        }
+                    }
+                }
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
             raise AssertionError(f"Unexpected query: {query}")
 
         client = GitHubGraphQLClient(repo="developing-today/code", runner=fake_runner)
@@ -968,6 +982,86 @@ class TestCLIAndExecutor(unittest.TestCase):
             now_utc=now,
         )
         self.assertEqual(rec_unconfirmed.counts.get("skipped_safety"), 1)
+
+    def test_ref_label_enrichment_feeds_planner_safety(self) -> None:
+        # Oracle: the live snapshot must carry CLOSED endpoints' labels on their refs,
+        # fetched via targeted label-only queries (nesting labels in the page query
+        # exceeds GitHub's 500,000 possible-node limit). End-to-end: an enriched
+        # user/escalated label on closed child #2001 excludes it from the #1184 plan.
+        def fake_runner(
+            cmd: list[str], *, input: str, **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            req = json.loads(input)
+            query = req["query"]
+            assert "i2001: issue(number: 2001)" in query
+            payload = {
+                "data": {
+                    "repository": {
+                        "i2001": {
+                            "labels": {"nodes": [{"name": "user/escalated"}]}
+                        },
+                        "i2002": {"labels": {"nodes": []}},
+                    }
+                }
+            }
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps(payload), stderr=""
+            )
+
+        client = GitHubGraphQLClient(runner=fake_runner)
+        labels = client.fetch_labels_for_numbers([2002, 2001, 2001])
+        self.assertEqual(labels, {2001: ["user/escalated"], 2002: []})
+
+        from graph_hygiene.models import IssueNode
+        from graph_hygiene.p3_hierarchy import plan_p3_1_1184_cap
+
+        snap = GraphSnapshot(
+            repo="developing-today/code",
+            captured_at_utc="2026-11-30T08:00:00Z",
+            issues={
+                1184: IssueNode(
+                    id="I_1184",
+                    number=1184,
+                    title="Parent at cap",
+                    state="OPEN",
+                    updated_at="2026-11-29T12:00:00Z",
+                    labels=["status/parked"],
+                    sub_issues=[
+                        IssueRef(id="I_2001", number=2001, state="CLOSED"),
+                        IssueRef(id="I_2002", number=2002, state="CLOSED"),
+                        IssueRef(id="I_1182", number=1182, state="OPEN"),
+                    ],
+                    sub_issues_total=3,
+                    sub_issues_completed=2,
+                ),
+                1182: IssueNode(
+                    id="I_1182",
+                    number=1182,
+                    title="Open child (full node)",
+                    state="OPEN",
+                    updated_at="2026-11-29T12:00:00Z",
+                ),
+            },
+        )
+        # Only ref-only endpoints are enrichment targets; #1182 is a full node.
+        self.assertEqual(snap.referenced_numbers_not_in_snapshot(), [2001, 2002])
+        self.assertEqual(snap.enrich_ref_labels(labels), 2)
+        child2001 = next(r for r in snap.issues[1184].sub_issues if r.number == 2001)
+        self.assertEqual(child2001.labels, ["user/escalated"])
+
+        acts = plan_p3_1_1184_cap(
+            snap, {}, now_utc=datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
+        )
+        detached = {
+            a.params["sub_issue"] for a in acts if a.action_type == "remove_sub_issue"
+        }
+        self.assertEqual(detached, {2002})
+        self.assertTrue(
+            any(
+                a.params.get("excluded_from_plan") and a.params.get("sub_issue") == 2001
+                for a in acts
+            )
+        )
 
     def test_cli_returns_exit_5_on_non_403_failed_mutations(self) -> None:
         # FIX-8: non-403 RateLimitError during --apply must exit 5 (not 0)
