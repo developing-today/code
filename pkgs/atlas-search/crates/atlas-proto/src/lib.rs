@@ -372,6 +372,13 @@ pub struct SearchParametersV1 {
     /// still land in the cache (refresh semantics).
     #[serde(default = "default_no_cache")]
     pub no_cache: bool,
+    /// #18628 (design #9092 s5.3): serve only a cache entry for the
+    /// current corpus, never a stale one; the request otherwise runs
+    /// and refreshes the entry. Deliberately NOT key material (see
+    /// canonical_key_material): it decides whether a cached answer
+    /// may serve, never what a correct answer is.
+    #[serde(default = "default_realtime")]
+    pub realtime: bool,
     /// #5668 slice 2: block for the full fused result instead of
     /// returning a job handle + first page. The service protocol
     /// default is false; the CLI one-shot sets it (its mode
@@ -432,6 +439,9 @@ fn default_raw() -> bool {
 }
 fn default_no_cache() -> bool {
     default_bool("no_cache")
+}
+fn default_realtime() -> bool {
+    default_bool("realtime")
 }
 fn default_wait() -> bool {
     default_bool("wait")
@@ -573,7 +583,10 @@ impl SearchParametersV1 {
     /// constructor: the service dedupe key stores it verbatim and
     /// the result cache hashes it (see result_cache_key); a flag
     /// added here must be added to this string, and the flag
-    /// sensitivity tests below fail until it is.
+    /// sensitivity tests below fail until it is. The one exception
+    /// is `realtime` (#18628): it only decides whether a cached
+    /// answer may serve, so it is left out and a realtime request
+    /// shares its key with the plain one.
     pub fn canonical_key_material(
         &self,
         expand: usize,
@@ -1235,6 +1248,38 @@ mod tests {
         let old: SearchParametersV1 =
             serde_json::from_str("{\"raw\": false}").expect("old shape parses");
         assert_eq!(old, p);
+    }
+
+    #[test]
+    fn realtime_is_additive_and_not_key_material() {
+        // Oracle (#18628, design #9092 s5.3 and its 23:12Z
+        // correction): the field defaults to false from the
+        // versioned JSON, an old request without it parses
+        // unchanged, it round-trips on the wire, and flipping it
+        // leaves both the canonical key material and the result
+        // cache key exactly as they were.
+        let p = SearchParametersV1::default();
+        assert!(!p.realtime);
+        let old: SearchParametersV1 =
+            serde_json::from_str("{\"no_cache\": false}").expect("old shape parses");
+        assert!(!old.realtime);
+        assert_eq!(old, p);
+        let on: SearchParametersV1 =
+            serde_json::from_str("{\"realtime\": true}").expect("new field parses");
+        assert!(on.realtime);
+        assert_eq!(
+            serde_json::to_value(&on).expect("serializes")["realtime"],
+            serde_json::Value::Bool(true)
+        );
+        assert_eq!(
+            p.canonical_key_material(0, false, false),
+            on.canonical_key_material(0, false, false)
+        );
+        assert_eq!(
+            p.result_cache_key("q", "snap", "personal", &[], 0, false, false),
+            on.result_cache_key("q", "snap", "personal", &[], 0, false, false)
+        );
+        assert!(on.validate(0).is_ok(), "realtime is a supported control");
     }
 
     #[test]

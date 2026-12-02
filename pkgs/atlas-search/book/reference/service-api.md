@@ -135,7 +135,7 @@ Both search submissions — one-shot and job — take the same request body, the
 
 The `dimensions` map is carried by the wire type for manifest-defined filters. Nonempty maps currently receive HTTP 400 because the search query path does not apply them yet; an unsupported filter is never silently ignored.
 
-Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
+Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `realtime`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
 
 ## `POST /v1/search` — the one-shot
 

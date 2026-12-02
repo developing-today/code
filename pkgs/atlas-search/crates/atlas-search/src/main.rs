@@ -446,6 +446,9 @@ struct SearchArgs {
     /// bypass the service cache reads; the fresh result still lands in the cache (refresh). Service mode only: the local path has no result cache (#9942)
     #[arg(long)]
     no_cache: bool,
+    /// serve only a cache entry for the current corpus, never a stale one; otherwise run and refresh it. The service's entries are already bound to the current snapshot, so there it matches the default (#18628)
+    #[arg(long)]
+    realtime: bool,
     /// block for the full fused result (the one-shot CLI implies --wait; this spells it out)
     #[arg(long, conflicts_with = "no_wait")]
     wait: bool,
@@ -971,6 +974,7 @@ fn parameters_from_args(args: &SearchArgs) -> SearchParametersV1 {
         },
         raw: args.raw,
         no_cache: args.no_cache,
+        realtime: args.realtime,
         // The CLI one-shot implies --wait (design s3.3); only
         // --no-wait turns it off.
         wait: !args.no_wait,

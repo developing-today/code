@@ -31,6 +31,7 @@ Every default in the query-parameter contract lives in one file, `crates/atlas-p
   "variant": "raw",
   "raw": false,
   "no_cache": false,
+  "realtime": false,
   "wait": false,
   "hydrate": 0,
   "raw_mode": "off"
@@ -55,7 +56,7 @@ These types are wire duplicates of atlas-core's own `Sensitivity`, `SearchMode`,
 
 ## `SearchParametersV1` and `SearchRequest`
 
-`SearchParametersV1` is flattened onto the wire — serialized inline into the request object, not nested — so each JSON name matches its CLI spelling exactly. Its fields are the contract file's fields: `parameters_version` (1), `shard_top_k` (100), `global_top_k` (100), `fts_weight` (1.0), `vector_weight` (1.0), `jaccard_depth` (0), `jaccard_threshold` (0.6), `rrf_k` (10), `planner_enabled` (false), `spell_enabled` (false), `query_class_hint` (null), `variant` (`raw`), `raw` (false), `no_cache` (false — bypass cache reads; the fresh result still lands in the cache), `wait` (false), `hydrate` (0), and `raw_mode` (`off`).
+`SearchParametersV1` is flattened onto the wire — serialized inline into the request object, not nested — so each JSON name matches its CLI spelling exactly. Its fields are the contract file's fields: `parameters_version` (1), `shard_top_k` (100), `global_top_k` (100), `fts_weight` (1.0), `vector_weight` (1.0), `jaccard_depth` (0), `jaccard_threshold` (0.6), `rrf_k` (10), `planner_enabled` (false), `spell_enabled` (false), `query_class_hint` (null), `variant` (`raw`), `raw` (false), `no_cache` (false — bypass cache reads; the fresh result still lands in the cache), `realtime` (false — serve only a cache entry for the current corpus; the one field left out of the cache key, #18628), `wait` (false), `hydrate` (0), and `raw_mode` (`off`).
 
 `validate(expand)` is part of the contract, and a conforming client runs the same checks before sending: `parameters_version` must be 1; `shard_top_k` and `global_top_k` in 1..=400; `jaccard_depth` at most 4000; `rrf_k` in 1..=10000; both weights finite and at least 0, with at least one positive; `jaccard_threshold` finite in [0, 1]; `hydrate` at most 1000; `raw` combined with a non-zero `expand` is an error. Three settings are validation errors rather than quiet no-ops: `planner_enabled` or `spell_enabled` set (`planner/spell stages are not implemented yet`), any `query_class_hint` (`not implemented yet`), and a `variant` other than `raw` (`rewritten/both query variants are not implemented yet`).
 

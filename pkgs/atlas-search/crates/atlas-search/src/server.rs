@@ -3912,6 +3912,41 @@ mod tests {
     }
 
     #[test]
+    fn result_cache_realtime_shares_the_key_and_never_serves_a_stale_snapshot() {
+        // Oracle (#18628, design #9092 s5.3 and its 23:12Z
+        // correction; backend call count): realtime is not key
+        // material, so on the same snapshot it is served by the
+        // plain request's entry with no execution. Entries are bound
+        // to the snapshot, so after a rotation a realtime request
+        // executes rather than serving the pre-rotation answer.
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot.clone());
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "realtime on the current snapshot serves the shared entry"
+        );
+        *snapshot.lock().unwrap() = "snap-2".to_string();
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "realtime after a snapshot change must execute, not serve stale"
+        );
+    }
+
+    #[test]
     fn result_cache_mbt_snapshot_rotation_never_serves_pre_rotation_entries() {
         // MBT (testing doctrine; oracle = backend call count):
         // a deterministic model drives submits, snapshot
