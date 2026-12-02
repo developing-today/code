@@ -239,7 +239,7 @@ jobs:
         working-directory: ${{ steps.row.outputs.dir }}
         run: ${{ steps.row.outputs.build }}
       - name: Test the release gate fixtures
-        if: steps.secrets.outputs.ready == 'true'
+        if: steps.secrets.outputs.ready == 'true' && inputs.worker != 'pm-dispatch-hosted'
         run: |
           python3 scripts/tests/test_cf_worker_version_release.py
           python3 scripts/tests/test_record_worker_deploy.py
@@ -261,7 +261,7 @@ jobs:
           previous="$("$WRANGLER_BIN" deployments list 2>/dev/null \
             | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' \
             | head -n 1 || true)"
-          if [ "$OPERATION" = "deploy" ] && [ -n "$previous" ]; then
+          if [ "$OPERATION" = "deploy" ] && [ "$WORKER" != "pm-dispatch-hosted" ] && [ -n "$previous" ]; then
             bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
               --worker "$WORKER" \
               --commit "$GITHUB_SHA" \
@@ -271,9 +271,70 @@ jobs:
               --github-output "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -n "$previous" ]; then
+            # PM dispatch remains owned by #14107; keep its current
+            # promotion flow outside U6 while the non-PM path stages at 0%.
+            upload_log="$RUNNER_TEMP/upload.log"
+            "$WRANGLER_BIN" versions upload \
+              --tag "gha-${GITHUB_SHA:0:12}" \
+              --message "GHA deploy $GITHUB_SHA (#14941)" \
+              --var "VERSION:${GITHUB_SHA}" | tee "$upload_log"
+            version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$upload_log" | tail -n 1 || true)"
+            if [ -z "$version_id" ]; then
+              echo "wrangler versions upload printed no version id" >&2
+              exit 1
+            fi
+            "$WRANGLER_BIN" versions deploy "${version_id}@100" --yes \
+              --message "GHA deploy $GITHUB_SHA (#14941)"
+            healthy=false
+            for _ in $(seq 1 20); do
+              body="$(curl -fsS --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+              if [ -n "$body" ] && { [ -z "$HEALTH_MARKER" ] || [[ "$body" == *"$HEALTH_MARKER"* ]]; }; then
+                healthy=true; break
+              fi
+              sleep 6
+            done
+            if [ "$healthy" != true ]; then
+              echo "${WORKER} did not answer its PM release health gate ($HEALTH_URL) as version $version_id" >&2
+              "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
+                --message "auto-restore after failed health gate, run $GITHUB_RUN_ID" || true
+              exit 1
+            fi
+            echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "${WORKER} version $version_id is serving and answers $HEALTH_URL." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -z "$previous" ]; then
+            # PM dispatch remains owned by #14107. Preserve its existing
+            # first-deploy bootstrap and public health-marker semantics.
+            deploy_log="$RUNNER_TEMP/deploy.log"
+            "$WRANGLER_BIN" deploy --var "VERSION:${GITHUB_SHA}" | tee "$deploy_log"
+            version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deploy_log" | tail -n 1 || true)"
+            if [ -z "$version_id" ]; then
+              echo "wrangler deploy printed no version id" >&2
+              exit 1
+            fi
+            healthy=false
+            for _ in $(seq 1 20); do
+              body="$(curl -fsS --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+              if [ -n "$body" ] && { [ -z "$HEALTH_MARKER" ] || [[ "$body" == *"$HEALTH_MARKER"* ]]; }; then
+                healthy=true; break
+              fi
+              sleep 6
+            done
+            if [ "$healthy" != true ]; then
+              echo "${WORKER} did not answer its PM bootstrap health gate ($HEALTH_URL)" >&2
+              exit 1
+            fi
+            echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "Bootstrapped PM Worker ${WORKER} with its existing health marker." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$OPERATION" = "deploy" ]; then
-            # First release (#18233): an undeployed Worker has no previous
-            # version to preserve and versions upload cannot create it.
+            # First release (#18233): an undeployed non-PM Worker has no
+            # previous version to preserve and versions upload cannot create it.
             # Bootstrap directly, then require the exact SHA on /version.
             deploy_log="$RUNNER_TEMP/deploy.log"
             "$WRANGLER_BIN" deploy --var "VERSION:${GITHUB_SHA}" | tee "$deploy_log"

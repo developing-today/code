@@ -158,12 +158,18 @@ class ReleaseWorkflowWiringTest(unittest.TestCase):
         self.assertIn(".github/scripts/cf-worker-version-release.sh", generic)
         self.assertNotIn("npx wrangler deploy --var", github_ci)
 
+    def test_pm_dispatch_keeps_its_owned_release_path(self):
+        generic = GENERIC_WORKFLOW.read_text()
+        self.assertIn('if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -n "$previous" ]; then', generic)
+        self.assertIn('if [ "$OPERATION" = "deploy" ] && [ "$WORKER" = "pm-dispatch-hosted" ] && [ -z "$previous" ]; then', generic)
+
     def test_github_ci_push_path_calls_exact_version_release(self):
         github_ci = GITHUB_CI_WORKFLOW.read_text()
         generic = GENERIC_WORKFLOW.read_text()
         self.assertRegex(github_ci, r'paths:[\s\S]*?"pkgs/github-ci/worker/\*\*"')
         self.assertIn("--commit \"$GITHUB_SHA\"", github_ci)
         self.assertIn("--health-url \"$VERSION_URL\"", generic)
+        self.assertIn(' [ "$WORKER" != "pm-dispatch-hosted" ] ', generic)
         self.assertIn("VERSION:${GITHUB_SHA}", generic)
 
 
