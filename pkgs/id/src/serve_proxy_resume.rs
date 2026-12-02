@@ -4,8 +4,9 @@
 //! The buffer retains opaque DATA frames by stream until the peer reports
 //! its highest contiguous delivered sequence. It is bounded by the design's
 //! per-stream and per-connection credit windows, stores no durable state,
-//! and never interprets payload bytes. Session-token issuance, RESUME
-//! signature verification, and transport integration remain caller work.
+//! and never interprets payload bytes. Session tokens and signed RESUME
+//! validation live in `serve_proxy_session`; transport integration remains
+//! caller work.
 //!
 //! Testing oracle: after applying a delivered-up-to vector, the replay result
 //! must equal the exact model suffix of DATA frames with greater sequence
@@ -26,15 +27,40 @@ pub const MAX_CONNECTION_REPLAY_BYTES: u64 = INITIAL_CONNECTION_CREDIT;
 /// Invalid replay-buffer operations. Errors never include frame payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayError {
+    /// Only DATA frames are retained.
     NotData,
+    /// The stream is not open in this buffer.
     UnknownStream,
+    /// Stream 0 is leg-level and carries no DATA.
     InvalidStreamId,
+    /// The payload exceeds the DATA cap.
     PayloadTooLarge,
-    Sequence { expected: u64, actual: u64 },
+    /// The frame's sequence is not the next one for its stream.
+    Sequence {
+        /// The next sequence the stream accepts.
+        expected: u64,
+        /// The sequence the frame carried.
+        actual: u64,
+    },
+    /// The stream's sequence space is used up.
     SequenceExhausted,
-    AcknowledgementRegressed { delivered: u64, acknowledged: u64 },
-    AcknowledgementAhead { sent: u64, acknowledged: u64 },
+    /// The peer acknowledged less than it already had.
+    AcknowledgementRegressed {
+        /// The highest delivered sequence already recorded.
+        delivered: u64,
+        /// The lower sequence the peer now reported.
+        acknowledged: u64,
+    },
+    /// The peer acknowledged a sequence that was never sent.
+    AcknowledgementAhead {
+        /// The highest sequence sent on the stream.
+        sent: u64,
+        /// The sequence the peer reported.
+        acknowledged: u64,
+    },
+    /// Retaining the frame would exceed the per-stream ceiling.
     StreamCapacity,
+    /// Retaining the frame would exceed the per-connection ceiling.
     ConnectionCapacity,
 }
 
@@ -109,16 +135,13 @@ impl ReplayBuffer {
         Ok(())
     }
 
-    /// Applies the peer's highest contiguous delivered sequence and returns
-    /// exactly the remaining unacknowledged tail for that stream.
-    pub fn resume_stream(
-        &mut self,
-        stream_id: u32,
-        delivered_up_to: u64,
-    ) -> Result<Vec<Frame>, ReplayError> {
+    /// Checks, without changing any state, whether `resume_stream` would
+    /// accept `delivered_up_to` for `stream_id`. Lets a caller validate a
+    /// whole delivered-up-to vector before applying any of it.
+    pub fn check_resume(&self, stream_id: u32, delivered_up_to: u64) -> Result<(), ReplayError> {
         let stream = self
             .streams
-            .get_mut(&stream_id)
+            .get(&stream_id)
             .ok_or(ReplayError::UnknownStream)?;
         if delivered_up_to < stream.delivered_up_to {
             return Err(ReplayError::AcknowledgementRegressed {
@@ -132,12 +155,32 @@ impl ReplayBuffer {
                 acknowledged: delivered_up_to,
             });
         }
-        while stream
+        Ok(())
+    }
+
+    /// The open stream ids, in ascending order.
+    pub fn stream_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.streams.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Applies the peer's highest contiguous delivered sequence and returns
+    /// exactly the remaining unacknowledged tail for that stream.
+    pub fn resume_stream(
+        &mut self,
+        stream_id: u32,
+        delivered_up_to: u64,
+    ) -> Result<Vec<Frame>, ReplayError> {
+        self.check_resume(stream_id, delivered_up_to)?;
+        let stream = self
+            .streams
+            .get_mut(&stream_id)
+            .ok_or(ReplayError::UnknownStream)?;
+        while let Some(frame) = stream
             .frames
-            .front()
-            .is_some_and(|frame| frame.seq <= delivered_up_to)
+            .pop_front_if(|frame| frame.seq <= delivered_up_to)
         {
-            let frame = stream.frames.pop_front().expect("front was present");
             let bytes = frame.payload.len() as u64;
             stream.buffered_bytes -= bytes;
             self.buffered_bytes -= bytes;
