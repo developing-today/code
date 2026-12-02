@@ -597,6 +597,7 @@ fn create_router_inner(state: AppState) -> Router {
             get(blocks_partial_handler).post(block_create_handler),
         )
         .route("/api/blocks/remove", post(block_remove_handler))
+        .route("/api/talk/threads", get(talk_threads_handler))
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
@@ -810,8 +811,7 @@ async fn index_handler(
         Html(render_main_page_wrapper(&content))
     } else {
         let view = super::default_home::normalize_default_view(query.view.as_deref());
-        let zero_js_only =
-            query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+        let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
         Html(super::default_home::render_default_home_html_with_doc(
             &state.default_home,
             view,
@@ -1266,6 +1266,62 @@ async fn blocked_peer_ids(state: &AppState) -> std::collections::HashSet<String>
         Err(err) => {
             tracing::warn!("[routes] Could not read the block list: {err:#}");
             std::collections::HashSet::new()
+        }
+    }
+}
+
+/// Query for `GET /api/talk/threads`: the conversation group, as 64 hex characters.
+#[derive(Debug, Deserialize)]
+struct TalkThreadsQuery {
+    group: String,
+}
+
+/// This node's view of a group's thread resolutions and change proposals
+/// (`GET /api/talk/threads?group=<hex>`, #7849): the lines `id talk threads`
+/// prints, from [`LocalEvents::thread_lines`](id_events::local_events::LocalEvents::thread_lines),
+/// so the web view keeps the same no-leak cut. Read-only.
+///
+/// A group that is not 64 hex characters is a 400. A group this node is not a
+/// member of is a 403, as the CLI refuses the read. A store failure is a 500.
+async fn talk_threads_handler(
+    State(state): State<AppState>,
+    Query(query): Query<TalkThreadsQuery>,
+) -> Response {
+    let group = match id_groups::groups::log::hash_from_hex(&query.group) {
+        Ok(group) => group,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("{err:#}") })),
+            )
+                .into_response();
+        }
+    };
+    let events = state.local_events.lock().await;
+    let lines = match events.is_member(group) {
+        Ok(true) => events.thread_lines(group),
+        Ok(false) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "this node is not a member of the group, so its threads are not readable here"
+                })),
+            )
+                .into_response();
+        }
+        Err(err) => Err(err),
+    };
+    match lines {
+        Ok(lines) => {
+            Json(serde_json::json!({ "group": group.to_hex(), "lines": lines })).into_response()
+        }
+        Err(err) => {
+            tracing::error!("[routes] Could not read the group's threads: {err:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("{err:#}") })),
+            )
+                .into_response()
         }
     }
 }
@@ -2297,6 +2353,31 @@ mod save_publication_tests {
         .await
         .unwrap();
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn talk_threads_refuses_a_malformed_group_and_a_group_this_node_is_not_in() {
+        let (state, _endpoint, _docs) = state().await;
+
+        let bad = talk_threads_handler(
+            State(state.clone()),
+            Query(TalkThreadsQuery {
+                group: "not-hex".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        let stranger = talk_threads_handler(
+            State(state),
+            Query(TalkThreadsQuery {
+                group: p2panda_core::Hash::digest(b"someone else's group").to_hex(),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["lines"].is_null());
     }
 
     #[tokio::test]
@@ -6019,7 +6100,12 @@ mod hash_redirect_tests {
     async fn hash_redirect_resolves_deterministically_and_skips_scoped_tags() {
         let (state, _dir) = test_state().await;
         let payload = b"shared content for #176 deterministic hash resolution";
-        let added = state.store.blobs().add_bytes(payload.as_slice()).await.unwrap();
+        let added = state
+            .store
+            .blobs()
+            .add_bytes(payload.as_slice())
+            .await
+            .unwrap();
         let hash_str = added.hash.to_string();
 
         // Insert a hidden/scoped tag and two primary tags in reverse order.
@@ -6082,7 +6168,9 @@ mod hash_redirect_tests {
             .await
             .unwrap();
         assert_eq!(r1.status(), StatusCode::CREATED);
-        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024).await.unwrap();
+        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024)
+            .await
+            .unwrap();
         let j1: serde_json::Value = serde_json::from_slice(&b1).unwrap();
         let hash = j1["hash"].as_str().unwrap();
 

@@ -303,6 +303,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/peers`             | GET       | Peers partial                                             |
 | `/api/blocks`            | GET, POST | List blocks / create a block                              |
 | `/api/blocks/remove`     | POST      | Remove a block                                            |
+| `/api/talk/threads`      | GET       | A group's thread view as text lines (#7849)               |
 | `/api/save`              | POST      | Save file content                                         |
 | `/api/new`               | POST      | Create new file                                           |
 | `/api/rename`            | POST      | Rename file (with optional archive)                       |

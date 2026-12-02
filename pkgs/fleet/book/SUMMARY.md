@@ -46,7 +46,7 @@
 - [fleet orgs](reference/orgs.md)
 - [fleet kv](reference/kv.md)
 - [fleet id](reference/id.md)
-- [fleet opencode, openchamber, mcpx](reference/tools.md)
+- [fleet opencode, openchamber, mcpx — tool adapters](reference/tools.md)
 - [fleet mcp](reference/mcp.md)
 - [fleet host](reference/host.md)
 - [fleet cert](reference/cert.md)

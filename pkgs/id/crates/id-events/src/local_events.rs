@@ -2524,6 +2524,25 @@ mod chat_tests {
         assert_eq!(open_review.base, BaseStanding::Stale { heads });
         let taken = review.iter().find(|r| r.record.id == accepted).unwrap();
         assert_eq!(taken.base, BaseStanding::Closed);
+
+        // The text view: the resolution line first, then one line per proposal, with
+        // the open one marked stale against the note's current head. A non-member's
+        // read stays closed.
+        let lines = node_a.thread_lines(group).unwrap();
+        assert_eq!(
+            lines.len(),
+            1 + node_a.thread_view(group).unwrap().proposals.len()
+        );
+        assert!(lines[0].starts_with(&format!("thread {} resolved: edit ", thread.to_hex())));
+        let open_line = lines
+            .iter()
+            .find(|line| line.starts_with(&format!("proposal {} ", open.to_hex())))
+            .unwrap();
+        assert!(open_line.contains("stale"), "{open_line}");
+        assert!(lines.iter().all(|line| !line.starts_with("refused events")));
+        assert!(node_c.thread_lines(group).is_err());
+        assert!(node_a.is_member(group).unwrap());
+        assert!(!node_c.is_member(group).unwrap());
     }
 
     #[test]
