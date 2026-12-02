@@ -69,6 +69,9 @@ in
         # so self.rev is exactly the commit the census compares against.
         system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
       }
+      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
+      # active user-service consumers from the root flake package.
+      ../home/fleet-runtime.nix
       {
         services.id-mail = {
           transport = "worker";
@@ -174,7 +177,10 @@ in
         # Darwin flake; laptop services live in this flake.)
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
-          services.laptop-backups.enable = true;
+          services.laptop-backups = {
+            enable = true;
+            fleetPackage = inputs.self.packages.x86_64-linux.fleet;
+          };
         };
       }
       {
@@ -217,7 +223,10 @@ in
         # observe-only until the import mode file is explicitly set.
         home-manager.users.user = {
           imports = [ ../home/queue-coverage-reconcile.nix ];
-          services.queue-coverage-reconcile.enable = true;
+          services.queue-coverage-reconcile = {
+            enable = true;
+            fleetPackage = inputs.self.packages.x86_64-linux.fleet;
+          };
         };
       }
       {

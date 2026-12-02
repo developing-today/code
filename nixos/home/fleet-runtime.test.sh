@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Check the laptop Fleet consumers against the root flake package.
+# Oracle: each evaluated NixOS/Home Manager entry resolves to the exact
+# packages.x86_64-linux.fleet/bin/fleet path, not a copied home binary.
+# Command line: no arguments.
+set -euo pipefail
+
+if [ "$#" -ne 0 ]; then
+  echo "usage: fleet-runtime.test.sh" >&2
+  exit 2
+fi
+
+fleet_out="$(nix eval --raw .#packages.x86_64-linux.fleet.outPath)"
+fleet_bin="$fleet_out/bin/fleet"
+
+cli_link="$(nix eval --raw '.#nixosConfigurations.amd.config.home-manager.users.user.home.file.".local/bin/fleet".source')"
+[ "$cli_link" = "$fleet_bin" ] || {
+  echo "FAIL: ~/.local/bin/fleet resolves to $cli_link, expected $fleet_bin" >&2
+  exit 1
+}
+tools_link="$(nix eval --raw '.#nixosConfigurations.amd.config.home-manager.users.user.home.file."tools/fleet".source')"
+[ "$tools_link" = "$fleet_bin" ] || {
+  echo "FAIL: ~/tools/fleet resolves to $tools_link, expected $fleet_bin" >&2
+  exit 1
+}
+
+assert_exec() {
+  attr="$1"
+  args="$2"
+  expected="$fleet_bin $args"
+  actual="$(nix eval --json ".#nixosConfigurations.amd.config.home-manager.users.user.systemd.user.services.${attr}.Service.ExecStart" | jq -r 'if type == "array" then join(" ") else . end')"
+  [ "$actual" = "$expected" ] || {
+    echo "FAIL: ${attr}.ExecStart is $actual, expected $expected" >&2
+    exit 1
+  }
+}
+
+assert_exec fleet-gh-cache "gh cache-serve"
+assert_exec queue-broker "serve queue-broker"
+assert_exec secrets-broker "serve secrets-broker"
+
+for service in queue-coverage-reconcile laptop-backups; do
+  package_out="$(nix eval --raw ".#nixosConfigurations.amd.config.home-manager.users.user.services.${service}.fleetPackage.outPath")"
+  [ "$package_out" = "$fleet_out" ] || {
+    echo "FAIL: ${service} uses $package_out, expected $fleet_out" >&2
+    exit 1
+  }
+done
+
+echo "PASS: laptop Fleet CLI, broker services, gh-cache, and queue coverage use $fleet_out"
