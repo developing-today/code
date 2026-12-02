@@ -1148,6 +1148,7 @@ export async function startE2eServiceServer({
   const transportRevoked = new Set();
   const transportEnvelopes = new Map();
   const mediaStreams = new Map();
+  const captionTracks = new Map();
 
   function canReadCgDoc(obj, viewer) {
     if (!obj) return false;
@@ -1266,20 +1267,9 @@ export async function startE2eServiceServer({
     }
     return { halfblock: hbLines.join('\n'), ascii: asciiLines.join('\n') };
   }
-  const instagramPosts = [
-    {
-      id: 'ig-post-1',
-      author: 'alice',
-      album_nest: 'nest-travel-album',
-      media_ref: { mime: 'image/png', width: 1, height: 1 },
-      caption: 'Sunset over the lake',
-      replies: [
-        { id: 'ig-reply-1', verb: 'reply', source_app: 'irc', author: 'bob', body: 'Great shot from #general!' },
-      ],
-    },
-  ];
-  const jiraEdges = [['JIRA-1', 'JIRA-2'], ['JIRA-2', 'JIRA-3']];
-  const mindMapParent = new Map([['root', null], ['node-a', 'root'], ['node-b', 'node-a']]);
+  const instagramPosts = [];
+  const jiraEdges = [];
+  const mindMapParent = new Map();
 
   function classifyCap(name) {
     const known = CAP_CLASS_TABLE[name];
@@ -2401,14 +2391,8 @@ export async function startE2eServiceServer({
         return;
       }
       const focusDoc = coreGraphDocs.get(focus);
-      const isDeniedDoc = focus === 'jira-priv-42'
-        ? json.viewer !== 'authorized-member'
-        : Boolean(
-          focusDoc
-            && focusDoc.object_policy !== 'public'
-            && focusDoc.owner !== json.viewer
-            && !(Array.isArray(focusDoc.object_policy) && focusDoc.object_policy.includes(json.viewer)),
-        );
+      const viewer = json.viewer ?? 'outsider';
+      const isDeniedDoc = Boolean(focusDoc && !canReadCgDoc(focusDoc, viewer));
       if (isDeniedDoc) {
         if (defects.distinguishD5NotFoundVsDenied) {
           sendJson(res, 403, { ok: false, error: 'private_access_denied' });
@@ -2417,12 +2401,12 @@ export async function startE2eServiceServer({
         sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
         return;
       }
-      if (focus === 'nonexistent-999') {
+      if (!focusDoc) {
         sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
         return;
       }
       const rawNodes = Array.isArray(json.nodes) ? json.nodes : [
-        { id: 'pub-focus', ring: 0, label: 'Root Note' },
+        { id: focusDoc.id, ring: 0, label: focusDoc.title || focusDoc.id },
         { id: 'pub-b', ring: 1, label: 'Alpha\x07\u202eBidi' },
         { id: 'pub-a', ring: 1, label: 'Beta\u2066Node' },
       ];
@@ -2786,26 +2770,46 @@ export async function startE2eServiceServer({
       return;
     }
     if (req.method === 'POST' && urlPath.startsWith('/api/media/captions/')) {
-      const capId = urlPath.slice('/api/media/captions/'.length);
+      const capId = decodeURIComponent(urlPath.slice('/api/media/captions/'.length)).trim();
+      if (!capId || capId.length > 128 || /[\x00-\x1f\x7f]/.test(capId)) {
+        sendJson(res, 400, { ok: false, error: 'invalid_caption_id' });
+        return;
+      }
       const { json } = await readJsonBody(req);
-      sendJson(res, 201, { ok: true, id: capId, owner: String(json.owner || 'alice') });
+      const webvtt = typeof json.webvtt === 'string' ? json.webvtt : '';
+      if (!webvtt.trimStart().startsWith('WEBVTT')) {
+        sendJson(res, 400, { ok: false, error: 'invalid_webvtt' });
+        return;
+      }
+      if (Buffer.byteLength(webvtt, 'utf8') > 256 * 1024) {
+        sendJson(res, 400, { ok: false, error: 'caption_too_large' });
+        return;
+      }
+      const existing = captionTracks.get(capId);
+      if (existing) {
+        const caller = typeof json.actor === 'string' && json.actor.trim() ? json.actor.trim() : 'anon';
+        if (caller !== existing.owner) {
+          sendJson(res, 403, { ok: false, error: 'access_denied' });
+          return;
+        }
+      }
+      const owner = typeof json.owner === 'string' && json.owner.trim() ? json.owner.trim() : 'alice';
+      const object_policy = json.object_policy ?? 'private';
+      captionTracks.set(capId, { id: capId, owner, object_policy, webvtt });
+      sendJson(res, 201, { ok: true, id: capId, owner });
       return;
     }
     if (req.method === 'GET' && urlPath.startsWith('/api/media/captions/')) {
-      const viewer = parsedUrl.searchParams.get('viewer') || 'anon';
-      if (viewer === 'unauthorized' || viewer === 'anon') {
+      const capId = decodeURIComponent(urlPath.slice('/api/media/captions/'.length)).trim();
+      const rawViewer = parsedUrl.searchParams.get('viewer');
+      const viewer = rawViewer && rawViewer.trim() ? rawViewer.trim() : 'anon';
+      const track = captionTracks.get(capId);
+      if (!track || !canReadCgDoc(track, viewer)) {
         sendJson(res, 403, { ok: false, error: 'transcript_unavailable' });
         return;
       }
-      const vtt = [
-        'WEBVTT',
-        '',
-        '00:00:02.000 --> 00:00:04.000',
-        'Deterministic timed caption rendered without audio device.',
-        '',
-      ].join('\n');
       res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8' });
-      res.end(vtt);
+      res.end(track.webvtt);
       return;
     }
     if ((req.method === 'POST' || req.method === 'GET') && urlPath === '/api/media/terminal-ladder') {

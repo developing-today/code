@@ -870,8 +870,10 @@ export function getTests() {
         });
         ctx.assert.assertEqual(j6Reply.status, 200, 'J6 Instagram cross-app reply must succeed');
         const feed = await getJson(ctx, baseUrl, '/api/instagram/feed?album_nest=nest-travel-album');
-        ctx.assert.assertEqual(feed.data.posts[0]?.album_nest, 'nest-travel-album', 'Instagram nest album present');
-        ctx.assert.assert(feed.data.posts[0]?.replies?.length >= 1, 'Cross-app chat reply comment present');
+        const j6FeedPost = (feed.data.posts || []).find((p) => p.id === 'ig-post-j6');
+        ctx.assert.assert(Boolean(j6FeedPost), 'J6 Instagram post ig-post-j6 present in album feed');
+        ctx.assert.assertEqual(j6FeedPost.album_nest, 'nest-travel-album', 'Instagram nest album present');
+        ctx.assert.assert(j6FeedPost.replies?.length >= 1, 'Cross-app chat reply comment present');
         const attachDenied = await postJson(ctx, baseUrl, '/api/instagram/attach', {
           target: 'private-secret-1',
           target_private: true,

@@ -910,6 +910,7 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
         json!({
             "id": "col-m3-comma",
             "owner": "bob",
+            "actor": "bob",
             "managers": ["bob"],
             "members": ["m3-a", "m3-b,c", "m3-a,b", "m3-c"]
         }),

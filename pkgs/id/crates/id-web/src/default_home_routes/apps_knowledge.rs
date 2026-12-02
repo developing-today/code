@@ -1177,13 +1177,20 @@ async fn api_core_graph_object_post(
     State(state): State<AppState>,
     Json(req): Json<CoreGraphObjPostReq>,
 ) -> Response {
+    let id = req.id.trim();
+    if id.is_empty() {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_id" }),
+        );
+    }
     {
         let kn = &state.default_home.routes_state().knowledge;
         let mut cg = kn
             .core_graph
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let existing = cg.objects.get(&req.id).cloned();
+        let existing = cg.objects.get(id).cloned();
         if let Some(ref existing) = existing {
             let caller = req.actor.as_deref().unwrap_or("outsider");
             let is_manager =
@@ -1270,16 +1277,16 @@ async fn api_core_graph_object_post(
         let title = req
             .title
             .or_else(|| existing.as_ref().map(|e| e.title.clone()))
-            .unwrap_or_else(|| req.id.clone());
+            .unwrap_or_else(|| id.to_owned());
         let area = req
             .area
             .or_else(|| existing.as_ref().map(|e| e.area.clone()))
             .unwrap_or_else(|| "area:public".to_owned());
 
         cg.objects.insert(
-            req.id.clone(),
+            id.to_owned(),
             CoreGraphObject {
-                id: req.id.clone(),
+                id: id.to_owned(),
                 title,
                 body,
                 owner,
@@ -1297,7 +1304,7 @@ async fn api_core_graph_object_post(
         } else {
             "created"
         };
-        cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
+        cg.note_change(id, what, CoreGraphChangeOf::Item);
     }
 
     if let Err(resp) = state
@@ -1312,8 +1319,8 @@ async fn api_core_graph_object_post(
         StatusCode::OK,
         json!({
             "ok": true,
-            "id": req.id,
-            "uri": format!("id://{}", req.id),
+            "id": id,
+            "uri": format!("id://{id}"),
         }),
     )
 }
@@ -1502,6 +1509,18 @@ async fn api_core_graph_collection(
     State(state): State<AppState>,
     Json(req): Json<CoreGraphColReq>,
 ) -> Response {
+    let id = req.id.trim();
+    if id.is_empty() {
+        let code = if req.create_only {
+            "field_required"
+        } else {
+            "invalid_id"
+        };
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": code }),
+        );
+    }
     let owner = req.owner.unwrap_or_else(|| "alice".to_owned());
     let members = req.members.unwrap_or_default();
     let managers = req.managers.unwrap_or_else(|| vec![owner.clone()]);
@@ -1511,31 +1530,25 @@ async fn api_core_graph_collection(
             .core_graph
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let replacing = cg.collections.contains_key(&req.id);
-        if req.create_only && req.id.trim().is_empty() {
-            return json_nosniff(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "field_required" }),
-            );
-        }
+        let replacing = cg.collections.contains_key(id);
         if req.create_only
-            && (replacing || cg.objects.contains_key(&req.id) || cg.links.contains_key(&req.id))
+            && (replacing || cg.objects.contains_key(id) || cg.links.contains_key(id))
         {
             return json_nosniff(
                 StatusCode::CONFLICT,
                 json!({ "ok": false, "error": "id_taken" }),
             );
         }
-        if let Some(existing) = cg.collections.get(&req.id) {
+        if let Some(existing) = cg.collections.get(id) {
             let actor = req.actor.as_deref().unwrap_or("outsider");
             if !can_organise_cg_collection(existing, actor) {
                 return organise_forbidden();
             }
         }
         cg.collections.insert(
-            req.id.clone(),
+            id.to_owned(),
             CoreGraphCollection {
-                id: req.id.clone(),
+                id: id.to_owned(),
                 owner,
                 area: req.area.unwrap_or_else(|| "area:public".to_owned()),
                 managers,
@@ -1543,7 +1556,7 @@ async fn api_core_graph_collection(
             },
         );
         let what = if replacing { "replaced" } else { "created" };
-        cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
+        cg.note_change(id, what, CoreGraphChangeOf::Item);
     }
     if let Err(resp) = state
         .default_home
@@ -1554,7 +1567,7 @@ async fn api_core_graph_collection(
     }
     json_nosniff(
         StatusCode::OK,
-        json!({ "ok": true, "id": req.id, "members": members }),
+        json!({ "ok": true, "id": id, "members": members }),
     )
 }
 

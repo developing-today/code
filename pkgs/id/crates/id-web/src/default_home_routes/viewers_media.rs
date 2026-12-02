@@ -92,7 +92,8 @@ impl MediaStreamRec {
             initial_credit,
         )
         .with_ceiling(snap.ceiling);
-        let mut raw_matches_buffered = snap.raw_matches_buffered;
+        let mut raw_matches_buffered =
+            snap.raw_matches_buffered && !(snap.raw_b64.is_some() && decoded.is_none());
         if !snap.ended && raw_matches_buffered {
             for chunk in chunks {
                 if inner.push_frame(chunk).is_err() {

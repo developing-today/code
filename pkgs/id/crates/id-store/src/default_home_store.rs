@@ -1029,8 +1029,9 @@ impl DefaultHomeStore {
     ///
     /// # Errors
     ///
-    /// Returns [`DefaultHomeStoreError::CorruptBlob`] if stored bytes fail envelope
-    /// decoding or BLAKE3 verification, or a database error on read failure.
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if stored bytes are
+    /// truncated (`< 32` bytes), [`DefaultHomeStoreError::CorruptBlob`] if
+    /// BLAKE3 verification fails, or a database error on read failure.
     pub fn load_route_state(
         &self,
         namespace: &str,
@@ -1047,8 +1048,9 @@ impl DefaultHomeStore {
     ///
     /// # Errors
     ///
-    /// Returns [`DefaultHomeStoreError::CorruptBlob`] if any namespace blob fails
-    /// envelope decoding or BLAKE3 verification, or a database error on read failure.
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if any stored entry is
+    /// truncated (`< 32` bytes), [`DefaultHomeStoreError::CorruptBlob`] if any
+    /// namespace blob fails BLAKE3 verification, or a database error on read failure.
     pub fn load_all_route_states(&self) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
         let rtxn = self.db.begin_read().map_err(redb_err)?;
         read_all_verified_route_states(&rtxn)
@@ -1245,46 +1247,64 @@ fn init_new_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
 }
 
 fn validate_existing_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
-    let rtxn = db.begin_read().map_err(redb_err)?;
-    let meta = rtxn
-        .open_table(DH_META)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_meta_v1 table"))?;
-    let version = read_meta_u64(&meta, META_SCHEMA_VERSION)?
-        .ok_or(DefaultHomeStoreError::CorruptMeta("missing schema_version"))?;
-    if version != DEFAULT_HOME_SCHEMA_VERSION {
-        return Err(DefaultHomeStoreError::UnsupportedSchema(version));
+    let needs_route_state_table = {
+        let rtxn = db.begin_read().map_err(redb_err)?;
+        let meta = rtxn
+            .open_table(DH_META)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_meta_v1 table"))?;
+        let version = read_meta_u64(&meta, META_SCHEMA_VERSION)?
+            .ok_or(DefaultHomeStoreError::CorruptMeta("missing schema_version"))?;
+        if version != DEFAULT_HOME_SCHEMA_VERSION {
+            return Err(DefaultHomeStoreError::UnsupportedSchema(version));
+        }
+
+        let _ = rtxn
+            .open_table(DH_BLOBS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_blobs_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_JOURNAL)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_journal_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_QOTD)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_qotd_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_STREAM)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_stream_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_SESSIONS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_sessions_v1 table"))?;
+        let _ = rtxn.open_table(DH_SCOPED_HASHES).map_err(|_err| {
+            DefaultHomeStoreError::CorruptMeta("missing dh_scoped_hashes_v1 table")
+        })?;
+        let _ = rtxn
+            .open_table(DH_TOFU_PINS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_tofu_pins_v1 table"))?;
+        let _ = rtxn.open_table(DH_REVOKED_CAPS).map_err(|_err| {
+            DefaultHomeStoreError::CorruptMeta("missing dh_revoked_caps_v1 table")
+        })?;
+        let _ = rtxn
+            .open_table(DH_RECO_EDGES)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_reco_edges_v1 table"))?;
+
+        match rtxn.open_table(DH_ROUTE_STATE) {
+            Ok(_) => false,
+            Err(redb::TableError::TableDoesNotExist(_)) => true,
+            Err(err) => return Err(redb_err(err)),
+        }
+    };
+
+    if needs_route_state_table {
+        // Additive schema-v1 upgrade: pre-C5-R2 databases contain the 10 core
+        // v1 tables (`dh_meta_v1..dh_reco_edges_v1`) without `dh_route_state_v1`.
+        // Create the empty additive table in a single atomic transaction
+        // without mutating `dh_journal_v1` so existing hash chains stay intact.
+        let wtxn = db.begin_write().map_err(redb_err)?;
+        {
+            let _ = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+        }
+        wtxn.commit().map_err(redb_err)?;
     }
 
-    let _ = rtxn
-        .open_table(DH_BLOBS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_blobs_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_JOURNAL)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_journal_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_QOTD)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_qotd_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_STREAM)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_stream_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_SESSIONS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_sessions_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_SCOPED_HASHES)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_scoped_hashes_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_TOFU_PINS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_tofu_pins_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_REVOKED_CAPS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_revoked_caps_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_RECO_EDGES)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_reco_edges_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_ROUTE_STATE)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_route_state_v1 table"))?;
     Ok(())
 }
 
@@ -3803,5 +3823,99 @@ mod tests {
         assert!(store.delete_route_state("d5_graph").unwrap());
         assert_eq!(store.load_route_state("d5_graph").unwrap(), None);
         assert_eq!(store.verify_journal().unwrap(), 3);
+    }
+
+    #[test]
+    fn route_state_legacy_db_upgrades_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        // 1. Create a real schema-v1 database with seeded QOTD, stream, and journal rows.
+        let expected_qotd_len;
+        let expected_stream_len;
+        let expected_journal_seq;
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            let q = store
+                .add_qotd(
+                    "Legacy Author".to_owned(),
+                    "Pre-C5-R2 persisted quote.".to_owned(),
+                )
+                .unwrap();
+            assert_eq!(q.author, "Legacy Author");
+            let entry = store
+                .append_stream_entry(|id| StreamEntry {
+                    id,
+                    kind: "chat".to_owned(),
+                    author: "legacy-user".to_owned(),
+                    body: "Pre-C5-R2 stream entry".to_owned(),
+                    reply_to: None,
+                    app_id: None,
+                    result_kind: None,
+                    outcome: None,
+                    app_result: None,
+                })
+                .unwrap();
+            assert_eq!(entry.author, "legacy-user");
+            expected_qotd_len = initial.qotd_quotes.len() + 1;
+            expected_stream_len = initial.stream_entries.len() + 1;
+            expected_journal_seq = store.verify_journal().unwrap();
+            assert_eq!(expected_journal_seq, 3);
+        }
+
+        // 2. Remove `dh_route_state_v1` via raw redb so the file on disk matches a genuine
+        //    pre-C5-R2 schema-v1 `.default-home.redb` containing ONLY the 10 prior v1 tables.
+        {
+            let raw_db = Database::open(&db_path).unwrap();
+            let wtxn = raw_db.begin_write().unwrap();
+            assert!(wtxn.delete_table(DH_ROUTE_STATE).unwrap());
+            wtxn.commit().unwrap();
+
+            let rtxn = raw_db.begin_read().unwrap();
+            assert!(matches!(
+                rtxn.open_table(DH_ROUTE_STATE),
+                Err(redb::TableError::TableDoesNotExist(_))
+            ));
+            assert!(rtxn.open_table(DH_META).is_ok());
+            assert!(rtxn.open_table(DH_RECO_EDGES).is_ok());
+        }
+
+        // 3. Open the legacy DB with `DefaultHomeStore::open`: must perform additive upgrade
+        //    without mutating `dh_journal_v1`, preserve all prior rows, and accept route-state writes.
+        {
+            let upgraded = DefaultHomeStore::open(&db_path, None).unwrap();
+            assert_eq!(upgraded.verify_journal().unwrap(), expected_journal_seq);
+            let snap = upgraded.load_or_seed(sample_seed()).unwrap();
+            assert_eq!(snap.qotd_quotes.len(), expected_qotd_len);
+            assert_eq!(
+                snap.qotd_quotes.last().map(|q| q.author.as_str()),
+                Some("Legacy Author")
+            );
+            assert_eq!(snap.stream_entries.len(), expected_stream_len);
+            assert_eq!(
+                snap.stream_entries.last().map(|e| e.body.as_str()),
+                Some("Pre-C5-R2 stream entry")
+            );
+            assert!(snap.route_states.is_empty());
+            assert!(upgraded.load_all_route_states().unwrap().is_empty());
+
+            upgraded
+                .save_route_state("knowledge", br#"{"upgraded":true,"count":42}"#)
+                .unwrap();
+            assert_eq!(upgraded.verify_journal().unwrap(), expected_journal_seq + 1);
+        }
+
+        // 4. Reopen and confirm upgraded route-state + pre-existing rows + journal all verify cleanly.
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.verify_journal().unwrap(), expected_journal_seq + 1);
+        assert_eq!(
+            reopened.load_route_state("knowledge").unwrap(),
+            Some(br#"{"upgraded":true,"count":42}"#.to_vec())
+        );
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(snap.qotd_quotes.len(), expected_qotd_len);
+        assert_eq!(snap.stream_entries.len(), expected_stream_len);
+        assert_eq!(snap.route_states.len(), 1);
     }
 }

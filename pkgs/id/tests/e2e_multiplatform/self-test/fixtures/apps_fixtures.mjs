@@ -4715,7 +4715,7 @@ export async function startAppsHttpServer(faults = {}) {
       posts: [],
       follows: new Map(),
       petnames: new Map(),
-      profiles: new Map([['did:plc:alice', { did: 'did:plc:alice', display_name: 'SelfClaimedAlice' }]]),
+      profiles: new Map(),
       seq: 0,
     },
     instagram: {
@@ -4732,7 +4732,7 @@ export async function startAppsHttpServer(faults = {}) {
     },
     proxy: {
       adapters: new Map(),
-      revokedTokens: new Set(['revoked-token-1']),
+      revokedTokens: new Set(),
     },
     notion: {
       pages: new Map(),
@@ -4741,7 +4741,7 @@ export async function startAppsHttpServer(faults = {}) {
       items: [],
     },
     obsidian: {
-      notes: new Map([['note-17070', { id: 'note-17070', owner: 'alice', object_policy: 'public', content: '---\ntitle: Initial 17070\n---\nInitial body', tags: ['daily'], links: [] }]]),
+      notes: new Map(),
     },
     coreGraph: {
       objects: new Map(),
@@ -4751,15 +4751,8 @@ export async function startAppsHttpServer(faults = {}) {
       delegatedViewsEnabled: false,
     },
     interchange: {
-      objects: new Map([
-        ['p1', { id: 'p1', namespace: 'work', title: 'Café / 東京', body: 'Hello [[p2]]', tags: ['notes'], owner: 'alice', object_policy: 'public', revision: 'rev-1', attachment: { name: 'diagram.txt', data: 'Diagram content' } }],
-        ['p2', { id: 'p2', namespace: 'personal', title: 'Café / 東京', body: 'Same title in second namespace', tags: ['notes'], owner: 'alice', object_policy: 'public', revision: 'rev-2' }],
-        ['page-p4-secret', { id: 'page-p4-secret', namespace: 'vault', title: 'PRIVATE-P4-SECRET', body: 'CLASSIFIED-BODY-P4', tags: ['secret'], owner: 'bob', object_policy: 'private', revision: 'rev-p4', attachment: { name: 'p4-classified.pdf', data: 'PDF-SECRET' } }],
-      ]),
-      signedEvents: [
-        { event_id: 'ev-1', object_id: 'p1', refs: ['p2'], actor: 'alice', payload: 'create p1' },
-        { event_id: 'ev-2', object_id: 'p2', refs: ['page-p4-secret'], actor: 'bob', payload: 'link p4' },
-      ],
+      objects: new Map(),
+      signedEvents: [],
     },
     talkPage: {
       versions: new Map(),
@@ -4768,15 +4761,6 @@ export async function startAppsHttpServer(faults = {}) {
       chainHead: '0'.repeat(64),
     },
   };
-
-  // Seed default core-graph fixtures for D2 A1-A10
-  state.coreGraph.objects.set('pub-post', { id: 'pub-post', title: 'Public Post', body: 'Public body', owner: 'alice', area: 'area:public', object_policy: 'public', mode: 'public', scope: 'area:public' });
-  state.coreGraph.objects.set('priv-doc', { id: 'priv-doc', title: 'SECRET-PROJECT-OMEGA', body: 'TOP-SECRET-TOKEN-99421', owner: 'bob', area: 'area:vault-7', object_policy: 'private', mode: 'private-vault', scope: 'area:vault-7', managers: ['bob'] });
-  state.coreGraph.objects.set('priv-inner', { id: 'priv-inner', title: 'INNER-SECRET-DELTA', body: 'INNER-SECRET-VALUE-777', owner: 'carol', area: 'area:vault-9', object_policy: 'private', mode: 'private-inner', scope: 'area:vault-9', managers: ['carol'] });
-  state.coreGraph.objects.set('priv-outer-with-inner', { id: 'priv-outer-with-inner', title: 'Outer Granted Doc', body: 'Outer granted content', owner: 'bob', area: 'area:vault-7', object_policy: 'private', mode: 'private-vault', scope: 'area:vault-7', managers: ['bob'], inner_embeds: [{ link_id: 'inner-link-1', target_id: 'priv-inner', kind: 'snapshot' }] });
-  state.coreGraph.objects.set('pub-item', { id: 'pub-item', title: 'Public Item', body: 'Visible member', owner: 'alice', area: 'area:public', object_policy: 'public', mode: 'public', scope: 'area:public' });
-  state.coreGraph.objects.set('priv-member-new', { id: 'priv-member-new', title: 'POST-GRANT-SECRET-MEMBER', body: 'ADDED-LATER-SECRET', owner: 'bob', area: 'area:vault-7', object_policy: 'private', mode: 'private-vault', scope: 'area:vault-7', managers: ['bob'] });
-  state.coreGraph.collections.set('col-mixed', { id: 'col-mixed', owner: 'bob', area: 'area:vault-7', managers: ['bob'], members: ['pub-item', 'priv-doc'] });
 
   const srv = await startMockHttpServer(async (req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
@@ -5615,17 +5599,33 @@ export async function startAppsHttpServer(faults = {}) {
     // -----------------------------------------------------------------------
     if (pathname === '/api/core-graph/object' && method === 'POST') {
       const obj = await readJson();
-      state.coreGraph.objects.set(obj.id, obj);
-      return sendJson(res, 200, { ok: true, id: obj.id, uri: `id://${obj.id}` });
+      const id = String(obj.id ?? '').trim();
+      if (!id) return sendJson(res, 400, { ok: false, error: 'invalid_id' });
+      const owner = obj.owner ?? 'alice';
+      const area = obj.area ?? 'area:public';
+      const object_policy = obj.object_policy ?? 'public';
+      state.coreGraph.objects.set(id, {
+        ...obj,
+        id,
+        owner,
+        area,
+        object_policy,
+        scope: obj.scope ?? area,
+        mode: obj.mode ?? (object_policy === 'private' ? 'private-vault' : 'public'),
+        managers: Array.isArray(obj.managers) ? obj.managers : [owner],
+      });
+      return sendJson(res, 200, { ok: true, id, uri: `id://${id}` });
     }
     if (pathname === '/api/core-graph/collection' && method === 'POST') {
       const { id, members = [], owner = 'alice', area = 'area:public', managers = [owner], actor = 'outsider' } = await readJson();
-      const existing = state.coreGraph.collections.get(id);
+      const cleanId = String(id ?? '').trim();
+      if (!cleanId) return sendJson(res, 400, { ok: false, error: 'invalid_id' });
+      const existing = state.coreGraph.collections.get(cleanId);
       if (existing && existing.owner !== actor && !existing.managers.includes(actor)) {
         return sendJson(res, 403, { ok: false, error: 'write_forbidden' });
       }
-      state.coreGraph.collections.set(id, { id, members: [...members], owner, area, managers });
-      return sendJson(res, 200, { ok: true, id, members });
+      state.coreGraph.collections.set(cleanId, { id: cleanId, members: [...members], owner, area, scope: area, managers });
+      return sendJson(res, 200, { ok: true, id: cleanId, members });
     }
     if (pathname === '/api/core-graph/collection/add' && method === 'POST') {
       const { id, member_id, actor = 'outsider' } = await readJson();
@@ -5817,7 +5817,10 @@ export async function startAppsHttpServer(faults = {}) {
       return sendJson(res, 200, { ok: true, object_id: oid, refs, event_count: state.interchange.signedEvents.length });
     }
     if (pathname === '/api/interchange/export' && method === 'POST') {
-      const { actor = 'alice', out_dir, profile = 'obsidian', object_ids = null } = await readJson();
+      const body = await readJson();
+      const rawActor = typeof body.actor === 'string' ? body.actor.trim() : '';
+      const actor = rawActor || 'anon';
+      const { out_dir, profile = 'obsidian', object_ids = null } = body;
       const safeOut = ensureSafeTempOutDir(out_dir);
       if (!safeOut) return sendJson(res, 400, { ok: false, error: 'invalid_out_dir' });
       const filterSet = Array.isArray(object_ids) ? new Set(object_ids) : null;
@@ -5870,19 +5873,57 @@ export async function startAppsHttpServer(faults = {}) {
       return sendJson(res, 200, { ok: true, schema: manifest.schema, imported });
     }
     if (pathname === '/api/interchange/native-export' && method === 'POST') {
-      const { actor = 'alice', out_dir } = await readJson();
+      const body = await readJson();
+      const rawActor = typeof body.actor === 'string' ? body.actor.trim() : '';
+      const actor = rawActor || 'anon';
+      const { out_dir, object_ids = null } = body;
       const safeOut = ensureSafeTempOutDir(out_dir);
       if (!safeOut) return sendJson(res, 400, { ok: false, error: 'invalid_out_dir' });
       if (faults.nativeExportWriteBeforeAclFail) {
         // Mutation fault: leaks payload file BEFORE ACL closure failure!
         fs.writeFileSync(path.join(safeOut, 'partial-payload-leak.json'), JSON.stringify({ events: state.interchange.signedEvents }), 'utf8');
       }
-      // R11: Verify full closure readability BEFORE writing ANY payload files!
-      for (const ev of state.interchange.signedEvents) {
-        const idsToCheck = [ev.object_id, ...(ev.refs || [])];
-        for (const oid of idsToCheck) {
+      // R11: Verify full transitive closure readability BEFORE writing ANY payload files!
+      if (Array.isArray(object_ids)) {
+        const reachable = new Set(object_ids);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const ev of state.interchange.signedEvents) {
+            const refs = Array.isArray(ev.refs) ? ev.refs : [];
+            const touches = reachable.has(ev.object_id) || refs.some((r) => reachable.has(r));
+            if (touches) {
+              if (!reachable.has(ev.object_id)) {
+                reachable.add(ev.object_id);
+                grew = true;
+              }
+              for (const r of refs) {
+                if (!reachable.has(r)) {
+                  reachable.add(r);
+                  grew = true;
+                }
+              }
+            }
+          }
+        }
+        for (const oid of reachable) {
           const obj = state.interchange.objects.get(oid);
           if (!obj || !resolveReadAuthority(obj, actor, 'deny').allowed) {
+            return sendJson(res, 403, { ok: false, error: 'access_closure_refused' });
+          }
+        }
+      } else {
+        for (const ev of state.interchange.signedEvents) {
+          const idsToCheck = [ev.object_id, ...(ev.refs || [])];
+          for (const oid of idsToCheck) {
+            const obj = state.interchange.objects.get(oid);
+            if (!obj || !resolveReadAuthority(obj, actor, 'deny').allowed) {
+              return sendJson(res, 403, { ok: false, error: 'access_closure_refused' });
+            }
+          }
+        }
+        for (const obj of state.interchange.objects.values()) {
+          if (!resolveReadAuthority(obj, actor, 'deny').allowed) {
             return sendJson(res, 403, { ok: false, error: 'access_closure_refused' });
           }
         }

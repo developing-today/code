@@ -2279,7 +2279,7 @@ async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection",
-        json!({ "id": "col-mixed", "owner": "bob", "area": "area:vault-7", "managers": ["bob"], "members": ["pub-item", "priv-doc"] }),
+        json!({ "id": "col-mixed", "owner": "bob", "actor": "bob", "area": "area:vault-7", "managers": ["bob"], "members": ["pub-item", "priv-doc"] }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
@@ -3377,4 +3377,265 @@ async fn clean_boot_zero_seeds_and_new_c5_r2_crud_routes_enforce_acls_and_valida
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "invalid_id");
+}
+
+#[tokio::test]
+async fn interchange_validation_transitive_r11_anon_default_and_core_graph_acl_regressions() {
+    let (router, _dir) = make_router().await;
+
+    // 1. POST /api/interchange/object rejects control chars ("\n", "\r", "\0") and "."
+    for bad_id in ["ok\ninjected: true", "ok\rinjected", "ok\0null", "."] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/interchange/object",
+            json!({ "id": bad_id, "owner": "alice", "body": "bad" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "expected 400 for id {bad_id:?}");
+        assert_eq!(j["error"], "invalid_id");
+    }
+    let (s, j, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({
+            "id": "valid-att-holder",
+            "owner": "alice",
+            "attachment": { "name": "bad\natt.txt", "body": "x" }
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"], "invalid_attachment_name");
+
+    // 2. POST /api/interchange/event rejects traversal/null/control/empty/'.' and >128-char IDs in object_id & refs
+    let overlong = "x".repeat(129);
+    for bad in [
+        "../escape",
+        "a/b",
+        "a\\b",
+        "..",
+        ".",
+        "foo\0bar",
+        "ok\ninjected",
+        "",
+        "   ",
+        overlong.as_str(),
+    ] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/interchange/event",
+            json!({ "object_id": bad, "refs": [] }),
+        )
+        .await;
+        assert_eq!(
+            s,
+            StatusCode::BAD_REQUEST,
+            "expected 400 invalid_object_id for {bad:?}"
+        );
+        assert_eq!(j["error"], "invalid_object_id");
+
+        let (s, j, _) = post_json(
+            &router,
+            "/api/interchange/event",
+            json!({ "object_id": "valid-ev-obj", "refs": [bad] }),
+        )
+        .await;
+        assert_eq!(
+            s,
+            StatusCode::BAD_REQUEST,
+            "expected 400 invalid_ref for {bad:?}"
+        );
+        assert_eq!(j["error"], "invalid_ref");
+    }
+
+    // 3. 2-hop R11 transitive closure (`pub-a -> pub-b -> sec-1`) fails closed with 0 files written!
+    for obj in [
+        json!({ "id": "pub-only", "owner": "alice", "object_policy": "public", "title": "Isolated Public" }),
+        json!({ "id": "pub-a", "owner": "alice", "object_policy": "public", "title": "Public A" }),
+        json!({ "id": "pub-b", "owner": "alice", "object_policy": "public", "title": "Public B" }),
+        json!({ "id": "sec-1", "owner": "bob", "object_policy": "private", "title": "SECRET-HOP-2", "body": "TOP-SECRET" }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/interchange/object", obj).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    // Insert 2nd hop BEFORE 1st hop to prove fixed-point iteration is order-independent.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/event",
+        json!({ "object_id": "pub-b", "refs": ["sec-1"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/event",
+        json!({ "object_id": "pub-a", "refs": ["pub-b", " pub-b "] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let out_2hop = tempfile::tempdir().unwrap();
+    let (s, j, txt) = post_json(
+        &router,
+        "/api/interchange/native-export",
+        json!({
+            "actor": "alice",
+            "out_dir": out_2hop.path().to_str().unwrap(),
+            "object_ids": ["pub-a"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "access_closure_refused");
+    assert!(!txt.contains("SECRET-HOP-2"));
+    assert_eq!(
+        std::fs::read_dir(out_2hop.path()).unwrap().count(),
+        0,
+        "2-hop R11 refusal must write 0 files"
+    );
+
+    // Positive control: isolated public object succeeds when explicitly scoped.
+    let out_pub = tempfile::tempdir().unwrap();
+    let (s, j_pub, _) = post_json(
+        &router,
+        "/api/interchange/native-export",
+        json!({
+            "actor": "alice",
+            "out_dir": out_pub.path().to_str().unwrap(),
+            "object_ids": ["pub-only"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_pub["archive"]["objects"].as_array().unwrap().len(), 1);
+    assert!(out_pub.path().join("native-archive.json").exists());
+
+    // 4. Omitted / whitespace actor on export & native-export defaults fail-closed to "anon"
+    let (s, _, _) = post_json(
+        &router,
+        "/api/interchange/object",
+        json!({
+            "id": "alice-priv",
+            "owner": "alice",
+            "object_policy": "private",
+            "title": "ALICE-PRIVATE-ONLY",
+            "body": "DO-NOT-LEAK-TO-ANON"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    for actor_field in [None, Some(""), Some("   ")] {
+        let exp_dir = tempfile::tempdir().unwrap();
+        let mut payload = json!({
+            "out_dir": exp_dir.path().to_str().unwrap(),
+            "object_ids": ["alice-priv"]
+        });
+        if let Some(a) = actor_field {
+            payload["actor"] = Value::String(a.to_owned());
+        }
+        let (s, j_exp, txt_exp) = post_json(&router, "/api/interchange/export", payload).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(j_exp["manifest"]["exported"].as_array().unwrap().len(), 0);
+        assert!(!txt_exp.contains("ALICE-PRIVATE-ONLY"));
+        assert!(!txt_exp.contains("DO-NOT-LEAK-TO-ANON"));
+
+        let nat_dir = tempfile::tempdir().unwrap();
+        let mut nat_payload = json!({
+            "out_dir": nat_dir.path().to_str().unwrap(),
+            "object_ids": ["alice-priv"]
+        });
+        if let Some(a) = actor_field {
+            nat_payload["actor"] = Value::String(a.to_owned());
+        }
+        let (s, j_nat, _) = post_json(&router, "/api/interchange/native-export", nat_payload).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(j_nat["error"], "access_closure_refused");
+        assert_eq!(std::fs::read_dir(nat_dir.path()).unwrap().count(), 0);
+    }
+    // Also verify unscoped native-export with omitted actor fails closed on private objects
+    let nat_all_dir = tempfile::tempdir().unwrap();
+    let (s, j_nat_all, _) = post_json(
+        &router,
+        "/api/interchange/native-export",
+        json!({ "out_dir": nat_all_dir.path().to_str().unwrap() }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j_nat_all["error"], "access_closure_refused");
+    assert_eq!(std::fs::read_dir(nat_all_dir.path()).unwrap().count(), 0);
+    // Positive control: explicit actor="alice" exports alice-priv
+    let alice_exp_dir = tempfile::tempdir().unwrap();
+    let (s, j_alice, _) = post_json(
+        &router,
+        "/api/interchange/export",
+        json!({
+            "actor": "alice",
+            "out_dir": alice_exp_dir.path().to_str().unwrap(),
+            "object_ids": ["alice-priv"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j_alice["manifest"]["exported"].as_array().unwrap().len(), 1);
+    assert_eq!(j_alice["manifest"]["exported"][0]["export_id"], "alice-priv");
+
+    // 5. POST /api/core-graph/object rejects empty/whitespace id & /api/core-graph/collection enforces overwrite ACL
+    for empty_id in ["", "   "] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/core-graph/object",
+            json!({ "id": empty_id, "body": "bad" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(j["error"], "invalid_id");
+
+        let (s, j, _) = post_json(
+            &router,
+            "/api/core-graph/collection",
+            json!({ "id": empty_id, "owner": "bob" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(j["error"], "invalid_id");
+    }
+
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({
+            "id": "col-sec",
+            "owner": "bob",
+            "managers": ["bob", "carol"],
+            "members": ["m1"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Non-owner / omitted actor overwrite MUST fail closed with 403 write_forbidden
+    for bad_actor in [None, Some("mallory"), Some("   ")] {
+        let mut req = json!({ "id": "col-sec", "owner": "mallory", "members": ["hijacked"] });
+        if let Some(a) = bad_actor {
+            req["actor"] = Value::String(a.to_owned());
+        }
+        let (s, j, _) = post_json(&router, "/api/core-graph/collection", req).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(j["error"], "write_forbidden");
+    }
+    // Owner & manager overwrite succeeds
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({
+            "id": "col-sec",
+            "owner": "bob",
+            "actor": "carol",
+            "managers": ["bob", "carol"],
+            "members": ["m1", "m2"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
 }
