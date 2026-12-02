@@ -563,6 +563,7 @@ mod tests {
     use crate::tcp_http;
     use fleet_cert::algorithm::AlgorithmId;
     use fleet_cert::bundle::{load_bundle, read_artifact};
+    use fleet_cert::chain::TrustSelection;
     use fleet_cert::engine;
     use fleet_cert::graph::CrossSigningMode;
     use fleet_cert::model::{
@@ -570,8 +571,8 @@ mod tests {
     };
     use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
     use fleet_cert::trust::{
-        TrustExportRequest, TrustSelection, acknowledge, activate, active_anchors,
-        export_trust_bundle, stage_bundle,
+        TrustExportRequest, acknowledge, activate, active_anchors, export_trust_bundle,
+        stage_bundle,
     };
     use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
     use rustls::client::ClientConnection;
