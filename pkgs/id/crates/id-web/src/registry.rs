@@ -174,9 +174,10 @@ pub fn registry_routes() -> Router<Option<SharedRegistry>> {
 
 fn cached(answer: impl Serialize) -> Response {
     let mut response = Json(answer).into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(ANSWER_MAX_AGE));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(ANSWER_MAX_AGE),
+    );
     response
 }
 
@@ -188,7 +189,10 @@ async fn worlds_handler(
         return StatusCode::NOT_FOUND.into_response();
     };
     let browsing = filter.q.trim().is_empty()
-        && filter.tag.as_deref().is_none_or(|tag| tag.trim().is_empty())
+        && filter
+            .tag
+            .as_deref()
+            .is_none_or(|tag| tag.trim().is_empty())
         && filter.occupancy.is_none();
     let counter = if browsing {
         &service.counters.browse
@@ -264,9 +268,7 @@ mod tests {
     use tower::ServiceExt as _;
 
     use id_core::hex::hex_encode;
-    use id_sync::announcement::{
-        Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-    };
+    use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
     use id_sync::registry::Registry;
     use id_sync::registry_view::{RegistryView, StandingView};
 
@@ -316,8 +318,11 @@ mod tests {
     /// Two fixture lists that disagree: B delists Harbor, which A lists.
     fn lists() -> Vec<SignedRegistryList> {
         let mut a = Registry::new(SigningKey::from_bytes(&[100; 32]), "calm worlds only").unwrap();
-        a.include(world(1, "Harbor", &["sailing"], Occupancy::HasRoom), NOW - 30)
-            .unwrap();
+        a.include(
+            world(1, "Harbor", &["sailing"], Occupancy::HasRoom),
+            NOW - 30,
+        )
+        .unwrap();
         a.include(world(2, "HARBOR", &["fishing"], Occupancy::Full), NOW - 30)
             .unwrap();
         a.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 30)
@@ -325,10 +330,16 @@ mod tests {
         let mut b = Registry::new(SigningKey::from_bytes(&[101; 32]), "anything legal").unwrap();
         b.include(world(3, "Atlas", &["maps"], Occupancy::NearFull), NOW - 20)
             .unwrap();
-        b.include(world(4, "Quarry", &["sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
-        b.include(world(1, "Harbor", &["sailing"], Occupancy::HasRoom), NOW - 20)
-            .unwrap();
+        b.include(
+            world(4, "Quarry", &["sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
+        b.include(
+            world(1, "Harbor", &["sailing"], Occupancy::HasRoom),
+            NOW - 20,
+        )
+        .unwrap();
         let harbor = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
         b.delist(harbor, "spam", NOW - 10).unwrap();
         vec![a.publish(NOW - 5).unwrap(), b.publish(NOW - 5).unwrap()]
@@ -387,8 +398,11 @@ mod tests {
     #[tokio::test]
     async fn search_applies_the_section_3_filters() {
         let app = app(Some(service(fixed_now)));
-        let (status, _, body) =
-            get(&app, "/api/registry/worlds?q=harbor&tag=Sailing&occupancy=has_room").await;
+        let (status, _, body) = get(
+            &app,
+            "/api/registry/worlds?q=harbor&tag=Sailing&occupancy=has_room",
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         let view: RegistryView = serde_json::from_slice(&body).unwrap();
         assert_eq!(names(&view), ["Harbor"]);
@@ -420,7 +434,11 @@ mod tests {
         let (status, _, body) = get(&app(Some(service(fixed_now))), "/api/registry/lists").await;
         assert_eq!(status, StatusCode::OK);
         let answer: ListsAnswer = serde_json::from_slice(&body).unwrap();
-        let policies: Vec<&str> = answer.lists.iter().map(|list| list.policy.as_str()).collect();
+        let policies: Vec<&str> = answer
+            .lists
+            .iter()
+            .map(|list| list.policy.as_str())
+            .collect();
         assert_eq!(policies, ["calm worlds only", "anything legal"]);
         assert_eq!(answer.refused, Vec::<RefusedList>::new());
 
@@ -428,7 +446,11 @@ mod tests {
         let (_, _, body) = get(&stale, "/api/registry/lists").await;
         let answer: ListsAnswer = serde_json::from_slice(&body).unwrap();
         assert_eq!(answer.refused.len(), 2);
-        assert!(answer.refused[0].reason.contains("refusing to serve a stale copy"));
+        assert!(
+            answer.refused[0]
+                .reason
+                .contains("refusing to serve a stale copy")
+        );
         let (_, _, body) = get(&stale, "/api/registry/worlds").await;
         let view: RegistryView = serde_json::from_slice(&body).unwrap();
         assert_eq!(view.rows.len(), 0);

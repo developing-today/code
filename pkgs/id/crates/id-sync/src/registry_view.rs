@@ -328,7 +328,10 @@ pub fn detail(
 /// The served lists, with their keys, freshness and policies, and the
 /// lists refused as stale with the reason, each in the order given.
 #[must_use]
-pub fn statements(registries: &[SignedRegistryList], now: u64) -> (Vec<ListView>, Vec<RefusedList>) {
+pub fn statements(
+    registries: &[SignedRegistryList],
+    now: u64,
+) -> (Vec<ListView>, Vec<RefusedList>) {
     let (fresh, stale, served) = split_fresh(registries, now);
     let lists = fresh
         .iter()
