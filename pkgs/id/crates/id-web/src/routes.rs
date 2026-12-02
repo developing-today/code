@@ -667,6 +667,10 @@ fn create_router_inner(state: AppState) -> Router {
     // The program gallery's read surface (#10003): 404 on every route
     // unless the serving process wired a gallery in.
     let router = router.merge(super::gallery::gallery_routes().with_state(state.gallery.clone()));
+    // The public registry endpoint's read surface (#18467): 404 on every
+    // route unless the serving process wired registry lists in.
+    let router =
+        router.merge(super::registry::registry_routes().with_state(state.registry.clone()));
     // #10392 §6.1 (#14224): `POST /v1/runs` runs one subcommand of this
     // binary with argv parity, for loopback clients only, checking app
     // runs against the state's app manifests (#14226; see `super::runs`).
