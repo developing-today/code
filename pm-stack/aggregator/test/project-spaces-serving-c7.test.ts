@@ -158,6 +158,7 @@ describe("reports timeline serving (#12351)", () => {
     const week = month.weeks.find((w) => w.week === "2026-11-23")!;
     const day = week.days.find((d) => d.day === "2026-11-24")!;
     expect(day.recordIds).toContain(dailyRecordId);
+    expect(JSON.stringify(day)).toContain("block d1");
 
     expect(body.missingLinks).toEqual([]);
     const entryIds = body.entries.map((e) => e.id);
@@ -175,5 +176,6 @@ describe("reports timeline serving (#12351)", () => {
     expect(body).toContain("(current)");
     expect(body).toContain("2026-Q4");
     expect(body).toContain("2026-11-24");
+    expect(body).toContain("block d1");
   });
 });
