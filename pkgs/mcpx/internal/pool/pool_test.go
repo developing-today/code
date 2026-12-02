@@ -399,11 +399,25 @@ func TestAcquireRetriesTransientAlreadyAttachedSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start the initially attached supervisor: %v", err)
 	}
-	defer func() { _ = held.Close() }()
-
-	p := pool.New(resolved(t, bin, &config.Extras{Sharing: config.SharingShared, Scope: config.ScopeSession, Max: 2}))
+	supervised := true
+	p := pool.New(resolved(t, bin, &config.Extras{
+		Sharing:    config.SharingShared,
+		Scope:      config.ScopeSession,
+		Max:        2,
+		Supervised: &supervised,
+	}))
 	p.StateDir = stateDir
-	defer p.Close()
+	defer func() {
+		p.Close()
+		_ = held.Close()
+		if pid := held.PID(); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) && syscall.Kill(pid, 0) == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
 
 	// A predecessor can still hold the supervisor's single attach slot
 	// briefly after the pool has retired its instance. Releasing it while
