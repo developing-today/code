@@ -21,10 +21,12 @@ sanitising are D5's reference code (`kitty_reference.py`,
 
   python3 -I apps/id-graph-poc/terminal.py [--profile NAME] [--cols N] [--rows N]
 
-With no --profile it shows plain lines, which is what a pipe or a terminal
-that answered no probe gets. Profiles are the named ones from D5 slice 3.
+With no --profile it probes the terminal (`probe.py`, slice 3d) and draws on
+the surface its answers allow; a pipe gets plain lines and no probe bytes.
+A --profile names one of D5 slice 3's profiles in place of the probe.
 """
 
+import os
 import struct
 import sys
 import zlib
@@ -35,6 +37,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import core_app  # noqa: E402  (puts the D5 fixtures on sys.path)
+import probe  # noqa: E402
 import conformance_reference as d5c  # noqa: E402
 import kitty_reference as kitty  # noqa: E402
 import web_reference as d5web  # noqa: E402
@@ -198,9 +201,11 @@ def thread_view(app, viewer, focus, profile, cols=100, rows=30):
     return TerminalView(frame, profile, cols, rows)
 
 
-def main(argv):
+def main(argv, stdin=None, stdout=None):
+    stdin = sys.stdin if stdin is None else stdin
+    stdout = sys.stdout if stdout is None else stdout
     args = argv[1:]
-    options = {"--profile": None, "--cols": "100", "--rows": "30"}
+    options = {"--profile": None, "--cols": None, "--rows": None}
     while args:
         key = args.pop(0)
         if key not in options or not args:
@@ -212,25 +217,40 @@ def main(argv):
         known = ", ".join(kitty.PROFILES)
         print(f"unknown profile {name}; known: {known}", file=sys.stderr)
         return 2
-    profile = kitty.PROFILES[name][0] if name else {}
-    if not sys.stdout.isatty():
+    replay = b""
+    if not stdout.isatty():
         profile = {}
+    elif name is not None:
+        profile = kitty.PROFILES[name][0]
+    else:
+        profile, replay = probe.probe_tty(stdin, stdout)
+    cols, rows = 100, 30
+    if stdout.isatty():
+        try:
+            size = os.get_terminal_size(stdout.fileno())
+        except OSError:
+            size = None
+        if size and size.columns > 0 and size.lines > 0:
+            cols, rows = size.columns, size.lines
     view = thread_view(
         core_app.demo_graph(),
         "ana",
         "n-retrieval",
         profile,
-        int(options["--cols"]),
-        int(options["--rows"]),
+        int(options["--cols"] or cols),
+        int(options["--rows"] or rows),
     )
-    sys.stdout.write(view.output())
-    sys.stdout.flush()
+    stdout.write(view.output())
+    stdout.flush()
     if view.surface != "lines":
         try:
-            sys.stdin.readline()
+            # Keys typed during the probe are input like any other: an Enter
+            # among them ends the view just as a later one would.
+            if b"\r" not in replay and b"\n" not in replay:
+                stdin.readline()
         finally:
-            sys.stdout.write(view.teardown())
-            sys.stdout.flush()
+            stdout.write(view.teardown())
+            stdout.flush()
     return 0
 
 
