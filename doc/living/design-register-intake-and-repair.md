@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
 last-modified: 2026-12-02
-revision: 2
+revision: 3
 ---
 
 # Design register: new-design intake and repair items
@@ -106,6 +106,19 @@ unfilterable inputs as an incomplete run, never as a clean run or a false
 `mirror-gap`, and skips `mirror-gap` for issues that cannot be placed on
 Project #4.
 
+To run it by hand (slice 4), from a checkout of `main` with a GitHub token in
+`GITHUB_TOKEN`:
+
+```
+cd pm-stack/aggregator
+bun scripts/design-register-audit.ts --feed <feed.json> --repo-root ../.. --out register-audit.md
+```
+
+The collector reads the #8986 body, its native sub-issues and every issue
+labelled `epic/design-register`, plus the exception ledger and the linked
+docs from the checkout. It writes only the report file; it posts nothing and
+changes no issue or board. Slice 5 schedules it weekly.
+
 ## 3. Dry-run, 2026-12-02
 
 Both members were read live on 2026-12-02 (issue body, labels and native
@@ -154,3 +167,5 @@ reads the board snapshot and reports a missing or stale snapshot as
 - r2 (2026-12-02): Added `backlink-missing`, widened `exception-gap` to both
   surfaces (intake step 5 now records the native parent too), and linked
   the slice 3 audit oracle.
+- r3 (2026-12-02): How to run the audit by hand with the slice 4 collector
+  and report CLI.
