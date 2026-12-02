@@ -136,8 +136,8 @@ function boardState(input: RegisterAuditInput, gaps: RunGap[]): BoardState {
     gaps.push({
       source: "board",
       kind: "unavailable",
+      detail: board ? "Project #4 snapshot is malformed" : "Board data unavailable",
       evidence: [],
-      evidence: board && typeof board.url === "string" ? [board.url] : [],
     });
     return { usable: false, check: "unavailable" };
   }
