@@ -3088,4 +3088,269 @@ mod tests {
         assert_eq!(v_chain_200["values"]["R199"], 42);
         assert_eq!(v_chain_200["values"]["R200"], 42);
     }
+
+    #[tokio::test]
+    async fn sheets_and_notebook_prevent_dup_id_nameerror_fanout_and_trim_bypass() {
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let post_raw = |uri: &'static str, payload: Value| {
+            let router = router.clone();
+            async move {
+                let (status, headers, body) = send_req(
+                    &router,
+                    Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "POST {uri} HTTP status");
+                assert_eq!(
+                    headers
+                        .get(header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("application/json"),
+                    "POST {uri} content-type must be application/json"
+                );
+                let len = body.len();
+                let val = serde_json::from_slice::<Value>(&body).unwrap();
+                (len, val)
+            }
+        };
+
+        // 1a. Duplicate cell.id in ipynb mode (1,000 stubs + 20 KB '<'):
+        //     must execute & emit by position with strictly linear response size (NOT 120 MB).
+        let big_lt = "<".repeat(20_000);
+        let mut dup_code_cells: Vec<Value> = (0..1_000)
+            .map(|_| json!({ "id": "x", "cell_type": "code", "source": "" }))
+            .collect();
+        dup_code_cells.push(json!({ "id": "x", "cell_type": "code", "source": big_lt }));
+
+        let (ipynb_len, v_ipynb) = post_raw(
+            "/api/notebook/run",
+            json!({ "mode": "ipynb", "cells": dup_code_cells }),
+        )
+        .await;
+        assert_eq!(v_ipynb["ok"], true);
+        assert!(
+            ipynb_len < 1_000_000,
+            "ipynb duplicate-id response must stay linear (< 1 MB), got {ipynb_len} B"
+        );
+        let ipynb_cells = v_ipynb["cells"].as_array().unwrap();
+        assert_eq!(ipynb_cells.len(), 1_001);
+        let big_matches = ipynb_cells
+            .iter()
+            .filter(|c| c["source"].as_str().unwrap_or("").len() == 20_000)
+            .count();
+        assert_eq!(big_matches, 1, "20 KB payload must appear exactly once in ipynb");
+
+        // 1b. Duplicate cell.id in roclet mode (1,000 stubs + 20 KB '<'):
+        //     must deduplicate by unique id so the tail cell is emitted once.
+        let (roclet_len, v_roclet) = post_raw(
+            "/api/notebook/run",
+            json!({ "mode": "roclet", "cells": dup_code_cells }),
+        )
+        .await;
+        assert_eq!(v_roclet["ok"], true);
+        assert!(
+            roclet_len < 250_000,
+            "roclet duplicate-id response must stay linear (< 250 KB), got {roclet_len} B"
+        );
+        let roclet_cells = v_roclet["cells"].as_array().unwrap();
+        assert_eq!(roclet_cells.len(), 1);
+        assert_eq!(roclet_cells[0]["source"].as_str().unwrap().len(), 20_000);
+        let roclet_ipynb: Value =
+            serde_json::from_str(v_roclet["exports"]["ipynb"].as_str().unwrap()).unwrap();
+        assert_eq!(roclet_ipynb["cells"].as_array().unwrap().len(), 1);
+
+        // 1c. Duplicate cell.id markdown cells (500 stubs + 10 KB '"') in both roclet & ipynb.
+        let big_quote = "\"".repeat(10_000);
+        let mut dup_md_cells: Vec<Value> = (0..500)
+            .map(|_| json!({ "id": "m", "cell_type": "markdown", "source": "" }))
+            .collect();
+        dup_md_cells.push(json!({ "id": "m", "cell_type": "markdown", "source": big_quote }));
+
+        let (md_roclet_len, v_md_roclet) = post_raw(
+            "/api/notebook/run",
+            json!({ "mode": "roclet", "cells": dup_md_cells }),
+        )
+        .await;
+        assert!(
+            md_roclet_len < 250_000,
+            "roclet markdown duplicate-id response must stay < 250 KB, got {md_roclet_len} B"
+        );
+        assert_eq!(v_md_roclet["cells"].as_array().unwrap().len(), 1);
+
+        let (md_ipynb_len, v_md_ipynb) = post_raw(
+            "/api/notebook/run",
+            json!({ "mode": "ipynb", "cells": dup_md_cells }),
+        )
+        .await;
+        assert!(
+            md_ipynb_len < 300_000,
+            "ipynb markdown duplicate-id response must stay < 300 KB, got {md_ipynb_len} B"
+        );
+        assert_eq!(v_md_ipynb["cells"].as_array().unwrap().len(), 501);
+        assert_eq!(
+            v_md_ipynb["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["source"].as_str().unwrap_or("").len() == 10_000)
+                .count(),
+            1
+        );
+
+        // 1d. Duplicate cyclic deps edges in roclet mode must deduplicate cycleNodes.
+        let (_, v_dup_cyc) = post_raw(
+            "/api/notebook/run",
+            json!({
+                "mode": "roclet",
+                "cells": [
+                    { "id": "c1", "cell_type": "code", "source": "a = 1", "deps": vec!["c1"; 200] }
+                ]
+            }),
+        )
+        .await;
+        assert_eq!(v_dup_cyc["cycleDetected"], true);
+        assert_eq!(v_dup_cyc["cycleNodes"], json!(["c1"]));
+
+        // 2a. Cached NameError fan-out with 50 KB unknown identifier + 1,500 callers:
+        //     error must truncate to 64 chars + "..." (<= 100 B) and response stay < 500 KB (NOT 150 MB).
+        let ident_50k = "A".repeat(50_000);
+        let expected_trunc = format!("#ERR: NameError: {}...", "A".repeat(64));
+        assert!(expected_trunc.len() <= 100);
+
+        let mut ne_cells = serde_json::Map::with_capacity(1_501);
+        ne_cells.insert("Z".to_owned(), json!(format!("={ident_50k}")));
+        for i in 0..1_500 {
+            ne_cells.insert(format!("B{i:04}"), json!("=Z"));
+        }
+        let (ne_len, v_ne) = post_raw("/api/sheets/eval", json!({ "cells": ne_cells })).await;
+        assert!(
+            ne_len < 500_000,
+            "NameError fan-out response must stay < 500 KB, got {ne_len} B"
+        );
+        assert_eq!(v_ne["values"]["Z"], expected_trunc);
+        assert_eq!(v_ne["values"]["B0000"], expected_trunc);
+        assert_eq!(v_ne["values"]["B1499"], expected_trunc);
+        assert_eq!(v_ne["errors"]["B1499"], expected_trunc);
+
+        // 2b. Cached NameError fan-out with 50 KB unknown function call + 1,500 callers.
+        let mut fn_ne_cells = serde_json::Map::with_capacity(1_501);
+        fn_ne_cells.insert("Z".to_owned(), json!(format!("={ident_50k}()")));
+        for i in 0..1_500 {
+            fn_ne_cells.insert(format!("B{i:04}"), json!("=Z"));
+        }
+        let (fn_ne_len, v_fn_ne) =
+            post_raw("/api/sheets/eval", json!({ "cells": fn_ne_cells })).await;
+        assert!(
+            fn_ne_len < 500_000,
+            "unknown-function NameError fan-out response must stay < 500 KB, got {fn_ne_len} B"
+        );
+        assert_eq!(v_fn_ne["values"]["Z"], expected_trunc);
+        assert_eq!(v_fn_ne["values"]["B1499"], expected_trunc);
+
+        // 2c. Notebook NameError truncates 50 KB unknown ident, preserves <= 64-char idents verbatim,
+        //     and truncates > 64-char multi-byte UTF-8 cell IDs cleanly on a char boundary.
+        let exact_64 = "X".repeat(64);
+        let utf8_70 = "é".repeat(70);
+        let (_, v_nb_ne) = post_raw(
+            "/api/notebook/run",
+            json!({
+                "mode": "ipynb",
+                "cells": [
+                    { "id": "long_var", "cell_type": "code", "source": ident_50k },
+                    { "id": "short_var", "cell_type": "code", "source": "MISSING" },
+                    { "id": "exact_64", "cell_type": "code", "source": exact_64 },
+                    { "id": utf8_70, "cell_type": "code", "source": "1 / 0" }
+                ]
+            }),
+        )
+        .await;
+        let nb_ne_cells = v_nb_ne["cells"].as_array().unwrap();
+        assert_eq!(
+            nb_ne_cells[0]["outputs"][0]["evalue"],
+            format!("NameError: name '{}...' is not defined", "A".repeat(64))
+        );
+        assert_eq!(
+            nb_ne_cells[1]["outputs"][0]["evalue"],
+            "NameError: name 'MISSING' is not defined"
+        );
+        assert_eq!(
+            nb_ne_cells[2]["outputs"][0]["evalue"],
+            format!("NameError: name '{}' is not defined", "X".repeat(64))
+        );
+        assert_eq!(
+            nb_ne_cells[3]["outputs"][0]["traceback"][1],
+            format!("  Cell {}..., line 1", "é".repeat(64))
+        );
+
+        // 2d. Normal short sheets identifiers (<= 64 chars) remain verbatim.
+        let (_, v_short) = post_raw(
+            "/api/sheets/eval",
+            json!({
+                "cells": {
+                    "S1": "=MISSING",
+                    "S2": "=AVG(1)",
+                    "S3": "=A4294966295",
+                    "S4": format!("={}", "Y".repeat(64))
+                }
+            }),
+        )
+        .await;
+        assert_eq!(v_short["values"]["S1"], "#ERR: NameError: MISSING");
+        assert_eq!(v_short["values"]["S2"], "#ERR: NameError: AVG");
+        assert_eq!(v_short["values"]["S3"], "#ERR: NameError: A4294966295");
+        assert_eq!(
+            v_short["values"]["S4"],
+            format!("#ERR: NameError: {}", "Y".repeat(64))
+        );
+
+        // 3. Pre-`=` / post-formula whitespace staircase (1 MB ASCII & UTF-8 \u{2003} outside `=`):
+        //    pre-trimming once in raw_index keeps repeated depth retries strictly O(1).
+        for (label, pad_char, pad_count) in [
+            ("ascii_1mb", ' ', 500_000usize),
+            ("emspace_utf8", '\u{2003}', 200_000usize),
+        ] {
+            let pad: String = std::iter::repeat_n(pad_char, pad_count).collect();
+            let mut ws_cells = serde_json::Map::with_capacity(260);
+            ws_cells.insert("Z000".to_owned(), json!(format!("{pad}=Z001{pad}")));
+            for i in 1..127 {
+                ws_cells.insert(format!("Z{i:03}"), json!(format!("=Z{:03}", i + 1)));
+            }
+            ws_cells.insert("Z127".to_owned(), json!("1"));
+            for i in 0..126 {
+                let target = if i == 125 {
+                    "Z000".to_owned()
+                } else {
+                    format!("C{:03}", i + 1)
+                };
+                ws_cells.insert(format!("C{i:03}"), json!(format!("={target}")));
+            }
+            let started = std::time::Instant::now();
+            let (_, v_ws) = post_raw("/api/sheets/eval", json!({ "cells": ws_cells })).await;
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < std::time::Duration::from_secs(2),
+                "{label} pre-trimmed staircase took {elapsed:?} (>= 2s)"
+            );
+            assert_eq!(v_ws["values"]["Z000"], 1, "{label} Z000 value");
+            assert_eq!(
+                v_ws["values"]["C000"],
+                "#ERR: cell reference depth exceeded",
+                "{label} C000 depth exceeded"
+            );
+            let order = v_ws["evalOrder"].as_array().unwrap();
+            let uniq: BTreeSet<&str> = order.iter().filter_map(Value::as_str).collect();
+            assert_eq!(
+                uniq.len(),
+                order.len(),
+                "{label} evalOrder must not contain duplicates"
+            );
+        }
+    }
 }

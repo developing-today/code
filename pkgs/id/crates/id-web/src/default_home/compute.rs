@@ -1,10 +1,16 @@
 //! Sandboxed Sheets formula evaluator (`POST /api/sheets/eval`) and
 //! Jupyter/Roclet Notebooks runner (`POST /api/notebook/run`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+use axum::{
+    Json, Router,
+    http::{StatusCode, header},
+    response::IntoResponse,
+    routing::post,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -103,6 +109,17 @@ const CELL_DEPTH_EXCEEDED_ERR: &str = "cell reference depth exceeded";
 
 /// Error returned when a request exceeds [`MAX_EVAL_OPS`].
 const EVAL_BUDGET_EXCEEDED_ERR: &str = "evaluation budget exceeded";
+
+/// Maximum Unicode scalar values preserved verbatim when interpolating an
+/// untrusted identifier into a `NameError` or traceback diagnostic.
+const MAX_DIAG_IDENT_CHARS: usize = 64;
+
+fn truncate_ident(name: &str) -> Cow<'_, str> {
+    match name.char_indices().nth(MAX_DIAG_IDENT_CHARS) {
+        None => Cow::Borrowed(name),
+        Some((byte_idx, _)) => Cow::Owned(format!("{}...", &name[..byte_idx])),
+    }
+}
 
 fn charge_ops(ops: &mut usize, cost: usize) -> Result<(), String> {
     *ops = ops.saturating_add(cost);
@@ -292,8 +309,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
     }
 
     fn parse_call_inner(&mut self, name: &str, resolve: IdentResolver<'_>) -> Result<f64, String> {
-        let lower = name.to_ascii_lowercase();
-        if lower == "sum" {
+        if name.eq_ignore_ascii_case("sum") {
             let mut total = 0.0;
             let mut cell_buf = [0u8; 16];
             loop {
@@ -331,7 +347,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
             }
             return Ok(total);
         }
-        if lower == "round" {
+        if name.eq_ignore_ascii_case("round") {
             let val = self.parse_expr(resolve)?;
             let digits = if self.peek() == Some(b',') {
                 self.pos += 1;
@@ -345,10 +361,10 @@ impl<'a, 'b> ExprParser<'a, 'b> {
             let factor = 10_f64.powi(digits.clamp(-10, 10));
             return Ok((val * factor).round() / factor);
         }
-        if lower == "abs" {
+        if name.eq_ignore_ascii_case("abs") {
             return Ok(self.parse_expr(resolve)?.abs());
         }
-        Err(format!("NameError: {name}"))
+        Err(format!("NameError: {}", truncate_ident(name)))
     }
 }
 
@@ -367,8 +383,7 @@ struct SheetEvalCtx<'a> {
     eval_order: Vec<String>,
 }
 
-fn eval_literal_cell<'a>(id: &'a str, raw: &str, ctx: &mut SheetEvalCtx<'a>) {
-    let trimmed = raw.trim();
+fn eval_literal_cell<'a>(id: &'a str, trimmed: &str, ctx: &mut SheetEvalCtx<'a>) {
     let numeric = if trimmed.is_empty() {
         ctx.values.insert(id.to_owned(), number_to_json(0.0));
         0.0
@@ -444,7 +459,7 @@ fn eval_sheet_cell<'a>(
     }
 
     ctx.visit_state.insert(id, VisitState::Visiting);
-    let raw = ctx.raw_index.get(id).copied().unwrap_or("").trim();
+    let raw = ctx.raw_index.get(id).copied().unwrap_or("");
 
     let result: Result<f64, String> = if let Some(formula) = raw.strip_prefix('=') {
         let scan_cost = formula.len() / 64;
@@ -463,7 +478,7 @@ fn eval_sheet_cell<'a>(
                 if let Some((&dep_key, _)) = ctx.raw_index.get_key_value(dep) {
                     eval_sheet_cell(dep_key, ctx, call_depth, ops)
                 } else {
-                    Err(format!("NameError: {dep}"))
+                    Err(format!("NameError: {}", truncate_ident(dep)))
                 }
             };
             match parser.parse_expr(&mut resolver) {
@@ -548,9 +563,11 @@ fn eval_sheets_sync(req: SheetsEvalRequest) -> Value {
         raw_cells.insert(k, s);
     }
 
+    // Pre-trim every cell once up front so repeated depth retries never re-scan
+    // leading or trailing whitespace outside `=`.
     let raw_index: HashMap<&str, &str> = raw_cells
         .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .map(|(k, v)| (k.as_str(), v.trim()))
         .collect();
     let mut ctx = SheetEvalCtx {
         raw_index,
@@ -564,14 +581,16 @@ fn eval_sheets_sync(req: SheetsEvalRequest) -> Value {
 
     // Evaluate cheap literal (non-formula) cells first so they always populate
     // cleanly even if later pathological formulas exhaust MAX_EVAL_OPS.
-    for (id, raw) in &raw_cells {
-        if !raw.trim().starts_with('=') {
-            eval_literal_cell(id.as_str(), raw.as_str(), &mut ctx);
+    for id in raw_cells.keys() {
+        let trimmed = ctx.raw_index.get(id.as_str()).copied().unwrap_or("");
+        if !trimmed.starts_with('=') {
+            eval_literal_cell(id.as_str(), trimmed, &mut ctx);
         }
     }
 
-    for (id, raw) in &raw_cells {
-        if !raw.trim().starts_with('=')
+    for id in raw_cells.keys() {
+        let trimmed = ctx.raw_index.get(id.as_str()).copied().unwrap_or("");
+        if !trimmed.starts_with('=')
             || matches!(
                 ctx.visit_state.get(id.as_str()),
                 Some(VisitState::Value(_) | VisitState::Error(_))
@@ -594,17 +613,47 @@ fn eval_sheets_sync(req: SheetsEvalRequest) -> Value {
     })
 }
 
-async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoResponse {
-    match tokio::task::spawn_blocking(move || eval_sheets_sync(req)).await {
-        Ok(body) => (StatusCode::OK, Json(body)),
-        Err(err) => {
-            tracing::error!(error = %err, "sheets evaluation worker task failed");
+fn json_bytes_response(
+    result: Result<Result<Vec<u8>, serde_json::Error>, tokio::task::JoinError>,
+    error_code: &'static str,
+    task_label: &'static str,
+) -> impl IntoResponse {
+    match result {
+        Ok(Ok(bytes)) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            bytes,
+        ),
+        Ok(Err(err)) => {
+            tracing::error!(error = %err, "{task_label} response serialization failed");
+            let body = serde_json::to_vec(&json!({ "ok": false, "error": error_code }))
+                .unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "sheets_eval_failed" })),
+                [(header::CONTENT_TYPE, "application/json")],
+                body,
+            )
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "{task_label} worker task failed");
+            let body = serde_json::to_vec(&json!({ "ok": false, "error": error_code }))
+                .unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CONTENT_TYPE, "application/json")],
+                body,
             )
         }
     }
+}
+
+async fn api_sheets_eval(Json(req): Json<SheetsEvalRequest>) -> impl IntoResponse {
+    let result = tokio::task::spawn_blocking(move || {
+        let body = eval_sheets_sync(req);
+        serde_json::to_vec(&body)
+    })
+    .await;
+    json_bytes_response(result, "sheets_eval_failed", "sheets evaluation")
 }
 
 // =============================================================================
@@ -639,29 +688,39 @@ fn notebook_source_string(src: &Value) -> String {
     }
 }
 
+struct NotebookDfsState<'a> {
+    visited: HashMap<&'a str, u8>,
+    order: Vec<String>,
+    cycle_detected: bool,
+    cycle_nodes: Vec<String>,
+    seen_cycle_nodes: HashSet<&'a str>,
+}
+
 /// Iterative heap-allocated post-order DFS over Roclet cell dependencies.
 /// Eliminates call-stack recursion so arbitrary-length acyclic `deps` chains
 /// cannot overflow the worker thread stack while preserving exact post-order
-/// emission and cycle reporting semantics.
+/// emission and deduplicated cycle reporting semantics in `O(V + E)` time.
 fn dfs_notebook<'a>(
     start_id: &'a str,
     by_id: &HashMap<&'a str, &'a NotebookCellInput>,
-    visited: &mut HashMap<String, u8>,
-    order: &mut Vec<String>,
-    cycle_detected: &mut bool,
-    cycle_nodes: &mut Vec<String>,
+    state: &mut NotebookDfsState<'a>,
 ) {
-    match visited.get(start_id).copied().unwrap_or(0) {
+    let Some((&start_key, _)) = by_id.get_key_value(start_id) else {
+        return;
+    };
+    match state.visited.get(start_key).copied().unwrap_or(0) {
         2 => return,
         1 => {
-            *cycle_detected = true;
-            cycle_nodes.push(start_id.to_owned());
+            state.cycle_detected = true;
+            if state.seen_cycle_nodes.insert(start_key) {
+                state.cycle_nodes.push(start_key.to_owned());
+            }
             return;
         }
         _ => {}
     }
-    visited.insert(start_id.to_owned(), 1);
-    let mut stack: Vec<(&'a str, usize)> = vec![(start_id, 0)];
+    state.visited.insert(start_key, 1);
+    let mut stack: Vec<(&'a str, usize)> = vec![(start_key, 0)];
 
     while let Some((node_id, dep_idx)) = stack.last_mut() {
         let node_id = *node_id;
@@ -672,190 +731,201 @@ fn dfs_notebook<'a>(
         if let Some(dep) = next_dep {
             *dep_idx += 1;
             if let Some((&dep_key, _)) = by_id.get_key_value(dep) {
-                match visited.get(dep_key).copied().unwrap_or(0) {
+                match state.visited.get(dep_key).copied().unwrap_or(0) {
                     2 => {}
                     1 => {
-                        *cycle_detected = true;
-                        cycle_nodes.push(dep_key.to_owned());
+                        state.cycle_detected = true;
+                        if state.seen_cycle_nodes.insert(dep_key) {
+                            state.cycle_nodes.push(dep_key.to_owned());
+                        }
                     }
                     _ => {
-                        visited.insert(dep_key.to_owned(), 1);
+                        state.visited.insert(dep_key, 1);
                         stack.push((dep_key, 0));
                     }
                 }
             }
         } else {
             stack.pop();
-            visited.insert(node_id.to_owned(), 2);
-            order.push(node_id.to_owned());
+            state.visited.insert(node_id, 2);
+            state.order.push(node_id.to_owned());
         }
     }
 }
 
-fn run_notebook_sync(req: &NotebookRunRequest) -> Value {
-    let mode = req.mode.as_deref().unwrap_or("ipynb");
-    let by_id: HashMap<&str, &NotebookCellInput> =
-        req.cells.iter().map(|c| (c.id.as_str(), c)).collect();
-    let mut visited = HashMap::new();
-    let mut order = Vec::new();
-    let mut cycle_detected = false;
-    let mut cycle_nodes = Vec::new();
-
-    if mode == "roclet" {
-        for c in &req.cells {
-            dfs_notebook(
-                &c.id,
-                &by_id,
-                &mut visited,
-                &mut order,
-                &mut cycle_detected,
-                &mut cycle_nodes,
-            );
-        }
-    } else {
-        for c in &req.cells {
-            order.push(c.id.clone());
-        }
+fn eval_notebook_cell(
+    cell: &NotebookCellInput,
+    env: &mut HashMap<String, f64>,
+    exec_counter: &mut u64,
+    ops: &mut usize,
+) -> Value {
+    let src = notebook_source_string(&cell.source);
+    if cell.cell_type != "code" {
+        return json!({
+            "id": cell.id,
+            "cell_type": cell.cell_type,
+            "source": src,
+            "deps": cell.deps
+        });
     }
-
-    let mut env: HashMap<String, f64> = HashMap::new();
-    let mut exec_counter = 0u64;
-    let mut executed: HashMap<String, Value> = HashMap::new();
-    let mut ops = 0usize;
-
-    for id in &order {
-        let Some(&cell) = by_id.get(id.as_str()) else {
-            continue;
+    *exec_counter += 1;
+    let diag_id = truncate_ident(&cell.id);
+    let scan_cost = src.len() / 64;
+    let outputs = if *ops >= MAX_EVAL_OPS
+        || (scan_cost > 0 && charge_ops(ops, scan_cost).is_err())
+    {
+        vec![json!({
+            "output_type": "error",
+            "ename": "EvalError",
+            "evalue": EVAL_BUDGET_EXCEEDED_ERR,
+            "traceback": [
+                "Traceback (most recent call last):",
+                format!("  Cell {diag_id}, line 1"),
+                format!("EvalError: {EVAL_BUDGET_EXCEEDED_ERR}")
+            ]
+        })]
+    } else if contains_sandbox_forbidden(&src) {
+        vec![json!({
+            "output_type": "error",
+            "ename": "SandboxError",
+            "evalue": "ambient filesystem/network access forbidden without capability grant",
+            "traceback": [
+                "Traceback (most recent call last):",
+                format!("  Cell {diag_id}"),
+                "SandboxError: ambient access forbidden"
+            ]
+        })]
+    } else {
+        let trimmed = src.trim();
+        let (assign_var, expr_str) = trimmed.split_once('=').map_or((None, trimmed), |(l, r)| {
+            let lhs = l.trim();
+            if !lhs.is_empty()
+                && lhs
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                (Some(lhs.to_owned()), r.trim())
+            } else {
+                (None, trimmed)
+            }
+        });
+        let mut parser = ExprParser::new(expr_str, ops);
+        let mut resolver = |var: &str, _depth: usize, _ops: &mut usize| {
+            env.get(var)
+                .copied()
+                .ok_or_else(|| format!("NameError: name '{}' is not defined", truncate_ident(var)))
         };
-        let src = notebook_source_string(&cell.source);
-        if cell.cell_type != "code" {
-            executed.insert(
-                id.clone(),
-                json!({
-                    "id": cell.id,
-                    "cell_type": cell.cell_type,
-                    "source": src,
-                    "deps": cell.deps
-                }),
-            );
-            continue;
-        }
-        exec_counter += 1;
-        let outputs = if contains_sandbox_forbidden(&src) {
-            vec![json!({
+        let eval_res = parser.parse_expr(&mut resolver);
+        match eval_res {
+            Ok(val) if val.is_finite() => {
+                if let Some(var_name) = assign_var {
+                    env.insert(var_name, val);
+                }
+                let plain = number_to_json(val).to_string();
+                vec![json!({
+                    "output_type": "execute_result",
+                    "execution_count": *exec_counter,
+                    "data": { "text/plain": plain },
+                    "metadata": {}
+                })]
+            }
+            Err(e) if e == "ZeroDivisionError" => vec![json!({
                 "output_type": "error",
-                "ename": "SandboxError",
-                "evalue": "ambient filesystem/network access forbidden without capability grant",
+                "ename": "ZeroDivisionError",
+                "evalue": "division by zero",
                 "traceback": [
                     "Traceback (most recent call last):",
-                    format!("  Cell {id}"),
-                    "SandboxError: ambient access forbidden"
+                    format!("  Cell {diag_id}, line 1"),
+                    "ZeroDivisionError: division by zero"
                 ]
-            })]
-        } else if ops >= MAX_EVAL_OPS {
-            vec![json!({
+            })],
+            Ok(_) => vec![json!({
+                "output_type": "error",
+                "ename": "ZeroDivisionError",
+                "evalue": "division by zero",
+                "traceback": [
+                    "Traceback (most recent call last):",
+                    format!("  Cell {diag_id}, line 1"),
+                    "ZeroDivisionError: division by zero"
+                ]
+            })],
+            Err(e) => vec![json!({
                 "output_type": "error",
                 "ename": "EvalError",
-                "evalue": EVAL_BUDGET_EXCEEDED_ERR,
+                "evalue": e,
                 "traceback": [
                     "Traceback (most recent call last):",
-                    format!("  Cell {id}, line 1"),
-                    format!("EvalError: {EVAL_BUDGET_EXCEEDED_ERR}")
+                    format!("  Cell {diag_id}, line 1"),
+                    format!("EvalError: {e}")
                 ]
-            })]
-        } else {
-            let trimmed = src.trim();
-            let (assign_var, expr_str) = trimmed.split_once('=').map_or((None, trimmed), |(l, r)| {
-                let lhs = l.trim();
-                if !lhs.is_empty()
-                    && lhs
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    (Some(lhs.to_owned()), r.trim())
-                } else {
-                    (None, trimmed)
-                }
-            });
-            let scan_cost = expr_str.len() / 64;
-            let eval_res = if scan_cost > 0 {
-                charge_ops(&mut ops, scan_cost)
-            } else {
-                Ok(())
-            }
-            .and_then(|()| {
-                let mut parser = ExprParser::new(expr_str, &mut ops);
-                let mut resolver = |var: &str, _depth: usize, _ops: &mut usize| {
-                    env.get(var)
-                        .copied()
-                        .ok_or_else(|| format!("NameError: name '{var}' is not defined"))
-                };
-                parser.parse_expr(&mut resolver)
-            });
-            match eval_res {
-                Ok(val) if val.is_finite() => {
-                    if let Some(var_name) = assign_var {
-                        env.insert(var_name, val);
-                    }
-                    let plain = number_to_json(val).to_string();
-                    vec![json!({
-                        "output_type": "execute_result",
-                        "execution_count": exec_counter,
-                        "data": { "text/plain": plain },
-                        "metadata": {}
-                    })]
-                }
-                Err(e) if e == "ZeroDivisionError" => vec![json!({
-                    "output_type": "error",
-                    "ename": "ZeroDivisionError",
-                    "evalue": "division by zero",
-                    "traceback": [
-                        "Traceback (most recent call last):",
-                        format!("  Cell {id}, line 1"),
-                        "ZeroDivisionError: division by zero"
-                    ]
-                })],
-                Ok(_) => vec![json!({
-                    "output_type": "error",
-                    "ename": "ZeroDivisionError",
-                    "evalue": "division by zero",
-                    "traceback": [
-                        "Traceback (most recent call last):",
-                        format!("  Cell {id}, line 1"),
-                        "ZeroDivisionError: division by zero"
-                    ]
-                })],
-                Err(e) => vec![json!({
-                    "output_type": "error",
-                    "ename": "EvalError",
-                    "evalue": e,
-                    "traceback": [
-                        "Traceback (most recent call last):",
-                        format!("  Cell {id}, line 1"),
-                        format!("EvalError: {e}")
-                    ]
-                })],
-            }
+            })],
+        }
+    };
+
+    json!({
+        "id": cell.id,
+        "cell_type": cell.cell_type,
+        "source": src,
+        "deps": cell.deps,
+        "execution_count": *exec_counter,
+        "outputs": outputs
+    })
+}
+
+fn run_notebook_sync(req: &NotebookRunRequest) -> Value {
+    let mode = req.mode.as_deref().unwrap_or("ipynb");
+    let mut env: HashMap<String, f64> = HashMap::new();
+    let mut exec_counter = 0u64;
+    let mut ops = 0usize;
+    let (order, cycle_detected, cycle_nodes, out_cells) = if mode == "roclet" {
+        let by_id: HashMap<&str, &NotebookCellInput> =
+            req.cells.iter().map(|c| (c.id.as_str(), c)).collect();
+        let mut dfs = NotebookDfsState {
+            visited: HashMap::with_capacity(by_id.len()),
+            order: Vec::with_capacity(by_id.len()),
+            cycle_detected: false,
+            cycle_nodes: Vec::new(),
+            seen_cycle_nodes: HashSet::new(),
         };
+        for c in &req.cells {
+            dfs_notebook(&c.id, &by_id, &mut dfs);
+        }
 
-        executed.insert(
-            id.clone(),
-            json!({
-                "id": cell.id,
-                "cell_type": cell.cell_type,
-                "source": src,
-                "deps": cell.deps,
-                "execution_count": exec_counter,
-                "outputs": outputs
-            }),
-        );
-    }
+        let mut executed: HashMap<&str, Value> = HashMap::with_capacity(dfs.order.len());
+        for id in &dfs.order {
+            let Some(&cell) = by_id.get(id.as_str()) else {
+                continue;
+            };
+            let cell_out = eval_notebook_cell(cell, &mut env, &mut exec_counter, &mut ops);
+            executed.insert(cell.id.as_str(), cell_out);
+        }
 
-    let out_cells: Vec<Value> = req
-        .cells
-        .iter()
-        .filter_map(|c| executed.get(&c.id).cloned())
-        .collect();
+        // Emit each unique cell ID at most once (moving out of `executed` so
+        // duplicate IDs in `req.cells` never amplify CPU, RAM, or exports).
+        let mut cells_vec = Vec::with_capacity(executed.len());
+        for c in &req.cells {
+            if let Some(val) = executed.remove(c.id.as_str()) {
+                cells_vec.push(val);
+            }
+        }
+        (dfs.order, dfs.cycle_detected, dfs.cycle_nodes, cells_vec)
+    } else {
+        // Sequential `ipynb` mode: execute and emit directly by position with
+        // no `by_id` aliasing or duplicate-ID fan-out.
+        let mut seq_order = Vec::with_capacity(req.cells.len());
+        let mut cells_vec = Vec::with_capacity(req.cells.len());
+        for cell in &req.cells {
+            seq_order.push(cell.id.clone());
+            cells_vec.push(eval_notebook_cell(
+                cell,
+                &mut env,
+                &mut exec_counter,
+                &mut ops,
+            ));
+        }
+        (seq_order, false, Vec::new(), cells_vec)
+    };
+
     let ipynb_export = serde_json::to_string(&json!({
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -899,16 +969,12 @@ fn run_notebook_sync(req: &NotebookRunRequest) -> Value {
 }
 
 async fn api_notebook_run(Json(req): Json<NotebookRunRequest>) -> impl IntoResponse {
-    match tokio::task::spawn_blocking(move || run_notebook_sync(&req)).await {
-        Ok(body) => (StatusCode::OK, Json(body)),
-        Err(err) => {
-            tracing::error!(error = %err, "notebook execution worker task failed");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "notebook_run_failed" })),
-            )
-        }
-    }
+    let result = tokio::task::spawn_blocking(move || {
+        let body = run_notebook_sync(&req);
+        serde_json::to_vec(&body)
+    })
+    .await;
+    json_bytes_response(result, "notebook_run_failed", "notebook execution")
 }
 
 
