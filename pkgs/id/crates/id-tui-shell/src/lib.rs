@@ -21,7 +21,9 @@
 //! pinning tests grow with them — the same progression the
 //! hardware shell (#10929) and the native shell (#10928) followed.
 
+pub mod app;
 pub mod default_view;
+pub mod form;
 #[allow(clippy::too_long_first_doc_paragraph)]
 pub mod frames;
 pub mod keys;
@@ -32,6 +34,7 @@ pub mod render;
 pub mod session;
 #[cfg(feature = "world-mux")]
 pub mod world_mux;
+pub mod term;
 
 /// Shell-contract name this client speaks (F13.1).
 pub const CONTRACT_NAME: &str = "id-shell";

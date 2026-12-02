@@ -42,6 +42,10 @@ jobs:
             opencode-mirror
           permission-contents: write
           permission-workflows: write
+          permission-actions: write
+          # plain_mirror.py reads and, if necessary, disables Actions on
+          # each passive mirror before pushing refs (#18165, #18167).
+          permission-administration: write
 
       - name: Create ephemeral backup root
         id: root

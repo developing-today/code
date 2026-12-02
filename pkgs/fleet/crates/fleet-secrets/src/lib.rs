@@ -11,10 +11,17 @@
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
 //!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   3. the **`op` CLI**, only where a vault is named
+//!   3. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
+//!      Where no vault is named but the seat is 1Password-provisioned
+//!      (a service-account token resolves locally), the vault is
+//!      discovered instead (#17140): a token that can see exactly
+//!      one vault names it, so 1Password stands as the backup path
+//!      behind the Bitwarden legs without per-seat vault config.
+//!      Zero or several visible vaults name nothing — the source
+//!      stays off rather than guessing a vault.
 //!
 //! Discipline, enforced by the types below:
 //!   * a resolved value lives in [`SecretValue`], whose `Debug` is
@@ -617,6 +624,13 @@ fn resolve_with_retry(
                 if is_initial_refresh_unavailable(&err) {
                     return Err(err);
                 }
+                // The session broker's own dead-upstream frame
+                // (#17223) likewise names a leg that cannot answer
+                // at all — no upstream is listening — so retrying
+                // this leg only delays the chain's next source.
+                if is_dead_upstream_unavailable(&err) {
+                    return Err(err);
+                }
                 let elapsed = started.elapsed();
                 if elapsed >= policy.budget {
                     return Err(err);
@@ -642,6 +656,29 @@ fn resolve_with_retry(
 fn is_initial_refresh_unavailable(error: &SecretError) -> bool {
     matches!(error, SecretError::Unavailable { source: "secrets-broker", detail, .. }
         if detail.contains("secrets not loaded yet"))
+}
+
+/// The session broker answering for a dead upstream (#17223,
+/// the #17165 remainder lane 0212-CW diagnosed): when the
+/// secrets broker behind it is not listening at all, the
+/// session broker's `handle_request` cannot pass any upstream
+/// answer through and instead returns its own frame — HTTP 502
+/// with body `{"error": "broker: <why>"}` — which
+/// `broker_error_detail` renders into the detail as
+/// `secrets-broker answered HTTP 502: broker: …`. That shape is
+/// the session broker speaking, never the secrets broker: an
+/// upstream-generated 502 (e.g. `{"error": "bad gateway"}` from
+/// a live but failing secrets broker) passes through without
+/// the `broker:` prefix and stays retryable, because a live
+/// upstream mid-restart is exactly what the budget rides out.
+/// A dead upstream, by contrast, will not revive inside this
+/// leg's budget on its own — the 2026-11-30 wedge burned the
+/// full 120 s here before the `bws` fallback served the value —
+/// so fail over at once and let the chain's failure pacing
+/// govern re-probes.
+fn is_dead_upstream_unavailable(error: &SecretError) -> bool {
+    matches!(error, SecretError::Unavailable { source: "secrets-broker", detail, .. }
+        if detail.contains("answered HTTP 502: broker:"))
 }
 
 /// The ordered chain: broker protocol first, `bws` fallback (§1).
@@ -680,9 +717,10 @@ impl Resolver {
     /// broker there. On the sandbox the probe selects TCP, no
     /// direct source is inserted, and the broker leg is the
     /// historical broker-protocol shape. Behind the broker leg come
-    /// the `bws` fallback and, where a vault is named (env
-    /// `FLEET_OP_VAULT` or `[secrets] op_vault`, #14151), the
-    /// client-side op source.
+    /// the `bws` fallback and the client-side op source: where a
+    /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
+    /// #14151) that vault, and on a 1Password-provisioned seat with
+    /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
@@ -698,12 +736,17 @@ impl Resolver {
             sources.push(Box::new(direct));
             broker_retry = RetryPolicy::NONE;
         }
+        // The Cloudflare door (#17181): local broker → Cloudflare
+        // door → laptop broker, when its token file is configured.
+        if let Some(door) = CloudflareDoorSource::from_config(config) {
+            sources.push(Box::new(door));
+        }
         sources.push(Box::new(
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
         ));
         sources.push(Box::new(BwsSource::new()));
-        if let Some(op) = OpSource::from_config(config) {
+        if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
         Resolver::new(sources)
@@ -750,6 +793,9 @@ impl Resolver {
                     broker_legs.push(Box::new(direct));
                     first_owns_budget = RetryPolicy::NONE;
                 }
+                if let Some(door) = CloudflareDoorSource::from_config(config) {
+                    broker_legs.push(Box::new(door));
+                }
                 broker_legs.push(Box::new(
                     BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                         .with_retry_policy(first_owns_budget),
@@ -757,6 +803,9 @@ impl Resolver {
             }
             CacheBypass::Upstream | CacheBypass::NoCache => {
                 if bypass == CacheBypass::Upstream {
+                    if let Some(door) = CloudflareDoorSource::from_config(config) {
+                        broker_legs.push(Box::new(door));
+                    }
                     broker_legs.push(Box::new(
                         BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                             .with_retry_policy(session_retry),
@@ -768,7 +817,7 @@ impl Resolver {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
                 sources.push(Box::new(BwsSource::new()));
-                if let Some(op) = OpSource::from_config(config) {
+                if let Some(op) = OpSource::from_config_or_discovery(config) {
                     sources.push(Box::new(op));
                 }
                 Resolver::new(sources)
@@ -1581,6 +1630,168 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
+/// Per-attempt ceiling on a single Cloudflare-door exchange
+/// (connect + write + read). The door leg is a fast cache leg
+/// ahead of the laptop broker leg: a dead door must fail over in
+/// seconds, never wedge the chain — the same discipline as
+/// [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Source: the Cloudflare secrets door (#17181; the door itself
+/// is #17180, a slice of #17141). An HTTPS `GET
+/// <door>/v1/secrets/lookup?name=<name>` against the fleet-hosted
+/// Worker, authenticated with the door-scoped service token read
+/// from the token file `[secrets] cloudflare_door_token_file`
+/// names — fleet reads that file itself (the door has no broker
+/// to read it for us) and holds the value in memory only, for the
+/// one request. The door answers from its Cloudflare-side store
+/// and names its route in the answer (`cloudflare-secrets-door`,
+/// #17180), which is the name this source reports.
+///
+/// Chain position (Drew's 2026-11-30 order: local broker →
+/// Cloudflare door → laptop broker): in
+/// [`Resolver::default_chain`] the door sits after the local
+/// direct broker leg and before the session-broker (laptop) leg
+/// and the stores. A door `found:false` is a fall-through, not a
+/// definitive answer — the Cloudflare store is a synced copy and
+/// the sync may lag — so it surfaces as [`SecretError::NotFound`]
+/// and the chain moves on to the laptop leg, exactly as it does
+/// for a broker 404. The leg joins the chain only when its token
+/// file is configured ([`CloudflareDoorSource::from_config`]);
+/// an unconfigured seat's chain is byte-for-byte the historical
+/// one.
+pub struct CloudflareDoorSource {
+    /// The door's base URL (no trailing slash).
+    pub base_url: String,
+    /// Path of the door-scoped service-token file. Read per
+    /// resolve; never logged, never persisted by this crate.
+    pub token_file: PathBuf,
+    agent: ureq::Agent,
+}
+
+impl CloudflareDoorSource {
+    pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        // Platform root store, not webpki-roots alone, for the
+        // same reason as fleet-queue's HTTPS legs (#13122): a seat
+        // behind a TLS-intercepting egress proxy presents the
+        // proxy's CA, which only the platform store carries.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(DOOR_ATTEMPT_TIMEOUT))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build()
+            .into();
+        CloudflareDoorSource {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token_file,
+            agent,
+        }
+    }
+
+    /// The door source for a resolved fleet config, when the
+    /// operator configured the door leg (`[secrets]
+    /// cloudflare_door_token_file`). The base URL is `[secrets]
+    /// cloudflare_door_url` or the compiled-in fleet-hosted
+    /// Worker URL.
+    pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
+        let token_file = config.secrets_cloudflare_door_token_file()?;
+        Some(CloudflareDoorSource::new(
+            config.secrets_cloudflare_door_url(),
+            token_file,
+        ))
+    }
+
+    fn lookup(&self, name: &str) -> Result<SecretValue, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "cloudflare-secrets-door",
+            name: name.to_string(),
+            detail,
+        };
+        let token = std::fs::read_to_string(&self.token_file)
+            .map_err(|e| unavailable(format!("door token file unreadable: {}", e.kind())))?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(unavailable("door token file is empty".to_string()));
+        }
+        let url = format!(
+            "{}/v1/secrets/lookup?name={}",
+            self.base_url,
+            percent_encode_query_value(name)
+        );
+        let mut response = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(|e| unavailable(format!("cloudflare door unreachable: {e}")))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(unavailable(format!(
+                "cloudflare door answered HTTP {status}"
+            )));
+        }
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unavailable(format!("cloudflare door read failed: {e}")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| unavailable("cloudflare door answered invalid JSON".to_string()))?;
+        match parsed.get("found").and_then(serde_json::Value::as_bool) {
+            Some(true) => {
+                let value = parsed
+                    .get("value")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        unavailable("cloudflare door answered found without a value".to_string())
+                    })?;
+                Ok(SecretValue::from_resolved(value.to_string()))
+            }
+            // Absence in the Cloudflare store is not definitive
+            // (the sync may lag): NotFound, and the chain falls
+            // through to the laptop leg.
+            Some(false) => Err(SecretError::NotFound {
+                source: "cloudflare-secrets-door",
+                name: name.to_string(),
+            }),
+            None => Err(unavailable(
+                "cloudflare door answer carried no found flag".to_string(),
+            )),
+        }
+    }
+}
+
+impl SecretSource for CloudflareDoorSource {
+    fn source_name(&self) -> &'static str {
+        "cloudflare-secrets-door"
+    }
+
+    fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        self.lookup(name)
+    }
+}
+
+/// Percent-encode a query value: RFC 3986 unreserved bytes pass
+/// through, everything else is `%XX`. Secret names are already
+/// validated to a narrow alphabet before any source sees them;
+/// this keeps the door's query string honest for the rest.
+fn percent_encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 /// Source 2: the `bws` CLI fallback — `bws secret list` to find the
 /// id for a name, then `bws secret get <id>`, exactly the shape the
 /// secrets broker's own cache refresh uses.
@@ -1812,6 +2023,22 @@ impl BwsStore {
     /// Store `value` under `name`, replacing any existing secret of
     /// that name in the project. Errors are value-free.
     pub fn store(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, None)
+    }
+
+    /// Store with a note stamped on the secret at write time
+    /// (#17143): the dual-write `put` carries its sync metadata
+    /// (counterpart name, kind, last-hash anchor) in the note, so the
+    /// stamp is written atomically with the value instead of by a
+    /// later pass that could be skipped. The note is verified on the
+    /// read-back exactly like the value; a mismatch is a loud
+    /// failure. Errors are value-free (the note carries no value —
+    /// only names and a truncated hash anchor).
+    pub fn store_with_note(&self, name: &str, value: &str, note: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, Some(note))
+    }
+
+    fn store_inner(&self, name: &str, value: &str, note: Option<&str>) -> Result<(), SecretError> {
         validate_name(name)?;
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "bws",
@@ -1833,20 +2060,14 @@ impl BwsStore {
         // Options first, then `--`, then the positionals: a value
         // starting with '-' must never be parsed as a flag (bws's
         // parser echoes the offending value in its error otherwise).
+        let mut create_args: Vec<&str> = vec!["secret", "create", "-o", "json"];
+        if let Some(note) = note {
+            create_args.push("--note");
+            create_args.push(note);
+        }
+        create_args.extend(["--", name, value, &self.project_id]);
         self.runner
-            .run(
-                "bws",
-                &[
-                    "secret",
-                    "create",
-                    "-o",
-                    "json",
-                    "--",
-                    name,
-                    value,
-                    &self.project_id,
-                ],
-            )
+            .run("bws", &create_args)
             .map_err(|d| unavailable(format!("bws secret create: {d}")))?;
         // Verify by reading the name back; the comparison happens in
         // memory and the value is never printed either way.
@@ -1874,258 +2095,197 @@ impl BwsStore {
                 "bws secret create: the value read back does not match what was stored".to_string(),
             ));
         }
+        if let Some(note) = note {
+            let stamped = got.get("note").and_then(|n| n.as_str());
+            if stamped != Some(note) {
+                return Err(unavailable(
+                    "bws secret create: the note read back does not match the stamp written"
+                        .to_string(),
+                ));
+            }
+        }
         Ok(())
     }
 }
 
-/// The 1Password service-account token for an `op` child,
-/// resolved from an env value and a home dir: the env value when
-/// non-empty, else the on-disk token files (the seat's
-/// `.config/op/service-account-token`, then
-/// `.config/1password/service-account-token`). This is the `op`
-/// analogue of the broker-mirroring [`bws_token_from`] lookup, so
-/// the op leg works for non-interactive callers without a shell
-/// wrapper pre-loading the variable (#14151). The token is
-/// returned trimmed; empty files and an empty env value count as
-/// absent. Fleet never fetches this token from a vault itself: a
-/// seat that keeps it in Bitwarden loads it into one of these
-/// places (env or file) once, outside this crate.
-fn op_token_from(env_value: Option<&str>, home: &Path) -> Option<String> {
-    if let Some(t) = env_value {
-        if !t.trim().is_empty() {
-            return Some(t.trim().to_string());
-        }
-    }
-    for rel in [
-        ".config/op/service-account-token",
-        ".config/1password/service-account-token",
-    ] {
-        if let Ok(t) = std::fs::read_to_string(home.join(rel)) {
-            if !t.trim().is_empty() {
-                return Some(t.trim().to_string());
-            }
-        }
-    }
-    None
+pub mod model;
+mod op;
+pub mod provider;
+pub mod reconcile;
+
+pub use op::{OpSource, OpStore, OpTokenRunner};
+
+#[cfg(test)]
+use op::op_token_from;
+
+/// One side of a dual-write `put` (#17143): a store the verb can
+/// write a value plus its sync stamp to in one call. `store_kind`
+/// is the name reports and stamps use for the store — reports name
+/// stores, never values.
+pub trait SecretStore {
+    /// "bitwarden" or "1password": the name stamps and reports use.
+    fn store_kind(&self) -> &'static str;
+    /// Store `value` under `name` with `stamp` as the write-time
+    /// sync metadata, or without metadata when `stamp` is None.
+    fn write_secret(&self, name: &str, value: &str, stamp: Option<&str>)
+    -> Result<(), SecretError>;
 }
 
-/// The ambient lookup: this process's env + the fleet home dir.
-fn op_service_account_token() -> Option<String> {
-    op_token_from(
-        std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok().as_deref(),
-        &fleet_config::Config::home_dir(),
+impl SecretStore for BwsStore {
+    fn store_kind(&self) -> &'static str {
+        "bitwarden"
+    }
+
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
+        }
+    }
+}
+
+impl SecretStore for OpStore {
+    fn store_kind(&self) -> &'static str {
+        "1password"
+    }
+
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
+        }
+    }
+}
+
+/// The stamp format version stamped by dual-write puts (#17143).
+pub const SYNC_STAMP_VERSION: &str = "fleet-sync/1";
+
+/// How much of the value's SHA-256 hex a stamp carries as its
+/// last-hash anchor: 128 bits — enough that two different values
+/// sharing an anchor is not a practical event, short enough to keep
+/// notes and logs tidy. Anchors are compared, never reversed; the
+/// stamp lives inside the store, next to the value itself, so it
+/// grants no access the store does not already grant.
+const VALUE_ANCHOR_HEX: usize = 32;
+
+/// The last-hash anchor of a value: the first [`VALUE_ANCHOR_HEX`]
+/// hex chars of its SHA-256. Deterministic, so the primary's stamp,
+/// the mirror's stamp and a pending record for the same write all
+/// carry the same anchor — that equality is the reconcile's proof
+/// that both sides hold the same write.
+pub fn value_anchor(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(value.as_bytes());
+    let mut anchor = String::with_capacity(VALUE_ANCHOR_HEX);
+    for byte in digest.iter().take(VALUE_ANCHOR_HEX / 2) {
+        anchor.push_str(&format!("{byte:02x}"));
+    }
+    anchor
+}
+
+/// The sync metadata a dual-write put stamps on one side at write
+/// time (#17143): the counterpart store and name, the kind, and the
+/// value's last-hash anchor. Identical on both sides of one write
+/// except for the counterpart, which names the *other* store.
+pub fn sync_stamp(counterpart_store: &str, counterpart_name: &str, value: &str) -> String {
+    format!(
+        "{} counterpart={}:{} kind=secret hash={}",
+        SYNC_STAMP_VERSION,
+        counterpart_store,
+        counterpart_name,
+        value_anchor(value)
     )
 }
 
-/// A [`CommandRunner`] that hands the child the resolved 1Password
-/// service-account token explicitly, mirroring [`BwsTokenRunner`]
-/// (including its bounded subprocess wait, #14040). Before this
-/// runner existed, the op leg inherited the ambient environment
-/// only, so non-interactive callers without a shell wrapper
-/// pre-loading `OP_SERVICE_ACCOUNT_TOKEN` failed every op read.
-/// The runner always controls the variable: set from the resolved
-/// token, or removed when no token resolves.
-pub struct OpTokenRunner {
-    token: Option<String>,
-    timeout: Duration,
+/// The name of the name-only record a one-sided put leaves in the
+/// store that landed (#17143): the reconcile lists these names,
+/// closes each by completing the missing side, and deletes the
+/// record. The record's value is a stamp (names + anchor only) —
+/// never the secret's value.
+pub fn pending_record_name(name: &str) -> String {
+    format!("fleet-sync.pending.{name}")
 }
 
-impl OpTokenRunner {
-    pub fn from_environment() -> OpTokenRunner {
-        OpTokenRunner {
-            token: op_service_account_token(),
-            timeout: SUBPROCESS_ATTEMPT_TIMEOUT,
-        }
-    }
+/// The outcome of a dual-write put (#17143). A put is never
+/// reported as both-sided unless both stores landed; a one-sided
+/// outcome names the store that failed and records whether the
+/// name-only pending record the reconcile closes was left in the
+/// store that landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PutReport {
+    /// Store kinds that landed, in write order (primary first).
+    pub landed: Vec<&'static str>,
+    /// The mirror store kind and its value-free failure detail,
+    /// when the mirror write failed after the primary landed.
+    pub failed: Option<(&'static str, String)>,
+    /// Whether the pending record was left in the primary:
+    /// Some(Ok) written, Some(Err) attempted and failed (detail is
+    /// value-free), None when no record was needed (both landed).
+    pub pending_record: Option<Result<(), String>>,
+}
 
-    pub fn with_token(token: Option<String>) -> OpTokenRunner {
-        OpTokenRunner {
-            token,
-            timeout: SUBPROCESS_ATTEMPT_TIMEOUT,
-        }
-    }
-
-    /// The same runner with a caller-chosen subprocess ceiling --
-    /// the shape tests use to prove a never-exiting child fails
-    /// within the bound without waiting out the production one.
-    pub fn with_timeout(mut self, timeout: Duration) -> OpTokenRunner {
-        self.timeout = timeout;
-        self
+impl PutReport {
+    /// True only when both stores landed.
+    pub fn both_landed(&self) -> bool {
+        self.failed.is_none() && self.landed.len() == 2
     }
 }
 
-impl CommandRunner for OpTokenRunner {
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
-        match &self.token {
-            Some(token) => {
-                cmd.env("OP_SERVICE_ACCOUNT_TOKEN", token);
-            }
-            None => {
-                cmd.env_remove("OP_SERVICE_ACCOUNT_TOKEN");
-            }
-        }
-        let out = run_command_bounded(&mut cmd, self.timeout)?;
-        if !out.status.success() {
-            return Err(format!("exit status {}", out.status));
-        }
-        String::from_utf8(out.stdout).map_err(|_| "output not utf8".to_string())
-    }
-}
-
-/// Source 3, opt-in: the 1Password CLI. One read per name:
-/// `op read --no-newline op://<vault>/<name>/<field>`, so the item
-/// title in the vault is the fleet secret name. It joins the default
-/// chain only where a vault is named, so a seat without 1Password
-/// keeps the historical chain exactly.
+/// The dual-write put (#13948 S5, #17143): write the primary store
+/// first — that write is the commit point (design §5) — then the
+/// mirror, each stamped at write time with the sync metadata
+/// naming the other side as its counterpart.
 ///
-/// Every `op` failure is `Unavailable`, never `NotFound`: the CLI
-/// exits non-zero the same way for a missing item, a locked vault
-/// and a signed-out session, and this crate does not read a child's
-/// stderr (it could quote vault material) — so absence cannot be
-/// told apart from a broken read here.
-pub struct OpSource {
-    vault: String,
-    field: String,
-    runner: Box<dyn CommandRunner>,
-}
-
-impl OpSource {
-    /// Names the vault; setting it is what turns the source on.
-    pub const VAULT_ENV: &'static str = "FLEET_OP_VAULT";
-    /// Names the item field that holds the value.
-    pub const FIELD_ENV: &'static str = "FLEET_OP_FIELD";
-    /// 1Password's own default field for an API-credential item.
-    pub const DEFAULT_FIELD: &'static str = "credential";
-
-    /// The source for a vault and an optional field, or None where
-    /// no usable vault is named. A vault or field that could not be
-    /// one path segment of a secret reference turns the source off
-    /// rather than reading from somewhere unintended.
-    pub fn from_values(
-        vault: Option<&str>,
-        field: Option<&str>,
-        runner: Box<dyn CommandRunner>,
-    ) -> Option<OpSource> {
-        let vault = vault.map(str::trim).filter(|v| Self::is_segment(v))?;
-        let field = match field.map(str::trim).filter(|f| !f.is_empty()) {
-            Some(f) if Self::is_segment(f) => f,
-            Some(_) => return None,
-            None => Self::DEFAULT_FIELD,
-        };
-        Some(OpSource {
-            vault: vault.to_string(),
-            field: field.to_string(),
-            runner,
-        })
-    }
-
-    pub fn from_environment() -> Option<OpSource> {
-        let vault = std::env::var(Self::VAULT_ENV).ok();
-        let field = std::env::var(Self::FIELD_ENV).ok();
-        Self::from_values(
-            vault.as_deref(),
-            field.as_deref(),
-            Box::new(OpTokenRunner::from_environment()),
-        )
-    }
-
-    /// The source for a resolved fleet config (#14151): `[secrets]
-    /// op_vault` / `op_field` name the vault, with `FLEET_OP_VAULT` /
-    /// `FLEET_OP_FIELD` beating the file when both are set. The
-    /// credential is the same self-loaded service-account token as
-    /// [`OpSource::from_environment`].
-    pub fn from_config(config: &fleet_config::Config) -> Option<OpSource> {
-        let env_vault = std::env::var(Self::VAULT_ENV)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-        let env_field = std::env::var(Self::FIELD_ENV)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-        let vault = env_vault.or_else(|| config.secrets_op_vault());
-        let field = env_field.or_else(|| config.secrets_op_field());
-        Self::from_values(
-            vault.as_deref(),
-            field.as_deref(),
-            Box::new(OpTokenRunner::from_environment()),
-        )
-    }
-
-    fn is_segment(s: &str) -> bool {
-        !s.is_empty()
-            && !s
-                .chars()
-                .any(|c| c == '/' || c == '?' || c == '#' || c.is_control())
-    }
-
-    /// The secret reference `op read` is given for a name.
-    pub fn reference(&self, name: &str) -> String {
-        format!("op://{}/{}/{}", self.vault, name, self.field)
-    }
-
-    /// The vault this source reads from.
-    pub fn vault(&self) -> &str {
-        &self.vault
-    }
-
-    /// The names in the vault (#10358 D8, S3): one
-    /// `op item list --vault <v> --format json` call, titles only —
-    /// no item values are ever requested. A reply that is not a JSON
-    /// array of objects with string `title`s is a source failure,
-    /// never a confident empty listing.
-    pub fn list_names(&self) -> Result<Vec<String>, SecretError> {
-        let unavailable = |detail: String| SecretError::Unavailable {
-            source: "op",
-            name: LIST_PSEUDO_NAME.to_string(),
-            detail,
-        };
-        let raw = self
-            .runner
-            .run(
-                "op",
-                &["item", "list", "--vault", &self.vault, "--format", "json"],
-            )
-            .map_err(|d| unavailable(format!("op item list: {d}")))?;
-        let parsed: serde_json::Value = serde_json::from_str(&raw)
-            .map_err(|_| unavailable("op item list: output is not JSON".to_string()))?;
-        let items = parsed
-            .as_array()
-            .ok_or_else(|| unavailable("op item list: output is not a JSON array".to_string()))?;
-        let mut names = Vec::with_capacity(items.len());
-        for item in items {
-            let title = item.get("title").and_then(|t| t.as_str()).ok_or_else(|| {
-                unavailable("op item list: an item has no string \"title\"".to_string())
-            })?;
-            names.push(title.to_string());
+/// Partial-failure semantics: a primary failure lands nothing and
+/// is returned as the error (there is no one-sided state to
+/// record). A mirror failure after the primary landed is reported
+/// in the returned [`PutReport`] — the failed store named, never
+/// claimed — and a name-only pending record is left in the primary
+/// for the reconcile to close. The mirror is never written when
+/// the primary failed: sync direction is primary → mirror, never
+/// ambiguous (design §6).
+pub fn dual_put(
+    primary: &dyn SecretStore,
+    mirror: &dyn SecretStore,
+    name: &str,
+    value: &str,
+) -> Result<PutReport, SecretError> {
+    validate_name(name)?;
+    let primary_stamp = sync_stamp(mirror.store_kind(), name, value);
+    primary.write_secret(name, value, Some(&primary_stamp))?;
+    let mirror_stamp = sync_stamp(primary.store_kind(), name, value);
+    match mirror.write_secret(name, value, Some(&mirror_stamp)) {
+        Ok(()) => Ok(PutReport {
+            landed: vec![primary.store_kind(), mirror.store_kind()],
+            failed: None,
+            pending_record: None,
+        }),
+        Err(e) => {
+            let record_value = format!(
+                "{} state=pending",
+                sync_stamp(mirror.store_kind(), name, value)
+            );
+            let pending_record = Some(
+                primary
+                    .write_secret(&pending_record_name(name), &record_value, None)
+                    .map_err(|pe| pe.to_string()),
+            );
+            Ok(PutReport {
+                landed: vec![primary.store_kind()],
+                failed: Some((mirror.store_kind(), e.to_string())),
+                pending_record,
+            })
         }
-        Ok(names)
-    }
-}
-
-impl SecretSource for OpSource {
-    fn source_name(&self) -> &'static str {
-        "op"
-    }
-
-    fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
-        validate_name(name)?;
-        let unavailable = |detail: String| SecretError::Unavailable {
-            source: "op",
-            name: name.to_string(),
-            detail,
-        };
-        let reference = self.reference(name);
-        let value = self
-            .runner
-            .run("op", &["read", "--no-newline", &reference])
-            .map_err(|d| unavailable(format!("op read: {d}")))?;
-        if value.is_empty() {
-            return Err(unavailable("op read: empty value".to_string()));
-        }
-        Ok(SecretValue(value))
     }
 }
 
@@ -2479,6 +2639,84 @@ mod tests {
         }
     }
 
+    /// A runner that answers `op vault list` with a fixed body (or
+    /// an error) and records its calls.
+    struct FakeVaultList {
+        calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        body: Result<String, String>,
+    }
+
+    impl CommandRunner for FakeVaultList {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            self.body.clone()
+        }
+    }
+
+    fn vault_list_runner(
+        body: Result<String, String>,
+    ) -> (
+        Box<dyn CommandRunner>,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Box::new(FakeVaultList {
+                calls: calls.clone(),
+                body,
+            }),
+            calls,
+        )
+    }
+
+    #[test]
+    fn op_discovery_names_the_single_visible_vault() {
+        // Oracle (#17140 acceptance 1, chain side): a provisioned
+        // seat with no vault named still gets the op backup leg when
+        // its token sees exactly one vault.
+        let (runner, calls) = vault_list_runner(Ok(
+            serde_json::json!([{"id": "v1", "name": "fleet-backup"}]).to_string(),
+        ));
+        let source = OpSource::discover(runner, None).unwrap();
+        assert_eq!(source.vault(), "fleet-backup");
+        assert_eq!(
+            source.reference("some-name"),
+            "op://fleet-backup/some-name/credential"
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0], ["vault", "list", "--format", "json"]);
+    }
+
+    #[test]
+    fn op_discovery_stays_off_when_the_vault_is_not_unique() {
+        // Zero visible vaults: 1Password is not this seat's backup.
+        let (runner, _) = vault_list_runner(Ok("[]".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        // Several visible vaults: never guess — the vault must be
+        // named explicitly.
+        let (runner, _) = vault_list_runner(Ok(
+            serde_json::json!([{"name": "a"}, {"name": "b"}]).to_string()
+        ));
+        assert!(OpSource::discover(runner, None).is_none());
+    }
+
+    #[test]
+    fn op_discovery_stays_off_on_a_broken_op() {
+        // A failing CLI, non-JSON output, and an entry with no
+        // string name all leave the chain without an op leg rather
+        // than erroring chain construction.
+        let (runner, _) = vault_list_runner(Err("exit status 1".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) = vault_list_runner(Ok("not json".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) = vault_list_runner(Ok(serde_json::json!([{"id": "v1"}]).to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+    }
+
     #[test]
     fn op_source_lists_titles_from_its_vault() {
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2544,6 +2782,160 @@ mod tests {
             vault: Some("vault-a".to_string()),
         };
         assert_eq!(names(&Resolver::chain_for(&config, &op)), ["op"]);
+    }
+
+    /// A one-shot HTTP server on 127.0.0.1 for the door tests:
+    /// captures the raw request, answers with the given status and
+    /// body, then exits. Returns the base URL and a receiver for
+    /// the captured request text.
+    fn door_test_server(
+        status: u16,
+        body: &'static str,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let reason = if status == 200 { "OK" } else { "Forbidden" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn door_token_file(contents: &str) -> PathBuf {
+        // Unique per call: parallel door tests must never share
+        // a token path — a reader could catch another test's
+        // truncate-then-write window and see an empty file.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-secrets-door-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("door-token");
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn door_resolves_found_value_and_sends_the_bearer_token() {
+        // Oracle (#17181 acceptance): a configured door leg
+        // resolves by name over HTTPS with the door-scoped token,
+        // and the answer is the door's value.
+        let (base, rx) = door_test_server(
+            200,
+            "{\"name\":\"some.name\",\"found\":true,\"route\":\"cloudflare-secrets-door\",\"value\":\"door-value\"}",
+        );
+        let source = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        let value = source.resolve("some.name").unwrap();
+        assert_eq!(value.expose(), "door-value");
+        let request = rx.recv().unwrap();
+        assert!(
+            request.starts_with("GET /v1/secrets/lookup?name=some.name "),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: Bearer door-token-test"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn door_found_false_falls_through_to_the_next_source() {
+        // Oracle (#17181 design): absence in the Cloudflare store
+        // is not definitive — the chain continues to the next leg.
+        let (base, _rx) = door_test_server(
+            200,
+            "{\"name\":\"gone\",\"found\":false,\"route\":\"cloudflare-secrets-door\"}",
+        );
+        let door = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        match door.resolve("gone") {
+            Err(SecretError::NotFound { source, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door")
+            }
+            other => panic!("expected door NotFound, got {other:?}"),
+        }
+        struct NextLeg;
+        impl SecretSource for NextLeg {
+            fn source_name(&self) -> &'static str {
+                "next-leg"
+            }
+            fn resolve(&self, _name: &str) -> Result<SecretValue, SecretError> {
+                Ok(SecretValue::from_resolved("next-value".to_string()))
+            }
+        }
+        let resolver = Resolver::new(vec![Box::new(door), Box::new(NextLeg)]);
+        assert_eq!(resolver.resolve("gone").unwrap().expose(), "next-value");
+    }
+
+    #[test]
+    fn door_refusal_is_unavailable_never_a_value() {
+        // Oracle (#17180 token scoping, client side): a refused
+        // token (403) is an Unavailable naming the status — the
+        // chain moves on; no value is ever fabricated.
+        let (base, _rx) = door_test_server(403, "{\"error\":\"service_token_route_scope\"}");
+        let door = CloudflareDoorSource::new(base, door_token_file("wrong-scope-token\n"));
+        match door.resolve("some.name") {
+            Err(SecretError::Unavailable { source, detail, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door");
+                assert!(detail.contains("HTTP 403"), "{detail}");
+            }
+            other => panic!("expected door Unavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn door_leg_sits_between_local_and_laptop_broker_legs() {
+        // Oracle (#17181 chain order, Drew 2026-11-30): local
+        // broker → Cloudflare door → laptop broker → stores. The
+        // door joins only when its token file is configured, and
+        // the cache bypass treats it as a broker leg (Upstream
+        // keeps it, NoCache drops it).
+        let mut config = fleet_config::Config::default();
+        // Unconfigured: the historical chain, no door.
+        assert!(
+            !Resolver::default_chain(&config)
+                .source_names()
+                .contains(&"cloudflare-secrets-door")
+        );
+        config.secrets.cloudflare_door_token_file = Some("door/token".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let door_at = names
+            .iter()
+            .position(|n| *n == "cloudflare-secrets-door")
+            .expect("door leg present");
+        // The session-broker (laptop) leg follows the door.
+        assert_eq!(names[door_at + 1], "secrets-broker", "{names:?}");
+        // At most the one local direct leg precedes it.
+        assert!(
+            names[..door_at].iter().all(|n| *n == "secrets-broker"),
+            "{names:?}"
+        );
+        let auto = StoreSelection::auto();
+        let upstream =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::Upstream).source_names();
+        assert!(
+            upstream.contains(&"cloudflare-secrets-door"),
+            "{upstream:?}"
+        );
+        let no_cache =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::NoCache).source_names();
+        assert!(
+            !no_cache.contains(&"cloudflare-secrets-door"),
+            "{no_cache:?}"
+        );
     }
 
     #[test]
@@ -3632,6 +4024,53 @@ mod tests {
     }
 
     #[test]
+    fn broker_dead_upstream_frame_returns_within_client_bound() {
+        // Oracle (#17223): the session broker's own dead-upstream
+        // frame — the production shape fleet-proxy's
+        // `handle_request` emits when no upstream answers — must
+        // not consume the restart retry budget before the
+        // resolver tries its next source. Exactly one request
+        // reaches the fake session broker.
+        let (source, handle, dir) = scripted_broker_replies(vec![(
+            502,
+            serde_json::json!({"error": "broker: connect to 127.0.0.1:4800: connection refused"}),
+        )]);
+        let started = Instant::now();
+        let result = source.resolve("wanted.name");
+        assert!(
+            matches!(result, Err(SecretError::Unavailable { .. })),
+            "got {result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            handle.join().unwrap(),
+            1,
+            "one prompt request reaches the broker"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dead_upstream_unavailable_fails_over_without_spending_restart_budget() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let out = resolve_with_retry(&test_retry_policy(), || {
+            calls.set(calls.get() + 1);
+            Err(SecretError::Unavailable {
+                source: "secrets-broker",
+                name: "x".to_string(),
+                detail: "secrets-broker answered HTTP 502: broker: connect to 127.0.0.1:4800: connection refused".to_string(),
+            })
+        });
+        assert!(matches!(out, Err(SecretError::Unavailable { .. })));
+        assert_eq!(
+            calls.get(),
+            1,
+            "dead-upstream frame should fall through immediately"
+        );
+    }
+
+    #[test]
     fn broker_retries_unavailable_statuses_then_resolves() {
         // The 2026-11-15 shape: while the broker and its tunnel
         // restart, the leg answers 503 (cache not loaded) and 502
@@ -4154,5 +4593,326 @@ mod tests {
                 None => std::env::remove_var("FLEET_OP_FIELD"),
             }
         }
+    }
+
+    // ---- OpStore + dual-write put (#17143) ----
+
+    /// An in-memory `op` for the store tests: items keyed by title,
+    /// every call recorded so the argv shape itself is assertable.
+    struct FakeOp {
+        items: std::cell::RefCell<Vec<(String, String, String)>>, // (id, title, value)
+        calls: std::cell::RefCell<Vec<Vec<String>>>,
+        fail_write: bool,
+    }
+
+    impl FakeOp {
+        fn new(items: Vec<(&str, &str, &str)>) -> FakeOp {
+            FakeOp {
+                items: std::cell::RefCell::new(
+                    items
+                        .into_iter()
+                        .map(|(i, t, v)| (i.to_string(), t.to_string(), v.to_string()))
+                        .collect(),
+                ),
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_write: false,
+            }
+        }
+        fn value_of(&self, title: &str) -> Option<String> {
+            self.items
+                .borrow()
+                .iter()
+                .find(|(_, t, _)| t == title)
+                .map(|(_, _, v)| v.clone())
+        }
+    }
+
+    impl CommandRunner for FakeOp {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            match args {
+                ["item", "list", "--vault", _, "--format", "json"] => {
+                    let items: Vec<serde_json::Value> = self
+                        .items
+                        .borrow()
+                        .iter()
+                        .map(|(id, title, _)| serde_json::json!({"id": id, "title": title}))
+                        .collect();
+                    Ok(serde_json::Value::Array(items).to_string())
+                }
+                ["read", "--no-newline", reference] => {
+                    // op://<vault>/<title>/<field>
+                    let title = reference
+                        .split('/')
+                        .nth(3)
+                        .ok_or("bad reference".to_string())?;
+                    self.value_of(title).ok_or("exit status 1".to_string())
+                }
+                ["item", "create", rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let title = rest
+                        .windows(2)
+                        .find(|w| w[0] == "--title")
+                        .map(|w| w[1])
+                        .ok_or("no title".to_string())?;
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above");
+                    let id = format!("id-{}", self.items.borrow().len() + 1);
+                    self.items
+                        .borrow_mut()
+                        .push((id, title.to_string(), value.to_string()));
+                    Ok("{}".to_string())
+                }
+                ["item", "edit", id, rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above")
+                        .to_string();
+                    let mut items = self.items.borrow_mut();
+                    let item = items
+                        .iter_mut()
+                        .find(|(i, _, _)| i == id)
+                        .ok_or("exit status 1".to_string())?;
+                    item.2 = value;
+                    Ok("{}".to_string())
+                }
+                other => Err(format!("unexpected args: {other:?}")),
+            }
+        }
+    }
+
+    fn op_store(fake: FakeOp) -> OpStore {
+        OpStore::from_values(Some("fleet-vault"), None, Box::new(fake)).unwrap()
+    }
+
+    #[test]
+    fn op_store_creates_an_api_credential_and_verifies() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("fixture-value-not-a-secret")
+        );
+        let calls = fake.calls.borrow();
+        let create = calls
+            .iter()
+            .find(|c| c[1] == "create")
+            .expect("a create call happened");
+        assert!(create.contains(&"API Credential".to_string()), "{create:?}");
+        assert!(
+            create.contains(&"credential=fixture-value-not-a-secret".to_string()),
+            "{create:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_edits_an_existing_title_in_place() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![(
+            "id-old",
+            "bridge.new-1-token",
+            "old-value",
+        )]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store.store("bridge.new-1-token", "new-value").unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("new-value")
+        );
+        let calls = fake.calls.borrow();
+        assert!(
+            calls.iter().any(|c| c[1] == "edit" && c[2] == "id-old"),
+            "existing title edited by id: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|c| c[1] == "create"),
+            "no duplicate create: {calls:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_errors_never_carry_the_value() {
+        let mut fake = FakeOp::new(vec![]);
+        fake.fail_write = true;
+        let store = op_store(fake);
+        let err = store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("bridge.new-1-token"), "{text}");
+        assert!(!text.contains("fixture-value-not-a-secret"), "{text}");
+        let store = op_store(FakeOp::new(vec![]));
+        assert!(store.store("bridge.new-1-token", "").is_err());
+        assert!(store.store("bad/name", "x").is_err());
+    }
+
+    #[test]
+    fn sync_stamps_agree_across_sides_except_for_the_counterpart() {
+        // Oracle: #17143 — both sides of one write carry matching
+        // sync metadata (kind + last-hash anchor); only the
+        // counterpart differs, naming the other store.
+        let primary = sync_stamp("1password", "alpha.token", "fixture-value");
+        let mirror = sync_stamp("bitwarden", "alpha.token", "fixture-value");
+        assert!(
+            primary.starts_with("fleet-sync/1 counterpart=1password:alpha.token"),
+            "{primary}"
+        );
+        assert!(
+            mirror.starts_with("fleet-sync/1 counterpart=bitwarden:alpha.token"),
+            "{mirror}"
+        );
+        assert!(primary.ends_with(&format!(
+            "kind=secret hash={}",
+            value_anchor("fixture-value")
+        )));
+        assert!(mirror.ends_with(&primary[primary.rfind("kind=").unwrap()..]));
+        // A different value anchors differently.
+        assert_ne!(value_anchor("fixture-value"), value_anchor("other-value"));
+        assert_eq!(value_anchor("fixture-value").len(), VALUE_ANCHOR_HEX);
+    }
+
+    /// A scripted SecretStore for the dual-put tests: records every
+    /// write, fails on demand.
+    struct FakeStore {
+        kind: &'static str,
+        writes: std::cell::RefCell<Vec<(String, String, Option<String>)>>,
+        fail: bool,
+    }
+
+    impl FakeStore {
+        fn new(kind: &'static str, fail: bool) -> FakeStore {
+            FakeStore {
+                kind,
+                writes: std::cell::RefCell::new(Vec::new()),
+                fail,
+            }
+        }
+    }
+
+    impl SecretStore for FakeStore {
+        fn store_kind(&self) -> &'static str {
+            self.kind
+        }
+        fn write_secret(
+            &self,
+            name: &str,
+            value: &str,
+            stamp: Option<&str>,
+        ) -> Result<(), SecretError> {
+            self.writes.borrow_mut().push((
+                name.to_string(),
+                value.to_string(),
+                stamp.map(str::to_string),
+            ));
+            if self.fail {
+                return Err(SecretError::Unavailable {
+                    source: "fake",
+                    name: name.to_string(),
+                    detail: "scripted failure".to_string(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dual_put_stamps_both_sides_and_reports_both_landed() {
+        // Oracle: #17143 acceptance 1 — a put is immediately
+        // resolvable from both stores, with matching sync metadata.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", false);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(report.both_landed());
+        assert_eq!(report.landed, ["bitwarden", "1password"]);
+        assert_eq!(report.pending_record, None);
+        let pw = primary.writes.borrow();
+        let mw = mirror.writes.borrow();
+        assert_eq!(pw.len(), 1);
+        assert_eq!(mw.len(), 1);
+        assert_eq!(
+            pw[0].2.as_deref(),
+            Some(sync_stamp("1password", "alpha.token", "fixture-value").as_str())
+        );
+        assert_eq!(
+            mw[0].2.as_deref(),
+            Some(sync_stamp("bitwarden", "alpha.token", "fixture-value").as_str())
+        );
+    }
+
+    #[test]
+    fn dual_put_mirror_failure_is_one_sided_and_leaves_a_pending_record() {
+        // Oracle: #17143 acceptance 2 — a forced one-sided failure
+        // is reported as one-sided, by store name, and the record
+        // the reconcile closes is left in the store that landed.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", true);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(!report.both_landed());
+        assert_eq!(report.landed, ["bitwarden"]);
+        let (failed_kind, _) = report.failed.expect("the mirror failure is reported");
+        assert_eq!(failed_kind, "1password");
+        assert_eq!(report.pending_record, Some(Ok(())));
+        let pw = primary.writes.borrow();
+        assert_eq!(pw.len(), 2, "the value write plus the pending record");
+        assert_eq!(pw[1].0, pending_record_name("alpha.token"));
+        assert!(pw[1].1.contains("state=pending"), "{}", pw[1].1);
+        assert!(
+            pw[1].1.contains(&value_anchor("fixture-value")),
+            "{}",
+            pw[1].1
+        );
+        assert!(
+            !pw[1].1.contains("fixture-value"),
+            "the pending record is name-only — no value: {}",
+            pw[1].1
+        );
+        assert_eq!(pw[1].2, None, "the record itself carries no stamp");
+    }
+
+    #[test]
+    fn dual_put_primary_failure_lands_nothing_and_never_touches_the_mirror() {
+        // Oracle: design §5/§6 — the primary write is the commit
+        // point; sync direction is never ambiguous.
+        let primary = FakeStore::new("bitwarden", true);
+        let mirror = FakeStore::new("1password", false);
+        let err = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap_err();
+        assert!(format!("{err}").contains("alpha.token"));
+        assert!(
+            mirror.writes.borrow().is_empty(),
+            "the mirror is not written when the primary fails"
+        );
     }
 }

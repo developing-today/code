@@ -293,6 +293,46 @@ class ConstraintTests(unittest.TestCase):
             " '2026-11-25T00:00:00Z', '{}', 'r1', 'r1')"
         )
 
+    def test_orch_tier_needs_user_migration(self):
+        # #13507 slice A10: apply every migration before A10, store
+        # a needsDrew row, then apply A10: the stored row is
+        # data-updated to needsUser, the widened check accepts both
+        # values during the window, and anything else is refused.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        client = tm.LocalSqliteClient(str(Path(tmp.name) / "store.db"))
+        migrations = tm.load_migrations()
+        before = [(m, s) for m, s in migrations if not m.startswith("20261130_")]
+        after = [(m, s) for m, s in migrations if m.startswith("20261130_")]
+        self.assertEqual(len(after), 1)
+        verdict = tm.apply_migrations(client, before)
+        self.assertIsNone(verdict["failed"])
+        client.db.execute(
+            "INSERT INTO orch_runs VALUES ('r1', '2026-11-25T00:00:00Z', 1,"
+            ' \'{}\', \'{"runId":"r1","version":1}\', 1)'
+        )
+        client.db.execute(
+            "INSERT INTO orch_items VALUES ('i1', 'needsDrew', 'decision',"
+            " 't', 'test', NULL, 'r', NULL, '2026-11-25T00:00:00Z',"
+            " '2026-11-25T00:00:00Z', '{\"id\":\"i1\"}', 'r1', 'r1')"
+        )
+        client.db.commit()
+        verdict = tm.apply_migrations(client, after)
+        self.assertIsNone(verdict["failed"])
+        rows = client.query("SELECT tier FROM orch_items WHERE id = 'i1'")
+        self.assertEqual(rows[0]["tier"], "needsUser")
+        insert = (
+            "INSERT INTO orch_items VALUES (?, ?, 'decision', 't', 'test',"
+            " NULL, 'r', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z',"
+            " ?, 'r1', 'r1')"
+        )
+        client.db.execute(insert, ("i2", "needsUser", '{"id":"i2"}'))
+        client.db.execute(insert, ("i3", "needsDrew", '{"id":"i3"}'))
+        client.db.commit()
+        with self.assertRaises(sqlite3.Error):
+            client.db.execute(insert, ("i4", "needsBogus", '{"id":"i4"}'))
+        client.db.rollback()
+
     def test_usage_value_shape(self):
         insert = (
             "INSERT INTO agg_usage_snapshots (snapshot_key, ts, service_id,"
@@ -677,6 +717,60 @@ class ConstraintTests(unittest.TestCase):
             " ('weekly', 'developing-today/code')"
         )
         self.refused("DELETE FROM agg_coverage_reports WHERE slot = 'weekly'")
+
+    def test_feed_snapshot_round_trip_and_identity(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES (?, 1, ?, ?)"
+        )
+        self.ok(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # The collection instant is the snapshot key: a second row at
+        # the same instant is a duplicate, not a new snapshot.
+        self.refused(insert, ("2026-11-29T00:00:00Z", HASH, '{"version": 1}'))
+        # A later collection is a new snapshot, even with equal content.
+        self.ok(insert, ("2026-11-29T01:00:00Z", HASH, '{"version": 1}'))
+
+    def test_feed_snapshot_contract(self):
+        insert = (
+            "INSERT INTO agg_feed_snapshots (generated_at, version,"
+            " hash, payload) VALUES ('2026-11-29T00:00:00Z', ?, ?, ?)"
+        )
+        self.refused(insert, (2, HASH, '{"version": 2}'))
+        self.refused(insert, (1, "not-a-hash", '{"version": 1}'))
+        self.refused(insert, (1, HASH, "[1, 2]"))
+
+    def test_identity_session_round_trip_and_defaults(self):
+        insert = (
+            "INSERT INTO agg_identity_sessions (source, id, label,"
+            " agent_id, agent_label, status) VALUES"
+            " ('opencode-sandbox', 'ses_1', 'Session one',"
+            " 'opencode:main', 'OpenCode main', 'idle')"
+        )
+        self.ok(insert)
+        row = self.db.execute(
+            "SELECT task_refs, provenance FROM agg_identity_sessions"
+            " WHERE source = 'opencode-sandbox' AND id = 'ses_1'"
+        ).fetchone()
+        self.assertEqual(row[0], "[]")
+        self.assertIsNone(row[1])
+        # Identity is the (source, id) pair: the same id under a
+        # different source is a different record.
+        self.ok(insert.replace("'opencode-sandbox'", "'claude-code'"))
+        self.refused(insert)
+
+    def test_identity_session_contract(self):
+        insert = (
+            "INSERT INTO agg_identity_sessions (source, id, label,"
+            " agent_id, agent_label, status, provenance, tokens_total,"
+            " task_refs) VALUES (?, 'ses_2', 'Session two',"
+            " 'opencode:main', 'OpenCode main', 'in-progress', ?, ?, ?)"
+        )
+        self.ok(
+            insert, ("cron", "asserted-legacy", 1200, '["developing-today/code#1744"]')
+        )
+        self.refused(insert, ("carrier-pigeon", "asserted-legacy", 1200, "[]"))
+        self.refused(insert, ("cron", "claimed", 1200, "[]"))
+        self.refused(insert, ("cron", "verified", -1, "[]"))
 
     def test_annotation_alias_cannot_point_at_itself(self):
         self.ok(

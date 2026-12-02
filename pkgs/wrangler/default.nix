@@ -27,6 +27,11 @@
 #     generated from the published package.json with devDependencies/scripts
 #     stripped and `npm install --package-lock-only`. The same strip is
 #     reapplied in postPatch so the lock matches package.json.
+#   * The checked-in package.json mirrors that stripped lock root so
+#     GitHub's security-update job can read this lock-only directory
+#     (#18265); it is not a build input (postPatch copies only the
+#     lockfile from this directory) and not a scheduled npm update
+#     target (see .github/dependabot.yml exclude-paths).
 #   * fsevents is an optionalDependency and macOS-only; it resolves to nothing
 #     on Linux.
 #   * Upstream publishes three bin names -- wrangler, wrangler2 and cf-wrangler

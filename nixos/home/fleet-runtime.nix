@@ -1,0 +1,81 @@
+# Laptop Fleet runtime consumption (auto-update system U3, code#14134).
+# This NixOS module contributes Home Manager packages, links, and user
+# units for amd. All Fleet consumers below use the root flake output;
+# U5 owns unattended safe-window updates.
+{ inputs, system, ... }:
+let
+  fleetPackage = inputs.self.packages.${system}.fleet;
+in
+{
+  home-manager.users.user = {
+    home.packages = [ fleetPackage ];
+    home.file.".local/bin/fleet" = {
+      source = "${fleetPackage}/bin/fleet";
+      executable = true;
+    };
+    home.file."tools/fleet" = {
+      source = "${fleetPackage}/bin/fleet";
+      executable = true;
+    };
+
+    # Preserve the existing broker's D1 endpoint and migration hold as
+    # declarative drop-ins while changing only its executable source.
+    home.file.".config/systemd/user/queue-broker.service.d/d1.conf".text = ''
+      [Service]
+      Environment=QUEUE_BROKER_TURSO_URL=https://d1-gateway.developing-today.workers.dev/db/fleet-queue
+    '';
+    home.file.".config/systemd/user/queue-broker.service.d/hold.conf".text = ''
+      [Unit]
+      ConditionPathExists=!/home/user/d1-move/HOLD-BROKER
+    '';
+
+    systemd.user.services = {
+      queue-broker = {
+        Unit = {
+          Description = "Fleet queue broker from the root flake package (U3 #14134)";
+          After = [ "network.target" ];
+        };
+        Service = {
+          ExecStart = "${fleetPackage}/bin/fleet serve queue-broker";
+          Restart = "on-failure";
+          Environment = [
+            "PORT=4801"
+            "QUEUE_BROKER_BACKEND=turso"
+          ];
+        };
+        Install.WantedBy = [ "multi-user.target" ];
+      };
+
+      # Keep the existing activation policy: the secrets broker unit
+      # currently has no Install target and is started explicitly.
+      secrets-broker = {
+        Unit = {
+          Description = "Fleet secrets broker from the root flake package (U3 #14134)";
+          After = [ "network.target" ];
+        };
+        Service = {
+          ExecStart = "${fleetPackage}/bin/fleet serve secrets-broker";
+          Restart = "on-failure";
+          Environment = [ "PORT=4800" ];
+        };
+      };
+
+      fleet-gh-cache = {
+        Unit = {
+          Description = "Fleet GitHub credential cache daemon (code#10742)";
+          After = [ "network-online.target" ];
+          Wants = [ "network-online.target" ];
+        };
+        Service = {
+          ExecStart = "${fleetPackage}/bin/fleet gh cache-serve";
+          Restart = "on-failure";
+          RestartSec = "5s";
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
+    };
+
+    services.queue-coverage-reconcile.fleetPackage = fleetPackage;
+    services.laptop-backups.fleetPackage = fleetPackage;
+  };
+}

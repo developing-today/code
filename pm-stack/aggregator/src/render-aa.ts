@@ -1134,6 +1134,21 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
     }
     return parts.join(" · ");
   }
+  // Nearest-point click resolution for the band-lane charts (#18384):
+  // the r=40 hit circles overlap neighbouring points and lanes, so the
+  // element that receives a click is not necessarily the point the user
+  // clicked. Clicks on a band-lane point are resolved against the
+  // chart's point centres instead, and the nearest centre wins — every
+  // point's own centre selects that point, while the large (r=40)
+  // touch target is kept.
+  function nearestBandPickKey(centres, clickX, clickY) {
+    var bestKey = null, bestDist = Infinity;
+    centres.forEach(function (c) {
+      var dx = c.cx - clickX, dy = c.cy - clickY, d = dx * dx + dy * dy;
+      if (d < bestDist) { bestDist = d; bestKey = c.key; }
+    });
+    return bestKey;
+  }
   function bandLaneChart(title, metric, axisLabel, bands) {
     var lanes = bands.filter(function (b) { return b.choices && b.choices.length; });
     var values = [];
@@ -1304,7 +1319,29 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
     html = (typeof h1 !== "undefined" ? h1 : "") + (typeof h2 !== "undefined" ? h2 : "") + (typeof h3 !== "undefined" ? h3 : "") + (typeof h4 !== "undefined" ? h4 : "") + (typeof h5 !== "undefined" ? h5 : "") + (typeof h6 !== "undefined" ? h6 : "");
     wrap.innerHTML = html || '<p class="muted">No banded comparisons can be built — the visible configurations lack the measures they need.</p>';
     wrap.querySelectorAll("[data-pick]").forEach(function (b) {
-      b.addEventListener("click", function () { selectPoint(b.getAttribute("data-pick")); });
+      b.addEventListener("click", function (ev) {
+        var pick = b.getAttribute("data-pick");
+        // Band-lane chart points (#18384): the r=40 hit circles overlap,
+        // so resolve the click position to the nearest point centre in
+        // the same chart instead of trusting the painted-on-top element.
+        var svg = b.namespaceURI === "http://www.w3.org/2000/svg" ? b.ownerSVGElement : null;
+        if (svg && ev && typeof ev.clientX === "number" && svg.getScreenCTM && svg.createSVGPoint) {
+          var ctm = svg.getScreenCTM();
+          if (ctm) {
+            var pt = svg.createSVGPoint();
+            pt.x = ev.clientX; pt.y = ev.clientY;
+            var loc = pt.matrixTransform(ctm.inverse());
+            var centres = [];
+            svg.querySelectorAll("g.xpt-control").forEach(function (g) {
+              var c = g.querySelector("circle.xpt");
+              if (c) centres.push({ key: g.getAttribute("data-pick"), cx: Number(c.getAttribute("cx")), cy: Number(c.getAttribute("cy")) });
+            });
+            var nearest = nearestBandPickKey(centres, loc.x, loc.y);
+            if (nearest) pick = nearest;
+          }
+        }
+        selectPoint(pick);
+      });
       b.addEventListener("keydown", function (ev) {
         if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectPoint(b.getAttribute("data-pick")); }
       });

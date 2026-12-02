@@ -15,6 +15,11 @@
 //! are a set (Slice 5 rollover): the JWKS can publish several
 //! certificates at once, tokens are signed with the configured
 //! active kid, and verification accepts every published kid.
+//! The SAML signing key is a served set on the same pattern
+//! (S4 rollover parity, #13796): the metadata publishes every
+//! configured SAML certificate, responses and metadata are signed
+//! with the configured active kid, and retirement is removal
+//! from the configured set.
 //!
 //! The JWKS `kid` is the certificate's SHA-256 thumbprint in
 //! base64url form — the `x5t#S256` convention recorded on #13686 — so
@@ -36,8 +41,18 @@
 //! The passkey store + WebAuthn ceremony core (#16731, slice 1
 //! of #13973) lives in `passkeys`: credentials stored against the
 //! account with their binding (sign-in path or standalone) and an
-//! append-only event history, verified by webauthn-rs. Its HTTP
-//! surface arrives with slice 2 of #13973.
+//! append-only event history, verified by webauthn-rs. Its
+//! account-session surface (#17188, slice 2 of #13973) hangs off
+//! `/account/passkeys`: registration (bound to the session's
+//! sign-in path by default, standalone on the holder's explicit
+//! choice) and list / rename / revoke / attach / detach /
+//! rebind, under the same session + rate-limit discipline as the
+//! pending-claim surface. Session establishment (slice 3 of
+//! #13973, #18178) hangs off `/account/passkeys/login`: a verified
+//! passkey assertion mints the same account session a door login
+//! mints, scoped by the credential's binding — a standalone
+//! passkey on its own, a path-bound passkey for exactly its
+//! attached providers.
 //!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
@@ -98,6 +113,20 @@ pub struct Config {
     /// The `kid` new tokens are signed with, when the key set
     /// holds several. Default: the first certificate's kid.
     pub oidc_active_kid: Option<String>,
+    /// Full SAML signing-key list, parallel to `saml_cert_paths`
+    /// (S4 rollover parity, #13796: more than one during the
+    /// overlap). When empty, the single `IDP_PROVIDER_SAML_KEY`
+    /// environment value is used.
+    pub saml_key_paths: Vec<PathBuf>,
+    /// Full SAML certificate list for the metadata served set,
+    /// parallel to `saml_key_paths`. When empty, the single
+    /// `IDP_PROVIDER_SAML_CERT` environment value (or the default
+    /// published SAML certificate) is used.
+    pub saml_cert_paths: Vec<PathBuf>,
+    /// The `kid` (certificate thumbprint) SAML responses and
+    /// metadata are signed with, when the served set holds
+    /// several. Default: the first certificate's kid.
+    pub saml_active_kid: Option<String>,
     /// Audit DB path override (else the registry config's
     /// `audit_db_path`, else in-memory).
     pub audit_db_path: Option<PathBuf>,
@@ -138,6 +167,9 @@ impl Config {
         let oidc_cert_paths = split_paths("IDP_PROVIDER_OIDC_CERTS");
         let signing_key_paths = split_paths("IDP_PROVIDER_OIDC_KEYS");
         let oidc_active_kid = std::env::var("IDP_PROVIDER_OIDC_ACTIVE_KID").ok();
+        let saml_key_paths = split_paths("IDP_PROVIDER_SAML_KEYS");
+        let saml_cert_paths = split_paths("IDP_PROVIDER_SAML_CERTS");
+        let saml_active_kid = std::env::var("IDP_PROVIDER_SAML_ACTIVE_KID").ok();
         Config {
             issuer: issuer.trim_end_matches('/').to_string(),
             bind,
@@ -149,6 +181,9 @@ impl Config {
             oidc_cert_paths,
             signing_key_paths,
             oidc_active_kid,
+            saml_key_paths,
+            saml_cert_paths,
+            saml_active_kid,
         }
     }
 }
@@ -257,6 +292,8 @@ pub struct AppState {
     pub flow: Option<Arc<FlowState>>,
     /// SAML metadata signing state; absent when the SAML key is not configured.
     pub saml_metadata: Option<Arc<saml::MetadataSigner>>,
+    /// Process-local pending and replay state for SAML SSO.
+    pub saml_runtime: Arc<saml::sso::SamlRuntime>,
 }
 
 #[derive(Serialize)]
@@ -293,6 +330,7 @@ pub fn build_app_with_saml_metadata(
         jwks,
         flow,
         saml_metadata,
+        saml_runtime: Arc::new(saml::sso::SamlRuntime::default()),
     };
     Router::new()
         .route(
@@ -335,6 +373,10 @@ pub fn build_app_with_saml_metadata(
         .route("/token", axum::routing::post(flow::token))
         .route("/userinfo", get(flow::userinfo))
         .route("/saml/metadata", get(saml::metadata))
+        .route(
+            "/saml/sso",
+            get(saml::sso::get_sso).post(saml::sso::post_sso),
+        )
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
@@ -345,6 +387,43 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/pending/reject",
             axum::routing::post(account::pending_reject),
+        )
+        .route("/account/passkeys", get(account::passkeys_list))
+        .route(
+            "/account/passkeys/register/begin",
+            axum::routing::post(account::passkeys_register_begin),
+        )
+        .route(
+            "/account/passkeys/register/finish",
+            axum::routing::post(account::passkeys_register_finish),
+        )
+        .route(
+            "/account/passkeys/attach",
+            axum::routing::post(account::passkeys_attach),
+        )
+        .route(
+            "/account/passkeys/detach",
+            axum::routing::post(account::passkeys_detach),
+        )
+        .route(
+            "/account/passkeys/rename",
+            axum::routing::post(account::passkeys_rename),
+        )
+        .route(
+            "/account/passkeys/rebind",
+            axum::routing::post(account::passkeys_rebind),
+        )
+        .route(
+            "/account/passkeys/revoke",
+            axum::routing::post(account::passkeys_revoke),
+        )
+        .route(
+            "/account/passkeys/login/begin",
+            axum::routing::post(account::passkeys_login_begin),
+        )
+        .route(
+            "/account/passkeys/login/finish",
+            axum::routing::post(account::passkeys_login_finish),
         )
         .with_state(state)
 }
@@ -460,13 +539,28 @@ pub fn app_from_config(config: Config) -> Result<Router, String> {
                     rt
                 })
                 .collect();
-            Some(Arc::new(FlowState::new(
+            // The passkey store lives alongside the identity
+            // store (#13973 §4: credentials stored against the
+            // account in the runtime store, alongside
+            // `identities`), unless IDP_PROVIDER_PASSKEY_DB names
+            // its own path.
+            let passkey_path = std::env::var("IDP_PROVIDER_PASSKEY_DB")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    identity_path
+                        .as_ref()
+                        .map(|p| p.with_file_name("passkeys.sqlite3"))
+                });
+            Some(Arc::new(FlowState::new_with_passkey_store(
                 registry,
                 signer,
                 audit,
                 identities,
                 doors,
                 config.issuer.clone(),
+                passkey_path,
             )))
         }
     };
@@ -478,44 +572,77 @@ pub fn app_from_config(config: Config) -> Result<Router, String> {
     ))
 }
 
+/// Load the SAML served key set (S4 rollover parity, #13796).
+///
+/// The set comes from the configured key/certificate lists
+/// (`IDP_PROVIDER_SAML_KEYS` / `IDP_PROVIDER_SAML_CERTS`,
+/// comma-separated and parallel); with no lists configured it is
+/// the single `IDP_PROVIDER_SAML_KEY` / `IDP_PROVIDER_SAML_CERT`
+/// pair — and with no key configured at all, SAML stays disabled.
+/// Fail-closed, exactly like the OIDC set: the counts must match,
+/// and every loaded key must match the published certificate at
+/// the same position before anything is served.
 fn load_saml_metadata_signer(config: &Config) -> Result<Option<Arc<saml::MetadataSigner>>, String> {
-    let key_path = match std::env::var("IDP_PROVIDER_SAML_KEY") {
-        Ok(path) if !path.trim().is_empty() => PathBuf::from(path),
-        _ => return Ok(None),
+    let key_paths: Vec<PathBuf> = if !config.saml_key_paths.is_empty() {
+        config.saml_key_paths.clone()
+    } else {
+        match std::env::var("IDP_PROVIDER_SAML_KEY") {
+            Ok(path) if !path.trim().is_empty() => vec![PathBuf::from(path)],
+            _ => return Ok(None),
+        }
     };
-    let cert_path = std::env::var("IDP_PROVIDER_SAML_CERT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from("pkgs/idp-pki/trust/saml-signing.crt.pem")
-                .canonicalize()
+    let cert_paths: Vec<PathBuf> = if !config.saml_cert_paths.is_empty() {
+        config.saml_cert_paths.clone()
+    } else {
+        vec![
+            std::env::var("IDP_PROVIDER_SAML_CERT")
+                .map(PathBuf::from)
                 .unwrap_or_else(|_| {
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                        .join("../idp-pki/trust/saml-signing.crt.pem")
-                })
-        });
+                    PathBuf::from("pkgs/idp-pki/trust/saml-signing.crt.pem")
+                        .canonicalize()
+                        .unwrap_or_else(|_| {
+                            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                                .join("../idp-pki/trust/saml-signing.crt.pem")
+                        })
+                }),
+        ]
+    };
+    if key_paths.len() != cert_paths.len() {
+        return Err(format!(
+            "SAML signing key count ({}) does not match certificate count ({})",
+            key_paths.len(),
+            cert_paths.len()
+        ));
+    }
     let passphrase = std::env::var("IDP_CA_PASSPHRASE").map_err(|_| {
         "IDP_CA_PASSPHRASE is not set (the launcher fetches it from the vault by name into process memory)"
     })?;
-    let key = signing::load_signing_key(&key_path, &passphrase)?;
-    let cert_pem = std::fs::read_to_string(&cert_path).map_err(|e| {
-        format!(
-            "failed to read SAML signing cert at {}: {e}",
-            cert_path.display()
-        )
-    })?;
-    let cert_der = pem_to_der(&cert_pem)?;
-    let jwk = jwk_from_cert_pem(&cert_pem)?;
-    let probe = signing::TokenSigner::new(key.clone(), "saml".into());
-    let (n, e) = probe.public_components();
-    if b64url(&n) != jwk.n || b64url(&e) != jwk.e {
-        return Err(format!(
-            "loaded SAML signing key {} does not match its published certificate",
-            key_path.display()
-        ));
+    // Load every pair and prove each key matches the published
+    // certificate at the same position before serving anything.
+    let mut pairs: Vec<(rsa::RsaPrivateKey, Vec<u8>)> = Vec::new();
+    for (key_path, cert_path) in key_paths.iter().zip(cert_paths.iter()) {
+        let key = signing::load_signing_key(key_path, &passphrase)?;
+        let cert_pem = std::fs::read_to_string(cert_path).map_err(|e| {
+            format!(
+                "failed to read SAML signing cert at {}: {e}",
+                cert_path.display()
+            )
+        })?;
+        let cert_der = pem_to_der(&cert_pem)?;
+        let jwk = jwk_from_cert_pem(&cert_pem)?;
+        let probe = signing::TokenSigner::new(key.clone(), "saml".into());
+        let (n, e) = probe.public_components();
+        if b64url(&n) != jwk.n || b64url(&e) != jwk.e {
+            return Err(format!(
+                "loaded SAML signing key {} does not match its published certificate",
+                key_path.display()
+            ));
+        }
+        pairs.push((key, cert_der));
     }
-    Ok(Some(Arc::new(saml::MetadataSigner::new(
+    Ok(Some(Arc::new(saml::MetadataSigner::from_pairs(
         config.issuer.clone(),
-        &key,
-        cert_der,
+        &pairs,
+        config.saml_active_kid.as_deref(),
     )?)))
 }

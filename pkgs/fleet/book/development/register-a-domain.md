@@ -23,15 +23,15 @@ A domain exists in fleet because three things agree: the registry names it, a Ca
 
 `struct AliasRoute { domain, implied_arg }` and `pub fn alias_route(argv0)` define the argv0 map. The shipped aliases are: `repo-queue` → `queue`; `queue-broker` → `serve` with implied arg `queue-broker`; `secrets-broker` → `serve` with implied arg `secrets-broker`; `laptop-agent-broker` → `proxy` with implied arg `serve`; `atlas-search` → `search`; `laptop-agent` → `laptop-agent`. An argv0 that is none of {`fleet`, a variant name, an alias} is a usage error at exit 2 naming the expected names. `is_known_invocation_name(name)` is `fleet` ∨ variant name ∨ alias.
 
-### Capabilities: the 22 atoms
+### Capabilities: the 24 atoms
 
-`enum Capability` has 22 variants with stable string ids (`Capability::id`, `Capability::ALL`):
+`enum Capability` has 24 variants with stable string ids (`Capability::id`, `Capability::ALL`):
 
-`proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue`, `queue-broker`, `secrets-broker`, `search`, `search-serve`, `dispatch`, `dispatch-test`, `laptop-agent`, `secrets`, `gh`, `bridge`, `agent`, `commander`, `laptop-http`, `laptop-ssh`, `laptop`, `cert`, `actions`, `orgs`.
+`proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue`, `queue-broker`, `secrets-broker`, `search`, `search-serve`, `dispatch`, `dispatch-test`, `laptop-agent`, `secrets`, `gh`, `bridge`, `agent`, `commander`, `laptop-http`, `laptop-ssh`, `laptop`, `cert`, `actions`, `orgs`, `kv`, `id`.
 
 Note there is no `shell` capability atom: the `shell` domain rides on the `agent` capability.
 
-`CapabilitySet` is a `BTreeSet<Capability>`, built with `capability_set(&[…])`. Named sets: `full_capabilities()` (all 22), `serve_capabilities()` = {ProxyConnect, ProxyServe, ProxyRawSplice, QueueBroker, SecretsBroker, SearchServe, Secrets}, and `connect_capabilities()` = {ProxyConnect, ProxyRawSplice}.
+`CapabilitySet` is a `BTreeSet<Capability>`, built with `capability_set(&[…])`. Named sets: `full_capabilities()` (all 24), `serve_capabilities()` = {ProxyConnect, ProxyServe, ProxyRawSplice, QueueBroker, SecretsBroker, SearchServe, Secrets}, and `connect_capabilities()` = {ProxyConnect, ProxyRawSplice}.
 
 ### `CapState`: the four availability states
 
@@ -62,7 +62,7 @@ Two layers, and both must agree.
 - Each feature wires optional dependencies, for example `queue = ["dep:fleet-secrets", "dep:fleet-queue", "fleet-queue/client"]` and `search-serve = ["dep:fleet-search", "fleet-search/serve"]`. `fleet-proxy` is a non-optional dependency with `default-features = false`: the proxy client is in every variant, only the broker half (`fleet-proxy/serve`) is gated.
 - Two things are kept out of connect on purpose: `opencode-probe` (its `ureq` + rustls stack would break the D7 2 MiB gate — see [Building fleet](building.md)) and `fleet-secrets` (the connect variant carries nothing else).
 
-Domain crates mirror the discipline one level down. In `fleet-queue`, the features are `client`, `queue-broker`, and `secrets-broker`, and `src/lib.rs` gates modules on them: `client`, `fallback`, `needs_drew`, `placement` under `client`; `queue_broker`, `turso_queue`, `validate` under `queue-broker`; `secrets_broker` under `secrets-broker`; `uds_http` under either broker. In `fleet-search`, `client` and `serve` split the client surface from the Atlas service role.
+Domain crates mirror the discipline one level down. In `fleet-queue`, the features are `client`, `queue-broker`, and `secrets-broker`, and `src/lib.rs` gates modules on them: `client`, `fallback`, `needs_user`, `placement` under `client`; `queue_broker`, `turso_queue`, `validate` under `queue-broker`; `secrets_broker` under `secrets-broker`; `uds_http` under either broker. In `fleet-search`, `client` and `serve` split the client surface from the Atlas service role.
 
 **Layer 2 — runtime reconstruction.** `fn compiled_capabilities()` in `crates/fleet/src/main.rs` starts from `{ProxyConnect, ProxyRawSplice}` unconditionally and inserts one `Capability` per `cfg!(feature = "…")`. `build_variant(compiled)` then re-derives which shipped `Variant` the set equals — Full, Serve, or Connect; an unrecognised set reports its build name as `fleet-custom`. The binary _reports_ its variant from its feature set; it does not trust a baked-in name. `fleet capabilities` prints both lists: `capabilities` (what this invocation can use) and `compiled_capabilities` (what the binary was built with) — their difference is exactly the profile and config narrowing.
 

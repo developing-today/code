@@ -130,6 +130,8 @@ let
       cmake # libsql-ffi builds its bundled SQLite via cmake
       zig # builds the roc-world wasm host (buildWasmHost)
       rocCompiler # compiles roc worlds in the tests (world_compile)
+      binaryen # wasm-opt: every apps/*/web/build.sh optimizes its .wasm with it (#18150)
+      wasm-tools # every apps/*/web/build.sh strips/validates its .wasm with it (#18150)
 
       # Cargo plugins
       cargo-watch

@@ -5,16 +5,13 @@ name: d1-gateway deploy
 # the flake package builds (its checkPhase runs the tests) and
 #   nix run .#d1-gateway-deploy
 # uploads a Cloudflare Worker version tagged with the commit and deploys
-# it at 100% (wrangler versions upload + versions deploy). A manual run
-# with rollback_version deploys that existing version instead. Pull
-# requests build and test only.
+# It stages a candidate at 0%, requires /version to report the exact merge
+# SHA, then promotes it to 100%. A failed gate restores the prior version.
+# A manual run with rollback_version stages and checks that version before
+# promotion. Pull requests build and test only.
 on:
   push:
     branches: [main]
-    paths:
-      - "pkgs/d1-gateway/**"
-      - ".github/workflows/d1-gateway-deploy.yml"
-  pull_request:
     paths:
       - "pkgs/d1-gateway/**"
       - ".github/workflows/d1-gateway-deploy.yml"
@@ -36,14 +33,19 @@ jobs:
   deploy:
     name: build, test and deploy d1-gateway
     runs-on: ubuntu-latest
+    outputs:
+      deployed_commit: ${{ steps.deploy.outputs.deployed_commit }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Test the d1-gateway release contract
+        run: python3 scripts/tests/test_d1_gateway_release.py
       - name: Build and test the Worker package
         run: nix build .#d1Gateway .#d1GatewayDeploy --print-build-logs
       - name: Deploy
+        id: deploy
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,3 +59,22 @@ jobs:
             nix run .#d1-gateway-deploy
             echo "Deployed d1-gateway from ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  record:
+    name: record the deploy in workers.json
+    needs: deploy
+    if: needs.deploy.outputs.deployed_commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Record the exact deployed commit
+        env:
+          WORKER: d1-gateway
+          WORKFLOW: d1-gateway-deploy.yml
+          DEPLOYED_COMMIT: ${{ needs.deploy.outputs.deployed_commit }}
+        run: bash .github/scripts/record-worker-deploy.sh

@@ -82,6 +82,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
 import { getDnsPublisher } from "../src/dns-publisher.ts";
+import { getFeedPublisher } from "../src/feed-publisher.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
@@ -1519,6 +1520,33 @@ export async function main(): Promise<void> {
     });
     if (!response.ok) throw new Error(`freshness publisher returned ${response.status}`);
   });
+
+  // --- Fleet-feed hosted publication (#18229) -------------------------
+  // The feed door on fleet-hosted holds the feed's consumer
+  // projection ({generatedAt, answers, decisionResolutions,
+  // sections}) so off-laptop consumers — the dropped-thread
+  // catcher's answer application, the stewardship fleet-feed
+  // check — can read it when the laptop leg is down. Publication
+  // is best-effort beside the local write above: unconfigured
+  // (door token not resolvable by name) skips, logged; a failed
+  // publish is logged, never silent, and never fails the
+  // collector — the door's readers label staleness from
+  // generatedAt instead of serving a stale copy as current.
+  try {
+    const publisher = await getFeedPublisher();
+    if (publisher) {
+      const answer = await publisher.publish(feed);
+      console.log(
+        `collector: published feed projection to the feed door (generated ${feed.generatedAt}; ${answer.answers} answers, ${answer.decisionResolutions} resolutions)`,
+      );
+    } else {
+      console.log("collector: feed-door publication not configured; skipping (hosted feed keeps its last projection)");
+    }
+  } catch (err) {
+    console.error(
+      `collector: feed-door publication failed (${sanitizeCollectionError(err)}); fleet feed still written`,
+    );
+  }
   const withReads = pools.filter((p) => p.windows.length > 0).length;
   console.log(
     `collector: wrote ${outPath} — ${pools.length} pools (${withReads} with reads), ${attention.length} sessions (${sessionSource}${attentionCarried ? ", carried last-good" : ""})` +

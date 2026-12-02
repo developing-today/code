@@ -31,13 +31,13 @@ id = { path = "../..", default-features = false, features = ["world"] }
 id-caps = { path = "../id-caps", default-features = false, optional = true }
 id-core = { path = "../id-core", default-features = false, features = ["world"], optional = true }
 id-worlds = { path = "../id-worlds", default-features = false, features = ["sandbox"], optional = true }
+iroh = "1"
 iroh-blobs = { version = "0.103", optional = true }
-# Renderer only: no terminal backend here. The crossterm backend comes
-# with the terminal loop, so the drawing code stays testable on
-# ratatui's in-memory test backend.
-ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
+# The crossterm backend drives the terminal loop in the binary; the
+# drawing code itself stays testable on ratatui's in-memory test backend.
+ratatui = { version = "0.30.2", default-features = false, features = ["std", "crossterm"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"], optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
 
 [dev-dependencies]
 # The behavioral completion tests (tests/behavioral.rs, #12818 slice 2

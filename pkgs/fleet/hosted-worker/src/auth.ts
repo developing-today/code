@@ -32,9 +32,13 @@
 //     hosted-worker posture: internal context is never
 //     client-controlled).
 
+import type { ActionsExecStore } from "./actions-exec-store.ts";
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
+import type { DecisionsStore } from "./decisions-door.ts";
+import type { DecisionEventsPublisher, DecisionEventsPushNotifier } from "./decision-events-publish.ts";
+import type { FeedStore } from "./feed-door.ts";
 import { FailClosed } from "./errors.ts";
 import type {
   GitHubBodyEditor,
@@ -47,6 +51,7 @@ import { looksLikeJwt, parseJwt, validateRpToken, type JwksFetcher } from "./jwt
 import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
+import type { SecretsStore } from "./secrets-door.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import type { MetadataStore, QueueRecordSource } from "./stamping.ts";
 
@@ -101,6 +106,25 @@ export interface AuthDeps {
    * GitHub deps report unprobeable and stay blocked until their
    * TTL; task deps resolve from the store either way. */
   queueDepProbe?: QueueDepProbe;
+  /** The actions-exec family's session store (#18230,
+   * src/actions-exec-store.ts): the D1 session tables beside the
+   * queue's. Absent → the agent door fails closed with 503 and
+   * the queue door's actions-exec seat verbs refuse with a named
+   * exit-4 envelope. */
+  actionsExecStore?: ActionsExecStore;
+  /** GitHub OIDC JWKS endpoint override for actions-exec agent
+   * auth (#18230). Absent → GitHub's production JWKS. */
+  actionsExecJwksUri?: string;
+  /** The signed-decide apply key for actions-exec (#14043 S1;
+   * by-name secret pm-aggregator.actions-exec-apply-key,
+   * installed as a Worker secret). Absent → signed decides
+   * refuse as unavailable; seat decides are unaffected. */
+  actionsExecApplyKey?: string;
+  /** The PM alerts intake for actions-exec extension alerts
+   * (#18230): endpoint + bearer (by-name secret
+   * pm-aggregator.alerts-intake-token). Absent → no raise; the
+   * verb outcome never depends on the raise. */
+  actionsExecAlerts?: { url: string; token: string };
   /** GitHub comment surface (#12589, src/github.ts): the fallback
    * claim protocol's transport. Absent → the fallback verbs fail
    * closed with 503; the broker verbs do not need it. */
@@ -131,12 +155,38 @@ export interface AuthDeps {
    * Absent → the kv door fails closed with 503, like unconfigured
    * auth. */
   kvPrimary?: KvPrimary;
+  /** Granted group databases (#13316, src/kv-door.ts), by database
+   * name: the Turso DBs the group door forwards grant-checked
+   * pipelines to. Absent (or a name absent) → the group door fails
+   * closed with 503 group_db_unprovisioned for that database. */
+  kvGroupPrimaries?: ReadonlyMap<string, KvPrimary>;
   /** The kv blob bucket (#13318, src/kv-blobs.ts). Absent → the blob
    * upload door fails closed with 503. */
   kvBlobs?: KvBlobBucket;
   /** The key read capabilities are MACed with (#13318; a secret).
    * Absent → the blob read routes fail closed with 503. */
   kvBlobCapabilityKey?: string;
+  /** The secrets door's store (#17180, src/secrets-door.ts): the
+   * Cloudflare-side by-name secret entries the sync path keeps
+   * current from the vaults. Absent → the secrets door fails
+   * closed with 503, like unconfigured auth. */
+  secretsStore?: SecretsStore;
+  /** The decisions door's store (#18224, src/decisions-door.ts):
+   * the hosted decision-set records. Absent → the decisions door
+   * fails closed with 503, like unconfigured auth. */
+  decisionsStore?: DecisionsStore;
+  /** The decisions door's decision-events publisher (#18231 item 2,
+   * src/decision-events-publish.ts): pushes a door-raised set's
+   * definitions to the decision-events Worker so the set appears on
+   * the console Questions surface. Absent → the door stores and
+   * serves as before, publishing nothing (the local/dev posture);
+   * publishing itself is fail-soft at the door. */
+  decisionEvents?: DecisionEventsPublisher;
+  decisionEventsPush?: DecisionEventsPushNotifier;
+  /** The feed door's store (#18229, src/feed-door.ts): the one
+   * published fleet-feed projection. Absent → the feed door
+   * fails closed with 503, like unconfigured auth. */
+  feedStore?: FeedStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

@@ -35,6 +35,8 @@ export interface RecordStorePort {
   commitBatch(opId: string, writes: StoreWrite[]): Promise<"committed">;
   get(namespace: string, id: string): Promise<string | undefined>;
   scan(namespace: string): Promise<Array<[string, string]>>;
+  /** Release the underlying connection, when the port has one. */
+  close?(): void;
 }
 
 export const DRAFT_DB_NAME = "id-web";
@@ -173,6 +175,11 @@ export class DraftStore {
       if (draft !== null) drafts.push(draft);
     }
     return drafts;
+  }
+
+  /** Close the underlying store connection, when the port has one. */
+  close(): void {
+    this.port.close?.();
   }
 
   /** Drop the draft for `name` (a successful save or sync consumed it). */

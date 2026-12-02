@@ -20,6 +20,8 @@ Every default in the query-parameter contract lives in one file, `crates/atlas-p
   "global_top_k": 100,
   "fts_weight": 1.0,
   "vector_weight": 1.0,
+  "fts_multiplier": 1.0,
+  "vector_multiplier": 1.0,
   "jaccard_depth": 0,
   "jaccard_threshold": 0.0,
   "rrf_k": 10,

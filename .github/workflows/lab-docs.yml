@@ -18,6 +18,8 @@ name: lab docs
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -30,6 +32,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Run docs-check unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts/docs-check -p "test_*.py"
+
+      - name: Validate book structure, links, tables, headings, and Mermaid
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/docs-check/check_books.py --book lab
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 

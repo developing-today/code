@@ -25,19 +25,70 @@
 // same seam the other stores' parity suites inject.
 
 import type { Json } from "./queue-validate.ts";
-import type { EventRow, HealthSnapshot, LaneRow, LedgerRow, LeaseRow, QueueStore, TaskRow } from "./queue-store.ts";
+import type {
+  EventCountFilter,
+  EventListFilter,
+  EventRow,
+  HealthSnapshot,
+  LaneRow,
+  LaneShareRow,
+  LeasePressureRow,
+  NeedsUserFilter,
+  NeedsUserRow,
+  StalenessFilter,
+  StalenessRow,
+  LedgerRow,
+  LeaseRow,
+  OutboxCircuitRow,
+  OutboxListFilter,
+  OutboxRow,
+  OutboxSnapshot,
+  LinkRow,
+  NoteRow,
+  ReprioritizeSyncRow,
+  QueueStore,
+  TaskPageFilter,
+  TaskRow,
+} from "./queue-store.ts";
 import {
   LIBSQL_QUEUE_SCHEMA,
   LEDGER_COLS,
   LEDGER_INSERT_COLS,
+  LINK_COLS,
+  LINK_INSERT_COLS,
+  NOTE_COLS,
+  NOTE_INSERT_COLS,
+  REPRIORITIZE_SYNC_COLS,
+  REPRIORITIZE_SYNC_INSERT_COLS,
+  encodeReprioritizeSyncValue,
+  readReprioritizeSync,
   TASK_COLS,
   TASK_INSERT_COLS,
+  encodeNoteLinkValue,
   encodeTaskValue,
+  LANE_SHARE_ROWS_SQL,
+  eventCountSql,
+  eventListSql,
+  OUTBOX_COLS,
+  OUTBOX_INSERT_COLS,
+  encodeOutboxValue,
+  outboxListSql,
+  readOutbox,
+  taskPageSql,
+  leaseRowsSql,
+  needsUserRowsSql,
+  readLaneShareRow,
+  readLeasePressureRow,
+  readNeedsUserRow,
+  readStalenessRow,
+  stalenessRowsSql,
   failWhere,
   intOrNull,
   jsonValue,
   readEvent,
   readLedger,
+  readLink,
+  readNote,
   readTask,
   textOrNull,
   toStoredJson,
@@ -241,6 +292,16 @@ export class D1QueueStore implements QueueStore {
     return rows.map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async missingPayloadTaskIds(queue: string | null): Promise<number[]> {
+    const qf = queue !== null ? " AND queue = ?" : "";
+    const args: SqlParam[] = queue !== null ? [queue] : [];
+    const { rows } = await this.exec(
+      `SELECT id FROM tasks WHERE status IN ('queued', 'parked', 'handed_off') AND (payload IS NULL OR TRIM(payload) IN ('', 'null', '{}'))${qf} ORDER BY id ASC`,
+      ...args,
+    );
+    return rows.map((r) => Number((r as Record<string, unknown>).id));
+  }
+
   async healthSnapshot(queueFilter: string | null, since24Iso: string, since7Iso: string): Promise<HealthSnapshot> {
     const qf = queueFilter !== null ? " AND queue = ?" : "";
     const qArgs: SqlParam[] = queueFilter !== null ? [queueFilter] : [];
@@ -300,6 +361,122 @@ export class D1QueueStore implements QueueStore {
       terminal7: t7.map((r) => ({ queue: str(r["queue"]), count: num(r["n"]) })),
       terminal24: t24.map((r) => ({ queue: str(r["queue"]), count: num(r["n"]) })),
     };
+  }
+
+  async listTasksPage(filter: TaskPageFilter): Promise<{ rows: TaskRow[]; total: number }> {
+    const { where, args, orderBy } = taskPageSql(filter);
+    const countRows = (await this.exec(`SELECT COUNT(*) AS n FROM tasks${where}`, ...args)).rows;
+    const total = Number((countRows[0] as Record<string, unknown>).n);
+    const { rows } = await this.exec(
+      `SELECT ${TASK_COLS} FROM tasks${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+      ...args,
+      filter.limit,
+      filter.offset,
+    );
+    return { rows: rows.map((r) => readTask(r as Record<string, unknown>)), total };
+  }
+
+  async countEvents(filter: EventCountFilter): Promise<number> {
+    const { where, args } = eventCountSql(filter);
+    const { rows } = await this.exec(`SELECT COUNT(*) AS n FROM events${where}`, ...args);
+    return Number((rows[0] as Record<string, unknown>).n);
+  }
+
+  async listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]> {
+    const { where, args } = eventListSql(filter);
+    const { rows } = await this.exec(
+      `SELECT id, worker_id, task_id, kind, detail, created_at FROM events${where} ORDER BY id ASC LIMIT ?`,
+      ...args,
+      limit,
+    );
+    return rows.map((r) => readEvent(r as Record<string, unknown>));
+  }
+
+  async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
+    const { where, args } = outboxListSql(filter);
+    const { rows } = await this.exec(
+      `SELECT ${OUTBOX_COLS} FROM creation_outbox${where} ORDER BY created_at ASC LIMIT ?`,
+      ...args,
+      limit,
+    );
+    return rows.map((r) => readOutbox(r as Record<string, unknown>));
+  }
+
+  async outboxSnapshot(): Promise<OutboxSnapshot> {
+    const counts = await this.exec("SELECT state, COUNT(*) AS n FROM creation_outbox GROUP BY state");
+    const agg = await this.exec(
+      "SELECT MIN(created_at) AS oldest FROM creation_outbox WHERE state IN ('pending', 'uncertain')",
+    );
+    const total = await this.exec("SELECT COALESCE(SUM(attempt_count), 0) AS attempts FROM creation_outbox");
+    const lastErr = await this.exec(
+      "SELECT last_error_class FROM creation_outbox WHERE last_error_class IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    );
+    const circuit = await this.exec("SELECT open_until, last_error_class FROM creation_outbox_circuit WHERE id = 1");
+    return {
+      stateCounts: counts.rows.map((r) => ({
+        state: textOrNull(r["state"], "state") ?? "",
+        count: intOrNull(r["n"], "n") ?? 0,
+      })),
+      oldestPendingAt: agg.rows.length > 0 ? textOrNull(agg.rows[0]["oldest"], "oldest") : null,
+      totalAttempts: total.rows.length > 0 ? (intOrNull(total.rows[0]["attempts"], "attempts") ?? 0) : 0,
+      lastErrorClass:
+        lastErr.rows.length > 0 ? textOrNull(lastErr.rows[0]["last_error_class"], "last_error_class") : null,
+      circuitOpenUntil: circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["open_until"], "open_until") : null,
+      circuitLastErrorClass:
+        circuit.rows.length > 0 ? textOrNull(circuit.rows[0]["last_error_class"], "last_error_class") : null,
+    };
+  }
+
+  async insertOutbox(row: OutboxRow): Promise<void> {
+    const rec = row as unknown as Record<string, unknown>;
+    const placeholders = OUTBOX_INSERT_COLS.map(() => "?").join(", ");
+    await this.exec(
+      `INSERT INTO creation_outbox (${OUTBOX_INSERT_COLS.join(", ")}) VALUES (${placeholders})`,
+      ...OUTBOX_INSERT_COLS.map((c) => encodeOutboxValue(c, rec[c])),
+    );
+  }
+
+  async upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void> {
+    await this.exec(
+      "INSERT INTO creation_outbox_circuit (id, consecutive_rate_limits, open_until, last_error_class, updated_at) " +
+        "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET consecutive_rate_limits = excluded.consecutive_rate_limits, " +
+        "open_until = excluded.open_until, last_error_class = excluded.last_error_class, updated_at = excluded.updated_at",
+      row.consecutive_rate_limits,
+      row.open_until,
+      row.last_error_class,
+      row.updated_at,
+    );
+  }
+
+  async signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }> {
+    const { rows } = await this.exec(
+      "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM tasks WHERE queue = ? AND status = 'queued'",
+      queue,
+    );
+    const row = rows[0] as Record<string, unknown>;
+    return { queued_count: Number(row.n ?? 0), oldest_queued_at: typeof row.oldest === "string" ? row.oldest : null };
+  }
+
+  async stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }> {
+    const stale = stalenessRowsSql(filter);
+    const lease = leaseRowsSql(filter);
+    const staleRows = (await this.exec(stale.sql, ...stale.args)).rows;
+    const leaseRows = (await this.exec(lease.sql, ...lease.args)).rows;
+    return {
+      rows: staleRows.map((r) => readStalenessRow(r as Record<string, unknown>)),
+      claims: leaseRows.map((r) => readLeasePressureRow(r as Record<string, unknown>)),
+    };
+  }
+
+  async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
+    const q = needsUserRowsSql(filter);
+    const { rows } = await this.exec(q.sql, ...q.args);
+    return rows.map((r) => readNeedsUserRow(r as Record<string, unknown>));
+  }
+
+  async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
+    const { rows } = await this.exec(LANE_SHARE_ROWS_SQL, from, through);
+    return rows.map((r) => readLaneShareRow(r as Record<string, unknown>));
   }
 
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
@@ -514,6 +691,110 @@ export class D1QueueStore implements QueueStore {
     if (rows.length === 0) return null;
     const parsed = jsonValue(rows[0]["labels"], "labels");
     return Array.isArray(parsed) ? parsed.filter((l): l is string => typeof l === "string") : [];
+  }
+
+  async insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = NOTE_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    const res = await this.exec(
+      `INSERT INTO task_notes (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c])),
+    );
+    const id = res.lastInsertRowId ?? failWhere("insertNote lost the inserted row id");
+    const got = await this.getNote(id);
+    return got ?? failWhere("insertNote lost the inserted row");
+  }
+
+  async getNote(id: number): Promise<NoteRow | null> {
+    const { rows } = await this.exec(`SELECT ${NOTE_COLS} FROM task_notes WHERE id = ?`, id);
+    return rows.length === 0 ? null : readNote(rows[0] as Record<string, unknown>);
+  }
+
+  async listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]> {
+    const removed = includeRemoved ? "" : " AND deleted_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${NOTE_COLS} FROM task_notes WHERE task_id = ?${removed} ORDER BY id ASC`,
+      taskId,
+    );
+    return rows.map((r) => readNote(r as Record<string, unknown>));
+  }
+
+  async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE task_notes SET body = ?, edited_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      body,
+      editedAt,
+      id,
+      author,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE task_notes SET deleted_at = ? WHERE id = ? AND author = ? AND deleted_at IS NULL",
+      deletedAt,
+      id,
+      author,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = LINK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    await this.exec(
+      `INSERT OR IGNORE INTO queue_links (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeNoteLinkValue(c, rec[c])),
+    );
+    const got = await this.getLink(row.task_id, row.link_kind, row.link_key, true);
+    return got ?? failWhere("insertLink lost the inserted row");
+  }
+
+  async getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ? AND link_kind = ? AND link_key = ?${removed} ORDER BY id DESC LIMIT 1`,
+      taskId,
+      linkKind,
+      linkKey,
+    );
+    return rows.length === 0 ? null : readLink(rows[0] as Record<string, unknown>);
+  }
+
+  async listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]> {
+    const removed = includeRemoved ? "" : " AND removed_at IS NULL";
+    const { rows } = await this.exec(
+      `SELECT ${LINK_COLS} FROM queue_links WHERE task_id = ?${removed} ORDER BY id ASC`,
+      taskId,
+    );
+    return rows.map((r) => readLink(r as Record<string, unknown>));
+  }
+
+  async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
+    const res = await this.exec(
+      "UPDATE queue_links SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL",
+      removedAt,
+      removedBy,
+      id,
+    );
+    return res.affectedRowCount === 1;
+  }
+
+  async insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = REPRIORITIZE_SYNC_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    const res = await this.exec(
+      `INSERT INTO reprioritize_sync_outbox (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeReprioritizeSyncValue(c, rec[c])),
+    );
+    const id = res.lastInsertRowId ?? failWhere("insertReprioritizeSync lost the inserted row id");
+    const { rows } = await this.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = ?`, id);
+    if (rows.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
+    return readReprioritizeSync(rows[0] as Record<string, unknown>);
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

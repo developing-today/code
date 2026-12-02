@@ -217,6 +217,35 @@ cd pm-stack/pm-service && bun test test/agent-credentials.test.ts test/front-doo
 Dispatch this command remotely using Fleet; no production credentials
 are needed (tests sign ephemeral fixture tokens).
 
+## H4 slice 3 — browser issuance UI (#18169)
+
+`src/agent-credentials-ui.ts` serves `GET /agent-credentials`,
+the browser front end for the Surface C API above, mounted in
+`src/worker.ts` after the H3 browser-session gate (401
+unauthenticated when `BROWSER_OAUTH` is configured) and before
+the tenant-store check — it is a session page, not a tenant-DB
+surface, so it renders while the tenant store is unconfigured.
+
+- **Mint form** (tenant id, audience, optional TTL): a same-origin
+  `fetch` POSTs JSON to `POST /api/agent-credentials`; the H3
+  session cookie rides the call and the API re-resolves the owner
+  session live. The returned secret is displayed exactly once
+  with a copy-it-now warning; the page stores nothing (no
+  localStorage, no cookie) and is served `cache-control:
+no-store`.
+- **Revoke form**: `DELETE /api/agent-credentials/<jti>` against
+  the same live session.
+- Until `SURFACE_C` is configured the API calls fail honestly
+  (503 / 401) and the page surfaces that error verbatim — it
+  never pretends to mint. The production token signer (#9077)
+  remains H4's long pole, unchanged by this slice.
+
+Oracle tests live in `test/agent-credentials-ui.test.ts`:
+
+```sh
+cd pm-stack/pm-service && bun test test/agent-credentials-ui.test.ts
+```
+
 ## CF-5c — async serving substrate + Worker entry (#14969)
 
 The read API was born over the synchronous `SqlDb` surface, whose

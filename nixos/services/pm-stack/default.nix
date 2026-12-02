@@ -264,18 +264,19 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # CF-9 (#14949): keep the laptop PM packages tracking reviewed main
-    # without granting a timer a new rebuild path. The existing
-    # agent-rebuild-switch service fetches github:developing-today/code/main,
-    # serializes runs, logs them, and switches the amd system on success.
-    # Hourly retries stay inside edition-drift's six-hour stale window.
+    # U2 (#18338): converge the full laptop to reviewed main once daily,
+    # after the 01:23 America/Chicago flake-input update. The shared
+    # agent-rebuild-switch service resolves one main revision and applies
+    # the same time/session, build, dry-activation, and health gates to
+    # timer and manual starts. Persistent catch-up is safe because the
+    # service defers outside the 04:00–06:00 maintenance window.
     systemd.timers.pm-stack-follow-main = lib.mkIf (config.networking.hostName == "amd") {
-      description = "Follow main for the laptop PM stack";
+      description = "Gated daily NixOS rebuild from reviewed main";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnBootSec = "15min";
-        OnCalendar = "hourly";
-        AccuracySec = "5min";
+        OnCalendar = "*-*-* 05:00:00";
+        AccuracySec = "1min";
         RandomizedDelaySec = "5min";
         Persistent = true;
         Unit = "agent-rebuild-switch.service";
@@ -441,7 +442,7 @@ in
               # JSON per day, rendered verbatim by /digest?date=<date>.
               "PM_AGG_DIGESTS_DIR=${aggState}/digests"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
@@ -504,7 +505,7 @@ in
               "${stackDir}/dispatch/.env"
               "-${home}/secrets/dispatch.env"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];

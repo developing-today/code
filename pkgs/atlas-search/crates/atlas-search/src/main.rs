@@ -405,6 +405,12 @@ struct SearchArgs {
     /// reciprocal-rank-fusion multiplier for vectors (default 1)
     #[arg(long = "vector_weight", default_value_t = parameter_defaults().vector_weight)]
     vector_weight: f64,
+    /// per-signal score multiplier for FTS, distinct from its RRF weight (default 1; #5774)
+    #[arg(long = "fts_multiplier", default_value_t = parameter_defaults().fts_multiplier)]
+    fts_multiplier: f64,
+    /// per-signal score multiplier for vectors, distinct from its RRF weight (default 1; #5774)
+    #[arg(long = "vector_multiplier", default_value_t = parameter_defaults().vector_multiplier)]
+    vector_multiplier: f64,
     /// candidate depth for Jaccard rescoring over the fused union (0 = off; #5733)
     #[arg(long = "jaccard_depth", default_value_t = parameter_defaults().jaccard_depth as i64)]
     jaccard_depth: i64,
@@ -945,6 +951,8 @@ fn parameters_from_args(args: &SearchArgs) -> SearchParametersV1 {
         global_top_k: u(args.global_top_k),
         fts_weight: args.fts_weight,
         vector_weight: args.vector_weight,
+        fts_multiplier: args.fts_multiplier,
+        vector_multiplier: args.vector_multiplier,
         jaccard_depth: u(args.jaccard_depth),
         jaccard_threshold: args.jaccard_threshold,
         rrf_k: u(args.rrf_k),
@@ -1686,6 +1694,10 @@ mod tests {
             "1.5",
             "--vector_weight",
             "0.75",
+            "--fts_multiplier",
+            "2",
+            "--vector_multiplier",
+            "0.5",
             "--rrf_k",
             "20",
             "--raw",
@@ -1702,6 +1714,8 @@ mod tests {
             "global_top_k":8,
             "fts_weight":1.5,
             "vector_weight":0.75,
+            "fts_multiplier":2.0,
+            "vector_multiplier":0.5,
             "rrf_k":20,
             "raw":true,
             // The CLI one-shot implies --wait (design s3.3), so

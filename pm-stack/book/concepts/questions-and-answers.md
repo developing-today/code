@@ -24,7 +24,7 @@ Aging (#14064, PR #14413): the index defaults to the `recent` view — sets rais
 
 Producers: `scripts/raise-decision-set.ts` posts a set through the alert throat (`POST /api/alerts`, `decisionSet` extension) and produces one push for the whole set. `scripts/submit-decision-set.ts` posts through `POST /api/decision-sets` and supports `--refresh` for standing ledger-mirror sets, including the standing open-questions set.
 
-Two registry facts belong to this surface. The page manifest gives the `decisions` entry no API twin, yet the server implements the full decisions write API in this section (D7). And `/decisions/\<setId\>` is missing from the manifest's `SUBROUTE_PARENTS` map, so decision-page renders sit outside the render registry that `/api/health` reports (D8). The page exists; the health accounting does not cover it.
+Two registry facts belong to this surface. The page manifest gives the `decisions` entry no API twin, yet the server implements the full decisions write API in this section (D7). And `/decisions/\<setId\>` was missing from the manifest's `SUBROUTE_PARENTS` map, so decision-page renders sat outside the render registry that `/api/health` reports (D8; fixed 2026-11-30, #17449 — they now count toward `/decisions`).
 
 ## F2. Needs-Drew single questions
 

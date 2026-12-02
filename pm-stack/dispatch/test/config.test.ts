@@ -106,4 +106,19 @@ describe("fleet config", () => {
     expect(loadConfig({}).placementHardStopsFile).toBe("");
     expect(configured.quotaCurrentFile).toBe("/state/quota-current.json");
   });
+
+  test("placement default model parses from PM_DISPATCH_PLACEMENT_DEFAULT_MODEL (oracle = parsed ModelRef)", () => {
+    expect(loadConfig({}).placementDefaultModel).toBeNull();
+    expect(loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "  " }).placementDefaultModel).toBeNull();
+    expect(loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "_muse/claude-sonnet" }).placementDefaultModel).toEqual({
+      providerID: "_muse",
+      id: "claude-sonnet",
+    });
+    expect(() => loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "noslash" })).toThrow(
+      'PM_DISPATCH_PLACEMENT_DEFAULT_MODEL "noslash"',
+    );
+    expect(() => loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: " /claude-sonnet" })).toThrow(
+      "PM_DISPATCH_PLACEMENT_DEFAULT_MODEL",
+    );
+  });
 });

@@ -58,6 +58,26 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_orchestration_pass_retirement.py' -v
       - name: Run failure classifier contract tests (#2176)
         run: python3 -m unittest discover -s scripts/tests -p 'test_classify_failure.py' -v
+      - name: Run main-broken budget contract tests (#17756)
+        run: |
+          test -f .github/scripts/main-broken-budget.test.sh
+          bash .github/scripts/main-broken-budget.test.sh
+      - name: Run main-broken find-existing contract tests (#17756)
+        run: |
+          test -f .github/scripts/main-broken-find-existing.test.sh
+          bash .github/scripts/main-broken-find-existing.test.sh
+      - name: Run just-recipes root drift-guard tests (#18080)
+        run: |
+          test -f scripts/just-recipes-root-check-test.sh
+          bash scripts/just-recipes-root-check-test.sh
+      - name: Run fork schedule-stall classifier contract tests (#17756)
+        run: |
+          test -f .github/scripts/check-fork-schedule-stall.test.sh
+          bash .github/scripts/check-fork-schedule-stall.test.sh
+      - name: Run sigterm-witness behavioural checks (#18081)
+        run: |
+          test -f pkgs/sigterm-witness/check.sh
+          bash pkgs/sigterm-witness/check.sh
       - name: Run bitwarden-load-secrets multiline contract tests (#5650)
         run: python3 -m unittest discover -s scripts/tests -p 'test_bitwarden_load_secrets.py' -v
       - name: Run hardware-doc-init branch-routing regression tests (#7597)
@@ -74,8 +94,44 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_auto_format_workflow.py' -v
       - name: Run power-guard timing validation tests (#6477)
         run: python3 -m unittest discover -s nixos/services/power-guard -p 'test_*.py' -v
+      - name: Run turso mesh snapshot verification tests (#17760)
+        run: |
+          test -f nixos/home/turso_mesh_verify_snapshots_test.py
+          python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
+      - name: Run 15340 gap-evidence anchor tests (#17905)
+        run: |
+          test -f doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps/test_gap_evidence.py
+          python3 -m unittest discover -s doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps -p 'test_gap_evidence.py' -v
+      - name: Run fleet heartbeat lease tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_heartbeat_lease.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_heartbeat_lease.py' -v
+      - name: Run fleet laptop-agent delegate tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_delegate.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_delegate.py' -v
+      - name: Run fleet laptop-agent fetch failure tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_laptop_agent_fetch_failure.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_laptop_agent_fetch_failure.py' -v
+      - name: Run fleet python client selector tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_python_client_selector.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_python_client_selector.py' -v
+      - name: Run fleet tailnet proxy env tests (#17764)
+        run: |
+          test -f pkgs/fleet/tests/test_tailnet_proxy_env.py
+          python3 -I -m unittest discover -s pkgs/fleet/tests -p 'test_tailnet_proxy_env.py' -v
+      - name: Run queue-backup D1 export tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_export_d1.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_export_d1.py' -v
+      - name: Run queue-backup restore drill tests (#17766)
+        run: |
+          test -f infra/queue-backup/tests/test_restore_drill.py
+          python3 -I -m unittest discover -s infra/queue-backup/tests -p 'test_restore_drill.py' -v
       - name: Run queue-reconcile coverage contract tests (#8028)
         run: |
           test -f scripts/fleet/queue-reconcile/test_check_coverage.py
@@ -92,6 +148,42 @@ jobs:
         run: |
           test -f scripts/test_fleet_binding_history.py
           python3 -I -m unittest discover -s scripts -p 'test_fleet_binding_history.py' -v
+      - name: Install PyYAML for root scripts suites (#17748)
+        run: python3 -m pip install pyyaml
+      - name: Run ainventory gather tests (#17748)
+        run: |
+          test -f scripts/test_ainventory_gather.py
+          python3 -I -m unittest discover -s scripts -p 'test_ainventory_gather.py' -v
+      - name: Run change ledger tests (#17748)
+        run: |
+          test -f scripts/test_change_ledger.py
+          python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v
+      - name: Run fleet DNS cold-start tests (#17748)
+        run: |
+          test -f scripts/test_fleet_dns_cold_start.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_dns_cold_start.py' -v
+      - name: Run fleet machine placement tests (#17748)
+        run: |
+          test -f scripts/test_fleet_machine_placement.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_placement.py' -v
+      - name: Run fleet machine watchdog tests (#17748)
+        run: |
+          test -f scripts/test_fleet_machine_watchdog.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_machine_watchdog.py' -v
+      - name: Run fleet schedule registry roster tests (#17748)
+        run: |
+          test -f scripts/test_fleet_schedule_registry_roster.py
+          python3 -I -m unittest discover -s scripts -p 'test_fleet_schedule_registry_roster.py' -v
+      - name: Run validate fleet machine registry tests (#17748)
+        run: |
+          test -f scripts/test_validate_fleet_machine_registry.py
+          python3 -I -m unittest discover -s scripts -p 'test_validate_fleet_machine_registry.py' -v
+      - name: Run world bench profile tests (#17748)
+        # Script-style check (main() + SystemExit), not a unittest suite:
+        # unittest discover finds 0 tests in it, so invoke it directly.
+        run: |
+          test -f scripts/test_world_bench_profile.py
+          python3 -I scripts/test_world_bench_profile.py
       - name: Run graph encoding bake-off report check (#10219)
         run: |
           test -f doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-a-graph/test_validate_real_encoding_bakeoff.py
@@ -111,6 +203,26 @@ jobs:
           python3 -I -m unittest discover -s scripts/fleet -p 'test_drift_census_report.py' -v
       - name: Run sops atomic writers regression tests (#6555)
         run: bash lib/sops-atomic-writers.test.sh
+      - name: Run id roc-test argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/roc-test-args-test.sh
+          bash pkgs/id/scripts/roc-test-args-test.sh
+      - name: Run id rebuild-roc-examples argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/rebuild-roc-examples-args-test.sh
+          bash pkgs/id/scripts/rebuild-roc-examples-args-test.sh
+      - name: Run id five-minute-path argument contract tests (#17727)
+        run: |
+          test -f pkgs/id/scripts/five-minute-path-args-test.sh
+          bash pkgs/id/scripts/five-minute-path-args-test.sh
+      - name: Run dns save atomic encryption tests (#17727)
+        run: |
+          test -f infra/dns/test_save_atomic.sh
+          bash infra/dns/test_save_atomic.sh
+      - name: Run dns compress-logs failure-path tests (#17727)
+        run: |
+          test -f infra/dns/test_compress_logs_failure.sh
+          bash infra/dns/test_compress_logs_failure.sh
       - name: Run run-switch regression tests (#7667)
         run: |
           test -f lib/run-switch.test.sh
@@ -119,6 +231,31 @@ jobs:
         run: |
           test -f infra/github-backup/systemd/drain-wrapper.test.sh
           bash infra/github-backup/systemd/drain-wrapper.test.sh
+      - name: Run github-backup freshness argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-freshness-arguments.sh
+          bash infra/github-backup/systemd/test-freshness-arguments.sh
+      - name: Run github-backup r2 argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-r2-arguments.sh
+          bash infra/github-backup/systemd/test-r2-arguments.sh
+      - name: Run github-backup rehost argument contract tests (#17724)
+        run: |
+          test -f infra/github-backup/systemd/test-rehost-arguments.sh
+          bash infra/github-backup/systemd/test-rehost-arguments.sh
+      - name: Run dot-bridge site build/staging contract tests (#17793)
+        run: |
+          test -f pkgs/dot-bridge/site/scripts/test-helpers.sh
+          bash pkgs/dot-bridge/site/scripts/test-helpers.sh
+      - name: Run bedside-and-away package tests (#18070)
+        working-directory: pkgs/bedside-and-away
+        run: |
+          test -f scripts/test.mjs
+          npm test
+      - name: Run fleet book backup-inventory drift guard tests (#17786)
+        run: |
+          test -f pkgs/fleet/book/operations/backup-inventory.test.sh
+          bash pkgs/fleet/book/operations/backup-inventory.test.sh
       - name: Run identity provider core static confinement regression tests (#6180)
         run: |
           test -f pkgs/identity/provider/core-static-test.sh
@@ -128,6 +265,95 @@ jobs:
         run: |
           test -f pkgs/t3code-seed-providers/test_seed.py
           python3 -m unittest discover -s pkgs/t3code-seed-providers -p test_seed.py -v
+      - name: Run lab-tunnel watchdog regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+          bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh
+      - name: Run lab-tunnel units regression tests (#17747)
+        run: |
+          test -f nixos/services/lab-tunnel/tunnel-units.test.sh
+          bash nixos/services/lab-tunnel/tunnel-units.test.sh
+      - name: Run pm-apps health regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-health.test.sh
+          bash nixos/services/pm-apps/pm-apps-health.test.sh
+      - name: Run pm-apps units regression tests (#17747)
+        run: |
+          test -f nixos/services/pm-apps/pm-apps-units.test.sh
+          bash nixos/services/pm-apps/pm-apps-units.test.sh
+      - name: Run laptop-db-backup import regression tests (#17743)
+        run: |
+          test -f infra/laptop-db-backup/tests/test_import_to_turso.py
+          python3 -I infra/laptop-db-backup/tests/test_import_to_turso.py
+      - name: Run laptop-db-backup leg wiring regression tests (#17743)
+        run: |
+          test -f infra/laptop-db-backup/tests/test_leg_wiring.py
+          python3 -I infra/laptop-db-backup/tests/test_leg_wiring.py
+      - name: Run laptop-db-backup restore drill regression tests (#17743)
+        run: |
+          test -f infra/laptop-db-backup/tests/test_restore_drill.py
+          python3 -I infra/laptop-db-backup/tests/test_restore_drill.py
+      - name: Run dot-bridge chatgpt server regression tests (#17745)
+        run: |
+          test -f pkgs/dot-bridge/chatgpt/test_server.py
+          python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v
+      - name: Run dot-bridge slack bridge regression tests (#17745)
+        run: |
+          test -f pkgs/dot-bridge/slack/test_bridge.py
+          python3 -I -m unittest discover -s pkgs/dot-bridge/slack -p 'test_bridge.py' -v
+
+      - name: Run fleet ci-silence checker tests (#17716)
+        run: |
+          test -f scripts/fleet/ci-silence/test_check_silence.py
+          python3 -I -m unittest discover -s scripts/fleet/ci-silence -p 'test_check_silence.py' -v
+      - name: Run fleet conductor-silence checker tests (#17716)
+        run: |
+          test -f scripts/fleet/conductor-silence/test_check_conductor.py
+          python3 -I -m unittest discover -s scripts/fleet/conductor-silence -p 'test_check_conductor.py' -v
+      - name: Run fleet event-drain tests (#17716)
+        run: |
+          test -f scripts/fleet/event-drain/test_drain_events.py
+          python3 -I -m unittest discover -s scripts/fleet/event-drain -p 'test_drain_events.py' -v
+      - name: Run fleet tip-hygiene checker tests (#17716)
+        run: |
+          test -f scripts/fleet/tip-hygiene/test_check_tip.py
+          python3 -I -m unittest discover -s scripts/fleet/tip-hygiene -p 'test_check_tip.py' -v
+      - name: Run id gate planner tests (#17717)
+        run: |
+          test -f scripts/id/test_gate.py
+          python3 -I -m unittest discover -s scripts/id -p 'test_gate.py' -v
+      - name: Run id affected-crates tests (#17717)
+        run: |
+          test -f scripts/id/test_affected_crates.py
+          python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
+      - name: Run recovery import pipeline tests (#17718)
+        run: |
+          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+            test -f "scripts/recovery/$t"
+            python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
+          done
+      - name: Run ainventory interpretation tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ainventory_interpretation.py' -v
+      - name: Run fleet turso helper tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_fleet_turso.py' -v
+      - name: Run sheet staging schema inspection tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_inspect_sheet_staging_schema.py' -v
+      - name: Run lane prompts agent-next tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_lane_prompts_use_agent_next.py' -v
+      - name: Run muse bootstrap token tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_tokens.py' -v
+      - name: Run sheet staging idempotence tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_idempotence.py' -v
+      - name: Run sheet staging inventory tests (#17720)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_sheet_staging_inventory.py' -v
+      - name: Run openchamber start wrapper tests (#17720)
+        run: |
+          test -f scripts/tests/test_openchamber_start.py
+          python3 -m unittest discover -s scripts/tests -p 'test_openchamber_start.py' -v
+      - name: Run id Android shell structural tests (#17917)
+        run: |
+          test -f pkgs/id/android/check-android-shell.sh
+          bash pkgs/id/android/check-android-shell.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

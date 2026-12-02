@@ -99,9 +99,16 @@ SAML IdP metadata is served at `/saml/metadata` when
 `IDP_PROVIDER_SAML_KEY` points to the encrypted Slice 2 SAML private
 key. The passphrase comes from the existing `IDP_CA_PASSPHRASE`
 environment variable. Startup checks that the key matches the
-published SAML certificate. This metadata slice does not yet enable
-SAML sign-in; the Redirect request and POST response flow is the next
-implementation step.
+published SAML certificate.
+
+The SAML signing key is a served set, following the Slice 5 OIDC
+rollover pattern (S4 parity): `IDP_PROVIDER_SAML_KEYS` /
+`IDP_PROVIDER_SAML_CERTS` configure parallel key/certificate lists,
+metadata publishes every certificate in the set as its own
+`KeyDescriptor`, responses and metadata are signed with the key
+named by `IDP_PROVIDER_SAML_ACTIVE_KID`, and a rollover is publish
+the successor alongside the incumbent, flip the active kid, then
+retire the incumbent by removing its pair — no SP flag day.
 
 | Variable                                                                                | Default                                                                   | Meaning                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -115,12 +122,18 @@ implementation step.
 | `IDP_PROVIDER_OIDC_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 OIDC private key. Required when `IDP_PROVIDER_CONFIG` is set.                                                                                                               |
 | `IDP_PROVIDER_SAML_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 SAML private key; enables signed SAML metadata. Uses `IDP_CA_PASSPHRASE`.                                                                                                   |
 | `IDP_PROVIDER_SAML_CERT`                                                                | `pkgs/idp-pki/trust/saml-signing.crt.pem` (relative to the repo checkout) | Optional path override for the published SAML signing certificate.                                                                                                                                        |
+| `IDP_PROVIDER_SAML_KEYS`                                                                | _(unset)_                                                                 | Comma-separated SAML signing-key list, parallel to `IDP_PROVIDER_SAML_CERTS` (S4 rollover); overrides `IDP_PROVIDER_SAML_KEY` when set.                                                                   |
+| `IDP_PROVIDER_SAML_CERTS`                                                               | _(unset)_                                                                 | Comma-separated SAML certificate list for the metadata served set; overrides `IDP_PROVIDER_SAML_CERT` when set.                                                                                           |
+| `IDP_PROVIDER_SAML_ACTIVE_KID`                                                          | _(first certificate's kid)_                                               | Which key in the SAML set signs responses and metadata; the rest are still published.                                                                                                                     |
 | `IDP_CA_PASSPHRASE`                                                                     | _(unset)_                                                                 | Passphrase for the signing key, in process memory only (vault name `idp.ca-passphrase`). Required when `IDP_PROVIDER_CONFIG` is set. Never logged, never written to disk by the provider.                 |
 | `IDP_PROVIDER_AUDIT_DB`                                                                 | _(registry config's `audit_db_path`, else in-memory)_                     | Append-only audit SQLite path override.                                                                                                                                                                   |
 | `IDP_PROVIDER_IDENTITY_DB`                                                              | _(registry config's `identity_db_path`, else in-memory)_                  | Identity store (#13415) SQLite path override.                                                                                                                                                             |
+| `IDP_PROVIDER_PASSKEY_DB`                                                               | _(`passkeys.sqlite3` beside the identity DB)_                             | Passkey store (#13973) SQLite path override. Unset, the passkey store lives alongside the identity store.                                                                                                 |
 | `IDP_GITHUB_CLIENT_SECRET` / `IDP_GOOGLE_CLIENT_SECRET` / `IDP_MICROSOFT_CLIENT_SECRET` | _(unset)_                                                                 | Federated-door client secrets, in process memory only (vault names `idp.github.client-secret` / `idp.google.client-secret` / `idp.microsoft.client-secret`). A door whose secret is unset stays disabled. |
 
 ## Endpoints
+
+The router (`src/lib.rs`) serves 21 paths / 23 method routes:
 
 - `GET /healthz` — `{"status":"ok"}`.
 - `GET /.well-known/openid-configuration` — OIDC discovery document
@@ -137,6 +150,20 @@ implementation step.
 - `GET /userinfo` — Bearer access token in, account claims out.
 - `GET /door/{name}/start` — federated door entry: re-validates the authorize request, parks it, redirects upstream.
 - `GET /door/{name}/callback` — upstream return: verifies the upstream identity, enforces the allowlist and link state, mints our code, redirects to the relying party.
+- `GET /saml/metadata` — SAML IdP metadata, signed when the SAML signing key is configured (see the SAML paragraphs above).
+- `GET /saml/sso` — SAML SSO entry (redirect binding): validates the AuthnRequest, parks it, and serves the login form; the signed response is issued after authentication.
+- `POST /saml/sso` — SAML SSO entry (POST binding); same flow as the GET.
+- `GET /account/pending` — account surface: list the identity claims awaiting an operator decision.
+- `POST /account/pending/approve` — approve a pending claim (`provider` + `subject` form fields).
+- `POST /account/pending/reject` — reject a pending claim; same form fields.
+- `GET /account/passkeys` — account surface: list the signed-in account's passkeys.
+- `POST /account/passkeys/register/begin` — begin registering a new passkey (ceremony options).
+- `POST /account/passkeys/register/finish` — finish passkey registration.
+- `POST /account/passkeys/attach` — attach a provider identity to a passkey.
+- `POST /account/passkeys/detach` — detach a provider identity from a passkey.
+- `POST /account/passkeys/rename` — rename a passkey.
+- `POST /account/passkeys/rebind` — rebind a passkey to another account.
+- `POST /account/passkeys/revoke` — revoke a passkey.
 
 ## Federated doors (#13411 / #13412 / #13414)
 

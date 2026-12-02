@@ -17,8 +17,9 @@ fleet-git-rehost shape), "unknown" when unstamped. These tests pin:
   (it touches no container, so the #955 gate rationale is untouched),
 - the answer carries the version field from env.VERSION with the
   "unknown" fallback, and non-GET gets a 405,
-- both deploy paths stamp VERSION (deploy.mjs --var, and the
-  cf-container-hello row of cf-worker-versions-release.yml).
+- both deploy paths stamp VERSION: deploy.mjs uses --var, and the
+  shared versions-release row selects this route while its helper stamps
+  the merge SHA.
 
 Run: npm test  (python3 -m unittest discover -s test -p "test_*.py")
 """
@@ -70,15 +71,24 @@ class DeployPathsStampVersion(unittest.TestCase):
         self.assertIn("process.env.CFH_VERSION ?? gitHead()", DEPLOY)
         self.assertIn('wranglerArgs.push("--var", `VERSION:${version}`)', DEPLOY)
 
-    def test_versions_release_workflow_stamps_cf_container_hello(self):
+    def test_shared_release_selects_cf_container_hello_version_route(self):
         m = re.search(
-            r'if \[ "\$WORKER" = "fleet-git-rehost" \] \|\| \[ "\$WORKER" = "cf-container-hello" \]; then\s*'
-            r'upload_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
+            r'cf-container-hello\)\s+dir="pkgs/cf-container-hello"; build=".*?"\s+'
+            r'health_url="https://cf-container-hello\.developing-today\.workers\.dev/worker-marker"\s+'
+            r'health_marker=""\s+'
+            r'version_url="https://cf-container-hello\.developing-today\.workers\.dev/version"',
             WORKFLOW,
         )
         self.assertIsNotNone(
-            m, "the versions-release stamp does not cover cf-container-hello"
+            m, "the shared release row does not select cf-container-hello health/version endpoints"
         )
+        self.assertIn('bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh"', WORKFLOW)
+        self.assertIn('--commit "$GITHUB_SHA"', WORKFLOW)
+
+    def test_shared_release_helper_stamps_the_merge_sha(self):
+        helper_path = PKG.parent.parent / ".github" / "scripts" / "cf-worker-version-release.sh"
+        helper = helper_path.read_text()
+        self.assertIn('--var "VERSION:$commit"', helper)
 
 
 if __name__ == "__main__":

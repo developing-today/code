@@ -648,9 +648,7 @@ impl Directory {
     ///
     /// Fails if the journal cannot be written or synced.
     pub fn append(path: &Path, entry: &DirectoryEntry) -> Result<()> {
-        append_with_parent_sync(path, entry, |dir| {
-            std::fs::File::open(dir)?.sync_all()
-        })
+        append_with_parent_sync(path, entry, |dir| std::fs::File::open(dir)?.sync_all())
     }
     /// Install the boundary gate for the signup/login surface (#7787).
     /// Until one is installed, account creation and login are unchecked:
@@ -4899,7 +4897,11 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(syncs.get(), 1, "append to an existing journal must not re-sync");
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
 
         let replayed = Directory::replay(&path).unwrap();
         assert_eq!(replayed.accounts().count(), 2);

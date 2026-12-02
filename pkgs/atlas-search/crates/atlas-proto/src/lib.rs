@@ -328,6 +328,17 @@ pub struct SearchParametersV1 {
     pub fts_weight: f64,
     #[serde(default = "default_vector_weight")]
     pub vector_weight: f64,
+    /// Per-signal score multipliers (#5774): scale a signal's
+    /// fused score contribution independently of its RRF weight.
+    /// The weight shapes the rank contribution (and a weight of 0
+    /// removes the signal); the multiplier scales the resulting
+    /// score, so benchmark sweeps can re-scale a signal without
+    /// restating its weight. A multiplier of 0 zeroes the signal's
+    /// score contribution while its ranks still record provenance.
+    #[serde(default = "default_fts_multiplier")]
+    pub fts_multiplier: f64,
+    #[serde(default = "default_vector_multiplier")]
+    pub vector_multiplier: f64,
     #[serde(default = "default_jaccard_depth")]
     pub jaccard_depth: usize,
     #[serde(default = "default_jaccard_threshold")]
@@ -381,6 +392,12 @@ fn default_fts_weight() -> f64 {
 }
 fn default_vector_weight() -> f64 {
     default_f64("vector_weight")
+}
+fn default_fts_multiplier() -> f64 {
+    default_f64("fts_multiplier")
+}
+fn default_vector_multiplier() -> f64 {
+    default_f64("vector_multiplier")
 }
 fn default_jaccard_depth() -> usize {
     default_usize("jaccard_depth")
@@ -490,6 +507,8 @@ impl SearchParametersV1 {
         for (name, value) in [
             ("fts_weight", self.fts_weight),
             ("vector_weight", self.vector_weight),
+            ("fts_multiplier", self.fts_multiplier),
+            ("vector_multiplier", self.vector_multiplier),
         ] {
             if !value.is_finite() || value < 0.0 {
                 return Err(format!("{name} must be a finite non-negative number"));
@@ -497,6 +516,11 @@ impl SearchParametersV1 {
         }
         if self.fts_weight == 0.0 && self.vector_weight == 0.0 {
             return Err("at least one of fts_weight or vector_weight must be positive".to_string());
+        }
+        if self.fts_multiplier == 0.0 && self.vector_multiplier == 0.0 {
+            return Err(
+                "at least one of fts_multiplier or vector_multiplier must be positive".to_string(),
+            );
         }
         if !self.jaccard_threshold.is_finite()
             || self.jaccard_threshold < 0.0
@@ -541,12 +565,14 @@ impl SearchParametersV1 {
         with_message: bool,
     ) -> String {
         format!(
-            "pv={}|shard_top_k={}|global_top_k={}|fts_weight={}|vector_weight={}|jaccard_depth={}|jaccard_threshold={}|rrf_k={}|planner={}|spell={}|hint={}|variant={:?}|raw={}|no_cache={}|wait={}|hydrate={}|raw_mode={}|expand={}|group={}|with_message={}",
+            "pv={}|shard_top_k={}|global_top_k={}|fts_weight={}|vector_weight={}|fts_multiplier={}|vector_multiplier={}|jaccard_depth={}|jaccard_threshold={}|rrf_k={}|planner={}|spell={}|hint={}|variant={:?}|raw={}|no_cache={}|wait={}|hydrate={}|raw_mode={}|expand={}|group={}|with_message={}",
             self.parameters_version,
             self.shard_top_k,
             self.global_top_k,
             self.fts_weight,
             self.vector_weight,
+            self.fts_multiplier,
+            self.vector_multiplier,
             self.jaccard_depth,
             self.jaccard_threshold,
             self.rrf_k,
@@ -1023,6 +1049,8 @@ mod tests {
             "global_top_k":8,
             "fts_weight":1.5,
             "vector_weight":0.75,
+            "fts_multiplier":2.0,
+            "vector_multiplier":0.5,
             "jaccard_depth":0,
             "jaccard_threshold":0.0,
             "rrf_k":20,
@@ -1036,11 +1064,15 @@ mod tests {
         assert_eq!(req.parameters.shard_top_k, 32);
         assert_eq!(req.parameters.global_top_k, 8);
         assert_eq!(req.parameters.rrf_k, 20);
+        assert_eq!(req.parameters.fts_multiplier, 2.0);
+        assert_eq!(req.parameters.vector_multiplier, 0.5);
         assert!(req.parameters.raw);
         let wire = serde_json::to_value(req).unwrap();
         assert_eq!(wire["shard_top_k"], 32);
         assert_eq!(wire["global_top_k"], 8);
         assert_eq!(wire["rrf_k"], 20);
+        assert_eq!(wire["fts_multiplier"], 2.0);
+        assert_eq!(wire["vector_multiplier"], 0.5);
         assert_eq!(wire["raw"], true);
         assert!(wire.get("parameters").is_none());
     }
@@ -1066,6 +1098,23 @@ mod tests {
         let mut p = defaults.clone();
         p.fts_weight = f64::NAN;
         assert!(p.validate(0).unwrap_err().contains("finite"));
+        // Multipliers (#5774): finite non-negative, and not both
+        // zero (every fused score would be 0). One zero is the
+        // explicit per-query way to silence a signal's score.
+        let mut p = defaults.clone();
+        p.fts_multiplier = 0.0;
+        assert!(p.validate(0).is_ok());
+        let mut p = defaults.clone();
+        p.vector_multiplier = f64::NAN;
+        assert!(p.validate(0).unwrap_err().contains("finite"));
+        let mut p = defaults.clone();
+        p.fts_multiplier = 0.0;
+        p.vector_multiplier = 0.0;
+        assert!(
+            p.validate(0)
+                .unwrap_err()
+                .contains("fts_multiplier or vector_multiplier")
+        );
         let mut p = defaults;
         p.raw = true;
         assert!(p.validate(1).unwrap_err().contains("raw mode"));

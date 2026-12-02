@@ -368,6 +368,19 @@
   // credential-store row (integrationID commandcode) already exists.
   // The 2026-11-16 interim restore condition above is superseded by
   // this direct order.
+  // 2026-11-30 (Drew, direct order): the Meta pool is RETIRED —
+  // "_muse" (muse-direct, the plan door) joins the list below;
+  // "meta" (the PAYG key door) has sat in it since 2026-11-04.
+  // Disabled but KEPT: both definitions, every route seat, and
+  // the muse credential wiring stay in place exactly as they
+  // are, so re-enabling the pool is this one flip (delete
+  // "_muse" from the list) plus the provider's own sign-in.
+  // The plan had already lapsed (dev.meta.ai session expired
+  // 2026-11-25, code#15114); Drew ruled the re-login is not
+  // wanted. The Meta quota keeper is disabled the same
+  // keep-the-definition way in
+  // pm-stack/aggregator/systemd/quota-gatherer.service
+  // (META_RENEWAL_DISABLED=1).
   "disabled_providers": [
     "google",
     "google-vertex",
@@ -376,7 +389,8 @@
     "huggingface",
     "github-copilot",
     "cloudflare-workers-ai",
-    "meta"
+    "meta",
+    "_muse"
   ],
   // 2026-11-03 (Drew): muse, antigravity-ls, antigravity-agy, code-design,
   // design-code, cloudflare-gateway and chatgpt left this list together with
@@ -3004,9 +3018,11 @@
     "provider": "random"
   },
   "warming": true,
+  // OpenCode 2 loads the v2 profile adapter; v1 keeps its separate
+  // .opencode/plugin/mcpx-session.ts entrypoint and package mirror.
   "plugins": [
     {
-      "package": "../pkgs/mcpx/plugin/opencode/v2",
+      "package": "./v2-profile/plugins/mcpx-session-v2",
       "options": { "tools": true, "instructions": true, "daemonTools": true }
     },
     // "@pieliesdie/opencode-antigravity-auth@2.0.0", -- disabled 2026-10-24: direct-auth/API-key agy route off; plan agy runs via the antigravity-ls proxy only
@@ -3052,16 +3068,91 @@
     "jev-1.13-free": { "purposes": ["decision"], "source": "opencode.ai/zen live /v1/models, 2026-11-23" },
     "jev-1.13": { "purposes": ["decision"], "source": "opencode.ai/zen live /v1/models, 2026-11-23" },
     "gpt-6-luna-decision": { "purposes": ["decision"], "source": "opencode.ai/zen live /v1/models, 2026-11-23" },
-    "gpt-6-luna": { "purposes": ["chat", "decision"], "source": "code#13675 Luna decision eval (PASS, 2026-11-23); models.dev" },
+    "gpt-6-luna": { "purposes": ["chat", "decision"], "capabilities": ["pdf", "visual"], "source": "code#13675 Luna decision eval (PASS, 2026-11-23); models.dev" },
     "gemini-decision-1": { "purposes": ["decision"], "source": "generativelanguage.googleapis.com live /v1beta/models, 2026-11-23" },
-    "gemini-embedding-2": { "purposes": ["embed"], "source": "generativelanguage.googleapis.com live /v1beta/models, 2026-11-23; models.dev" },
+    "gemini-embedding-2": { "purposes": ["embed"], "capabilities": ["audio-in", "pdf", "visual"], "source": "generativelanguage.googleapis.com live /v1beta/models, 2026-11-23; models.dev" },
     "gemini-embedding-001": { "purposes": ["embed"], "source": "generativelanguage.googleapis.com live /v1beta/models, 2026-11-23; models.dev" },
     "whisper-large-v3": { "purposes": ["transcribe"], "capabilities": ["stt", "audio-in"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "whisper-large-v3-turbo": { "purposes": ["transcribe"], "capabilities": ["stt", "audio-in"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "canopylabs/orpheus-v1-english": { "purposes": ["speak"], "capabilities": ["tts"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "canopylabs/orpheus-arabic-saudi": { "purposes": ["speak"], "capabilities": ["tts"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
     "meta-llama/llama-prompt-guard-2-22m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
-    "meta-llama/llama-prompt-guard-2-86m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" }
+    "meta-llama/llama-prompt-guard-2-86m": { "purposes": ["guard"], "source": "api.groq.com live /openai/v1/models, 2026-11-23; models.dev" },
+    "gpt-live-1": { "purposes": ["voice"], "capabilities": ["audio-bidir"], "source": "code#10306 design doc/2026-11-30-1253 (Zen realtime voice seat, hand-mark); models.dev openai/gpt-live-1 audio in/out, 2026-11-30" },
+    "nemotron-3.5-super-vl-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-super-vl:free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    // code#17199 designation pass (2026-11-30): catalog-asserted entries
+    // from models.dev first; hand-marks (absent from models.dev) last
+    // and named as such, per the #10306 design provenance discipline.
+    "baidu/ernie-5.5-flash-preview:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "beam-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "big-pickle": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "claude-fable-5-2": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "claude-haiku-5-5": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "claude-opus-5-5": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "claude-sonnet-5-5": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "deepseek-flash": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "deepseek-v4-pro": { "purposes": ["chat"], "capabilities": ["pdf"], "source": "models.dev, 2026-11-30" },
+    "deepseek-v4.1-flash": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "deepseek-v4.1-flash-eco": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by opendesign" },
+    "deepseek-v4.1-flash-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "deepseek/deepseek-v4-pro": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "deepseek/deepseek-v4.1-flash": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "dots-studio/dots-3-note-preview:free": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by openrouter" },
+    "flint-40b-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "gemini-3.1-flash-lite": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gemini-3.5-flash": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gemini-3.5-flash-lite": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gemini-3.8-flash": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gemini-4-argon": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gemini-4-hydrogen": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "glm-4.5-flash": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "glm-4.7-flash": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "glm-5.3-flash-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "google/gemma-4-26b-a4b-it:free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "google/gemma-4-31b-it": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "google/gemma-4-31b-it:free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "gpt-6.1-sol": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "gpt-6.1-terra": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "hy4-flash-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "iceman-contributor-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "iceman-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "inclusionai/ling-3.0-flash-sante:free": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by _commandcode-free" },
+    "inclusionai/ling-3.1-flash:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "inclusionai/ling-3.2-flash:free": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by openrouter" },
+    "inkling-2-small-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "k-exaone_v2.5": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by exaone" },
+    "kilo-auto/free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "longcat-2.5-free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "meta/muse-glimmer-30b": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "meta/muse-spark-1.3-contributor": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "mimo-v2.6-flash-free": { "purposes": ["chat"], "capabilities": ["audio-in", "visual"], "source": "models.dev, 2026-11-30" },
+    "minimaxai/minimax-m3.1-flash": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "mistralai/mistral-large-4-1t-a52b": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "moonshotai/kimi-k3.1-pro": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "muse-spark-1.3-contributor": { "purposes": ["chat"], "capabilities": ["audio-in", "pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "muse-wonder-1.0-contributor": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by _muse" },
+    "nemotron-3.5-lightning-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": { "purposes": ["chat"], "capabilities": ["audio-in", "visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": { "purposes": ["chat"], "capabilities": ["audio-in", "visual"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3-ultra-550b-a55b": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3-ultra-550b-a55b:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-bolt-e4b": { "purposes": ["chat"], "source": "hand-mark, code#17199 designation pass 2026-11-30: absent from models.dev; carried by nvidia" },
+    "nvidia/nemotron-3.5-lightning-30b-a3b": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "nvidia/nemotron-3.5-lightning:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "openai/gpt-oss-120b": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "openai/gpt-oss-20b": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "particle-ai/particle-1:free": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "poolside/laguna-s-2.1-free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "poolside/laguna-xs-2.1": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "qwen/qwen3.8-27b": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
+    "recursive/flint-v1.0:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "reflection/beam:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "stealth/glyph-cluster:free": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "stepfun-ai/step-5-preview": { "purposes": ["chat"], "capabilities": ["visual"], "source": "models.dev, 2026-11-30" },
+    "zai-glm-5-3": { "purposes": ["chat"], "source": "models.dev, 2026-11-30" },
+    "zai-glm-5-3-flash": { "purposes": ["chat"], "capabilities": ["pdf", "visual"], "source": "models.dev, 2026-11-30" },
   },
   "experimental": {
     "provider_routes": {
@@ -3174,6 +3265,17 @@
         "selection": "weighted",
         "weights": { "opencode.drewrypope": 1, "opencode.popesdrew": 1, "opencode.developing-today-0": 1, "opencode.0x111dev": 1 }
       },
+      // serves (code#17199 step 5, 2026-12-01): both google routes
+      // declare the purposes they serve -- chat, decision, embed --
+      // mirroring the google.* aliases' endpoint descriptors
+      // (google-decisions + google-embed beside the default chat
+      // endpoint) and the designations of the models google-free
+      // actually carries (chat flash/hydrogen models,
+      // gemini-decision-1, the gemini-embedding pair). The checker
+      // validates the vocabulary; the carried-model cross-check
+      // cannot engage from the tracked config because the aliases
+      // resolve to the built-in google catalog (no tracked models
+      // block), so the derivation is recorded on code#17199.
       // google-free (2026-11-16, Drew): the four AI Studio free
       // projects as ONE virtual provider (provider route).
       // Consumers name google-free/<model> in lieu of the
@@ -3184,7 +3286,8 @@
       // inside the group.
       "google-free": {
         "providers": ["google.muse", "google.gen-lang", "google.personal", "google.drew"],
-        "selection": "round-robin"
+        "selection": "round-robin",
+        "serves": ["chat", "decision", "embed"]
       },
       // google-payg (2026-11-16, Drew): the paid developing-today
       // AI Studio project as a provider route of one. READY BUT
@@ -3195,7 +3298,8 @@
       // (402), so it also needs funding before it can serve.
       "google-payg": {
         "providers": ["google.developing-today"],
-        "selection": "round-robin"
+        "selection": "round-robin",
+        "serves": ["chat", "decision", "embed"]
       }
     },
     "model_routes": {

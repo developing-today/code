@@ -147,6 +147,6 @@ outstanding requests after replay.
 - Required/optional export checks, memory marshalling, and result handling:
   [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - Capability schema, limits, and catalog:
-  [`../../crates/id-core/src/world_caps.rs`](../../crates/id-core/src/world_caps.rs).
+  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs).
 - Capability execution and result values:
-  [`../../src/world/actor.rs`](../../src/world/actor.rs).
+  [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs).

@@ -1,0 +1,1 @@
+CREATE TABLE agg_feed_snapshots ( generated_at TEXT PRIMARY KEY, version integer NOT NULL CHECK (version = 1), hash text NOT NULL CHECK ((length(hash) = 64 AND hash NOT GLOB '*[^0-9a-f]*')), payload TEXT NOT NULL CHECK (json_type(payload) = 'object'), stored_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) );

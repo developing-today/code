@@ -64,17 +64,19 @@ parity and evaluation instrument, not the install path.
 
 ## What gets installed
 
-One package installs exactly six binaries, all version `0.1.0`,
-each with a `--version` surface:
+One package installs exactly seven binaries, all version `0.1.0`,
+each with a `--version` surface except `atlas-cold-roundtrip-verify`
+(see its row):
 
-| Binary                  | What it is                                                                                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `atlas-search`          | The access layer: `search`, `get-chunk`, `serve`, `init`, `fetch-model`, `traces`, and `feedback`. The package's `mainProgram`. `--version` prints `atlas-search 0.1.0+g<source revision>`. |
-| `atlas-stage`           | Staging units and the staging registry: `provision`, `lookup`, `ingest`, `items`, `promote`, `units`. `--version` prints `atlas-stage 0.1.0+g<source revision>`.                            |
-| `atlas-classify`        | The classification operating procedure: `run`, `schema-review`, `schema-apply` against a corpus database.                                                                                   |
-| `atlas-eval`            | The offline ranking-evaluation runner: two positional arguments, an eval document and a `dev` or `test` split.                                                                              |
-| `atlas-sweep`           | The ingestion sweep runner: pause/resume a source class, run one sweep request, manage dead letters, report. It creates no schedule; cadence is an operator decision.                       |
-| `atlas-github-comments` | The GitHub-comments extraction feed: incremental, watermark-based extraction of the estate's issue and review comments into corpus records.                                                 |
+| Binary                        | What it is                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `atlas-search`                | The access layer: `search`, `get-chunk`, `serve`, `init`, `fetch-model`, `traces`, and `feedback`. The package's `mainProgram`. `--version` prints `atlas-search 0.1.0+g<source revision>`.                                                                                                                            |
+| `atlas-stage`                 | Staging units and the staging registry: `provision`, `lookup`, `ingest`, `items`, `promote`, `units`. `--version` prints `atlas-stage 0.1.0+g<source revision>`.                                                                                                                                                       |
+| `atlas-classify`              | The classification operating procedure: `run`, `schema-review`, `schema-apply` against a corpus database.                                                                                                                                                                                                              |
+| `atlas-eval`                  | The offline ranking-evaluation runner: two positional arguments, an eval document and a `dev` or `test` split.                                                                                                                                                                                                         |
+| `atlas-sweep`                 | The ingestion sweep runner: pause/resume a source class, run one sweep request, manage dead letters, report. It creates no schedule; cadence is an operator decision.                                                                                                                                                  |
+| `atlas-github-comments`       | The GitHub-comments extraction feed: incremental, watermark-based extraction of the estate's issue and review comments into corpus records.                                                                                                                                                                            |
+| `atlas-cold-roundtrip-verify` | The standalone §7 cold-tier round-trip integrity check (#8230): packs a sample hot corpus to cold shards and restores it, rejecting unless spans, hashes, vectors and manifest fields all match. It takes **no arguments** — anything on its command line is a usage error (exit 2), so it has no `--version` surface. |
 
 The package build runs the test suite in its check phase and an install
 check afterwards: `fixtures/smoke_check.py` runs one full-text-only query
@@ -166,8 +168,9 @@ This generates the service config at
 environment variable `ATLAS_SEARCH_SERVICE_CONFIG`), with file mode 0600.
 The document carries the listen address `127.0.0.1:18760`, the default
 vector table, and the version-1 client table — named clients, each with a
-freshly generated token and a ceiling cap: `drew-cli` (cap
-`secret-bearing`), `openchamber` (cap `personal`), `fork-server` (cap
+freshly generated token and a ceiling cap: `owner-cli` (cap
+`secret-bearing`; the renamed user CLI, #13507 A8 — `drew-cli`, its
+legacy alias, is seeded beside it at the same cap), `openchamber` (cap `personal`), `fork-server` (cap
 `personal`), `sandbox-scripts` (cap `personal`). The verb prints the config
 path and each client's cap; it never prints a token value. Running `init`
 when a config already exists is an error, exit 2; `--force` replaces the

@@ -13,13 +13,16 @@
 // exist, what they ask, and what has been answered while the
 // laptop is away — no machine report is in this path.
 //
-// What this is still not: recording an answer. Submitting one
-// still goes through the laptop's endpoint, and the discovery this
-// returns says so plainly (`definitions` and the note), so the
-// screen never presents reading a question as answering it. A set
-// the aggregator has not published definitions for (it predates
-// the publisher, or its sync has not run) reads as activity only,
-// exactly as slice 2 left it.
+// Recording an answer lives here too now: submitQuestionAnswers
+// posts a submission batch to the Worker's own answers endpoint
+// (POST /sets/<setId>/answers), which judges it against the stored
+// definitions and records the ruling in the set's definitions and
+// event log — no laptop in that path either. A set the aggregator
+// has not published definitions for (it predates the publisher, or
+// its sync has not run) reads as activity only, exactly as slice 2
+// left it, and cannot be answered at the edge: without the
+// questions there is nothing to judge an answer against, and the
+// discovery's note says so for that case.
 
 /** Where the decision-events Worker is, and the shared secret it
  * takes: the same secret it accepts on its reads (a Bearer token, or
@@ -133,8 +136,10 @@ export interface QuestionSetDiscovery {
  * `definitions` says where the questions come from: "worker" when
  * at least one set's definitions were read from the Worker here,
  * "unavailable" when none were (the section is then activity only,
- * as slice 2 left it). Answering still needs the laptop either
- * way, and the note says which case this is. */
+ * as slice 2 left it). Where definitions were read, an answer is
+ * recorded by the Worker itself; where none were, the questions
+ * (and so answering them) still need the laptop, and the note says
+ * which case this is. */
 export interface QuestionsDiscovery {
   source: "decision-events";
   laptopRequired: false;
@@ -149,8 +154,8 @@ export const QUESTIONS_DISCOVERY_NOTE =
 
 export const QUESTIONS_DISCOVERY_NOTE_WITH_DEFINITIONS =
   "These are the decision sets the decision-events Worker holds, read by Cloudflare itself, " +
-  "with their questions as the laptop last published them: answering one still needs the laptop, " +
-  "whose endpoint records it when it is back.";
+  "with their questions as the laptop last published them: an answer is recorded by the Worker " +
+  "itself, in the set's definitions and event log, with no laptop in the path.";
 
 const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -299,12 +304,104 @@ function definitionResolution(raw: unknown): DefinitionResolution | null {
 
 type FetchLike = (
   url: string,
-  init?: { headers?: Record<string, string> },
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
 ) => Promise<{
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
 }>;
+
+/** One answer for one question, in the shape the Worker's answers
+ * endpoint (and the laptop's submit endpoint) accepts: the
+ * ruling's kind, the chosen option(s), and the owner's own words
+ * where the kind carries them. */
+export interface AnswerSubmission {
+  ledgerId: string;
+  qid: string;
+  kind: "answered" | "deferred" | "request-info";
+  optionId?: string;
+  optionIds?: string[];
+  freeText?: string;
+  customAnswer?: string;
+  lean?: "none" | "skeptical" | "approve";
+  note?: string;
+  comment?: string;
+}
+
+/** How the Worker judged one submission: applied, or the reason
+ * it was not (unknown-question, already-resolved, bad-option,
+ * too-many-options, empty-answer, bad-lean). */
+export interface AnswerOutcome {
+  qid: string;
+  applied: boolean;
+  reason?: string;
+}
+
+/** The Worker's answer to a submission batch: every submission's
+ * outcome, how many applied, and the ids of the events recorded
+ * for the applied ones, in submission order. */
+export interface AnswerSubmitResult {
+  setId: string;
+  outcomes: AnswerOutcome[];
+  applied: number;
+  eventIds: string[];
+}
+
+function answerOutcome(raw: unknown): AnswerOutcome | null {
+  const o = raw as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return null;
+  if (typeof o.qid !== "string" || o.qid === "") return null;
+  if (typeof o.applied !== "boolean") return null;
+  const out: AnswerOutcome = { qid: o.qid, applied: o.applied };
+  const reason = str(o.reason);
+  if (reason !== null) out.reason = reason;
+  return out;
+}
+
+/** Record a batch of answers for one set at the edge: POST the
+ * submissions to the decision-events Worker's answers endpoint,
+ * which judges them against the set's stored definitions and
+ * records each ruling that applies — in the definitions, so the
+ * next discovery read shows the question as ruled, and as an event
+ * in the set's log, where the laptop reads it back when it
+ * returns. No machine is in this path. A failed POST (the Worker
+ * unreachable, or answering 401/404/400) throws, and the caller
+ * keeps the answers it gathered: nothing was recorded. A set the
+ * Worker holds no definitions for answers 404 — it cannot be
+ * answered at the edge until the aggregator publishes it. */
+export async function submitQuestionAnswers(
+  source: DecisionEventsSource,
+  setId: string,
+  submissions: AnswerSubmission[],
+  fetchImpl: FetchLike,
+): Promise<AnswerSubmitResult> {
+  const base = source.url.replace(/\/+$/, "");
+  const res = await fetchImpl(`${base}/sets/${encodeURIComponent(setId)}/answers`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${source.secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ submissions }),
+  });
+  if (!res.ok) {
+    throw new Error(`the decision-events Worker answered ${res.status} when asked to record answers for this set`);
+  }
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || !Array.isArray(body.outcomes)) {
+    throw new Error("the decision-events Worker did not answer with the outcomes of the answers it was given");
+  }
+  const outcomes = body.outcomes.map(answerOutcome).filter((o): o is AnswerOutcome => o !== null);
+  const eventIds = Array.isArray(body.eventIds)
+    ? body.eventIds.filter((id): id is string => typeof id === "string")
+    : [];
+  return {
+    setId,
+    outcomes,
+    applied:
+      typeof body.applied === "number" && Number.isFinite(body.applied)
+        ? body.applied
+        : outcomes.filter((o) => o.applied).length,
+    eventIds,
+  };
+}
 
 /** Read the Questions discovery from the decision-events Worker:
  * list the sets it holds, then read each set's state and its

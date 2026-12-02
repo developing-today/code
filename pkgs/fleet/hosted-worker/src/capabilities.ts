@@ -32,6 +32,12 @@
 // message bridge over its service binding, with the PM stack's own
 // credential: the PM service API and the console's edge share that
 // one send path, and the domain reports available for it.
+// The secrets door (#17180) then gave the `secrets` domain its
+// hosted front door: by-name lookups from the Cloudflare-side
+// store the sync path keeps current, behind the door's own
+// service-token scope. The native chain wiring that consults the
+// door (local broker -> Cloudflare door -> laptop broker) is the
+// sibling slice #17181.
 // The ingestion door then gained its backfill + divergence surface
 // (#14312, the #9074 remainder): recorded backfill runs and the
 // body-vs-DB divergence report ride the same door, so the door's
@@ -78,12 +84,57 @@ export const HOSTED_DOORS: HostedDoor[] = [
       "POST /v1/queue/events-seen",
       "POST /v1/queue/events-count",
       "POST /v1/queue/events-prune",
+      "POST /v1/queue/events-list",
+      "POST /v1/queue/outbox-list",
+      "POST /v1/queue/outbox-metrics",
+      "POST /v1/queue/meta",
+      "POST /v1/queue/staleness",
+      "POST /v1/queue/needs-user",
+      "POST /v1/queue/signal-count",
+      "POST /v1/queue/lane-share-rows",
+      "POST /v1/queue/note-add",
+      "POST /v1/queue/note-edit",
+      "POST /v1/queue/note-remove",
+      "POST /v1/queue/note-list",
+      "POST /v1/queue/link-add",
+      "POST /v1/queue/link-remove",
+      "POST /v1/queue/link-list",
+      "POST /v1/queue/repair",
+      "POST /v1/queue/manual-only-update",
+      "POST /v1/queue/reprioritize",
+      "POST /v1/queue/quarantine-recheck",
+      "POST /v1/queue/time-recheck",
+      "POST /v1/queue/actions-exec-open",
+      "POST /v1/queue/actions-exec-bind",
+      "POST /v1/queue/actions-exec-command",
+      "POST /v1/queue/actions-exec-stream",
+      "POST /v1/queue/actions-exec-renew",
+      "POST /v1/queue/actions-exec-extend-request",
+      "POST /v1/queue/actions-exec-extend-decide",
+      "POST /v1/queue/actions-exec-close",
       "POST /v1/queue/fallback/status",
       "POST /v1/queue/fallback/claim",
       "POST /v1/queue/fallback/heartbeat",
       "POST /v1/queue/fallback/release",
     ],
     fillingIssue: "#12589",
+    state: "live",
+  },
+  {
+    // The actions-exec agent door (#18230): the public runner
+    // surface of the fleet Actions exec engine (#13774). The seat
+    // half of the family rides the queue door above; these routes
+    // sit at the Worker root, where the seat's broker_url points,
+    // and authenticate per request with the job's GitHub OIDC JWT.
+    id: "actions-exec",
+    routes: [
+      "POST /actions-exec-register",
+      "POST /actions-exec-poll",
+      "POST /actions-exec-io",
+      "POST /actions-exec-result",
+      "POST /actions-exec-close",
+    ],
+    fillingIssue: "#18230",
     state: "live",
   },
   {
@@ -112,7 +163,7 @@ export const HOSTED_DOORS: HostedDoor[] = [
   },
   {
     id: "kv",
-    routes: ["POST /v1/kv/v2/pipeline"],
+    routes: ["POST /v1/kv/v2/pipeline", "POST /v1/kv/groups/:database/v2/pipeline"],
     fillingIssue: "#13316",
     state: "live",
   },
@@ -120,6 +171,31 @@ export const HOSTED_DOORS: HostedDoor[] = [
     id: "kv-upload",
     routes: ["PUT /v1/kv/blobs", "POST /v1/kv/blobs/capability", "GET /v1/kv/blobs/read", "POST /v1/kv/blobs/purge"],
     fillingIssue: "#13318",
+    state: "live",
+  },
+  {
+    id: "secrets",
+    routes: ["GET /v1/secrets/lookup", "POST /v1/secrets/sync"],
+    fillingIssue: "#17180",
+    state: "live",
+  },
+  {
+    id: "decisions",
+    routes: [
+      "POST /v1/decisions/sets",
+      "GET /v1/decisions/sets/:setId",
+      "GET /v1/decisions/feed",
+      "POST /v1/decisions/sets/:setId/retire",
+      "GET /decisions/:setId",
+      "POST /decisions/:setId/answers",
+    ],
+    fillingIssue: "#18224",
+    state: "live",
+  },
+  {
+    id: "feed",
+    routes: ["POST /v1/feed/publish", "GET /v1/feed", "GET /v1/feed/health"],
+    fillingIssue: "#18229",
     state: "live",
   },
 ];
@@ -182,7 +258,9 @@ const NATIVE_DOMAINS: NativeDomain[] = [
     summary: "Resolve secrets by name: the laptop secrets-broker first, Bitwarden as fallback.",
     aliases: [],
     capabilities: ["secrets"],
-    hosted: "native-only",
+    hosted: "hosted-front-door",
+    fillingIssue: "#17180",
+    available: true,
   },
   {
     name: "gh",

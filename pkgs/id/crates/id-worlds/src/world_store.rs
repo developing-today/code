@@ -2477,11 +2477,24 @@ mod tests {
 
             let author = SigningKey::from_bytes(&[57; 32]);
             let bundle = counter(&author);
+            let role_definitions = vec![
+                crate::world_template::RoleDefinition {
+                    name: "editor".to_owned(),
+                    description: "Can edit shared notes".to_owned(),
+                },
+                crate::world_template::RoleDefinition {
+                    name: "reader".to_owned(),
+                    description: "Can read shared notes".to_owned(),
+                },
+            ];
             let source_dir = TempDir::new().unwrap();
             {
                 let (mut journal, _) =
                     FileJournal::open(&source_dir.path().join("journal.jsonl"), "w").unwrap();
                 for entry in [
+                    JournalEntry::TemplateRolesSet {
+                        roles: role_definitions.clone(),
+                    },
                     JournalEntry::KvSet {
                         key: "layout".to_owned(),
                         value: "1".to_owned(),
@@ -2525,7 +2538,14 @@ mod tests {
 
             let source =
                 template_source_from_dir(source_dir.path(), &["layout".to_owned()]).unwrap();
+            // The source's role definitions project into the template
+            // source with no membership attached (#8282 slice, #18323).
+            let projected: Vec<&crate::world_template::RoleDefinition> =
+                source.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(projected, role_definitions.iter().collect::<Vec<_>>());
+            assert!(source.roles.iter().all(|role| role.members.is_empty()));
             let template = export_template(&source).unwrap();
+            assert_eq!(template.manifest.roles, role_definitions);
             for stripped in ["credentials:2", "grants:1"] {
                 assert!(
                     template
@@ -2564,6 +2584,13 @@ mod tests {
             assert_eq!(copy.programs, source.programs);
             assert_eq!(copy.state, source.state);
             assert!(copy.credentials.is_empty() && copy.grants.is_empty());
+            // The created world holds the same role definitions, empty
+            // of members: the durable round-trip carries roles end to
+            // end (#8282 acceptance, #18323).
+            let copy_roles: Vec<&crate::world_template::RoleDefinition> =
+                copy.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(copy_roles, role_definitions.iter().collect::<Vec<_>>());
+            assert!(copy.roles.iter().all(|role| role.members.is_empty()));
         }
     }
 
@@ -3681,25 +3708,43 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.bytes, durable_bytes);
         assert!(first.bytes.ends_with(b"\n"));
+        // The persist journals its append stamp ahead of the entry
+        // (#13938 item 1), and the stamp raises the journal's header
+        // version to the append-stamp version — a header version
+        // change resets each feed from a snapshot, so both feeds
+        // receive one Reset whose bytes are the whole journal after
+        // the durable appends: header at version 19, the stamp, then
+        // the isolation entry.
+        let durable_after = std::fs::read(dir.path().join("journal.jsonl")).unwrap();
         for update in [
             first_updates.recv().await.unwrap(),
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Append {
-                    header_version,
-                    entry,
-                } => {
-                    assert_eq!(header_version, first.header_version);
-                    assert!(entry.ends_with(b"\n"));
+                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                    assert_eq!(
+                        snapshot.header_version,
+                        crate::world::JOURNAL_VERSION_APPEND_STAMP
+                    );
+                    assert_eq!(snapshot.bytes, durable_after);
+                    let lines: Vec<JournalEntry> = snapshot
+                        .bytes
+                        .split(|byte| *byte == b'\n')
+                        .filter(|line| !line.is_empty())
+                        .map(|line| serde_json::from_slice(line).unwrap())
+                        .collect();
                     assert!(matches!(
-                        serde_json::from_slice::<JournalEntry>(&entry).unwrap(),
-                        JournalEntry::Isolation {
+                        lines[lines.len() - 2],
+                        JournalEntry::AppendStamp { .. }
+                    ));
+                    assert!(matches!(
+                        lines.last(),
+                        Some(JournalEntry::Isolation {
                             isolation: Isolation::Unisolated
-                        }
+                        })
                     ));
                 }
-                other => panic!("expected durable append, got {other:?}"),
+                other => panic!("expected a reset snapshot, got {other:?}"),
             }
         }
         world.shutdown().await.unwrap();

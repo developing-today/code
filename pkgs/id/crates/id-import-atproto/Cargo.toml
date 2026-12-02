@@ -3,20 +3,26 @@ name = "id-import-atproto"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
-description = "Read-only AT Protocol importer for id: DID resolution (did:plc audit-log verification, did:web), handle resolution, and CAR/MST/commit verified repo ingest with provenance manifests (#13787)"
+description = "Read-only AT Protocol importer for id: DID resolution (did:plc audit-log verification, did:web), handle resolution, CAR/MST/commit verified repo ingest with provenance manifests, and store application of verified ingests with a CLI surface (#13787)"
 license = "MIT OR Apache-2.0"
 
-# First slice of #13787 (AT Protocol read compatibility). The crate is a
+# Slices 1-5 of #13787 (AT Protocol read compatibility). The crate is a
 # leaf: it depends on no other id-* crate, takes its HTTP/DNS transport by
-# injection (the id-import-notion pattern), and emits provenance manifests
-# only. Applying records into id's store, a CLI surface, live follow, and
-# blob fetching are named remainders on #13787, not part of this slice.
+# injection (the id-import-notion pattern), and applies verified ingests
+# into an injected record store (the same injection pattern, one layer
+# up). Live follow (slice 5) follows the same pattern: subscription URLs
+# are built here, but the websocket transport is the caller's — frames it
+# captures are parsed and applied by the `live` module.
+
+[[bin]]
+name = "id-import-atproto"
+path = "src/main.rs"
 
 [dependencies]
 data-encoding = "2"
-ecdsa = "0.16"
-k256 = "0.13"
-p256 = "0.13"
+ecdsa = "0.17"
+k256 = "0.14"
+p256 = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

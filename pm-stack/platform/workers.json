@@ -30,6 +30,19 @@
       "lastDeployedCommit": "672bf65d51cfc302f19544f3211405096ad0a122"
     },
     {
+      "name": "pm-dispatch-hosted",
+      "title": "PM dispatch hosted",
+      "group": "platform",
+      "path": "pm-stack/dispatch-hosted",
+      "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "cf-worker-versions-release.yml",
+      "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
+      "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
+      "lastDeployedCommit": "e4170e28b9b8fa81e4f5b5ae93ffe856eb8eaa79"
+    },
+    {
       "name": "message-bridge",
       "title": "Message bridge",
       "group": "fleet",
@@ -39,8 +52,8 @@
       "deploy": "actions",
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
+      "lastDeployedCommit": "d07a5137857ff3acd90f51af3ea355b59d9ca960"
     },
     {
       "name": "decision-events",
@@ -60,13 +73,13 @@
       "title": "pm-notify relay",
       "group": "fleet",
       "path": "pm-stack/notify-relay",
-      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers.",
+      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers. Since 2026-12-01 also the hosted producer door (POST /notify, #14950): any fleet producer raises a needs-user event and the Durable Object delivers it to the mirrored subscription set; undeliverable events wait in a pending buffer and flush on later contacts.",
       "state": "in service",
       "deploy": "by hand",
       "workflow": null,
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Deployed 2026-11-26 (CF-10, #14950) by hand; Worker version 45db0876-46f9-4a80-85ef-9bf3836a6ca5; RELAY_SHARED_SECRET and VAPID_PRIVATE_KEY came from Bitwarden by name. GET /status is live. Remaining: laptop PM_AGG_NOTIFY_RELAY_URL wiring and real-device dead-man's-switch drill (#14950). Adopts CF-1 versions pipeline when it lands.",
-      "lastDeployedCommit": "59a48f5e17718904f72b3ceabd0231e904bf31e0"
+      "next": "Redeployed 2026-12-01 (CF-10, #14950) by hand with the POST /notify producer door (PR #18234), version 7b0f3c26; secrets from Bitwarden by name. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 \u2014 a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "mcpx",
@@ -89,10 +102,10 @@
       "does": "Receives GitHub's webhooks for every fleet repository and writes them to the store; nothing else receives them.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "79b23cd1679f100ae4032c10721e1faa3233f8e8"
+      "lastDeployedCommit": "896bde0160f6533a702246d22bc25e2360fba135"
     },
     {
       "name": "voice-line",
@@ -143,8 +156,21 @@
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
-      "next": "Deployed by #14870 (2026-11-25) via Cloudflare versions with the queue door on the fleet-queue D1 database. The other doors' production wiring (RP issuer, tenancy DB, GitHub App material) is still owned elsewhere; until it lands they fail closed. Its queue door is how the edge will file, cancel and unblock tasks with no machine.",
-      "lastDeployedCommit": "c3add6907645e212685ea4a4b4317652d7c74579"
+      "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
+      "lastDeployedCommit": "473ade596a8f157ee70c0dfcef1b17913d5da9c3"
+    },
+    {
+      "name": "fleet-conductor-hosted",
+      "title": "Fleet conductor hosted",
+      "group": "fleet",
+      "path": "pkgs/fleet/conductor-hosted",
+      "does": "The fleet conductor's hosted control plane (#16851, programme #14866) \u2014 scaffold slice: health and version endpoints, an authenticated /driver read of the conductor_driver lease row in the fleet-conductor D1 store, and a 15-minute heartbeat cron recording the observed lease holder in its own conductor_hosted_meta table. No cycle decisions: the laptop conductor remains the only conductor.",
+      "state": "not deployed",
+      "deploy": "none",
+      "workflow": null,
+      "address": null,
+      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664.",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "atlas-search",
@@ -170,7 +196,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "d2bc51a72d5a2188f5e897c69e5cebc5c880d482"
+      "lastDeployedCommit": "3d11c90dce297353e55cf7b151dfc7372d09237a"
     },
     {
       "name": "cold-store-rehydrator",
@@ -180,10 +206,10 @@
       "does": "The read path of the Drive cold store: given an object's hash, pulls it out of its bundle, checks it and returns it.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "ca2bac970c7793afed4f66a70ee1f05a4e5ee738"
+      "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
+      "lastDeployedCommit": "9fad988713bd94f41595d15d02823fd07c53946a"
     },
     {
       "name": "developing-today-backup",
@@ -206,10 +232,10 @@
       "does": "Serves read-only git clones of the four fleet repos from the backup copy in R2, so the code can still be cloned when GitHub and the backup laptop are both down.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
-      "next": "Deployed by hand with its deploy.sh; the backup laptop's publisher refreshes what it serves (#8584).",
-      "lastDeployedCommit": "df6651ee1a2f6dc4468f945872705af8e4dc9d65"
+      "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
+      "lastDeployedCommit": "8d11ff6fd10d531fde659cb5d22cf3f27aace227"
     },
     {
       "name": "pkarr",

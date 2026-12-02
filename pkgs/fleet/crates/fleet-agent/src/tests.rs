@@ -3580,6 +3580,46 @@ fn doctor_with_a_readable_mailbox_reports_the_push_rung() {
 }
 
 #[test]
+fn doctor_names_the_hosted_door_when_the_queue_leg_answers_through_it() {
+    // Oracle (#17074 item 3): the queue health answer names the
+    // hosted door as its route, so doctor's queue leg reports the
+    // door as its route — an off-tailnet seat can see which door
+    // its queue leg actually runs on.
+    let fake = Fake::new();
+    fake.on("fleet bridge inbox", vec![fail(3, NO_TOKEN)])
+        .on(
+            "fleet queue health",
+            vec![Out {
+                code: 0,
+                stdout: "project: devtoday (resolved via bitwarden)\n\
+                         route: hosted door (https://fleet-hosted.developing-today.workers.dev)\n"
+                    .to_string(),
+                stderr: String::new(),
+            }],
+        )
+        .on("fleet gh api", vec![fail(3, "no token")])
+        .on("gh api", vec![fail(1, "gh: not signed in")])
+        .on(
+            "fleet laptop-agent health",
+            vec![fail(3, "no leg answered")],
+        );
+    let (out, code) = run(&fake, &["doctor", "--agent", "muse-7"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rungs"]["queue"], true);
+    assert_eq!(out["legs"][1]["leg"], "queue");
+    assert_eq!(out["legs"][1]["ok"], true);
+    assert_eq!(out["legs"][1]["route"], "hosted");
+    assert!(
+        out["legs"][1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("hosted door"),
+        "{}",
+        out["legs"][1]
+    );
+}
+
+#[test]
 fn doctor_without_an_agent_name_does_not_claim_the_push_rung() {
     let fake = Fake::new();
     fake.on("fleet bridge health", vec![ok(json!({"ok": true}))])

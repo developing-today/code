@@ -61,7 +61,7 @@ use fleet_proxy_proto::{
 use crate::http::{HttpConn, HttpError};
 use crate::tunnel::{
     Egress, connect_cf_tunnel, connect_raw_tunnel, connect_tunnel, egress_from_env,
-    egress_from_env_url_port,
+    egress_from_env_url_port, tunnel_open_error,
 };
 
 /// Keepalive cadence (the Python's KEEPALIVE_S).
@@ -582,7 +582,7 @@ impl Broker {
             let egress = self.tailnet_egress()?;
             connect_raw_tunnel(Some(&egress), target, port)
         }
-        .map_err(|e| format!("raw tunnel to {target}:{port}: {e}"))?;
+        .map_err(|e| format!("raw {}", tunnel_open_error(target, port, &e)))?;
         Ok(stream)
     }
 
@@ -641,13 +641,13 @@ impl Broker {
                 }
             }
             let stream: TcpStream = connect_tunnel(None, target, port)
-                .map_err(|e| format!("tunnel to {target}:{port}: {e}"))?;
-            return HttpConn::new(stream).map_err(|e| format!("tunnel to {target}:{port}: {e}"));
+                .map_err(|e| tunnel_open_error(target, port, &e))?;
+            return HttpConn::new(stream).map_err(|e| tunnel_open_error(target, port, &e));
         }
         let egress = self.tailnet_egress()?;
         let stream: TcpStream = connect_tunnel(Some(&egress), target, port)
-            .map_err(|e| format!("tunnel to {target}:{port}: {e}"))?;
-        HttpConn::new(stream).map_err(|e| format!("tunnel to {target}:{port}: {e}"))
+            .map_err(|e| tunnel_open_error(target, port, &e))?;
+        HttpConn::new(stream).map_err(|e| tunnel_open_error(target, port, &e))
     }
 
     /// Take a tunnel: the pool's checkout decides reuse vs

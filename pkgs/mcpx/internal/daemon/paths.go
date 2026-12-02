@@ -398,9 +398,13 @@ func DaemonSearchDirs(primary string) []string {
 	return out
 }
 
-// ProcessAlive reports whether pid names a process that still exists.
-// Signal 0 probes without delivering anything; EPERM means the process is
-// there but owned by somebody else, which is still alive.
+// ProcessAlive reports whether pid names a process that is still
+// running. Signal 0 probes without delivering anything; EPERM means the
+// process is there but owned by somebody else, which is still alive. A
+// zombie — a process that has exited but not been reaped — probes as
+// present under signal 0 yet will never run again, so it reads as dead
+// (#16312): where PID 1 does not reap orphans, a stopped daemon would
+// otherwise read as alive forever.
 func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -410,7 +414,10 @@ func ProcessAlive(pid int) bool {
 		return false
 	}
 	err = proc.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	return !processExited(pid)
 }
 
 // PruneStale removes this state directory's daemon records whose process

@@ -11,6 +11,7 @@ let
   cfg = config.services.queue-coverage-reconcile;
   home = config.home.homeDirectory;
   checkCoverage = ../../scripts/fleet/queue-reconcile/check_coverage.py;
+  fleetPackage = cfg.fleetPackage;
   runner = pkgs.writeShellApplication {
     name = "queue-coverage-reconcile";
     runtimeInputs = [
@@ -41,12 +42,19 @@ let
       esac
 
       exec ${pkgs.python3}/bin/python3 ${checkCoverage} \
-        "$flag" --fleet "${home}/tools/fleet"
+        "$flag" --fleet "${fleetPackage}/bin/fleet"
     '';
   };
 in
 {
-  options.services.queue-coverage-reconcile.enable = lib.mkEnableOption "the hourly queue coverage reconciliation";
+  options.services.queue-coverage-reconcile = {
+    enable = lib.mkEnableOption "the hourly queue coverage reconciliation";
+    fleetPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+      description = "Fleet package used by the coverage reconciliation runner.";
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     systemd.user.services.queue-coverage-reconcile = {

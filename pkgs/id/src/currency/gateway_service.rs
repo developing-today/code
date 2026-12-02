@@ -3083,11 +3083,7 @@ mod tests {
             Ok(())
         })
         .expect("second append");
-        assert_eq!(
-            syncs.get(),
-            1,
-            "append to an existing log must not re-sync"
-        );
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
 
         let text = fs::read_to_string(&path).expect("findings read back");
         assert_eq!(text.lines().count(), 2);

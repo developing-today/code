@@ -21,10 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Manifest, Outcome,
-    comments::CommentsCoverage,
-    fidelity::FidelityReport,
-    reimport::ReimportPlan,
+    Manifest, Outcome, comments::CommentsCoverage, fidelity::FidelityReport, reimport::ReimportPlan,
 };
 
 /// Verdict for one §8 check.
@@ -61,7 +58,8 @@ impl HarnessOutcome {
     /// True only when all eight checks were evaluated and passed.
     pub fn all_pass(&self) -> bool {
         self.checks.len() == 8
-            && self.checks
+            && self
+                .checks
                 .iter()
                 .all(|check| check.status == CheckStatus::Pass)
     }
@@ -149,7 +147,12 @@ fn check_reconciliation(manifest: &Manifest, report: &FidelityReport) -> Harness
     const NAME: &str = "reconciliation";
     const ORACLE: &str = "§8 check 1 / §6.4: exactly one manifest outcome per inventory object; report counts reconcile to inventory totals";
     if let Err(error) = manifest.validate_inventory_reconciles() {
-        return fail(1, NAME, ORACLE, format!("manifest does not reconcile: {error}"));
+        return fail(
+            1,
+            NAME,
+            ORACLE,
+            format!("manifest does not reconcile: {error}"),
+        );
     }
     if !report.reconciles() || report.total_objects != manifest.inventory.objects.len() {
         return fail(
@@ -176,7 +179,11 @@ fn check_reconciliation(manifest: &Manifest, report: &FidelityReport) -> Harness
         );
     }
     if let Some(item) = report.non_clean.iter().find(|item| {
-        item.reason.as_deref().map(str::trim).unwrap_or("").is_empty()
+        item.reason
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
     }) {
         return fail(
             1,
@@ -204,7 +211,10 @@ fn check_references(manifest: &Manifest, report: &FidelityReport) -> HarnessChec
     const ORACLE: &str = "§8 check 2 / §3: every internal link/relation is a typed reference between the expected notes, or listed externalised with the expected reason";
     for record in manifest.row_records.values() {
         for reference in &record.references {
-            if !manifest.page_id_to_note_id.contains_key(&reference.target_page_id) {
+            if !manifest
+                .page_id_to_note_id
+                .contains_key(&reference.target_page_id)
+            {
                 return fail(
                     2,
                     NAME,
@@ -223,7 +233,9 @@ fn check_references(manifest: &Manifest, report: &FidelityReport) -> HarnessChec
                     ORACLE,
                     format!(
                         "row {} relation {} resolves to note {} but the manifest assigns {}",
-                        record.page_id, reference.property_name, reference.target_note_id,
+                        record.page_id,
+                        reference.property_name,
+                        reference.target_note_id,
                         expected_note
                     ),
                 );
@@ -386,7 +398,12 @@ fn check_read_authority(inputs: &HarnessInputs) -> HarnessCheck {
     let value = match serde_json::to_value(manifest) {
         Ok(value) => value,
         Err(error) => {
-            return fail(5, NAME, ORACLE, format!("manifest does not serialize: {error}"));
+            return fail(
+                5,
+                NAME,
+                ORACLE,
+                format!("manifest does not serialize: {error}"),
+            );
         }
     };
     let mut stack = vec![&value];
@@ -425,7 +442,10 @@ fn check_missing_resources(manifest: &Manifest, report: &FidelityReport) -> Harn
     const NAME: &str = "missing-resources";
     const ORACLE: &str = "§8 check 6 / §4: the unfetchable file's page is degraded, the file is named in the report, and no stored content references the expired URL";
     for (page_id, files) in &manifest.page_missing_files {
-        let outcome = manifest.objects.get(page_id).map(|progress| &progress.outcome);
+        let outcome = manifest
+            .objects
+            .get(page_id)
+            .map(|progress| &progress.outcome);
         if outcome != Some(&Outcome::Degraded) {
             return fail(
                 6,
@@ -516,9 +536,7 @@ fn check_comments(manifest: &Manifest, report: &FidelityReport) -> HarnessCheck 
         }
         let listed = match manifest.comments_coverage.get(&object.id) {
             Some(CommentsCoverage::Covered) => report.comments_covered.contains(&object.id),
-            Some(CommentsCoverage::Unavailable) => {
-                report.comments_unavailable.contains(&object.id)
-            }
+            Some(CommentsCoverage::Unavailable) => report.comments_unavailable.contains(&object.id),
             None => report.comments_not_converted.contains(&object.id),
         };
         if !listed {
@@ -537,7 +555,9 @@ fn check_comments(manifest: &Manifest, report: &FidelityReport) -> HarnessCheck 
         7,
         NAME,
         ORACLE,
-        format!("{claim_total} comment claims on their expected notes; every page's coverage is listed"),
+        format!(
+            "{claim_total} comment claims on their expected notes; every page's coverage is listed"
+        ),
     )
 }
 
@@ -610,7 +630,10 @@ fn check_multi_source(manifest: &Manifest) -> HarnessCheck {
                     8,
                     NAME,
                     ORACLE,
-                    format!("data source {} of database {database_id} has no current schema claims", source.id),
+                    format!(
+                        "data source {} of database {database_id} has no current schema claims",
+                        source.id
+                    ),
                 );
             }
         }
@@ -652,7 +675,12 @@ fn check_multi_source(manifest: &Manifest) -> HarnessCheck {
             }
             let own_schema: BTreeSet<&str> = claims_by_source
                 .get(record.data_source_id.as_str())
-                .map(|claims| claims.iter().map(|claim| claim.property_id.as_str()).collect())
+                .map(|claims| {
+                    claims
+                        .iter()
+                        .map(|claim| claim.property_id.as_str())
+                        .collect()
+                })
                 .unwrap_or_default();
             for claim in &record.claims {
                 if claim.data_source_id != record.data_source_id

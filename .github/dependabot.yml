@@ -24,19 +24,20 @@ updates:
       - "/nixos/services/id-mail/worker"
       - "/.opencode"
       - "/.opencode/plugin/shell-strategy"
-      - "/pkgs/atlas-search/worker"
       - "/pkgs/bedside-and-away"
       - "/pkgs/cf-container-hello"
       - "/pkgs/cold-store-reaper/worker"
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
+      - "/pkgs/fleet/conductor-hosted"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
       - "/pkgs/id/browser"
       - "/pkgs/identity/web"
       - "/pkgs/id/hosted-worker"
+      - "/pkgs/id/tests/e2e_multiplatform"
       - "/pkgs/id/worker-poc"
       - "/pkgs/lab-ops-hub"
       - "/pkgs/mcpx/worker"
@@ -63,8 +64,10 @@ updates:
     # mirror exists. command-code has a stripped package.json mirror so
     # its lock-only security job can read the dependency file; it is not
     # a scheduled version-update target because the Nix hash must move
-    # with its lock. Other lock-only directories still need a matching
-    # package.json before security updates can read them.
+    # with its lock. Every lock-only directory in the class now carries
+    # the matching package.json mirror (pkgs/wrangler was the last,
+    # #18265); a future lock-only directory needs one before security
+    # updates can read it.
     # Tarball-built paths: pkgs/wrangler, pkgs/command-code,
     # pkgs/desktop-commander (same tarball + vendored-lock shape). Keep the
     # explicitly enumerated npm directories below limited to tracked manifests;
@@ -95,6 +98,40 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+  # pkgs/grok-cli needs its own entry for one ignore (#15492): it is
+  # exclude-paths'd out of the shared npm entry above (tarball-built), so
+  # no entry's ignore reaches its security-update jobs, and Dependabot
+  # keeps failing security_update_not_possible for decode-uri-component
+  # there. The shipped tree is not vulnerable: pkgs/grok-cli/package.json
+  # overrides decode-uri-component to ^0.5.1 and its package-lock.json
+  # resolves node_modules/decode-uri-component to 0.5.1 (the advisory
+  # covers <=0.2.2, pulled in at ^0.2.2 by query-string via
+  # @coinbase/agentkit); the security updater does not credit the
+  # override-pinned resolution. open-pull-requests-limit: 0 keeps this
+  # entry from opening version-update PRs for the tarball-built
+  # directory — it exists only to carry the ignore to security updates.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/grok-cli"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "decode-uri-component"
+  # atlas-search/worker is split out of the shared npm entry: its test
+  # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
+  # requires vitest ^4.1.0, and the grouped bump has twice proposed
+  # vitest 5 there, silently breaking the worker suite (#16880).
+  # vitest in this directory moves deliberately, with the pool.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/atlas-search/worker"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "vitest"
+        versions: ["5.x"]
+    groups:
+      npm-atlas-search-worker:
+        patterns: ["*"]
   - package-ecosystem: "bun"
     directories:
       - "/pkgs/id/e2e"
@@ -102,6 +139,7 @@ updates:
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
       - "/pm-stack/dispatch"
+      - "/pm-stack/dispatch-hosted"
       - "/pm-stack/pm-service"
       - "/pm-stack/projector"
       - "/pm-stack/voice-line-worker"

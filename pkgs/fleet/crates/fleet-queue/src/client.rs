@@ -191,6 +191,17 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
+
+    #[test]
     fn list_marks_manual_only_rows_9178() {
         let cells = list_row_cells(&json!({
             "id": 7,
@@ -1369,6 +1380,27 @@ mod tests {
         let truncated = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[]";
         let error = finish_direct_response(truncated).unwrap_err();
         assert!(error.contains("response truncated"), "{error}");
+    }
+
+    #[test]
+    fn finish_direct_response_http_errors_are_errs_not_dies() {
+        // #17074 oracle: the recorded laptop-down error shape — a
+        // native leg answering HTTP 500 with the broker's own error
+        // text — must come back as an Err carrying that text, so
+        // broker_roundtrip can fall through to the hosted door
+        // instead of the process dying inside the native leg.
+        let body = "{\"error\":\"broker: TimeoutError: timed out\"}";
+        let response = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let error = finish_direct_response(response.as_bytes()).unwrap_err();
+        assert_eq!(error, "broker: TimeoutError: timed out");
+
+        let unauthorized = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+        let error = finish_direct_response(unauthorized).unwrap_err();
+        assert!(error.contains("rejected the client token"), "{error}");
     }
 
     #[test]

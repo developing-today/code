@@ -173,4 +173,15 @@ describe("every server route is reachable from the manifest (#1135)", () => {
       expect(bar).toContain(`href="${parent}"`);
     }
   });
+
+  // #17449 (book gap D8): the decision-set detail page is routed by
+  // regex in server-decision-routes.ts, so the literal scans above
+  // never see it; name its registry membership directly.
+  test("the decision-set detail page counts toward its index in the render registry", () => {
+    expect(manifestRouteFor("/decisions/some-set-id")).toBe("/decisions");
+    expect(manifestRouteFor("/decisions")).toBe("/decisions");
+    const entry = SUBROUTE_PARENTS.find((s) => s.name === "decisions-detail");
+    expect(entry?.prefix).toBe("/decisions/");
+    expect(entry?.parent).toBe("/decisions");
+  });
 });

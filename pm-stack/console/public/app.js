@@ -709,21 +709,32 @@ function viewNow() {
     ...(b.now.length ? b.now.map((t) => taskCard(t, steer(t), sharedNow)) : [empty("No task is claimed right now.")]),
   ];
   if (s.moving.length) {
-    out.push(
-      h("h2", {}, "Agent sessions moving"),
-      ...s.moving.map((m) =>
-        card(
-          h("h3", {}, m.title || "(untitled session)"),
-          h(
-            "p",
-            { class: "meta" },
-            [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
-              .filter(Boolean)
-              .join(" · "),
-          ),
+    const sessionCard = (m) =>
+      card(
+        h("h3", {}, m.title || "(untitled session)"),
+        h(
+          "p",
+          { class: "meta" },
+          [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
+            .filter(Boolean)
+            .join(" · "),
         ),
-      ),
-    );
+      );
+    out.push(h("h2", {}, "Agent sessions moving"));
+    // Sessions from more than one machine (#13491): the section says
+    // which machine each runs on, so they are shown by machine. One
+    // machine reporting carries no by-machine shape and shows as before.
+    if (Array.isArray(s.machines) && s.machines.length > 1) {
+      const named = new Set(s.machines.map((x) => x.name));
+      for (const machine of s.machines) {
+        const own = s.moving.filter((m) => m.machine === machine.name);
+        if (own.length) out.push(h("h3", {}, `On ${machine.name}`), ...own.map(sessionCard));
+      }
+      const rest = s.moving.filter((m) => !named.has(m.machine));
+      if (rest.length) out.push(...rest.map(sessionCard));
+    } else {
+      out.push(...s.moving.map(sessionCard));
+    }
   }
   const blocked = blockedSaid(b.blockedKinds ?? b.blockedWhy);
   if ((b.counts.blocked ?? 0) > 0 && blocked.length) {
@@ -3299,6 +3310,18 @@ const GROUP_SAID = { platform: "The platform", fleet: "Fleet", data: "Data", id:
  * deploy went, and whether that needs looking at. */
 export function workerSaid(w, now = Date.now()) {
   if (w.state !== "in service") return { text: "Not deployed.", tone: "" };
+  // The edge's own last asking (#13494 step 3) is fresher than any
+  // deploy record: a Worker that did not answer it is said as that,
+  // and one that answered names the commit it is running.
+  if (w.check && !w.check.answering) {
+    return { text: `It did not answer the edge's check ${ago(new Date(w.check.askedAt).toISOString(), now)}.`, tone: "warn" };
+  }
+  if (w.check?.answering && w.check.commit) {
+    return {
+      text: `Answering: the edge asked ${ago(new Date(w.check.askedAt).toISOString(), now)}, and it named ${w.check.commit.slice(0, 7)} as the commit it runs.`,
+      tone: "good",
+    };
+  }
   if (w.deploy !== "actions") return { text: "In service. Deployed by hand, from a machine.", tone: "warn" };
   const run = w.run;
   if (!run) return { text: "In service. Deployed from Actions; it has not run on main yet.", tone: "" };
@@ -3438,7 +3461,11 @@ async function viewPlatform() {
         { class: "meta" },
         "One platform means each of these is deployed from Actions with a check and a way back, and is seen and managed from here. This list is the repository's own, and changes with a merge.",
       ),
-      p.checked ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`) : null,
+      p.checksAt
+        ? h("p", { class: "meta" }, `The edge last asked each of them ${ago(p.checksAt)}: which are in service below is what answered.`)
+        : p.checked
+          ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`)
+          : null,
       p.malformed ? h("p", { class: "why" }, `${p.malformed} entr${p.malformed === 1 ? "y" : "ies"} in the list could not be read and ${p.malformed === 1 ? "is" : "are"} not shown.`) : null,
     ),
   ];
@@ -3772,7 +3799,7 @@ async function viewDevice() {
       h(
         "p",
         { class: "meta" },
-        "What you did that has not been sent is sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The copies of what you saw are kept as the browser keeps them, behind the device's own lock; sealing them is the next step.",
+        "What you did that has not been sent, and the copies of what you saw, are sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The app's own files are kept as they are — they are the app itself, the same for everyone. Sealing does not hold against code running in the app itself.",
       ),
       h(
         "div",

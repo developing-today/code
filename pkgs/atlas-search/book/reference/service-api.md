@@ -14,6 +14,7 @@ GET    /v1/search/jobs/<job_id>/results?cursor=<cursor>&limit=<n>
 DELETE /v1/search/jobs/<job_id>
 GET    /v1/search/jobs/<job_id>/chunk/<chunk_id>
 POST   /v1/embed
+GET    /v1/content/<hash>
 POST   /v1/feedback
 GET    /v1/feedback
 ```
@@ -22,20 +23,21 @@ Every route except `GET /health` requires a per-identity bearer token (see "Iden
 
 ## Route summary
 
-| Method and path                                             | Auth                      | Success | Meaning                                                                |
-| ----------------------------------------------------------- | ------------------------- | ------- | ---------------------------------------------------------------------- |
-| `GET /health`                                               | none                      | 200     | Liveness, embedder state and queue depth. No corpus data.              |
-| `POST /v1/search`                                           | client token              | 200     | One-shot search: submit, wait, and return the first page in one call.  |
-| `POST /v1/search/jobs`                                      | client token              | 202     | Submit a search job; returns the job handle.                           |
-| `GET /v1/search/jobs`                                       | client token              | 200     | List the calling identity's own jobs, metadata only.                   |
-| `GET /v1/search/jobs/&lt;job_id&gt;`                        | client token or job token | 200     | One job's status.                                                      |
-| `GET /v1/search/jobs/&lt;job_id&gt;/results`                | client token or job token | 200     | One page of a job's ranking.                                           |
-| `DELETE /v1/search/jobs/&lt;job_id&gt;`                     | client token or job token | 200     | Delete a job and its stored ranking.                                   |
-| `GET /v1/search/jobs/&lt;job_id&gt;/chunk/&lt;chunk_id&gt;` | client token or job token | 200     | One chunk, scoped to an existing job.                                  |
-| `POST /v1/embed`                                            | client token              | 200     | Embed one query text in the pinned Snowflake space.                    |
-| `POST /v1/feedback`                                         | client token              | 201     | Cast a feedback vote (`atlas-feedback/v1`); returns the stored record. |
-| `GET /v1/feedback`                                          | client token              | 200     | Retrieve feedback by query (and optionally chunk).                     |
-| any other route                                             | —                         | 404     | `not_found` in the shared error envelope.                              |
+| Method and path                                             | Auth                      | Success | Meaning                                                                            |
+| ----------------------------------------------------------- | ------------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `GET /health`                                               | none                      | 200     | Liveness, embedder state and queue depth. No corpus data.                          |
+| `POST /v1/search`                                           | client token              | 200     | One-shot search: submit, wait, and return the first page in one call.              |
+| `POST /v1/search/jobs`                                      | client token              | 202     | Submit a search job; returns the job handle.                                       |
+| `GET /v1/search/jobs`                                       | client token              | 200     | List the calling identity's own jobs, metadata only.                               |
+| `GET /v1/search/jobs/&lt;job_id&gt;`                        | client token or job token | 200     | One job's status.                                                                  |
+| `GET /v1/search/jobs/&lt;job_id&gt;/results`                | client token or job token | 200     | One page of a job's ranking.                                                       |
+| `DELETE /v1/search/jobs/&lt;job_id&gt;`                     | client token or job token | 200     | Delete a job and its stored ranking.                                               |
+| `GET /v1/search/jobs/&lt;job_id&gt;/chunk/&lt;chunk_id&gt;` | client token or job token | 200     | One chunk, scoped to an existing job.                                              |
+| `POST /v1/embed`                                            | client token              | 200     | Embed one query text in the pinned Snowflake space.                                |
+| `GET /v1/content/&lt;hash&gt;`                              | client token              | 200     | Hydrate one content item by its canonical SHA-256, under the caller's ceiling cap. |
+| `POST /v1/feedback`                                         | client token              | 201     | Cast a feedback vote (`atlas-feedback/v1`); returns the stored record.             |
+| `GET /v1/feedback`                                          | client token              | 200     | Retrieve feedback by query (and optionally chunk).                                 |
+| any other route                                             | —                         | 404     | `not_found` in the shared error envelope.                                          |
 
 `/v1/feedback` also answers at the unversioned alias `/feedback`, for both `POST` and `GET`.
 
@@ -76,12 +78,13 @@ The clamp is the security property: no request field, header or client-side flag
 
 The v1 client table written by `atlas-search init` is:
 
-| Identity          | Ceiling cap      | Intended caller                                   |
-| ----------------- | ---------------- | ------------------------------------------------- |
-| `drew-cli`        | `secret-bearing` | The user's own CLI on the laptop.                 |
-| `openchamber`     | `personal`       | OpenChamber sessions.                             |
-| `fork-server`     | `personal`       | Fork / OpenCode agents.                           |
-| `sandbox-scripts` | `personal`       | Sandbox scripts and Muse lanes, over the tailnet. |
+| Identity          | Ceiling cap      | Intended caller                                                                        |
+| ----------------- | ---------------- | -------------------------------------------------------------------------------------- |
+| `owner-cli`       | `secret-bearing` | The user's own CLI on the laptop (renamed from `drew-cli` by #13507 A8).               |
+| `drew-cli`        | `secret-bearing` | The legacy alias of `owner-cli`, still seeded so existing client configs keep working. |
+| `openchamber`     | `personal`       | OpenChamber sessions.                                                                  |
+| `fork-server`     | `personal`       | Fork / OpenCode agents.                                                                |
+| `sandbox-scripts` | `personal`       | Sandbox scripts and Muse lanes, over the tailnet.                                      |
 
 One later identity exists beyond the `init` table: `cf-worker`, cap `personal`, whose token the Cloudflare Worker presents when it calls this service (see [The Worker HTTP API](worker-api.md)). Raising any cap is a local edit to `service.json` by the user; there is no API for it.
 
@@ -97,6 +100,7 @@ Both search submissions — one-shot and job — take the same request body, the
   "mode": "hybrid",
   "filters": { "kind": [], "topic": [], "project": [], "client": [] },
   "ceiling": "personal",
+  "corpora": [],
   "k": 10,
   "pool": 100,
   "group_by_session": false,
@@ -110,27 +114,28 @@ Both search submissions — one-shot and job — take the same request body, the
 }
 ```
 
-| Field              | Type                                    | Default                                   | Meaning                                                                                                                                                                                                                                        |
-| ------------------ | --------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `query`            | string                                  | — (required)                              | The query text.                                                                                                                                                                                                                                |
-| `mode`             | `hybrid` \| `fts` \| `vector`           | `hybrid`                                  | Which branches run.                                                                                                                                                                                                                            |
-| `filters`          | object                                  | empty                                     | Classification filters: `kind`, `topic`, `project`, `client` (string lists) and `since`, `until` (session dates, inclusive), plus a `dimensions` string-list map for manifest-defined dimensions.                                              |
-| `ceiling`          | ladder name                             | `personal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                            |
-| `k`                | integer                                 | 10                                        | Final results wanted.                                                                                                                                                                                                                          |
-| `pool`             | integer                                 | 100                                       | Per-branch candidates; the service enforces the design maximum of 400.                                                                                                                                                                         |
-| `group_by_session` | boolean                                 | `false`                                   | Roll chunk hits up to sessions.                                                                                                                                                                                                                |
-| `expand`           | integer                                 | 0                                         | Neighbouring chunks to include around each hit (0–100).                                                                                                                                                                                        |
-| `with_message`     | boolean                                 | `false`                                   | Include the parent message text.                                                                                                                                                                                                               |
-| `model`            | string                                  | `Snowflake/snowflake-arctic-embed-m-v2.0` | Embedding model name; the pinned space (see below).                                                                                                                                                                                            |
-| `embedder`         | string                                  | `auto`                                    | Embedder selection.                                                                                                                                                                                                                            |
-| `trunc`            | integer                                 | 0                                         | Truncate vectors to N dimensions; 0 = full width.                                                                                                                                                                                              |
-| `vector_backend`   | `scan` \| `index-fixed` \| `index-fill` | `scan`                                    | Vector branch strategy.                                                                                                                                                                                                                        |
-| `page_limit`       | integer or null                         | null                                      | One-shot endpoint only: page size for the first page.                                                                                                                                                                                          |
-| `context`          | string or null                          | null                                      | Disclosure context spelling: `fleet-internal`, `hosted-per-user`, `public-surface` or `local-owner`. Absent or unknown values fail closed under the receiving surface's rule; the context intersects the ceiling and neither widens the other. |
+| Field              | Type                                    | Default                                   | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------ | --------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `query`            | string                                  | — (required)                              | The query text.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `mode`             | `hybrid` \| `fts` \| `vector`           | `hybrid`                                  | Which branches run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `filters`          | object                                  | empty                                     | Classification filters: `kind`, `topic`, `project`, `client` (string lists) and `since`, `until` (session dates, inclusive), plus a `dimensions` string-list map for manifest-defined dimensions.                                                                                                                                                                                                                                                                                                            |
+| `ceiling`          | ladder name                             | `personal`                                | The _requested_ ceiling; the service clamps it to the caller's cap.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `corpora`          | string list                             | empty                                     | Corpus scope (#16880): the staging-unit ids this search may draw from. Empty = unscoped, the pre-corpus behaviour. A non-empty scope is enforced inside the branch queries (at shard selection, pre-ranking) and reported back as the page's `effective_corpora`; a branch path that cannot scope by corpus fails the job rather than serving unscoped results. Like the ceiling, the scope is part of the result-cache key material, so a result computed for a wider scope can never serve a narrower one. |
+| `k`                | integer                                 | 10                                        | Final results wanted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `pool`             | integer                                 | 100                                       | Per-branch candidates; the service enforces the design maximum of 400.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `group_by_session` | boolean                                 | `false`                                   | Roll chunk hits up to sessions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `expand`           | integer                                 | 0                                         | Neighbouring chunks to include around each hit (0–100).                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `with_message`     | boolean                                 | `false`                                   | Include the parent message text.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `model`            | string                                  | `Snowflake/snowflake-arctic-embed-m-v2.0` | Embedding model name; the pinned space (see below).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `embedder`         | string                                  | `auto`                                    | Embedder selection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `trunc`            | integer                                 | 0                                         | Truncate vectors to N dimensions; 0 = full width.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `vector_backend`   | `scan` \| `index-fixed` \| `index-fill` | `scan`                                    | Vector branch strategy.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `page_limit`       | integer or null                         | null                                      | One-shot endpoint only: page size for the first page.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `context`          | string or null                          | null                                      | Disclosure context spelling: `fleet-internal`, `hosted-per-user`, `public-surface` or `local-owner`. Absent or unknown values fail closed under the receiving surface's rule; the context intersects the ceiling and neither widens the other.                                                                                                                                                                                                                                                               |
 
 The `dimensions` map is carried by the wire type for manifest-defined filters. Nonempty maps currently receive HTTP 400 because the search query path does not apply them yet; an unsupported filter is never silently ignored.
 
-Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
+Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
 
 ## `POST /v1/search` — the one-shot
 
@@ -222,6 +227,10 @@ Embeds one query text and returns the vector, for callers — in practice the Wo
 
 Any valid client token may embed. Ceilings govern search, not embedding: an embedding of a query text discloses nothing from the corpus, so no cap applies to this route.
 
+## `GET /v1/content/<hash>`
+
+Hydrates one content item by its canonical SHA-256 hash, outside any job. The hash must be 64 lowercase hexadecimal characters; anything else is a 400. The service returns the item as served under the authenticated client's ceiling cap, reusing the same authorized chunk hydration as the job chunk route. Content that does not exist — or that sits above the caller's ceiling — answers 404 `chunk_not_found`, so the route confirms nothing about content the caller may not see.
+
 ## `POST` and `GET /v1/feedback`
 
 Feedback is a thumbs vote on a served result, captured under the schema string `atlas-feedback/v1`. A vote attaches to the `(query_id, chunk_id)` result identity — never to a rank position — and a vote with `chunk_id` null is a per-query vote.
@@ -239,15 +248,15 @@ Submission (`POST`, returns 201 with the stored record):
 }
 ```
 
-| Field            | Rule                                                                  |
-| ---------------- | --------------------------------------------------------------------- |
-| `query_id`       | Required, non-empty.                                                  |
-| `chunk_id`       | A chunk id, or null for a per-query vote.                             |
-| `vote`           | Exactly `up` or `down`.                                               |
-| `comment`        | Optional, stored verbatim, at most 256 KiB.                           |
-| `requester.kind` | One of `drew`, `agent`, `user`, `anonymous`; empty means `anonymous`. |
-| `requester.id`   | Stable requester id; may be empty for anonymous.                      |
-| `opened`         | Whether the result was opened or expanded before the vote.            |
+| Field            | Rule                                                                                                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `query_id`       | Required, non-empty.                                                                                                                                                                   |
+| `chunk_id`       | A chunk id, or null for a per-query vote.                                                                                                                                              |
+| `vote`           | Exactly `up` or `down`.                                                                                                                                                                |
+| `comment`        | Optional, stored verbatim, at most 256 KiB.                                                                                                                                            |
+| `requester.kind` | One of `owner`, `agent`, `user`, `anonymous`; empty means `anonymous`. The legacy kind `drew` is still accepted on submission and normalised to `owner` on read and write (#13507 A7). |
+| `requester.id`   | Stable requester id; may be empty for anonymous.                                                                                                                                       |
+| `opened`         | Whether the result was opened or expanded before the vote.                                                                                                                             |
 
 The stored record adds `schema` (`atlas-feedback/v1`), a minted `feedback_id`, and `ts` (RFC 3339, UTC). Records are append-only and never mutated; a later vote from the same requester on the same `(query_id, chunk_id)` supersedes the earlier one in the derived view, never by rewriting it.
 

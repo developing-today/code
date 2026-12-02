@@ -62,6 +62,11 @@ const O = (globalThis as unknown as { PMOutbox: Record<string, unknown> }).PMOut
   sendBody(entry: Entry, now: number): Record<string, unknown>;
   seal(entry: Entry, key: CryptoKey): Promise<{ id: string; sealed: number }>;
   unseal(record: unknown, key: CryptoKey | null): Promise<Entry | null>;
+  sealBytes(bytes: BufferSource, key: CryptoKey): Promise<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }>;
+  unsealBytes(
+    sealed: { iv: BufferSource; data: BufferSource } | null,
+    key: CryptoKey | null,
+  ): Promise<ArrayBuffer | null>;
   sealedStore(records: Store, keyOf: () => Promise<CryptoKey | null>): Store;
   TIMELY: string[];
   STALE_NOTE: string;
@@ -1082,6 +1087,22 @@ test("the sealed store keeps entries sealed and reads them back whole", async ()
   expect((await store.all()).map((e) => e.id).sort()).toEqual([entry.id, legacy.id].sort());
   await store.remove(entry.id);
   expect((await store.all()).map((e) => e.id)).toEqual([legacy.id]);
+});
+
+test("bytes sealed under a key open under that key alone (what the worker's cache is sealed with)", async () => {
+  const key = await deviceKey();
+  const other = await deviceKey();
+  const bytes = new TextEncoder().encode("the screen's words, kept");
+  const sealed = await O.sealBytes(bytes, key);
+  // At rest: none of the words.
+  expect(new TextDecoder().decode(sealed.data)).not.toContain("screen's words");
+  const opened = await O.unsealBytes(sealed, key);
+  expect(new TextDecoder().decode(opened ?? new ArrayBuffer(0))).toBe("the screen's words, kept");
+  expect(await O.unsealBytes(sealed, other)).toBeNull();
+  expect(await O.unsealBytes(sealed, null)).toBeNull();
+  expect(await O.unsealBytes(null, key)).toBeNull();
+  // Tampered with: opens as nothing.
+  expect(await O.unsealBytes({ iv: sealed.iv, data: new Uint8Array([9, 9, 9]).buffer }, key)).toBeNull();
 });
 
 test("the sealed store with no key keeps entries as they are", async () => {

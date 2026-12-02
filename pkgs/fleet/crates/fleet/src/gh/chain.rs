@@ -3,8 +3,8 @@
 //! and the client-side negative cache.
 //!
 //! The chain, walked in list order per rotation candidate:
-//! T1 local cache daemon (TCP) → T2 laptop cache daemon (TCP) →
-//! T3 Cloudflare token endpoint (HTTPS) → T4 in-process direct
+//! T1 local cache daemon (TCP) → T2 Cloudflare token endpoint
+//! (HTTPS) → T3 laptop cache daemon (TCP) → T4 in-process direct
 //! resolution (the provider's local leg, in `gh.rs`). A tier that
 //! fails — connect, timeout, protocol or HTTP error — is left
 //! immediately for the next tier: no sleeps, no retries inside a

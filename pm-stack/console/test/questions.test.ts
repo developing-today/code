@@ -7,12 +7,15 @@
 // Oracle: the displayed discovery's rows are exactly the set IDs
 // the Worker enumerated, in its order, each carrying the state the
 // Worker returned for it and the definitions it stored for it; the
-// section says plainly that answering still needs the laptop, and
+// section says plainly that a set with definitions is answered at
+// the edge itself while one without still needs the laptop, and
 // a set the Worker holds no definitions for reads as activity
-// only, never as an error.
+// only, never as an error. Answers submitted at the edge go to the
+// Worker's own answers endpoint, secret in hand, and its outcomes
+// come back as it judged them.
 import { describe, expect, test } from "bun:test";
 import { Edge, type KV } from "../edge/src/edge.ts";
-import { readQuestionSets } from "../edge/src/questions.ts";
+import { readQuestionSets, submitQuestionAnswers } from "../edge/src/questions.ts";
 
 const SETS = [
   {
@@ -169,7 +172,7 @@ describe("readQuestionSets", () => {
     const { fetchImpl } = workerFetch({ withDefinitions: ["set-a"] });
     const found = await readQuestionSets(SOURCE, fetchImpl);
     expect(found.definitions).toBe("worker");
-    expect(found.note).toContain("answering one still needs the laptop");
+    expect(found.note).toContain("an answer is recorded by the Worker itself");
     const withDefs = found.sets[0]?.definitions;
     expect(withDefs?.title).toBe("Decisions for the fleet");
     expect(withDefs?.items[0]?.questions.map((q) => q.question)).toEqual(["Ship it?", "Name it?"]);
@@ -290,5 +293,69 @@ describe("the edge, with the laptop away", () => {
     ]);
     const health = edge.docs.snapshot().find((s) => s.name === "questionSets");
     expect(health?.error).toBeNull();
+  });
+});
+
+describe("submitQuestionAnswers", () => {
+  test("the submissions go to the Worker's answers endpoint, secret in hand, and its outcomes come back", async () => {
+    const asked: { url: string; method?: string; authorization?: string; body?: string }[] = [];
+    const fetchImpl = (async (
+      url: string,
+      init?: { method?: string; headers?: Record<string, string>; body?: string },
+    ) => {
+      asked.push({ url, method: init?.method, authorization: init?.headers?.Authorization, body: init?.body });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          setId: "set-a",
+          outcomes: [
+            { qid: "ledger-1#1", applied: true },
+            { qid: "ledger-1#2", applied: false, reason: "already-resolved" },
+          ],
+          applied: 1,
+          eventIds: ["edge-event-1"],
+          fanout: { setId: "set-a", fannedOut: 1 },
+        }),
+      };
+    }) as never;
+    const submissions = [
+      { ledgerId: "ledger-1", qid: "ledger-1#1", kind: "answered", optionId: "yes" },
+      { ledgerId: "ledger-1", qid: "ledger-1#2", kind: "answered", optionId: "a" },
+    ] as const;
+    const result = await submitQuestionAnswers(SOURCE, "set-a", [...submissions], fetchImpl);
+    expect(asked).toEqual([
+      {
+        url: "https://decision-events.test/sets/set-a/answers",
+        method: "POST",
+        authorization: "Bearer de-test-secret",
+        body: JSON.stringify({ submissions }),
+      },
+    ]);
+    expect(result).toEqual({
+      setId: "set-a",
+      outcomes: [
+        { qid: "ledger-1#1", applied: true },
+        { qid: "ledger-1#2", applied: false, reason: "already-resolved" },
+      ],
+      applied: 1,
+      eventIds: ["edge-event-1"],
+    });
+  });
+
+  test("a set the Worker holds no definitions for answers 404, and the submit throws: nothing was recorded", async () => {
+    const fetchImpl = (async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ error: "no definitions stored for this set" }),
+    })) as never;
+    await expect(
+      submitQuestionAnswers(
+        SOURCE,
+        "set-b",
+        [{ ledgerId: "ledger-1", qid: "ledger-1#1", kind: "answered", optionId: "yes" }],
+        fetchImpl,
+      ),
+    ).rejects.toThrow(/answered 404/);
   });
 });

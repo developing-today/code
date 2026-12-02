@@ -5,18 +5,17 @@
   "type": "module",
   "description": "GitHub webhook receiver (#5693): workflow_run -> Turso ci_events only; fleet push/PR/issues -> agent events sink + fleet-queue snapshots/watermarks.",
   "scripts": {
-    "deploy": "wrangler deploy",
     "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "backfill": "esbuild scripts/backfill.ts --bundle --platform=node --format=esm --outfile=.backfill.build.mjs && node .backfill.build.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.9.2",
-    "@cloudflare/workers-types": "^5.20261125.1",
+    "@cloudflare/vitest-plugin": "^1.10.0",
+    "@cloudflare/workers-types": "^5.20261127.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.0"
   },
   "overrides": {
     "undici": "7.30.1"

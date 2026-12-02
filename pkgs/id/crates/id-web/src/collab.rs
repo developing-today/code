@@ -376,8 +376,8 @@ impl Document {
                 doc_model.1 = DocModel::from_doc(&base, self.mode);
                 doc_model.0 = base;
             }
-            let model = check_steps_in_doc(schema, &doc_model.1, steps)
-                .map_err(StepsRejected::Invalid)?;
+            let model =
+                check_steps_in_doc(schema, &doc_model.1, steps).map_err(StepsRejected::Invalid)?;
             let size = model.content_size();
             doc_model.1 = model;
             size
@@ -393,6 +393,44 @@ impl Document {
             self.version.fetch_add(steps.len() as u64, Ordering::SeqCst) + steps.len() as u64;
         drop(doc_steps);
         Ok(new_version)
+    }
+
+    /// Replace the document's base content wholesale with `content`
+    /// (bytes of the file, converted per this document's mode),
+    /// discarding the step history (#17070).
+    ///
+    /// Used when a save lands outside the step channel (the REST
+    /// `/api/save` path — e.g. an offline draft syncing on reopen):
+    /// without this, the live session kept serving the pre-save
+    /// content to every current and future joiner for the life of
+    /// the process, even though the store already held the new blob.
+    ///
+    /// The mutation runs under the steps write lock, the same lock
+    /// [`Document::try_apply_steps`] holds across an apply, so a step
+    /// batch cannot interleave with the swap. Version resets to 0:
+    /// callers broadcast a fresh `Init`, which clients handle as a
+    /// re-initialization (the reconnect path).
+    ///
+    /// Returns `false` without changing anything when the content's
+    /// detected mode differs from this document's mode — the session
+    /// cannot change mode in place, so the caller drops it and the
+    /// next connect rehydrates with the correct mode.
+    pub async fn replace_content(&self, content: &[u8], filename: &str) -> bool {
+        use std::sync::atomic::Ordering;
+        let (new_doc, mode) = content_to_document(Some(content), Some(filename));
+        if mode != self.mode {
+            return false;
+        }
+        let new_size = document_content_size(&new_doc, mode);
+        let new_model = DocModel::from_doc(&new_doc, mode);
+        let mut doc_steps = self.steps.write().await;
+        doc_steps.clear();
+        *self.doc_model.write().await = (new_doc.clone(), new_model);
+        *self.doc.write().await = new_doc;
+        self.version.store(0, Ordering::SeqCst);
+        self.content_size.store(new_size, Ordering::SeqCst);
+        drop(doc_steps);
+        true
     }
 
     /// Increment client count when a client connects.
@@ -414,6 +452,39 @@ impl Document {
             *self.last_client_disconnect.write().await = Some(Instant::now());
         }
         new_count
+    }
+
+    /// Replace the document wholesale with content saved outside the
+    /// step history (#17186): an `/api/save` (or any other writer)
+    /// moved the file's binding while this session was live, so the
+    /// in-memory document no longer describes the file. The base doc,
+    /// the step model, and the content size are rebuilt from the saved
+    /// bytes, the step history is cleared, and the version restarts
+    /// at 0, so a client joining after the reset inits from the saved
+    /// content instead of replaying the pre-save document. The steps
+    /// write lock is held across the whole replacement, serializing
+    /// against [`Self::try_apply_steps`]: a batch built on the
+    /// pre-reset version observes the reset version afterwards and is
+    /// refused as a version mismatch rather than applying onto a
+    /// document it never saw. The stored hash is set to `new_hash`,
+    /// the binding the saved content was read under.
+    pub async fn reset_to_saved_content(
+        &self,
+        content: &[u8],
+        filename: Option<&str>,
+        new_hash: &str,
+    ) {
+        use std::sync::atomic::Ordering;
+        let (new_doc, _detected_mode) = content_to_document(Some(content), filename);
+        let mut steps = self.steps.write().await;
+        *self.doc_model.write().await = (new_doc.clone(), DocModel::from_doc(&new_doc, self.mode));
+        self.content_size
+            .store(document_content_size(&new_doc, self.mode), Ordering::SeqCst);
+        *self.doc.write().await = new_doc;
+        steps.clear();
+        self.version.store(0, Ordering::SeqCst);
+        drop(steps);
+        new_hash.clone_into(&mut *self.hash.write().await);
     }
 }
 
@@ -770,7 +841,32 @@ impl CollabState {
     ) -> Arc<Document> {
         let read = self.documents.read().await;
         if let Some(doc) = read.get(key) {
-            return Arc::clone(doc);
+            let doc = Arc::clone(doc);
+            drop(read);
+            // #17186: the caller resolved the file's *current* binding
+            // and loaded its bytes before calling here. When that hash
+            // differs from the live session's stored hash, the binding
+            // moved under the session — an out-of-session save the
+            // session document never saw — so returning the session
+            // untouched would hand the joiner the pre-save content.
+            // Reset the session to the saved content instead. An empty
+            // hash on either side names no binding (note sessions and
+            // unbound files) and never resets, and neither does a
+            // caller that loaded no content.
+            if !hash.is_empty() {
+                let stored = doc.hash.read().await.clone();
+                if !stored.is_empty()
+                    && stored != hash
+                    && let Some(content) = initial_content
+                {
+                    tracing::info!(
+                        "[collab] Session '{key}' is stale: binding moved {stored} -> {hash} outside the session; resetting to the saved content"
+                    );
+                    doc.reset_to_saved_content(content, mode_filename, hash)
+                        .await;
+                }
+            }
+            return doc;
         }
         drop(read);
 
@@ -1205,9 +1301,36 @@ impl CollabState {
     ///
     /// Called by `save_handler` when a file is saved with a new hash.
     /// Broadcasts `NewVersion` to all clients connected to the old hash session.
-    pub async fn notify_new_version(&self, filename: &str, new_hash: &str) {
-        let read = self.documents.read().await;
-        if let Some(doc) = read.get(filename) {
+    ///
+    /// The save arrived outside the step channel, so the live
+    /// session's content is stale the moment the store moves: replace
+    /// it with the saved bytes and broadcast a fresh `Init` (clients
+    /// re-initialize from it, as on reconnect) before the
+    /// `NewVersion` hash update (#17070). When the saved content's
+    /// mode no longer matches the session's, the session is dropped
+    /// instead — the next connect rehydrates from the store with the
+    /// correct mode.
+    pub async fn notify_new_version(&self, filename: &str, new_hash: &str, content: &[u8]) {
+        let doc = {
+            let read = self.documents.read().await;
+            read.get(filename).cloned()
+        };
+        if let Some(doc) = doc {
+            if doc.replace_content(content, filename).await {
+                let init = CollabMessage::Init {
+                    version: 0,
+                    doc: doc.doc.read().await.clone(),
+                    mode: doc.mode.as_str().to_owned(),
+                };
+                let _ = doc.broadcast.send(init);
+            } else {
+                tracing::info!(
+                    "[collab] Saved content for '{filename}' changed mode; \
+                     dropping the live session so the next connect rehydrates"
+                );
+                self.remove_document(filename).await;
+                return;
+            }
             let msg = CollabMessage::NewVersion {
                 hash: new_hash.to_owned(),
                 name: filename.to_owned(),
@@ -3383,7 +3506,11 @@ mod tests {
             .await;
         assert_eq!(*doc1.hash.read().await, "hash_aaa");
 
-        // Same filename, different hash → returns same document (session persists)
+        // Same filename, different hash → returns same document (session
+        // persists), but #17186: a different hash means the file's
+        // binding moved outside the session, so the session is reset
+        // to the content the caller loaded under the new binding
+        // instead of keeping the pre-save document.
         let doc2 = collab
             .get_or_create("test.txt", "hash_bbb", Some(b"world"))
             .await;
@@ -3391,8 +3518,11 @@ mod tests {
             Arc::ptr_eq(&doc1, &doc2),
             "Same filename must return the same Document Arc"
         );
-        // Hash should remain from the first creation (not overwritten)
-        assert_eq!(*doc2.hash.read().await, "hash_aaa");
+        assert_eq!(*doc2.hash.read().await, "hash_bbb");
+        assert!(
+            doc2.doc.read().await.to_string().contains("world"),
+            "A binding move must reset the session to the saved content"
+        );
 
         // Different filename → different document
         let doc3 = collab
@@ -3417,13 +3547,21 @@ mod tests {
         let mut rx = doc.broadcast.subscribe();
         assert_eq!(*doc.hash.read().await, "old_hash");
 
-        // Notify new version
-        collab.notify_new_version("readme.md", "new_hash_abc").await;
+        // Notify new version (with the saved bytes, per #17070)
+        collab
+            .notify_new_version("readme.md", "new_hash_abc", b"# Hello v2")
+            .await;
 
         // Hash should be updated
         assert_eq!(*doc.hash.read().await, "new_hash_abc");
 
-        // Should have received the NewVersion broadcast
+        // Should have received an Init (content replacement) followed
+        // by the NewVersion broadcast
+        let msg = rx.try_recv().unwrap();
+        assert!(
+            matches!(msg, CollabMessage::Init { .. }),
+            "Expected Init message first, got {msg:?}"
+        );
         let msg = rx.try_recv().unwrap();
         match msg {
             CollabMessage::NewVersion { hash, name } => {
@@ -3434,18 +3572,69 @@ mod tests {
         }
     }
 
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_notify_new_version_replaces_live_content() {
+        // #17070: a REST save (the offline-draft sync path) must move
+        // the live session's content, not just its hash — otherwise
+        // later joiners keep receiving the pre-save document.
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"base text"))
+            .await;
+        collab
+            .notify_new_version("notes.txt", "hash_saved", b"base text plus offline edit")
+            .await;
+        let served = doc.doc.read().await.clone();
+        assert!(
+            serde_json::to_string(&served)
+                .unwrap()
+                .contains("offline edit"),
+            "live doc must serve the saved content, got {served}"
+        );
+        assert_eq!(doc.version(), 0, "replacement resets the step version");
+        assert!(doc.steps.read().await.is_empty());
+    }
+
     #[tokio::test]
     async fn test_notify_new_version_missing_doc_is_noop() {
         let collab = CollabState::default();
 
         // Notify for a document that doesn't exist — should not panic
         collab
-            .notify_new_version("nonexistent.txt", "some_hash")
+            .notify_new_version("nonexistent.txt", "some_hash", b"content")
             .await;
 
         // Verify no documents were created as a side effect
         let read = collab.documents.read().await;
         assert!(read.is_empty());
+    }
+
+    // #17186: a joiner who resolved a newer binding than the live
+    // session's resets the session; a joiner at the same binding, or
+    // one who loaded no content, leaves the session untouched.
+    #[allow(clippy::unwrap_used)]
+    #[tokio::test]
+    async fn test_get_or_create_same_hash_keeps_session_untouched() {
+        let collab = CollabState::default();
+        let doc1 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        let doc2 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        assert!(Arc::ptr_eq(&doc1, &doc2));
+        assert_eq!(*doc2.hash.read().await, "hash_same");
+        assert!(
+            doc2.doc.read().await.to_string().contains("original"),
+            "Same binding must not reset the session"
+        );
+
+        // A moved binding with no loaded content cannot reset either:
+        // there is nothing truthful to reset to.
+        let doc3 = collab.get_or_create("keep.txt", "hash_other", None).await;
+        assert!(Arc::ptr_eq(&doc1, &doc3));
+        assert_eq!(*doc3.hash.read().await, "hash_same");
     }
 
     #[allow(clippy::unwrap_used)]

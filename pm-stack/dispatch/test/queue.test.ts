@@ -243,3 +243,42 @@ describe("broker notes and cancels", () => {
     await expect(client.getTask(7)).rejects.toBeInstanceOf(QueueError);
   });
 });
+
+describe("broker recordOrigination (#16909 R2b)", () => {
+  test("posts the mapping to /origination-record with the broker token", async () => {
+    const calls = stubBroker(() => ({ ok: true, row: { openclaw_context_id: "ctx-1" }, created: true }));
+    const client = new QueueClient("http://broker.test", "tok-1");
+    await client.recordOrigination({
+      openclawContextId: "ctx-1",
+      opencodeSessionId: "ses_9",
+      worker: "dispatch-opencode",
+      startedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain("/origination-record");
+    expect(calls[0]!.token).toBe("tok-1");
+    expect(calls[0]!.body).toEqual({
+      openclaw_context_id: "ctx-1",
+      opencode_session_id: "ses_9",
+      worker: "dispatch-opencode",
+      started_at: "2026-12-01T00:00:00.000Z",
+    });
+  });
+
+  test("omits started_at when not supplied (the broker stamps its own clock)", async () => {
+    const calls = stubBroker(() => ({ ok: true, row: {}, created: true }));
+    const client = new QueueClient("http://broker.test", "tok-1");
+    await client.recordOrigination({ openclawContextId: "ctx-1", opencodeSessionId: "ses_9", worker: "w" });
+    expect(calls[0]!.body).not.toHaveProperty("started_at");
+  });
+
+  test("a broker refusal is a QueueError carrying its message (callers guard it)", async () => {
+    stubBroker(() => ({ ok: false, error: "origination-record: worker is required and must not be empty" }));
+    const client = new QueueClient("http://broker.test", "tok-1");
+    const err = await client
+      .recordOrigination({ openclawContextId: "ctx-1", opencodeSessionId: "ses_9", worker: "w" })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(QueueError);
+    expect((err as Error).message).toContain("worker is required");
+  });
+});

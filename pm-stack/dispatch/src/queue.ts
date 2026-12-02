@@ -363,6 +363,29 @@ export class QueueClient {
     return row;
   }
 
+  /** Record one OpenClaw origination mapping (#16909 R2b, #2072
+   * req 5): the broker's /origination-record verb from R2a (PR
+   * #17001). Callers invoke this best-effort at the launch commit
+   * point, only when the caller supplied an origin context id —
+   * recording is idempotent on the broker side (first write wins),
+   * and a failure here must never reject a launch, so callers guard
+   * the call and surface it as a warning. `startedAt` is optional;
+   * the broker stamps its own clock when it is omitted. */
+  async recordOrigination(input: {
+    openclawContextId: string;
+    opencodeSessionId: string;
+    worker: string;
+    startedAt?: string;
+  }): Promise<void> {
+    const body: Record<string, unknown> = {
+      openclaw_context_id: input.openclawContextId,
+      opencode_session_id: input.opencodeSessionId,
+      worker: input.worker,
+    };
+    if (input.startedAt !== undefined) body.started_at = input.startedAt;
+    await this.call("/origination-record", body);
+  }
+
   async cancelTask(id: number, reason: string, worker = "dispatch"): Promise<void> {
     await this.call("/cancel", { task_id: id, worker, reason });
   }

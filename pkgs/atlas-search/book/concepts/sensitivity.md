@@ -96,7 +96,8 @@ identities in service today:
 
 | Client identity   | Who it is                                                   | Ceiling cap      |
 | ----------------- | ----------------------------------------------------------- | ---------------- |
-| `drew-cli`        | The user's own CLI on the laptop                            | `secret-bearing` |
+| `owner-cli`       | The user's own CLI on the laptop                            | `secret-bearing` |
+| `drew-cli`        | The legacy alias of `owner-cli`                             | `secret-bearing` |
 | `sandbox-scripts` | Muse lanes and scripts on the sandbox seat, via the tailnet | `personal`       |
 | `cf-worker`       | The Cloudflare Worker, calling the service                  | `personal`       |
 

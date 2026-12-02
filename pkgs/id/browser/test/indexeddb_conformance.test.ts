@@ -20,6 +20,10 @@
 // #9082 adopts the browser request-batch profile. A divergent step has
 // its own indexeddb expectation, checked against the real engine and
 // the independent model. The public browser app need not enable it.
+//
+// The same engine pass also drives the production web wiring
+// (#14774 slice 4 / #16808 remainder): `pkgs/id/web`'s DraftStore
+// over this adapter — see the draftStore probe in the driver.
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -169,10 +173,14 @@ function findChromium(): string {
 
 function startServer(): Promise<{ base: string; close: () => void }> {
   const adapterJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "src", "indexeddb_store.ts"), "utf8"));
-  const driverJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "test", "browser_driver.ts"), "utf8")).replace(
-    "../src/indexeddb_store.ts",
-    "/src/indexeddb_store.js",
-  );
+  // The production web wiring (#16808): pkgs/id/web's DraftStore,
+  // served with its adapter import rewritten to the adapter URL.
+  const draftStoreJs = stripTypeScriptTypes(
+    readFileSync(join(PACKAGE_DIR, "..", "web", "src", "draft-store.ts"), "utf8"),
+  ).replace("../../browser/src/indexeddb_store", "/src/indexeddb_store.js");
+  const driverJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "test", "browser_driver.ts"), "utf8"))
+    .replace("../src/indexeddb_store.ts", "/src/indexeddb_store.js")
+    .replace("../../web/src/draft-store.ts", "/web/draft-store.js");
   const server = createServer((request, response) => {
     if (request.url === "/") {
       response.setHeader("content-type", "text/html");
@@ -180,6 +188,9 @@ function startServer(): Promise<{ base: string; close: () => void }> {
     } else if (request.url === "/src/indexeddb_store.js") {
       response.setHeader("content-type", "text/javascript");
       response.end(adapterJs);
+    } else if (request.url === "/web/draft-store.js") {
+      response.setHeader("content-type", "text/javascript");
+      response.end(draftStoreJs);
     } else if (request.url === "/test/browser_driver.js") {
       response.setHeader("content-type", "text/javascript");
       response.end(driverJs);
@@ -455,6 +466,22 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
     "refused:unsupported-capability",
     "the internal operation-ID store must not be openable as a user namespace",
   );
+
+  // Web wiring (#14774 slice 4 / #16808 remainder): the production
+  // DraftStore over this adapter, in the real engine — an offline
+  // draft writes through the store layer, reads back, survives a
+  // close/reopen of the production database, syncs only over its
+  // base version, and clears.
+  const draftDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "offline" }] }] };
+  const expectedDraft = { name: "a.md", baseHash: "hash-a", doc: draftDoc, updatedAt: 1000 };
+  assert.deepEqual(result.probes.draftStore, {
+    loaded: expectedDraft,
+    listed: ["a.md", "b.md"],
+    decisions: { matching: "sync", diverged: "conflict", missing: "conflict", absent: "none" },
+    reopened: expectedDraft,
+    afterClear: null,
+    remaining: ["b.md"],
+  });
 
   // The evidence record: engine, verdict, probes.
   console.log(JSON.stringify({ engine: result.engine, report: result.report, probes: result.probes }, null, 2));

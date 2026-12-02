@@ -7,8 +7,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Hex } from "../src/auth.ts";
-import { BINDING_ID_RE, FixtureTenancyDirectory, parseTenancyFixture } from "../src/tenancy.ts";
-import { BINDING_A, ISSUER, SERVICE_TOKEN } from "./helpers.ts";
+import { configFromEnv } from "../src/config.ts";
+import {
+  BINDING_ID_RE,
+  CompositeTenancyDirectory,
+  FixtureTenancyDirectory,
+  parseTenancyFixture,
+} from "../src/tenancy.ts";
+import { BINDING_A, BINDING_B, ISSUER, SERVICE_TOKEN } from "./helpers.ts";
 
 test("a mapped subject resolves to its binding_id and active flag", async () => {
   const dir = new FixtureTenancyDirectory({
@@ -70,4 +76,152 @@ test("the binding_id shape is the minted 32-lowercase-hex contract", () => {
   assert.ok(!BINDING_ID_RE.test("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
   assert.ok(!BINDING_ID_RE.test("aaaa"));
   assert.ok(!BINDING_ID_RE.test("drewrypope@gmail.com"));
+});
+
+test("composite: a token recorded only in the extra source resolves (#17074)", async () => {
+  // Oracle (#17074): issuance adds a record to the extra source
+  // without touching the primary — the new caller resolves with its
+  // own binding, routes, active flag and label, and the primary's
+  // records resolve exactly as before.
+  const primary = new FixtureTenancyDirectory({
+    subjects: [{ issuer: ISSUER, subject: "user-sub-1", binding_id: BINDING_A, active: true }],
+  });
+  const extra = new FixtureTenancyDirectory({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("seat-token-17074"),
+        binding_id: BINDING_B,
+        routes: ["queue"],
+        active: true,
+        label: "archer-seat",
+      },
+    ],
+  });
+  const dir = new CompositeTenancyDirectory([primary, extra]);
+  const hit = await dir.findServiceToken(await sha256Hex("seat-token-17074"));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["queue"]);
+  assert.equal(hit?.label, "archer-seat");
+  assert.deepEqual(await dir.resolveSubject(ISSUER, "user-sub-1"), {
+    bindingId: BINDING_A,
+    active: true,
+  });
+  assert.equal(await dir.findServiceToken(await sha256Hex("never-issued")), null);
+});
+
+test("composite: on a key collision the primary record stands (#17074)", async () => {
+  // Oracle (#17074): the extra source can add callers but never
+  // silently override the standing record — the same token digest
+  // recorded in both sources resolves to the primary's record.
+  const sha = await sha256Hex("shared-token");
+  const primary = new FixtureTenancyDirectory({
+    service_tokens: [{ sha256: sha, binding_id: BINDING_A, routes: ["stamping"], active: true }],
+  });
+  const extra = new FixtureTenancyDirectory({
+    service_tokens: [{ sha256: sha, binding_id: BINDING_B, routes: ["queue"], active: true }],
+  });
+  const dir = new CompositeTenancyDirectory([primary, extra]);
+  const hit = await dir.findServiceToken(sha);
+  assert.equal(hit?.bindingId, BINDING_A);
+  assert.deepEqual(hit?.routes, ["stamping"]);
+});
+
+test("config: TENANCY_EXTRA_JSON alone configures service auth (#17074)", async () => {
+  // Oracle (#17074): with no primary fixture at all, the extra
+  // source still configures tenancy — an issued seat token resolves
+  // through the config-built directory.
+  const extra = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("seat-token-17074"),
+        binding_id: BINDING_B,
+        routes: ["queue"],
+        active: true,
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_JSON: extra });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex("seat-token-17074"));
+  assert.equal(hit?.bindingId, BINDING_B);
+});
+
+test("config: TENANCY_EXTRA_2_JSON alone configures service auth (#17141)", async () => {
+  // Oracle (#17141): the second extra source is a full tenancy
+  // source in its own right — with neither the primary fixture nor
+  // the first extra present, a token recorded only there resolves
+  // through the config-built directory.
+  const extra2 = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("door-token-17141"),
+        binding_id: BINDING_B,
+        routes: ["secrets"],
+        active: true,
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_2_JSON: extra2 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex("door-token-17141"));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["secrets"]);
+});
+
+test("config: the second extra source adds records without shadowing the first (#17141)", async () => {
+  // Oracle (#17141): sources compose in precedence order — a token
+  // recorded only in the first extra still resolves when the second
+  // extra is present, a token recorded only in the second resolves
+  // too, and on a shared digest the earlier source's record stands.
+  const BINDING_C = "cccccccccccccccccccccccccccccccc";
+  const shared = await sha256Hex("shared-token-17141");
+  const extra = JSON.stringify({
+    service_tokens: [
+      { sha256: await sha256Hex("queue-token-17141"), binding_id: BINDING_B, routes: ["queue"], active: true },
+      { sha256: shared, binding_id: BINDING_B, routes: ["queue"], active: true },
+    ],
+  });
+  const extra2 = JSON.stringify({
+    service_tokens: [
+      { sha256: await sha256Hex("secrets-token-17141"), binding_id: BINDING_C, routes: ["secrets"], active: true },
+      { sha256: shared, binding_id: BINDING_C, routes: ["secrets"], active: true },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_JSON: extra, TENANCY_EXTRA_2_JSON: extra2 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const queueHit = await config.tenancy?.findServiceToken(await sha256Hex("queue-token-17141"));
+  assert.equal(queueHit?.bindingId, BINDING_B);
+  const secretsHit = await config.tenancy?.findServiceToken(await sha256Hex("secrets-token-17141"));
+  assert.equal(secretsHit?.bindingId, BINDING_C);
+  assert.deepEqual(secretsHit?.routes, ["secrets"]);
+  const sharedHit = await config.tenancy?.findServiceToken(shared);
+  assert.equal(sharedHit?.bindingId, BINDING_B);
+  assert.deepEqual(sharedHit?.routes, ["queue"]);
+});
+
+test("config: a malformed extra source never unconfigures the primary (#17074)", async () => {
+  // Oracle (#17074): each source fails on its own — a malformed
+  // extra contributes nothing and the primary's records still
+  // resolve; both malformed leaves tenancy unconfigured (fail
+  // closed), exactly as a malformed primary alone did.
+  const primary = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex(SERVICE_TOKEN),
+        binding_id: BINDING_A,
+        routes: ["stamping"],
+        active: true,
+      },
+    ],
+  });
+  const config = configFromEnv({
+    TENANCY_FIXTURE_JSON: primary,
+    TENANCY_EXTRA_JSON: "{not json",
+  });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex(SERVICE_TOKEN));
+  assert.equal(hit?.bindingId, BINDING_A);
+  const dead = configFromEnv({ TENANCY_EXTRA_JSON: "{not json" });
+  assert.equal(dead.serviceAuthConfigured, false);
+  assert.equal(dead.tenancy, null);
 });

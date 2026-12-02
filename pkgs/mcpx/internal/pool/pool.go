@@ -273,6 +273,9 @@ type Pool struct {
 	failCount int
 	// cooldownUntil throttles restart storms after repeated start failures.
 	cooldownUntil time.Time
+	// StateDir overrides the state directory supervised transports bind
+	// their sockets under. Empty defaults to mcpclient.StateDir().
+	StateDir string
 }
 
 // New creates an empty pool. No process is started until first use.
@@ -792,7 +795,12 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		// that hears initialize first -- and the cache is what keeps this
 		// from happening on every start.
 		_ = tr.Close()
-		if tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey); err != nil {
+		if eff.Stdio() && eff.Mcpx.SupervisedEnabled() && kind != dialAttachOnly {
+			tr, err = p.redialAfterProbeExit(sctx, eff, rs.Root, supKey)
+		} else {
+			tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
@@ -1107,6 +1115,7 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 		opts := mcpclient.SupervisedOptions{
 			Name:       eff.Name,
 			Instance:   scopeKey,
+			StateDir:   p.StateDir,
 			Command:    eff.Command,
 			Args:       eff.Args,
 			Env:        overlay(overlay(eff.Env, p.runtimeEnv()), auth.Env),
@@ -1138,6 +1147,52 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 		return nil, err
 	}
 	return mcpclient.NewHTTP(ho)
+}
+
+// probeRedialBudget caps how long redialAfterProbeExit retries a transient
+// supervisor detach/closing refusal before giving up or falling back to a
+// fresh supervisor spawn.
+const (
+	probeRedialBudget   = 2 * time.Second
+	probeRedialInterval = 50 * time.Millisecond
+)
+
+// redialAfterProbeExit obtains a fresh supervised transport after a child
+// exited during the era probe (ErrClosedDuringProbe). Closing the previous
+// transport detaches asynchronously and the supervisor may remain listening
+// during its exited-child report grace window (#16797), so calling dialSpawn
+// immediately can re-attach to the exited child. RestartSupervised revives the
+// child inside the live supervisor; if the supervisor has already exited
+// (non-refusal error), we fall back to dialSpawn.
+func (p *Pool) redialAfterProbeExit(ctx context.Context, eff *config.Resolved, root, supKey string) (mcpclient.Transport, error) {
+	deadline := time.Now().Add(probeRedialBudget)
+	for {
+		tr, err := p.dialMode(ctx, eff, root, dialRestart, supKey)
+		if err == nil {
+			return tr, nil
+		}
+		if !mcpclient.IsSupervisorRefusal(err) {
+			return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+		}
+		msg := err.Error()
+		transient := strings.Contains(msg, "already attached") ||
+			strings.Contains(msg, "supervisor in use") ||
+			strings.Contains(msg, "supervisor closing")
+		if !transient {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			if strings.Contains(msg, "supervisor closing") {
+				return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(probeRedialInterval):
+		}
+	}
 }
 
 // variable is the value this server's configuration reads for name: the value

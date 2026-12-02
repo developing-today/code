@@ -34,11 +34,10 @@
 // does not bind. Pool-to-plan matching normalises provider ids (drop a
 // leading "_", drop a "." alias suffix, drop "-" separators,
 // lowercase), so the store's "open-design" matches the config's
-// "opendesign" and "claude" matches "_claude". A pool with no covering plan, or only
-// underivable windows, is reported unknown. Expiry-order mismatches are
-// notes, not findings, until the derivation is validated against the
-// live store's actual reset instants (follow-up on #1173); the report
-// names the exact pools and dates so the audit can act on them.
+// "opendesign" and "claude" matches "_claude". A pool with no covering
+// plan, or only underivable windows, is reported unknown. With fresh
+// quota-current data, measured expiry-order mismatches are findings;
+// calendar-only estimate mismatches remain notes.
 //
 // Scope notes, deliberately:
 // - Only ordered chains are order-checked. In a weighted or round-robin
@@ -57,7 +56,8 @@
 //   are excluded from the order, matching inspectRouteRules.
 
 // Argument contract (#3352): the command line is exactly one optional
-// config path plus --json and --plans <plans.json>. Any other token —
+// config path plus --json, --plans <plans.json>, and
+// --quota-current <quota-current.json>. Any other token —
 // including a single-dash flag such as `-j` — is a usage error raised
 // by parseArgs before the config is read, never a positional.
 import fs from 'node:fs';
@@ -260,6 +260,7 @@ export function planWindowEnds(store, now = Date.now()) {
 export function poolWindowEnd(providers, plansByProvider) {
   let end = null;
   const unknown = [];
+  const evidence = [];
   for (const provider of providers) {
     const row = plansByProvider.get(normaliseProviderId(provider));
     if (!row) {
@@ -267,8 +268,55 @@ export function poolWindowEnd(providers, plansByProvider) {
       continue;
     }
     if (end === null || row.windowEndMs < end) end = row.windowEndMs;
+    evidence.push({
+      provider: row.provider ?? provider,
+      plan: row.plan ?? null,
+      resetsAt: new Date(row.windowEndMs).toISOString(),
+      ...(row.measuredAt ? { measuredAt: row.measuredAt } : {}),
+    });
   }
-  return { windowEndMs: end, unknownProviders: unknown };
+  return { windowEndMs: end, unknownProviders: unknown, evidence };
+}
+
+const QUOTA_CURRENT_MAX_AGE_MS = 15 * 60_000;
+const QUOTA_CURRENT_FUTURE_SKEW_MS = 60_000;
+
+// Use only per-provider successful measurements that are fresh by the
+// gatherer's 15-minute cadence. A freshly generated file does not make a
+// retained provider row fresh; missing, errored, stale, and malformed
+// rows remain unknown rather than falling back to a calendar estimate.
+export function quotaCurrentWindowEnds(document, now = Date.now(), maxAgeMs = QUOTA_CURRENT_MAX_AGE_MS) {
+  const byProvider = new Map();
+  const providers = isObject(document) && Array.isArray(document.providers) ? document.providers : [];
+  for (const entry of providers) {
+    if (!isObject(entry) || entry.state !== 'ok') continue;
+    const provider = normaliseProviderId(entry.providerId);
+    const measuredAtMs = typeof entry.measuredAt === 'string' ? Date.parse(entry.measuredAt) : NaN;
+    if (!provider || !Number.isFinite(measuredAtMs)) continue;
+    const ageMs = now - measuredAtMs;
+    if (ageMs < -QUOTA_CURRENT_FUTURE_SKEW_MS || ageMs > maxAgeMs) continue;
+    if (!Array.isArray(entry.windows)) continue;
+    for (const window of entry.windows) {
+      if (!isObject(window)) continue;
+      const resetsAtMs = typeof window.resetsAt === 'string'
+        ? Date.parse(window.resetsAt)
+        : typeof window.resetsAt === 'number'
+          ? window.resetsAt
+          : NaN;
+      if (!Number.isFinite(resetsAtMs) || resetsAtMs <= now) continue;
+      const existing = byProvider.get(provider);
+      if (!existing || resetsAtMs < existing.windowEndMs) {
+        byProvider.set(provider, {
+          provider: entry.providerId,
+          plan: null,
+          windowEndMs: resetsAtMs,
+          measuredAt: entry.measuredAt,
+          window: typeof window.name === 'string' ? window.name : null,
+        });
+      }
+    }
+  }
+  return byProvider;
 }
 
 export function inspectPoolOrdering(config, options = {}) {
@@ -276,6 +324,15 @@ export function inspectPoolOrdering(config, options = {}) {
     options.plans === undefined || options.plans === null
       ? null
       : planWindowEnds(options.plans, options.now ?? Date.now());
+  const measuredByProvider =
+    options.quotaCurrent === undefined || options.quotaCurrent === null
+      ? null
+      : quotaCurrentWindowEnds(
+          options.quotaCurrent,
+          options.now ?? Date.now(),
+          options.quotaCurrentMaxAgeMs ?? QUOTA_CURRENT_MAX_AGE_MS,
+        );
+  const expiryByProvider = measuredByProvider ?? plansByProvider;
   const issues = [];
   const notes = [];
   const noteSet = new Set();
@@ -419,23 +476,31 @@ export function inspectPoolOrdering(config, options = {}) {
         reserve,
       });
 
-      // Burn-by-expiry (only with --plans): each pool's quota window
-      // end, the expiry order for the pass, and a note when the config
-      // order burns a later-expiring ordered pool before an
-      // earlier-expiring one. Unordered pools have no burn order and
-      // never contribute; unknown pools sort last in config order.
-      // Notes, not findings, until the derivation is validated against
-      // the live store's actual reset instants (#1173 follow-up).
-      if (plansByProvider !== null) {
+      // Burn-by-expiry (with --plans or --quota-current): each pool's quota window
+      // end, the expiry order for the pass, and a finding for a measured
+      // inversion or a note for a calendar-only estimated inversion.
+      // Unordered pools have no burn order and never contribute; unknown
+      // pools sort last in config order.
+      // Measured reset instants take precedence when supplied. Calendar
+      // estimates remain available for comparison but never substitute
+      // for missing or stale measurements.
+      if (expiryByProvider !== null) {
         const expiry = {};
+        const planExpiry = {};
+        const evidence = {};
         const unknown = [];
         const uncovered = new Set();
         for (const pool of pools) {
           const providers = [...(providersByPool.get(pool) ?? [])];
-          const { windowEndMs, unknownProviders } = poolWindowEnd(providers, plansByProvider);
+          const { windowEndMs, unknownProviders, evidence: poolEvidence } = poolWindowEnd(providers, expiryByProvider);
           expiry[pool] = windowEndMs === null ? null : new Date(windowEndMs).toISOString();
+          evidence[pool] = poolEvidence;
           if (windowEndMs === null) unknown.push(pool);
           for (const provider of unknownProviders) uncovered.add(provider);
+          if (plansByProvider !== null && measuredByProvider !== null) {
+            const planned = poolWindowEnd(providers, plansByProvider);
+            planExpiry[pool] = planned.windowEndMs === null ? null : new Date(planned.windowEndMs).toISOString();
+          }
         }
         const known = pools.filter((pool) => expiry[pool] !== null);
         const expiryOrder = [...pools].sort((a, b) => {
@@ -444,7 +509,16 @@ export function inspectPoolOrdering(config, options = {}) {
           if (expiry[b] === null) return -1;
           return expiry[a] < expiry[b] ? -1 : expiry[a] > expiry[b] ? 1 : pools.indexOf(a) - pools.indexOf(b);
         });
-        expiryPasses.push({ label, pools, expiry, expiryOrder, unknown });
+        expiryPasses.push({
+          label,
+          pools,
+          expiry,
+          expiryOrder,
+          unknown,
+          source: measuredByProvider === null ? 'plan-store-calendar' : 'quota-current',
+          evidence,
+          ...(measuredByProvider !== null && plansByProvider !== null ? { planExpiry } : {}),
+        });
         const orderedKnown = orderedSeq.filter((pool) => expiry[pool] !== null);
         let inversion = null;
         for (let i = 0; i < orderedKnown.length && !inversion; i += 1) {
@@ -456,17 +530,28 @@ export function inspectPoolOrdering(config, options = {}) {
           }
         }
         if (inversion) {
-          addNote(
+          const message =
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
-              `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
-              `"${inversion.later}" (expires ${expiry[inversion.later]})`,
-          );
+            `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
+            `"${inversion.later}" (expires ${expiry[inversion.later]})`;
+          if (measuredByProvider !== null) issues.push(message);
+          else addNote(message);
         }
         if (uncovered.size > 0) {
           addNote(
-            `${tier} ${label}: no plan-store expiry for provider(s) ${[...uncovered].sort().join(', ')} ` +
-              `— those pools are unknown in the expiry order`,
+            `${tier} ${label}: ${measuredByProvider === null ? 'no plan-store expiry' : 'no fresh quota-current reset'} ` +
+              `for provider(s) ${[...uncovered].sort().join(', ')} — those pools are unknown in the expiry order`,
           );
+        }
+        if (measuredByProvider !== null && plansByProvider !== null) {
+          for (const pool of pools) {
+            if (expiry[pool] !== null && planExpiry[pool] !== null && expiry[pool] !== planExpiry[pool]) {
+              addNote(
+                `${tier} ${label}: measured quota-current reset for ${pool} is ${expiry[pool]}, ` +
+                  `different from plan-store calendar estimate ${planExpiry[pool]}`,
+              );
+            }
+          }
         }
       }
 
@@ -512,6 +597,7 @@ export function checkPoolOrdering(source) {
 export function parseArgs(argv) {
   let configPath = null;
   let plansPath = null;
+  let quotaCurrentPath = null;
   let json = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -525,6 +611,14 @@ export function parseArgs(argv) {
         throw new Error('--plans needs a plans.json path');
       }
       plansPath = value;
+      i += 1;
+    } else if (token === '--quota-current') {
+      if (quotaCurrentPath) throw new Error('--quota-current was given more than once');
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new Error('--quota-current needs a quota-current.json path');
+      }
+      quotaCurrentPath = value;
       i += 1;
     } else if (token.startsWith('-')) {
       // Any dash-prefixed token that is not a declared flag is a usage
@@ -541,19 +635,23 @@ export function parseArgs(argv) {
   return {
     configPath: path.resolve(configPath ?? DEFAULT_CONFIG),
     plansPath: plansPath === null ? null : path.resolve(plansPath),
+    quotaCurrentPath: quotaCurrentPath === null ? null : path.resolve(quotaCurrentPath),
     json,
   };
 }
 
 async function main(argv) {
-  const { configPath, plansPath, json } = parseArgs(argv);
+  const { configPath, plansPath, quotaCurrentPath, json } = parseArgs(argv);
   const plans =
     plansPath === null ? null : JSON.parse(fs.readFileSync(plansPath, 'utf8'));
+  const quotaCurrent =
+    quotaCurrentPath === null ? null : JSON.parse(fs.readFileSync(quotaCurrentPath, 'utf8'));
   const result = inspectPoolOrdering(parseJsonc(fs.readFileSync(configPath, 'utf8')), {
     plans,
+    quotaCurrent,
   });
   if (json) {
-    console.log(JSON.stringify({ config: configPath, plans: plansPath, ...result }, null, 2));
+    console.log(JSON.stringify({ config: configPath, plans: plansPath, quotaCurrent: quotaCurrentPath, ...result }, null, 2));
   } else {
     for (const tier of REQUIRED_TIERS) {
       const summary = result.tiers[tier];

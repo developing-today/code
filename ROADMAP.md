@@ -11,7 +11,7 @@ A row here records intent. It does not settle a product question and it is not a
 | `id`, the peer-to-peer CLI and worlds platform                    | [id](planning/roadmaps/id.md)                             | Close Phase 12 (four items open) and tag the first release; one end-to-end slice of the #9106 substrate. See the [results-first plan](planning/plans/2026-11-21_results-first.md)                         |
 | `mcpx`, the MCP gateway and Code Mode runner                      | [mcpx](planning/roadmaps/mcpx.md)                         | The only copy of the code; how downstream flakes consume it, and darwin takeover tests                                                                                                                    |
 | The NixOS flake and infra manifests                               | [nixos-and-infra](planning/roadmaps/nixos-and-infra.md)   | Inputs kept current by a daily job. No open work items of its own                                                                                                                                         |
-| Repo-wide CI and automation                                       | [repo-and-ci](planning/roadmaps/repo-and-ci.md)           | The dispatch workflows, the Go build cache, stale PR triage — and the queue fleet program: lanes for every queue, OpenChamber session dispatch (#1233, #1234), pool & routing intelligence (#1343, #1340) |
+| Repo-wide CI and automation                                       | [repo-and-ci](planning/roadmaps/repo-and-ci.md)           | The dispatch workflows, the Go build cache, stale PR triage — and the queue fleet program: lanes for every queue, OpenChamber session dispatch (#1233, #1234), pool & routing intelligence (#1340) |
 | The basement home cluster (Talos, Cozystack)                      | [basement-cluster](planning/roadmaps/basement-cluster.md) | Nothing built yet; research and planning done, hardware inventory and power come first                                                                                                                    |
 | The PM stack (Kaneo, Pad, Grist, the aggregator, the queue fleet) | [pm-stack](planning/roadmaps/pm-stack.md)                 | Coherence epic #1184 in progress: one URL, fresh data, triage-able issues across the four repos                                                                                                           |
 | The fleet: the agents, their tool, queue and pools                | [fleet](planning/roadmaps/fleet.md)                       | The fleet tool as the one door for coordination, mirroring and backups (#8990): the verb contract v2, the local replica and backups are in review                                                         |
@@ -22,9 +22,7 @@ A row here records intent. It does not settle a product question and it is not a
 The order, the evidence behind it and the progress log are in the [results-first plan](planning/plans/2026-11-21_results-first.md) (proposed 2026-11-21).
 
 1. Test `id` before it merges, and give the queue a way to build a slice of a feature instead of re-triaging it (#1233, #1187).
-2. `id`: close Phase 12 against its exit table and tag the first release — many worlds per node (#557), fair scheduling (#1067).
-3. `id`: one end-to-end slice of the signed-record substrate, two nodes and a CLI (#9106, #9112).
-4. `mcpx` robustness: a supervisor for stdio children (#1384), JSON Schema validation.
+2. `id`: one end-to-end slice of the signed-record substrate, two nodes and a CLI (#9106).
 
 ## Next
 

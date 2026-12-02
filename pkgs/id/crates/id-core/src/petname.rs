@@ -252,9 +252,7 @@ impl Petnames {
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
-        self.commit_with_parent_sync(record, |dir| {
-            std::fs::File::open(dir)?.sync_all()
-        })
+        self.commit_with_parent_sync(record, |dir| std::fs::File::open(dir)?.sync_all())
     }
 
     /// [`Self::commit`] with the parent-directory sync step supplied by

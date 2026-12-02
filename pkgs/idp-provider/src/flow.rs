@@ -23,6 +23,7 @@
 use crate::audit::AuditLog;
 use crate::doors::PendingDoor;
 use crate::identities::IdentityStore;
+use crate::passkeys::{PasskeyService, PasskeyStore};
 use crate::ratelimit::RateLimiter;
 use crate::registry::{
     LOCAL_DOOR_PROVIDER, ProviderConfig, now_unix, random_b64url, url_encode, verify_credential,
@@ -78,6 +79,22 @@ pub struct FlowState {
     /// account surface (#16655).
     pub rate_limiter: RateLimiter,
     pub issuer: String,
+    /// Passkey ceremony core + store (#16731), serving the
+    /// account-session binding/attachment surface (#17188, slice
+    /// 2 of #13973). The relying party is this provider itself:
+    /// RP id / origin derive from the issuer.
+    pub passkeys: Arc<PasskeyService>,
+    /// Parked passkey registration ceremonies, by handle: the
+    /// begin step's webauthn-rs state, held until the finish step
+    /// presents the credential (or the provider restarts).
+    pub pending_passkey_registrations:
+        Mutex<HashMap<String, webauthn_rs::prelude::PasskeyRegistration>>,
+    /// Parked passkey authentication ceremonies, by handle
+    /// (slice 3 of #13973, #18178): the login begin step's
+    /// webauthn-rs state, held until the finish step presents
+    /// the assertion (or the provider restarts).
+    pub pending_passkey_authentications:
+        Mutex<HashMap<String, webauthn_rs::prelude::PasskeyAuthentication>>,
 }
 
 /// An account tokens can be issued for, resolved by id: the
@@ -89,6 +106,47 @@ pub struct ResolvedAccount {
     pub roles: Vec<String>,
 }
 
+/// Build the passkey service for this provider instance. The
+/// relying party is the provider's own issuer: RP origin is the
+/// issuer and the RP id is its host. Construction must never
+/// fail the provider's boot — passkeys are one surface among
+/// many — so a derivation the WebAuthn builder refuses falls
+/// back to the loopback RP the ceremony tests prove, and the
+/// store falls back to in-memory when its path cannot open.
+fn build_passkey_service(issuer: &str, db_path: Option<&std::path::Path>) -> PasskeyService {
+    let store = PasskeyStore::open(db_path)
+        .unwrap_or_else(|_| PasskeyStore::open(None).expect("in-memory passkey store"));
+    let derived_rp_id = url::Url::parse(issuer)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string));
+    let candidates: Vec<(String, String)> = vec![
+        (
+            derived_rp_id.unwrap_or_else(|| "localhost".to_string()),
+            issuer.to_string(),
+        ),
+        ("localhost".to_string(), issuer.to_string()),
+        ("localhost".to_string(), "http://localhost:8911".to_string()),
+    ];
+    let mut last_err = String::new();
+    for (rp_id, rp_origin) in candidates {
+        match PasskeyService::new(
+            &rp_id,
+            &rp_origin,
+            "Fleet IdP",
+            PasskeyStore::open(None).expect("in-memory passkey store"),
+        ) {
+            Ok(_) => {
+                // Rebuild with the real store: the probe above
+                // only proved the RP parameters construct.
+                return PasskeyService::new(&rp_id, &rp_origin, "Fleet IdP", store)
+                    .expect("passkey service with proven RP parameters");
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    panic!("passkey service construction failed for every RP candidate: {last_err}");
+}
+
 impl FlowState {
     pub fn new(
         registry: ProviderConfig,
@@ -98,10 +156,26 @@ impl FlowState {
         doors: Vec<DoorRuntime>,
         issuer: String,
     ) -> Self {
+        Self::new_with_passkey_store(registry, signer, audit, identities, doors, issuer, None)
+    }
+
+    /// `new`, with the passkey store opened at `passkey_db_path`
+    /// (`None` = in-memory, the test shape; production passes the
+    /// on-host path alongside the identity store, #17188).
+    pub fn new_with_passkey_store(
+        registry: ProviderConfig,
+        signer: TokenSigner,
+        audit: Arc<AuditLog>,
+        identities: Arc<IdentityStore>,
+        doors: Vec<DoorRuntime>,
+        issuer: String,
+        passkey_db_path: Option<std::path::PathBuf>,
+    ) -> Self {
         // The config's identity list is the store's seed (#13415);
         // after seeding, the store is authoritative.
         let _ = identities.seed(&registry.account.account_id, &registry.account.identities);
         let _ = identities.seed_account(&registry.account);
+        let passkeys = Arc::new(build_passkey_service(&issuer, passkey_db_path.as_deref()));
         FlowState {
             registry,
             signer,
@@ -114,6 +188,9 @@ impl FlowState {
             sessions: SessionStore::new(),
             rate_limiter: RateLimiter::new(),
             issuer,
+            passkeys,
+            pending_passkey_registrations: Mutex::new(HashMap::new()),
+            pending_passkey_authentications: Mutex::new(HashMap::new()),
         }
     }
 

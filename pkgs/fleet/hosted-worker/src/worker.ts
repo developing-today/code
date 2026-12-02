@@ -17,7 +17,6 @@ import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
 import { configFromEnv, type HostedConfig, type HostedEnv } from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
-import { ingestionDepsFrom, runIngestionSweep } from "./ingestion.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
@@ -28,6 +27,13 @@ import { HttpKvPrimary, type KvPrimary } from "./kv-door.ts";
 import { FixtureQueueStore, type QueueStore } from "./queue-store.ts";
 import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
+import { openD1DecisionsStore } from "./d1-decisions-store.ts";
+import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
+import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
+import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
+import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
+import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
+import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 
@@ -63,6 +69,39 @@ const backfillRuns = new FixtureBackfillRunStore();
 // when the QUEUE_D1 binding is present, buildDeps resolves
 // D1QueueStore over the same schema instead (see below).
 const queueStore = new FixtureQueueStore();
+
+// Secrets store seam (#17180), behind the SecretsStore interface
+// in src/secrets-door.ts. With the SECRETS_KV binding present,
+// buildDeps resolves KvSecretsStore over that namespace — the
+// Cloudflare-side store the sync path keeps current; without it,
+// the Worker holds this one fixture instance at module scope,
+// with the isolate-lifetime semantics of the other seams.
+const secretsStore = new FixtureSecretsStore();
+
+// Decisions store seam (#18224), behind the DecisionsStore
+// interface in src/decisions-door.ts. With the QUEUE_D1 binding
+// present, buildDeps resolves D1DecisionsStore over that database
+// (namespaced decisions_* tables — no new binding); without it,
+// the Worker holds this one fixture instance at module scope,
+// with the isolate-lifetime semantics of the other seams.
+const decisionsStore = new FixtureDecisionsStore();
+
+// Feed store seam (#18229), behind the FeedStore interface in
+// src/feed-door.ts. With the FEED_KV binding present, buildDeps
+// resolves KvFeedStore over that namespace — the Cloudflare-side
+// home of the one published feed projection; without it, the
+// Worker holds this one fixture instance at module scope, with
+// the isolate-lifetime semantics of the other seams.
+const feedStore = new FixtureFeedStore();
+
+// Actions-exec store seam (#18230), behind the ActionsExecStore
+// interface in src/actions-exec-store.ts. With the QUEUE_D1
+// binding present, buildDeps resolves D1ActionsExecStore over
+// that database (the actions_exec_* tables beside the queue's —
+// no new binding); without it, the Worker holds this one
+// in-memory fixture instance at module scope, with the
+// isolate-lifetime semantics of the other seams.
+const actionsExecStore = new MemoryActionsExecStore();
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -103,7 +142,18 @@ export function queueStoreFor(
 // binding still stamps its queue fields null (not queue-originated).
 const queueRecords = new StoreQueueRecordSource(queueStore, sessions);
 
-/** Assemble the door deps for one invocation (fetch or scheduled),
+/** Adapt a service binding to the (url, init) fetch shape the
+ * decision-events publisher / push notifier accept (#18231): the
+ * binding's fetch takes a Request. The URL's host is immaterial to
+ * a binding call — the bound Worker's fetch handler routes on the
+ * path — so the configured webhook URL passes through unchanged. */
+function bindingFetch(binding: {
+  fetch(request: Request): Promise<Response>;
+}): (url: string, init?: RequestInit) => Promise<Response> {
+  return (url, init) => binding.fetch(new Request(url, init));
+}
+
+/** Assemble the door deps for one invocation (fetch),
  * exactly as the Worker wires them in production. The optional
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
@@ -144,7 +194,26 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // API and the console share one send path. Absent the binding or
   // the credential, the door fails closed (503) per request.
   const bridge = config.bridge && env.BRIDGE ? new BindingBridgeSurface(env.BRIDGE, config.bridge.token) : undefined;
+  // Secrets store selection (#17180): the bound KV namespace is
+  // the Cloudflare-side store; absent the binding, the module
+  // fixture stands in.
+  const resolvedSecretsStore: SecretsStore = env.SECRETS_KV ? new KvSecretsStore(env.SECRETS_KV) : secretsStore;
+  // Decisions store selection (#18224): the bound D1 database
+  // holds the decisions_* tables; absent the binding, the module
+  // fixture stands in.
+  const resolvedDecisionsStore: DecisionsStore = env.QUEUE_D1 ? openD1DecisionsStore(env.QUEUE_D1) : decisionsStore;
+  // Feed store selection (#18229): the bound KV namespace is the
+  // Cloudflare-side store; absent the binding, the module
+  // fixture stands in.
+  const resolvedFeedStore: FeedStore = env.FEED_KV ? new KvFeedStore(env.FEED_KV) : feedStore;
+  // Actions-exec store selection (#18230): the bound D1 database
+  // holds the actions_exec_* tables; absent the binding, the
+  // module fixture stands in.
+  const resolvedActionsExecStore: ActionsExecStore = env.QUEUE_D1
+    ? openD1ActionsExecStore(env.QUEUE_D1)
+    : actionsExecStore;
   const kvPrimary = kvPrimaryFor(config);
+  const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
     config,
     sessions: resolvedSessions,
@@ -159,8 +228,44 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
+    secretsStore: resolvedSecretsStore,
+    decisionsStore: resolvedDecisionsStore,
+    feedStore: resolvedFeedStore,
+    actionsExecStore: resolvedActionsExecStore,
+    ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
+    ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),
+    ...(env.ACTIONS_EXEC_ALERTS_URL && env.ACTIONS_EXEC_ALERTS_TOKEN
+      ? { actionsExecAlerts: { url: env.ACTIONS_EXEC_ALERTS_URL, token: env.ACTIONS_EXEC_ALERTS_TOKEN } }
+      : {}),
+    // Decision-events publishing (#18231 item 2): wired only when
+    // both the decision-events Worker webhook URL (a plain var) and
+    // its shared secret (a Worker secret, resolved by name
+    // `cloudflare.decision-events.webhook-secret` outside this repo)
+    // are configured; absent either, the decisions door publishes
+    // nothing, exactly its pre-slice posture. When the
+    // DECISION_EVENTS service binding is present (the deployed
+    // shape, declared in wrangler.toml), the calls go through it:
+    // a Worker's public fetch to another Worker's workers.dev URL
+    // in the same account is refused at the edge and never reaches
+    // the target Worker, so over the public URL every door-raised
+    // set records publish_failed instead.
+    ...(env.DECISION_EVENTS_WEBHOOK_URL && env.DECISION_EVENTS_WEBHOOK_SECRET
+      ? {
+          decisionEvents: httpDecisionEventsPublisher({
+            webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
+            webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
+          }),
+          decisionEventsPush: httpDecisionEventsPushNotifier({
+            webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
+            webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
+          }),
+        }
+      : {}),
   };
 }
 
@@ -182,9 +287,24 @@ export function kvPrimaryFor(config: Pick<HostedConfig, "kvLibsqlUrl" | "kvLibsq
   return primary;
 }
 
-/** The scheduled invocation's context slice this module uses. */
-interface ScheduledContext {
-  waitUntil(promise: Promise<unknown>): void;
+const kvGroupPrimariesCache = new Map<string, KvPrimary>();
+
+/** The kv group door's primaries (#13316): one cached client per
+ * configured group database, keyed by database name. Empty when no
+ * group database is configured — the group door then fails closed
+ * with 503 group_db_unprovisioned. */
+export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">): Map<string, KvPrimary> {
+  const primaries = new Map<string, KvPrimary>();
+  for (const [name, group] of Object.entries(config.kvGroupLibsql)) {
+    const key = JSON.stringify([name, group.url, group.authToken]);
+    let primary = kvGroupPrimariesCache.get(key);
+    if (!primary) {
+      primary = new HttpKvPrimary(group.url, group.authToken);
+      kvGroupPrimariesCache.set(key, primary);
+    }
+    primaries.set(name, primary);
+  }
+  return primaries;
 }
 
 export default {
@@ -192,23 +312,11 @@ export default {
     return dispatch(req, buildDeps(env));
   },
 
-  /** The interval sweeper (#12590; design §7.3): on the cron
-   * trigger (wrangler.toml), re-scan the configured in-scope
-   * repos (INGESTION_REPOS) with the same check the webhook
-   * route runs per delivery. No configured scope → nothing to
-   * scan. A failed sweep is logged, never silent. */
-  scheduled(_controller: unknown, env: HostedEnv, ctx: ScheduledContext): void {
-    const deps = buildDeps(env);
-    if (deps.config.ingestionRepos.length === 0) return;
-    ctx.waitUntil(
-      (async () => {
-        try {
-          const doc = await runIngestionSweep(ingestionDepsFrom(deps), deps.config.ingestionRepos);
-          console.log(`fleet-hosted: ingestion sweep ${JSON.stringify(doc.counts)} over ${doc.repos.join(", ")}`);
-        } catch (e) {
-          console.error("fleet-hosted: ingestion sweep failed", e);
-        }
-      })(),
-    );
-  },
+  // No scheduled handler: the interval ingestion sweep that used
+  // to run here every 15 minutes is retired (C2-S4, #17079;
+  // design D8 — inert: INGESTION_REPOS was never populated in
+  // production and the sweep route was not adopted on a timer).
+  // The sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep, and backfill covers whole-scope
+  // passes; wrangler.toml declares no cron trigger.
 };

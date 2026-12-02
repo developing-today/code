@@ -25,17 +25,27 @@ points — the Tailscale-served deployment and the older Sites deployment —
 do not share a database, and neither is automatically a synchronised copy
 of the other.
 
-## Current state (2026-11-29)
+## Current state (2026-11-30T11:28Z)
 
+- **Live issue census (`2026-11-30T11:28Z`):** **13** live open
+  `epic/bedside-and-away` issues — native parent epic
+  [#11967](https://github.com/developing-today/code/issues/11967) (`9`
+  sub-issues), spec tracker
+  [#9359](https://github.com/developing-today/code/issues/9359), the eight
+  workstreams (`BA-W01..BA-W08`, `#9365–#9372`), and three `BA-W01` child
+  implementation slices: `#11754`, ready L7 `#11756` (PR `#15761`), and
+  `#11757` (which carries an unwired prose dependency `#11757 ← #11754`).
 - The design intake landed: PR
   [#9361](https://github.com/developing-today/code/pull/9361) merged on
   2026-11-13. The owner authorised full implementation the same day, as
   recorded in `pkgs/bedside-and-away/WORK-GRAPH.md` and in each workstream
-  issue. The design record under `doc/` still describes itself as an
-  intake with no implementation approval; that framing is stale against
-  the package record and the issues, and the disagreement is filed as
-  [#16849](https://github.com/developing-today/code/issues/16849) for
-  reconciliation rather than smoothed over here.
+  issue. The design record under `doc/` originally carried the intake-time
+  "no implementation approval" framing; that disagreement was reconciled
+  on 2026-11-29 in PR
+  [#16867](https://github.com/developing-today/code/pull/16867) (closing
+  [#16849](https://github.com/developing-today/code/issues/16849)), which
+  marked `README.md` and `architecture.md` as superseded by the 2026-11-13
+  authorisation while preserving the historical intake text.
 - The initial implementation (PR
   [#9379](https://github.com/developing-today/code/pull/9379)) merged, and
   the package now carries component contracts under
@@ -59,12 +69,14 @@ of the other.
 
 ## The workstreams
 
-The spec decomposes into eight workstreams, each one issue, each scoped to
-a slice of the requirement ledger:
+The spec decomposes into eight workstreams under native parent epic
+[#11967](https://github.com/developing-today/code/issues/11967), each one
+issue, each scoped to a slice of the requirement ledger (plus `BA-W01` child
+slices `#11754`, ready L7 `#11756` [PR `#15761`], and `#11757`):
 
-| Key    | Issue                                                                                                                       | Scope                                          | State on 2026-11-29                                                                 |
+| Key    | Issue                                                                                                                       | Scope                                          | State on 2026-11-30                                                                 |
 | ------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
-| BA-W01 | [#9365](https://github.com/developing-today/code/issues/9365) identity, store membership and granular authorisation         | BA-003, BA-043–046, BA-078–089                 | Open; design/build acceptance pending                                               |
+| BA-W01 | [#9365](https://github.com/developing-today/code/issues/9365) identity, store membership and granular authorisation         | BA-003, BA-043–046, BA-078–089                 | Open; design/build acceptance pending (child slices `#11754`, `#11756`, `#11757`)   |
 | BA-W02 | [#9366](https://github.com/developing-today/code/issues/9366) canonical item graph, variants, ordering and annotations      | BA-014–042                                     | Open; design/build acceptance pending                                               |
 | BA-W03 | [#9367](https://github.com/developing-today/code/issues/9367) versioned commands, durable history and safe replay           | BA-017–018, BA-035–036, BA-047–051, BA-100     | Open; design/build acceptance pending                                               |
 | BA-W04 | [#9368](https://github.com/developing-today/code/issues/9368) defaults, research jobs, evidence and scoped refresh          | BA-059–075                                     | Open; triaged; design/build acceptance pending                                      |
@@ -75,13 +87,12 @@ a slice of the requirement ledger:
 
 ## The dependency graph
 
-The workstreams' dependencies are native `blocked_by` edges on GitHub,
-verified live against the dependency graph on 2026-11-29. (Most edges were
-recorded on 2026-11-29 by the issue census; BA-W05's were recorded on
-2026-11-25. The live graph, not this snapshot, is authoritative.) The
-graph agrees exactly with the dependency column of
-`pkgs/bedside-and-away/WORK-GRAPH.md` and with each issue's own
-Dependencies section:
+The workstreams' dependencies are **22/22** live native `blockedBy` edges on
+GitHub, verified live against the dependency graph on `2026-11-30T11:28Z`
+(plus one unwired prose dependency `#11757 ← #11754` among the `BA-W01`
+child slices). The live graph, not this snapshot, is authoritative. The
+native edges agree exactly with `pkgs/bedside-and-away/WORK-GRAPH.md` and
+with each issue's own Dependencies section:
 
 | Workstream                                                           | Blocked by                                             |
 | -------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -141,9 +152,11 @@ workstream. The table above is the complete edge list.
 - Design record and requirement ledger:
   `doc/2026-11-13T07-28-00Z_design_bedside-and-away/` — the ledger is
   authoritative for source-by-source requirement coverage.
-- Spec and programme tracker:
-  [#9359](https://github.com/developing-today/code/issues/9359).
+- Spec, native parent epic, and programme trackers:
+  [#9359](https://github.com/developing-today/code/issues/9359) (spec) and
+  [#11967](https://github.com/developing-today/code/issues/11967) (native
+  parent epic, `9` sub-issues).
 - Bedside & Away is not an item on [The merged priority
-  list](priorities/the-merged-list.md); that list is this book's selective
+  list](../priorities/the-merged-list.md); that list is this book's selective
   highest-level view, and this chapter is the programme's home in the
   book.

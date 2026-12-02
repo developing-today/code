@@ -70,6 +70,7 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         self.assertIn("owner: developing-today", workflow)
         self.assertIn("permission-contents: write", workflow)
         self.assertIn("permission-workflows: write", workflow)
+        self.assertIn("permission-actions: write", workflow)
         for repo in (
             "code-mirror",
             "fleet-mirror",
@@ -122,6 +123,15 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
             workflow,
         )
         self.assertIn("cancel-in-progress: false", workflow)
+
+    def test_backup_token_can_enforce_mirror_actions_disabled(self):
+        # Oracle: GitHub's repository Actions-permissions GET/PUT endpoints
+        # require Administration read/write; plain_mirror.py checks and
+        # disables Actions before pushing refs to a mirror.
+        workflow = WORKFLOW.read_text()
+        token_step = re.split(r"(?m)^      - name: ", workflow)
+        token_step = next(step for step in token_step if step.startswith("Create least-privilege backup App token\n"))
+        self.assertIn("permission-administration: write", token_step)
 
 
 if __name__ == "__main__":

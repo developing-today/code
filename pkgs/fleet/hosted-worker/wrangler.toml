@@ -17,6 +17,15 @@ workers_dev = true
 # live in this file.
 [vars]
 RP_AUDIENCE = "fleet-hosted"
+# Decision-events publishing (#18231 items 2+3, activated 2026-12-01):
+# the decisions door publishes a door-raised set's definitions to the
+# decision-events Worker and ships its set.created push event to the
+# same Worker's /events endpoint (this URL), when
+# DECISION_EVENTS_WEBHOOK_SECRET — a Worker secret, resolved by name
+# `cloudflare.decision-events.webhook-secret` and installed via
+# `wrangler versions secret put`, never in this file — is also
+# configured. Absent either, the door publishes nothing.
+DECISION_EVENTS_WEBHOOK_URL = "https://decision-events.developing-today.workers.dev/events"
 # VERSION is deliberately not set here: cf-worker-versions-release.yml
 # stamps it per deploy with the deployed commit (#15793), and the
 # Worker's /version route reports it (src/health.ts versionAnswer).
@@ -28,6 +37,18 @@ RP_AUDIENCE = "fleet-hosted"
 [[services]]
 binding = "BRIDGE"
 service = "message-bridge"
+
+# The decision-events Worker, by service binding (#18231): the
+# decisions door publishes a door-raised set's definitions and its
+# set.created push event to it. Reached by binding, not by its
+# public workers.dev URL — a Worker's public fetch to another
+# Worker's workers.dev URL in the same account is refused at the
+# edge and never reaches the target Worker (the bridge door above
+# is reached the same way). The webhook URL var still names the
+# routes; the binding carries the call.
+[[services]]
+binding = "DECISION_EVENTS"
+service = "decision-events"
 
 # The fleet-queue D1 database (#14866): the queue door's
 # Cloudflare-first home — when this binding is present, buildDeps
@@ -41,16 +62,49 @@ binding = "QUEUE_D1"
 database_name = "fleet-queue"
 database_id = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
 
+# The secrets door's Cloudflare-side store (#17180): the KV
+# namespace the sync path keeps current from the vaults. Declared
+# by the deployment slice (#17141 remainder, 2026-11-30) with the
+# assigned namespace id — the namespace `fleet-hosted-secrets` in
+# the fleet-hosted account, created for this door. With the
+# binding present, buildDeps runs the door on KvSecretsStore
+# (src/worker.ts); undeclared, it falls back to the fixture store
+# (local/dev semantics) — the door's routes and token scope are
+# live either way; only the store's durability waits on this
+# binding.
+[[kv_namespaces]]
+binding = "SECRETS_KV"
+id = "0f35f9bbfb6c4dd1b9416ee7b03cbe27"
+
+# The feed door's Cloudflare-side store (#18229): the KV
+# namespace holding the one published fleet-feed projection the
+# collector keeps current. Declared by the deployment slice
+# (#18229, 2026-12-01) with the assigned namespace id — the
+# namespace `fleet-hosted-feed` in the fleet-hosted account,
+# created for this door. With the binding present, buildDeps
+# runs the door on KvFeedStore (src/worker.ts); undeclared, it
+# falls back to the fixture store (local/dev semantics) — the
+# door's routes and token scope are live either way; only the
+# store's durability waits on this binding.
+[[kv_namespaces]]
+binding = "FEED_KV"
+id = "88d6c91485c9492bb51b04ba914fc76b"
+
 # The ingestion sweeper's standing scope (#12590): the in-scope
-# repos the scheduled run re-scans (#9060 §16). Set per environment
-# at deployment; empty here (local only) means the scheduled sweep
-# has nothing to scan.
+# repos a sweep run re-scans (#9060 §16) when the sweep door is
+# called without an explicit scope. Set per environment at
+# deployment; empty here (local only) means a scope-less sweep
+# call fails closed.
 # INGESTION_REPOS = "developing-today/code"
 
-# The ingestion sweeper (#12590; design §7.3): the scheduled Worker
-# half of dual ingestion, running the webhook route's check over
-# the configured scope to catch listener misses. Declared here so
-# the deployed shape carries it; the sweep stays inert while
-# INGESTION_REPOS above is empty.
-[triggers]
-crons = ["*/15 * * * *"]
+# Decision-events publishing (#18231 items 2+3): configured in
+# [vars] above (DECISION_EVENTS_WEBHOOK_URL) plus the
+# DECISION_EVENTS_WEBHOOK_SECRET Worker secret. See the [vars]
+# comment for the full contract.
+
+# No cron triggers: the scheduled ingestion sweep (the Worker
+# half of dual ingestion, #12590; design §7.3) is retired
+# (C2-S4, #17079; design D8 — it ran inert for its whole life:
+# INGESTION_REPOS was never populated in production). The
+# sweeper survives as the on-demand POST /v1/ingestion/sweep
+# door, and backfill covers whole-scope passes.

@@ -30,12 +30,12 @@ it silently.
 
 ## The map
 
-| Crate          | Role                                                                                                                                                               | What depends on it                                                                                                      | Where its binaries live                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `atlas-embed`  | The Snowflake `snowflake-arctic-embed-m-v2.0` embedder: dynamically loaded ONNX Runtime, the model's own Unigram tokenizer, CLS pooling, full 768-dimension output | `atlas-core`                                                                                                            | None — library only. It ships a Gate A test and a timing example instead                                    |
-| `atlas-core`   | The engine: search semantics, both backends, shard fan-out, staging, classification, the ingest gate, evaluation, traces and feedback                              | `atlas-search`; also the fleet binary's search domain, which consumes the workspace crates as-is                        | Four binaries in its own `src/bin/`: `atlas-classify`, `atlas-eval`, `atlas-github-comments`, `atlas-sweep` |
-| `atlas-proto`  | The shared HTTP job-protocol types for the service and its via-service clients, plus the versioned query-parameter contract                                        | `atlas-core` and `atlas-search`; the server and the CLI client both depend on it so their wire definitions cannot drift | None — serde types only: no HTTP, no storage, no search policy                                              |
-| `atlas-search` | The process surface: the one-shot CLI, the via-service client, the loopback HTTP service, model fetching, and the staging tool                                     | Nothing in the workspace; it is the top of the graph. Outside the workspace, the fleet binary re-homes its serve half   | `atlas-search` from `src/main.rs`, and `atlas-stage` from `src/bin/atlas-stage.rs`                          |
+| Crate          | Role                                                                                                                                                               | What depends on it                                                                                                      | Where its binaries live                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `atlas-embed`  | The Snowflake `snowflake-arctic-embed-m-v2.0` embedder: dynamically loaded ONNX Runtime, the model's own Unigram tokenizer, CLS pooling, full 768-dimension output | `atlas-core`                                                                                                            | None — library only. It ships a Gate A test and a timing example instead                                                                   |
+| `atlas-core`   | The engine: search semantics, both backends, shard fan-out, staging, classification, the ingest gate, evaluation, traces and feedback                              | `atlas-search`; also the fleet binary's search domain, which consumes the workspace crates as-is                        | Five binaries in its own `src/bin/`: `atlas-classify`, `atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments`, `atlas-sweep` |
+| `atlas-proto`  | The shared HTTP job-protocol types for the service and its via-service clients, plus the versioned query-parameter contract                                        | `atlas-core` and `atlas-search`; the server and the CLI client both depend on it so their wire definitions cannot drift | None — serde types only: no HTTP, no storage, no search policy                                                                             |
+| `atlas-search` | The process surface: the one-shot CLI, the via-service client, the loopback HTTP service, model fetching, and the staging tool                                     | Nothing in the workspace; it is the top of the graph. Outside the workspace, the fleet binary re-homes its serve half   | `atlas-search` from `src/main.rs`, and `atlas-stage` from `src/bin/atlas-stage.rs`                                                         |
 
 Dependency direction is one-way throughout: `atlas-search` depends on
 `atlas-core` and `atlas-proto`; `atlas-core` depends on `atlas-embed` and
@@ -59,7 +59,7 @@ differently ordered accumulation. See
 
 ## atlas-core
 
-The large crate: 54 public modules and about 42,500 lines in `src/`,
+The large crate: 65 public modules and about 48,700 lines in `src/`,
 including the shard subpackage. It is a semantics-exact port of the Python
 reference implementation — see
 [atlas_search.py: the Python reference implementation](../reference/python-implementation.md)
@@ -67,7 +67,7 @@ reference implementation — see
 before any ranking. It owns both data backends (the Turso HTTPS pipeline
 backend and the local SQLite publish-file backend), the staging and registry
 machinery, the classification operating procedure, and the offline
-evaluation harness. Four operator binaries are auto-discovered from its
+evaluation harness. Five operator binaries are auto-discovered from its
 `src/bin/`, and its examples include a live smoke test, a retrieval proof
 and a shard benchmark. The full module map is
 [atlas-core: the engine as a library](atlas-core.md).

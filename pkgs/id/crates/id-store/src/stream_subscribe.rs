@@ -55,11 +55,11 @@
 //!   A record that does not fold is [`SubscribeError::ChainMismatch`]
 //!   or [`SubscribeError::ScopeMismatch`], never a delivery.
 //!
-//! The crate-root export belongs to slice 9110-02 (which will point
-//! the `crate::stream_record` import below at
-//! `id_core::stream_record` when it wires the exports); until that
-//! lands the integration test includes this module and its
-//! dependencies by path.
+//! The crate-root export landed in the crate-wiring slice (#17999):
+//! this module is declared at the `id-store` root, which re-exports
+//! `id_core::stream_record` (and the codec modules below) at the root
+//! so the `crate::` imports resolve. The integration test still
+//! includes this module and its dependencies by path.
 
 use std::fmt;
 

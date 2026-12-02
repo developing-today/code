@@ -13,7 +13,7 @@
 import type { Config } from "./config.ts";
 import { OpError } from "./errors.ts";
 import { plain } from "./plain.ts";
-import { WORKERS_FILE, workersList } from "./platform.ts";
+import { WORKERS_FILE, type WorkerCheckSet, withWorkerChecks, workerCheckSet, workersList } from "./platform.ts";
 import { STORES_FILE, storesList, type StoreRow } from "./stores.ts";
 import {
   type GitHubRun,
@@ -1382,11 +1382,41 @@ export class Ops {
         flows.map(async (flow) => [flow, await last(flow).catch((e: Error) => ({ error: e.message }))] as const),
       ),
     );
+    // The edge's latest round of checks (#13494 step 3): where a
+    // source for it is wired, each Worker the round asked carries
+    // what the round found, and the round's own time stands in place
+    // of the hand-written `checked` day. No source, or a round that
+    // cannot be read, leaves the list as it was: hand state only.
+    const checks = await this.workerChecks();
     return {
       checked: list.checked,
+      checksAt: checks ? new Date(checks.askedAt).toISOString() : null,
       malformed: list.malformed,
-      workers: list.workers.map((w) => ({ ...w, run: w.workflow ? (runs.get(w.workflow) ?? null) : null })),
+      workers: withWorkerChecks(list.workers, checks).map((w) => ({
+        ...w,
+        run: w.workflow ? (runs.get(w.workflow) ?? null) : null,
+      })),
     };
+  }
+
+  /** Where the edge's last round of Worker checks is read from, where
+   * one is wired: at the edge, the object's own store; on a machine,
+   * the edge's health answer. Set by the side that starts this Ops;
+   * null where neither can be reached, and the Platform screen then
+   * shows the hand-written list alone. */
+  workerChecksSource: (() => Promise<unknown>) | null = null;
+
+  /** The edge's last round of Worker checks (#15793's store, read for
+   * #13494 step 3), or null when there is no source wired or what it
+   * gives is not a round: a round that cannot be read says nothing,
+   * rather than half of something. */
+  async workerChecks(): Promise<WorkerCheckSet | null> {
+    if (!this.workerChecksSource) return null;
+    try {
+      return workerCheckSet(await this.workerChecksSource());
+    } catch {
+      return null;
+    }
   }
 
   /** When each store token the platform holds runs out (#14255): the

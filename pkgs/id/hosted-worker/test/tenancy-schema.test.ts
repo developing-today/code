@@ -26,6 +26,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TenancyRegistry } from "../src/tenancy-registry.ts";
+import type { TenancyDatabase, RegistryBinding } from "../src/tenancy-registry.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, "..", "tenancy", "migrations");
@@ -43,6 +45,42 @@ function freshTenancyDb(): DatabaseSync {
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(migrationSql());
   return db;
+}
+
+function registryDatabase(db: DatabaseSync): TenancyDatabase {
+  return {
+    prepare(query: string) {
+      return {
+        bind(...values: Array<string | number | null>) {
+          const statement = db.prepare(query);
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              return (statement.get(...values) as T | undefined) ?? null;
+            },
+            async run() {
+              return statement.run(...values);
+            },
+          };
+        },
+      };
+    },
+  } as unknown as TenancyDatabase;
+}
+
+interface RegistryWriterForTest {
+  createOrGetAccount(input: {
+    accountId: string;
+    sub: string;
+    emailContact: string | null;
+    createdAt: string;
+    tier: string;
+  }): Promise<{ accountId: string; sub: string; state: string; tier: string }>;
+  createInitialBinding(input: {
+    bindingId: string;
+    accountId: string;
+    irohId: string;
+    boundAt: string;
+  }): Promise<RegistryBinding>;
 }
 
 function tableNames(db: DatabaseSync): string[] {
@@ -243,6 +281,78 @@ test("binding rule: at most one active binding per account, rebind chain allowed
     BINDING_A,
   );
   db.prepare("UPDATE binding SET status = 'active' WHERE binding_id = ?").run(BINDING_B);
+});
+
+test("central registry creates an account idempotently and writes its first active binding", async () => {
+  // Oracle: account.sub is unique and binding has a partial unique index
+  // for one active row per account in tenancy/migrations/0001_tenancy_baseline.sql.
+  const db = freshTenancyDb();
+  const registry = new TenancyRegistry(registryDatabase(db)) as unknown as RegistryWriterForTest;
+  const first = await registry.createOrGetAccount({
+    accountId: ACCOUNT,
+    sub: "provider-subject-1",
+    emailContact: "first@example.test",
+    createdAt: NOW,
+    tier: "standard",
+  });
+  const retry = await registry.createOrGetAccount({
+    accountId: "acct-from-retry",
+    sub: "provider-subject-1",
+    emailContact: "changed@example.test",
+    createdAt: "2026-11-24T00:00:00Z",
+    tier: "premium",
+  });
+  assert.equal(first.accountId, ACCOUNT);
+  assert.deepEqual(retry, first, "a repeated verified subject resolves to its existing account without overwriting it");
+  assert.equal(
+    (db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n,
+    1,
+  );
+
+  const binding = await registry.createInitialBinding({
+    bindingId: BINDING_A,
+    accountId: first.accountId,
+    irohId: "iroh-public-key",
+    boundAt: NOW,
+  });
+  assert.equal(binding.bindingId, BINDING_A);
+  assert.equal(binding.bindingStatus, "active");
+  assert.equal(binding.accountState, "active");
+  await assert.rejects(
+    registry.createInitialBinding({
+      bindingId: BINDING_B,
+      accountId: first.accountId,
+      irohId: "another-public-key",
+      boundAt: NOW,
+    }),
+    /account already has an active binding/,
+    "the central writer refuses a second active binding without creating it",
+  );
+  assert.equal(
+    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
+    1,
+  );
+});
+
+test("central registry refuses an initial binding for a suspended account", async () => {
+  const db = freshTenancyDb();
+  const registry = new TenancyRegistry(registryDatabase(db)) as unknown as RegistryWriterForTest;
+  const account = await registry.createOrGetAccount({
+    accountId: ACCOUNT,
+    sub: "provider-subject-1",
+    emailContact: null,
+    createdAt: NOW,
+    tier: "standard",
+  });
+  db.prepare("UPDATE account SET state = 'suspended' WHERE account_id = ?").run(account.accountId);
+  await assert.rejects(
+    registry.createInitialBinding({ bindingId: BINDING_A, accountId: account.accountId, irohId: "iroh-key", boundAt: NOW }),
+    /active central account/,
+  );
+  assert.equal(
+    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
+    0,
+  );
 });
 
 test("closed vocabularies and foreign keys are enforced", () => {

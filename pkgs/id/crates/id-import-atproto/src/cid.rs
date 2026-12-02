@@ -68,7 +68,9 @@ impl Cid {
         let mut pos = 0usize;
         let version = read_varint(bytes, &mut pos)?;
         if version != 1 {
-            return Err(Error::InvalidCid(format!("unsupported CID version {version}")));
+            return Err(Error::InvalidCid(format!(
+                "unsupported CID version {version}"
+            )));
         }
         let codec = read_varint(bytes, &mut pos)?;
         if codec != DAG_CBOR_CODEC {
@@ -122,7 +124,9 @@ impl Cid {
     /// base32-lower CID of the supported shape.
     pub fn parse(text: &str) -> Result<Self> {
         let body = text.strip_prefix('b').ok_or_else(|| {
-            Error::InvalidCid(format!("expected multibase 'b' (base32) prefix in {text:?}"))
+            Error::InvalidCid(format!(
+                "expected multibase 'b' (base32) prefix in {text:?}"
+            ))
         })?;
         let bytes = base32_decode(body)?;
         Self::from_bytes(&bytes)

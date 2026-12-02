@@ -19,6 +19,7 @@ threshold) — age arithmetic against the threshold, nothing else.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,172 @@ class ConductorSilenceTests(unittest.TestCase):
             NOW,
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["evaluation"]["status"], "error")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    # --- The hosted door source (code#16851 repoint) ---
+
+    def test_door_rows_prefer_finished_at_then_started_at(self):
+        rows = [
+            {
+                "cycle_id": "hosted-20261125124500",
+                "driver": "hosted",
+                "started_at": "2026-11-25T12:44:50Z",
+                "finished_at": "2026-11-25T12:45:00Z",
+            },
+            {
+                "cycle_id": "agent-1",
+                "driver": "archer",
+                "started_at": "2026-11-25T11:00:00Z",
+                "finished_at": None,
+            },
+            {"cycle_id": "broken", "driver": "hosted"},
+            {"cycle_id": "bad-ts", "started_at": "not-a-time"},
+        ]
+        cycles = check_conductor.cycles_from_door_rows(rows)
+        self.assertEqual(
+            cycles,
+            [
+                check_conductor.parse_ts("2026-11-25T12:45:00Z"),
+                check_conductor.parse_ts("2026-11-25T11:00:00Z"),
+            ],
+        )
+
+    def test_door_rows_reject_a_non_list(self):
+        with self.assertRaises(ValueError):
+            check_conductor.cycles_from_door_rows({"cycles": []})
+
+    def test_door_fetch_identifies_itself_and_parses(self):
+        # The door's Cloudflare layer 403s the default urllib user
+        # agent; the fetch must send the product UA and the bearer
+        # token, bounded by DOOR_TIMEOUT_S (stubbed urlopen, offline).
+        captured = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "cycles": [
+                            {
+                                "cycle_id": "hosted-20261125124500",
+                                "driver": "hosted",
+                                "started_at": "2026-11-25T12:45:00Z",
+                                "finished_at": "2026-11-25T12:45:00Z",
+                            }
+                        ],
+                        "at": "2026-11-25T12:46:00Z",
+                    }
+                ).encode()
+
+        def fake_urlopen(req, timeout=None):
+            captured["ua"] = req.get_header("User-agent")
+            captured["auth"] = req.get_header("Authorization")
+            captured["timeout"] = timeout
+            return Resp()
+
+        orig = check_conductor.urllib.request.urlopen
+        check_conductor.urllib.request.urlopen = fake_urlopen
+        try:
+            rows = check_conductor.fetch_door_cycles("https://example.invalid", "tok")
+        finally:
+            check_conductor.urllib.request.urlopen = orig
+        self.assertEqual(captured["ua"], check_conductor.DOOR_USER_AGENT)
+        self.assertEqual(captured["auth"], "Bearer tok")
+        self.assertEqual(captured["timeout"], check_conductor.DOOR_TIMEOUT_S)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["cycle_id"], "hosted-20261125124500")
+
+    def test_door_fixture_silence_fires(self):
+        result = run_fixture(
+            {
+                "door_cycles": [
+                    {
+                        "cycle_id": "hosted-20261124042500",
+                        "driver": "hosted",
+                        "started_at": "2026-11-24T04:25:00Z",
+                        "finished_at": "2026-11-24T04:25:00Z",
+                    }
+                ],
+                "tracking": None,
+            }
+        )
+        self.assertEqual(result["evaluation"]["status"], "silent")
+        self.assertEqual(result["actions"][0]["action"], "file")
+
+    def test_door_fixture_fresh_cycle_stays_quiet(self):
+        result = run_fixture(
+            {
+                "door_cycles": [
+                    {
+                        "cycle_id": "hosted-20261125124500",
+                        "driver": "hosted",
+                        "started_at": "2026-11-25T12:45:00Z",
+                        "finished_at": "2026-11-25T12:45:00Z",
+                    }
+                ],
+                "tracking": None,
+            }
+        )
+        self.assertEqual(result["evaluation"]["status"], "ok")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    def test_door_truncated_response_is_an_error_not_a_crash(self):
+        # http.client.IncompleteRead (a truncated body through a
+        # flaky proxy) is a probe error: error evaluation, exit 1,
+        # never a traceback and never a verdict.
+        import contextlib
+        import http.client
+        import io
+
+        def boom(url, token):
+            raise http.client.IncompleteRead(b"partial", 100)
+
+        orig = check_conductor.fetch_door_cycles
+        check_conductor.fetch_door_cycles = boom
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = check_conductor.main([])
+        finally:
+            check_conductor.fetch_door_cycles = orig
+        self.assertEqual(rc, 1)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["evaluation"]["status"], "error")
+        self.assertIn("IncompleteRead", result["evaluation"]["reason"])
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    def run_door_cmd(self, extra_args: list[str], env: dict) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(SCRIPT), "--now", NOW] + extra_args
+        return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+    def test_door_unreachable_is_an_error_not_a_verdict(self):
+        env = dict(os.environ)
+        env["FLEET_CONDUCTOR_TOKEN"] = "test-token"
+        # Never route the loopback probe through a proxy: the refusal
+        # must come from the door address itself.
+        env["NO_PROXY"] = "127.0.0.1"
+        env["no_proxy"] = "127.0.0.1"
+        proc = self.run_door_cmd(["--door-url", "http://127.0.0.1:9"], env)
+        self.assertEqual(proc.returncode, 1)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["source"]["kind"], "door")
+        self.assertEqual(result["evaluation"]["status"], "error")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    def test_door_missing_token_is_an_error_not_a_verdict(self):
+        env = dict(os.environ)
+        env.pop("FLEET_CONDUCTOR_TOKEN", None)
+        proc = self.run_door_cmd(
+            ["--token-file", str(HERE / "does-not-exist.token")], env
+        )
         self.assertEqual(proc.returncode, 1)
         result = json.loads(proc.stdout)
         self.assertEqual(result["evaluation"]["status"], "error")

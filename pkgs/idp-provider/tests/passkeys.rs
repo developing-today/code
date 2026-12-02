@@ -263,3 +263,96 @@ fn binding_shapes_are_validated() {
             .is_empty()
     );
 }
+
+#[test]
+fn attach_detach_and_rename_are_audited() {
+    // Oracle: #17188 acceptance — one passkey attached to two
+    // providers; detach and rename are surface acts in the
+    // append-only history, in order.
+    let svc = service();
+    let mut auth = authenticator();
+    let cred_id = register(&svc, &mut auth, "laptop key", BINDING_PATH);
+    let store = svc.store();
+
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
+    assert_eq!(row.providers, vec!["google".to_string()]);
+
+    assert!(
+        store
+            .attach_provider(&cred_id, "microsoft", ACTOR)
+            .expect("attach")
+    );
+    // Attaching the same provider again is a no-op, not an event.
+    assert!(
+        !store
+            .attach_provider(&cred_id, "microsoft", ACTOR)
+            .expect("re-attach")
+    );
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
+    assert_eq!(
+        row.providers,
+        vec!["google".to_string(), "microsoft".to_string()]
+    );
+
+    assert!(
+        store
+            .detach_provider(&cred_id, "microsoft", ACTOR)
+            .expect("detach")
+    );
+    assert!(
+        !store
+            .detach_provider(&cred_id, "microsoft", ACTOR)
+            .expect("re-detach")
+    );
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
+    assert_eq!(row.providers, vec!["google".to_string()]);
+
+    assert!(
+        store
+            .rename(&cred_id, "work laptop key", ACTOR)
+            .expect("rename")
+    );
+    assert!(store.rename(&cred_id, "  ", ACTOR).is_err());
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
+    assert_eq!(row.name, "work laptop key");
+
+    let stored_events = store.events().expect("events");
+    let events: Vec<&str> = stored_events.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(
+        events,
+        vec![
+            "passkey_register",
+            "passkey_attach",
+            "passkey_detach",
+            "passkey_rename"
+        ]
+    );
+}
+
+#[test]
+fn slice2_policy_shapes() {
+    // Oracle: #13973 §5 slice 2 — the policy's shapes: a
+    // path-bound passkey, a standalone passkey (empty attachment
+    // set), and three passkeys coexisting on one account.
+    let svc = service();
+    let mut auth = authenticator();
+    let path_bound = register(&svc, &mut auth, "path key", BINDING_PATH);
+    let standalone = register(&svc, &mut auth, "distinct key", BINDING_STANDALONE);
+    let third = register(&svc, &mut auth, "spare key", BINDING_PATH);
+
+    let rows = svc.store().list_for_account(ACCOUNT).expect("list");
+    assert_eq!(rows.len(), 3);
+    let by_id = |id: &str| rows.iter().find(|r| r.credential_id == id).expect("row");
+
+    let row = by_id(&path_bound);
+    assert_eq!(row.binding, BINDING_PATH);
+    assert_eq!(row.bound_provider.as_deref(), Some("google"));
+    assert_eq!(row.providers, vec!["google".to_string()]);
+
+    let row = by_id(&standalone);
+    assert_eq!(row.binding, BINDING_STANDALONE);
+    assert_eq!(row.bound_provider, None);
+    assert!(row.providers.is_empty());
+
+    assert_eq!(by_id(&third).binding, BINDING_PATH);
+}

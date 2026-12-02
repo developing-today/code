@@ -220,7 +220,7 @@ mod tests {
     /// commit signed by the repo key.
     fn fixture() -> Fixture {
         let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
         let key = AtprotoKey::P256(key_bytes);
@@ -241,7 +241,10 @@ mod tests {
         let mut records = BTreeMap::new();
         for key in &keys {
             let record = Value::Map(vec![
-                ("$type".to_string(), Value::Text("app.bsky.feed.post".to_string())),
+                (
+                    "$type".to_string(),
+                    Value::Text("app.bsky.feed.post".to_string()),
+                ),
                 ("text".to_string(), Value::Text(format!("post for {key}"))),
             ]);
             let record_bytes = record.encode_canonical().unwrap();
@@ -295,10 +298,7 @@ mod tests {
             ("did".to_string(), Value::Text(DID.to_string())),
             ("prev".to_string(), Value::Null),
             ("rev".to_string(), Value::Text(REV.to_string())),
-            (
-                "sig".to_string(),
-                Value::Bytes(sig.to_bytes().to_vec()),
-            ),
+            ("sig".to_string(), Value::Bytes(sig.to_bytes().to_vec())),
             ("version".to_string(), Value::Int(3)),
         ]);
         let commit_bytes = commit.encode_canonical().unwrap();
@@ -361,7 +361,7 @@ mod tests {
             Err(Error::Commit(_))
         ));
         let other_sk = p256::ecdsa::SigningKey::from_slice(&[12u8; 32]).unwrap();
-        let compressed = other_sk.verifying_key().to_encoded_point(true);
+        let compressed = other_sk.verifying_key().to_sec1_point(true);
         let mut kb = [0u8; 33];
         kb.copy_from_slice(compressed.as_bytes());
         assert!(matches!(
