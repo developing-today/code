@@ -52,6 +52,17 @@ tests and authorized production behavior remain separate evidence states.
 | #9166 | [Federation and infrastructure](designs/federation-infrastructure.md) | Nonblocking falsifiable labs; independent failure domains, workload identity, dynamic leases and delivery operators |
 | #9167 | [MTC research](research/mtc.md) | Optional controlled-stack experiment, never a baseline dependency or replacement for ML-DSA-44 |
 
+## Scoped reconciliation continuation (2026-12-02)
+
+Dispatch-26810 resumes **the same draft PR #9245**, only for #9159:
+[acceptance matrices, journal schema and replay obligations](designs/reconciliation-acceptance-2026-12-02.md),
+[granular implementation plan](../../planning/plans/fleet-reconciliation-9159.md),
+and [verification/publication receipts](evidence/dispatch-26810.md).
+The finite model is not a production replay/restore proof. The whole programme's
+semantic/member gaps and final manifest remain unfinished; ADD-A-023 is not newly
+expert-approved. #9159/#9155 remain open for implementation. No vault operations,
+even synthetic writes, are authorized by this narrower dispatch.
+
 ## Non-negotiable reference and custody policy
 
 - Four independent root key identities, nine asymmetric root cross-certificates,
