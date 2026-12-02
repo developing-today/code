@@ -421,17 +421,21 @@ struct SearchArgs {
     /// reciprocal-rank-fusion constant (default 10)
     #[arg(long = "rrf_k", default_value_t = default_rrf_k())]
     rrf_k: i64,
+    // The four reserved contract controls below parse (the wire
+    // shape keeps them) but are hidden from --help: validate()
+    // rejects every non-default value, so advertising them would
+    // promise a setting that cannot run (#18627, design #9092 s2).
     /// enable query planner/rewriter (not implemented yet)
-    #[arg(long = "planner_enabled")]
+    #[arg(long = "planner_enabled", hide = true)]
     planner_enabled: bool,
     /// enable spell correction (not implemented yet)
-    #[arg(long = "spell_enabled")]
+    #[arg(long = "spell_enabled", hide = true)]
     spell_enabled: bool,
     /// query-class hint (not implemented yet)
-    #[arg(long = "query_class_hint")]
+    #[arg(long = "query_class_hint", hide = true)]
     query_class_hint: Option<String>,
     /// query variant: raw (supported), rewritten or both (unsupported)
-    #[arg(long, value_enum, default_value_t = default_variant_choice())]
+    #[arg(long, value_enum, default_value_t = default_variant_choice(), hide = true)]
     variant: VariantChoice,
     /// use the verbatim query with planner/spell and expansion disabled
     #[arg(long)]
@@ -1835,6 +1839,81 @@ mod tests {
         assert_eq!(
             count("--neighbors", -1, 0, Some(100)).unwrap_err(),
             (2, "--neighbors must not be negative".to_string())
+        );
+    }
+
+    #[test]
+    fn every_advertised_search_flag_passes_validation() {
+        // Oracle: #18627 (design #9092 s2). A flag shown in
+        // `atlas-search search --help` must be one the contract's
+        // validate() accepts. Each visible switch is set alone, and each
+        // visible value of each visible choice flag is tried alone; the
+        // request built from it must pass the same validation cmd_search
+        // runs. The four reserved controls stay parseable but hidden.
+        let mut command = Cli::command();
+        let search = command
+            .find_subcommand_mut("search")
+            .expect("Cli declares the search subcommand");
+        let mut tries: Vec<Vec<String>> = Vec::new();
+        for arg in search.get_arguments().filter(|arg| !arg.is_hide_set()) {
+            let Some(long) = arg.get_long() else {
+                continue;
+            };
+            match arg.get_action() {
+                ArgAction::SetTrue => tries.push(vec![format!("--{long}")]),
+                ArgAction::Set | ArgAction::Append => {
+                    for value in arg
+                        .get_possible_values()
+                        .iter()
+                        .filter(|value| !value.is_hide_set())
+                    {
+                        tries.push(vec![format!("--{long}"), value.get_name().to_string()]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            tries.iter().any(|t| t[0] == "--no-cache"),
+            "the sweep reaches the visible switches"
+        );
+        for extra in &tries {
+            let mut argv = vec![
+                "atlas-search".to_string(),
+                "search".to_string(),
+                "q".to_string(),
+            ];
+            argv.extend(extra.iter().cloned());
+            let cli = match Cli::try_parse_from(&argv) {
+                Ok(cli) => cli,
+                // A flag that needs a companion flag is a parser
+                // relationship, not a validate() rejection.
+                Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => continue,
+                Err(e) => panic!("advertised {extra:?} does not parse: {e}"),
+            };
+            let Cmd::Search(args) = cli.cmd else {
+                panic!("expected search command")
+            };
+            parameters_from_args(&args)
+                .validate(u(args.expand))
+                .unwrap_or_else(|e| panic!("advertised {extra:?} is rejected by validate: {e}"));
+        }
+
+        for id in [
+            "planner_enabled",
+            "spell_enabled",
+            "query_class_hint",
+            "variant",
+        ] {
+            let arg = search
+                .get_arguments()
+                .find(|arg| arg.get_id() == id)
+                .unwrap_or_else(|| panic!("{id} stays in the parser for the wire shape"));
+            assert!(arg.is_hide_set(), "{id} must not be advertised in --help");
+        }
+        assert!(
+            Cli::try_parse_from(["atlas-search", "search", "q", "--planner_enabled"]).is_ok(),
+            "hidden reserved flags still parse; validate() is what refuses them"
         );
     }
 }
