@@ -279,7 +279,13 @@ NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 _RESUME_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z_ -]*?)\s*(?::|#|\s)\s*#?(\d+)\b")
 _AGENT_NOTE_MARKER = re.compile(r"agent-note[:-]v1|\*\*Agent note\*\*", re.IGNORECASE)
 _NOTE_STATE_RE = re.compile(r"\bstate\s*[:=]\s*([A-Za-z_-]+)", re.IGNORECASE)
-_NOTE_VERDICT_RE = re.compile(r"\bverdict\s*[:=]\s*([A-Za-z0-9][\w -]*)", re.IGNORECASE)
+# Same value rule as lane_guard._VERDICT_RE: the value stays on its
+# line, and a word followed by `=` or `:` ends it, so `verdict=none
+# resume=...` reads as `none` (a non-verdict), never `none_resume`.
+_NOTE_VERDICT_RE = re.compile(
+    r"\bverdict[ \t]*[:=][ \t]*([A-Za-z0-9][\w-]*(?:[ \t]+(?![\w-]+\s*[:=])[\w-]+)*)",
+    re.IGNORECASE,
+)
 _NOTE_RESUME_RE = re.compile(r"\bresume\s*[:=]\s*([^\n;]+)", re.IGNORECASE)
 
 
