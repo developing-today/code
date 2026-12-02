@@ -42,10 +42,17 @@ import type { ProjectPoolItem } from "./model.ts";
 import {
   ATTRIBUTION_VERSION,
   projectSpendAttribution,
+  type SpendAttributionFact,
   type SpendLaneBinding,
   type SpendSession,
   type SpendTokens,
 } from "./spend-attribution.ts";
+import {
+  rootSessionCensus,
+  sourcePopulationCensus,
+  type CensusWindow,
+} from "./cost-anomaly-census-producers.ts";
+import type { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import {
   buildSpendRollups,
   type SourceCoverageSpan,
@@ -134,6 +141,10 @@ export interface SpendIngestionDeps {
   appendRollups: (records: readonly SpendRollup[]) => Promise<{ appended: number; skippedIdentical: number }>;
   /** Clock override for staleness checks in tests. */
   now?: () => number;
+  /** #4825: where each built window's root-session and
+   * source-population censuses go, for the cost-anomaly loader's
+   * certified seams. Absent = no census is produced. */
+  census?: Pick<CostAnomalyCensusStore, "record">;
 }
 
 class ExportProblem extends Error {
@@ -399,6 +410,7 @@ export async function ingestSpendRollupsOnce(
       );
 
     const events: SpendRollupEvent[] = [];
+    const factTimes = new Map<(typeof projection.facts)[number], string>();
     for (const fact of projection.facts) {
       if (!fact.tokens) continue;
       let ts: string | null = null;
@@ -411,6 +423,7 @@ export async function ingestSpendRollupsOnce(
           "error",
           `attribution fact for root ${fact.rootSessionId ?? "?"} has no source event time`,
         );
+      factTimes.set(fact, ts);
       events.push({
         ts,
         projectId: fact.projectId,
@@ -421,6 +434,7 @@ export async function ingestSpendRollupsOnce(
 
     const built = buildSpendRollups(events, { attributionVersion: ATTRIBUTION_VERSION, coverageStart, coverage });
     const { appended, skippedIdentical } = await deps.appendRollups(built);
+    if (deps.census) recordCensus(deps.census, built, projection.facts, factTimes, usage, coverage);
     return {
       status: "ok",
       sessions: usage.sessions.length,
@@ -436,6 +450,56 @@ export async function ingestSpendRollupsOnce(
   }
 }
 
+function inWindow(ts: string, window: CensusWindow): boolean {
+  const t = Date.parse(ts);
+  return t >= Date.parse(window.windowStart) && t < Date.parse(window.windowEnd);
+}
+
+/**
+ * #4825: one root-session and one source-population census per rollup
+ * window this tick built. Both place a session in the window its
+ * attribution fact's event time falls in — the same time the rollup
+ * builder used — so a census answers for exactly the rollup it pairs
+ * with. A session in no token-bearing fact is placed by its own time.
+ * Every session counts toward the population, attributed or not.
+ */
+function recordCensus(
+  census: Pick<CostAnomalyCensusStore, "record">,
+  built: readonly SpendRollup[],
+  facts: readonly SpendAttributionFact[],
+  factTimes: ReadonlyMap<SpendAttributionFact, string>,
+  usage: ParsedUsage,
+  coverage: readonly SourceCoverageSpan[],
+): void {
+  const sessionTime = new Map(usage.sessionTimes);
+  for (const [fact, ts] of factTimes) for (const id of fact.sessionIds) sessionTime.set(id, ts);
+  const windows = new Map<string, CensusWindow>();
+  for (const r of built) {
+    windows.set([r.windowKind, r.windowStart, r.windowEnd].join("|"), {
+      windowKind: r.windowKind,
+      windowStart: r.windowStart,
+      windowEnd: r.windowEnd,
+    });
+  }
+  const source = { status: "ok" as const, coverage };
+  for (const window of windows.values()) {
+    const windowFacts = facts.filter((f) => {
+      const ts = factTimes.get(f);
+      return ts !== undefined && inWindow(ts, window);
+    });
+    const windowSessions = usage.sessions.filter((s) => {
+      const ts = sessionTime.get(s.id);
+      return ts !== undefined && inWindow(ts, window);
+    });
+    census.record(
+      window,
+      coverage,
+      rootSessionCensus(windowFacts, window, source),
+      sourcePopulationCensus(windowSessions, window, source),
+    );
+  }
+}
+
 /**
  * The production ingestion tick, or undefined when the operator has
  * not opted in — undefined is the dormant state: server wiring passes
@@ -445,10 +509,11 @@ export function productionSpendIngestion(
   env: NodeJS.ProcessEnv,
   store: { append: SpendIngestionDeps["appendRollups"] },
   home: string = homedir(),
+  census?: SpendIngestionDeps["census"],
 ): (() => Promise<SpendIngestionResult>) | undefined {
   const cfg = spendIngestionConfig(env, home);
   if (!cfg.enabled) return undefined;
-  return () => ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records) });
+  return () => ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records), census });
 }
 
 /**
