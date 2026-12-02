@@ -605,6 +605,11 @@ fn create_router_inner(state: AppState) -> Router {
             "/talk/threads",
             get(talk_threads_page_handler).post(talk_thread_step_page_handler),
         )
+        .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route(
+            "/talk/threads/accept",
+            post(talk_thread_accept_page_handler),
+        )
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
@@ -1423,15 +1428,28 @@ struct TalkThreadsPageQuery {
     group: Option<String>,
 }
 
+/// What a refused form sent, so the page can show it again for correction.
+#[derive(Debug, Default)]
+struct ThreadsPageDraft {
+    /// The step form's line.
+    line: String,
+    /// The accept form's proposal, media type and content.
+    proposal: String,
+    media_type: String,
+    content: String,
+}
+
 /// The `/talk/threads` page for `raw`: the group form, the group's thread lines
-/// when one is named, and the step form. `notice` leads the page with the outcome
+/// when one is named, and the step and accept forms. `notice` leads the page with the outcome
 /// of a step the form just sent; an error notice sets the page's status.
 async fn threads_page(
     state: &AppState,
     raw: &str,
-    line: &str,
+    draft: &ThreadsPageDraft,
     notice: Option<Result<String, (StatusCode, String)>>,
 ) -> Response {
+    use std::fmt::Write as _;
+
     let escape = super::templates::html_escape;
     let mut content = String::from(
         "<h1>Threads</h1>\
@@ -1453,13 +1471,14 @@ async fn threads_page(
         }
         None => {}
     }
-    content.push_str(&format!(
+    let _ = write!(
+        content,
         "<form method=\"get\" action=\"/talk/threads\">\
          <label>Group <input name=\"group\" value=\"{}\" size=\"66\" \
          placeholder=\"64 hex characters\"></label> <button type=\"submit\">Show</button>\
          </form>",
         escape(raw)
-    ));
+    );
     if !raw.is_empty() {
         match read_thread_lines(state, raw).await {
             Ok((_, lines)) if lines.is_empty() => {
@@ -1482,22 +1501,46 @@ async fn threads_page(
                 content.push_str("</p>");
             }
         }
-        content.push_str(&format!(
+        let _ = write!(
+            content,
             "<h2>Send a step</h2>\
              <p>One line, as <code>id talk</code> writes it: \
              <code>propose &lt;object&gt; base &lt;revision&gt; content &lt;blob&gt; thread \
              &lt;thread&gt;</code>, <code>resolve &lt;thread&gt; no-action</code> (or \
              <code>decision &lt;blob&gt;</code>, or <code>edit &lt;object&gt; \
              &lt;edit&gt;</code>), <code>reject &lt;proposal&gt; because &lt;blob&gt;</code>, \
-             or <code>withdraw &lt;proposal&gt;</code>. Accepting a proposal revises its \
-             note, which <code>id talk accept</code> does.</p>\
+             or <code>withdraw &lt;proposal&gt;</code>. Accepting a proposal is the form \
+             below.</p>\
              <form method=\"post\" action=\"/talk/threads\">\
              <input type=\"hidden\" name=\"group\" value=\"{}\">\
              <label>Step <input name=\"line\" value=\"{}\" size=\"100\"></label> \
              <button type=\"submit\">Send</button></form>",
             escape(raw),
-            escape(line)
-        ));
+            escape(&draft.line)
+        );
+        let media_type = if draft.media_type.is_empty() {
+            DEFAULT_ACCEPT_MEDIA_TYPE
+        } else {
+            draft.media_type.as_str()
+        };
+        let _ = write!(
+            content,
+            "<h2>Accept a proposal</h2>\
+             <p>Accepting revises the proposal's note with the content below, citing the \
+             proposal, on the revision the proposal was made against. It counts when this \
+             node may write the note.</p>\
+             <form method=\"post\" action=\"/talk/threads/accept\">\
+             <input type=\"hidden\" name=\"group\" value=\"{}\">\
+             <label>Proposal <input name=\"proposal\" value=\"{}\" size=\"66\" \
+             placeholder=\"64 hex characters\"></label> \
+             <label>Media type <input name=\"media_type\" value=\"{}\"></label>\
+             <label>Content <textarea name=\"content\" rows=\"8\" cols=\"80\">{}</textarea>\
+             </label> <button type=\"submit\">Accept</button></form>",
+            escape(raw),
+            escape(&draft.proposal),
+            escape(media_type),
+            escape(&draft.content)
+        );
     }
     (
         status,
@@ -1515,7 +1558,7 @@ async fn talk_threads_page_handler(
     Query(query): Query<TalkThreadsPageQuery>,
 ) -> Response {
     let raw = query.group.as_deref().map_or("", str::trim);
-    threads_page(&state, raw, "", None).await
+    threads_page(&state, raw, &ThreadsPageDraft::default(), None).await
 }
 
 /// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
@@ -1529,9 +1572,146 @@ async fn talk_thread_step_page_handler(
     match send_thread_step(&state, raw, &form.line).await {
         Ok((_, sent)) => {
             let notice = format!("Sent {} {}: {}", sent.kind, sent.event.to_hex(), sent.line);
-            threads_page(&state, raw, "", Some(Ok(notice))).await
+            threads_page(&state, raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
         }
-        Err(refused) => threads_page(&state, raw, &form.line, Some(Err(refused))).await,
+        Err(refused) => {
+            let draft = ThreadsPageDraft {
+                line: form.line,
+                ..ThreadsPageDraft::default()
+            };
+            threads_page(&state, raw, &draft, Some(Err(refused))).await
+        }
+    }
+}
+
+/// The media type the accept form and route assume when none is given.
+const DEFAULT_ACCEPT_MEDIA_TYPE: &str = "text/markdown";
+
+/// One proposal to accept: the conversation group and the proposal, as 64 hex
+/// characters each, the new content's media type (default `text/markdown`), and the
+/// content (`POST /api/talk/threads/accept` as JSON, `POST /talk/threads/accept` as
+/// a form).
+#[derive(Debug, Deserialize)]
+struct TalkThreadAcceptForm {
+    group: String,
+    proposal: String,
+    #[serde(default)]
+    media_type: Option<String>,
+    content: String,
+}
+
+/// Accepts a proposal as this node (#7849), by
+/// [`LocalEvents::accept_thread_proposal`](id_events::local_events::LocalEvents::accept_thread_proposal),
+/// the path `id talk accept` takes: the note's new revision cites the proposal and
+/// builds on the revision the proposal was made against.
+///
+/// A malformed group or proposal is a 400. A group this node is not a member of is
+/// a 403, and a proposal this node cannot see there is a 404. A refused revision or
+/// a store failure is a 500.
+async fn accept_thread_step(
+    state: &AppState,
+    form: &TalkThreadAcceptForm,
+) -> Result<
+    (
+        p2panda_core::Hash,
+        id_events::local_events::AcceptedThreadProposal,
+    ),
+    (StatusCode, String),
+> {
+    use id_groups::groups::log::hash_from_hex;
+
+    let group = hash_from_hex(form.group.trim())
+        .map_err(|err| (StatusCode::BAD_REQUEST, format!("group: {err:#}")))?;
+    let proposal = hash_from_hex(form.proposal.trim())
+        .map_err(|err| (StatusCode::BAD_REQUEST, format!("proposal: {err:#}")))?;
+    let media_type = form
+        .media_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|media_type| !media_type.is_empty())
+        .unwrap_or(DEFAULT_ACCEPT_MEDIA_TYPE);
+    let mut events = state.local_events.lock().await;
+    let server_error = |err: anyhow::Error| {
+        tracing::error!("[routes] Could not accept the proposal: {err:#}");
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
+    };
+    if !events.is_member(group).map_err(server_error)? {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "this node is not a member of the group, so it cannot accept a proposal there"
+                .to_owned(),
+        ));
+    }
+    let view = events.thread_view(group).map_err(server_error)?;
+    if !view.proposals.iter().any(|record| record.id == proposal) {
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!(
+                "no proposal {} in the group's threads that this node can see",
+                proposal.to_hex()
+            ),
+        ));
+    }
+    events
+        .accept_thread_proposal(group, proposal, media_type, form.content.as_bytes(), &[])
+        .map(|accepted| (group, accepted))
+        .map_err(server_error)
+}
+
+/// Accepts one proposal (`POST /api/talk/threads/accept`, #7849) and answers
+/// `{group, proposal, note, revision, matches_proposal, line}`, or `{error}` with
+/// [`accept_thread_step`]'s status.
+async fn talk_thread_accept_handler(
+    State(state): State<AppState>,
+    Json(form): Json<TalkThreadAcceptForm>,
+) -> Response {
+    match accept_thread_step(&state, &form).await {
+        Ok((group, accepted)) => Json(serde_json::json!({
+            "group": group.to_hex(),
+            "proposal": form.proposal.trim(),
+            "note": accepted.note.to_hex(),
+            "revision": accepted.revision.to_hex(),
+            "matches_proposal": accepted.matches_proposal,
+            "line": accepted.line,
+        }))
+        .into_response(),
+        Err((status, error)) => {
+            (status, Json(serde_json::json!({ "error": error }))).into_response()
+        }
+    }
+}
+
+/// `POST /talk/threads/accept` (#7849): the page form of
+/// [`talk_thread_accept_handler`]. It accepts the proposal and shows the group's
+/// page again, led by the outcome. A refused accept keeps what was typed.
+async fn talk_thread_accept_page_handler(
+    State(state): State<AppState>,
+    Form(form): Form<TalkThreadAcceptForm>,
+) -> Response {
+    let raw = form.group.trim().to_owned();
+    match accept_thread_step(&state, &form).await {
+        Ok((_, accepted)) => {
+            let notice = format!(
+                "Accepted: revision {} of note {}, {} the proposal's content",
+                accepted.revision.to_hex(),
+                accepted.note.to_hex(),
+                if accepted.matches_proposal {
+                    "matching"
+                } else {
+                    "differing from"
+                }
+            );
+            threads_page(&state, &raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
+        }
+        Err(refused) => {
+            let draft = ThreadsPageDraft {
+                proposal: form.proposal,
+                media_type: form.media_type.unwrap_or_default(),
+                content: form.content,
+                ..ThreadsPageDraft::default()
+            };
+            threads_page(&state, &raw, &draft, Some(Err(refused))).await
+        }
     }
 }
 
@@ -2663,6 +2843,69 @@ mod save_publication_tests {
         let stranger = step(&stranger_group, &resolve).await;
         assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
         assert!(response_json(stranger).await["event"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_thread_accept_refuses_a_bad_group_a_bad_proposal_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let proposal = p2panda_core::Hash::digest(b"a proposal").to_hex();
+        let accept = |group: &str, proposal: &str| {
+            talk_thread_accept_handler(
+                State(state.clone()),
+                Json(TalkThreadAcceptForm {
+                    group: group.to_owned(),
+                    proposal: proposal.to_owned(),
+                    media_type: None,
+                    content: "new text".to_owned(),
+                }),
+            )
+        };
+
+        let bad_group = accept("not-hex", &proposal).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_group).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("group:")
+        );
+
+        let bad_proposal = accept(&stranger_group, "nope").await;
+        assert_eq!(bad_proposal.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_proposal).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("proposal:")
+        );
+
+        let stranger = accept(&stranger_group, &proposal).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["revision"].is_null());
+
+        let page = talk_thread_accept_page_handler(
+            State(state.clone()),
+            Form(TalkThreadAcceptForm {
+                group: stranger_group,
+                proposal: proposal.clone(),
+                media_type: Some(String::new()),
+                content: "<i>kept</i>".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(page.status(), StatusCode::FORBIDDEN);
+        let body = String::from_utf8(
+            to_bytes(page.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("action=\"/talk/threads/accept\""));
+        assert!(body.contains(&proposal));
+        assert!(body.contains("&lt;i&gt;kept&lt;/i&gt;"));
+        assert!(body.contains("value=\"text/markdown\""));
     }
 
     #[tokio::test]

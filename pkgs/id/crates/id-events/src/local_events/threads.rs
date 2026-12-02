@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use p2panda_core::Hash;
 
 use super::{LocalEvents, now_ms};
@@ -43,6 +43,19 @@ pub struct SentThreadStep {
     /// The signed event's ID.
     pub event: Hash,
     /// The step's terminal line in its canonical form.
+    pub line: String,
+}
+
+/// One accepting edit that [`LocalEvents::accept_thread_proposal`] made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedThreadProposal {
+    /// The note the proposal is on.
+    pub note: Hash,
+    /// The new revision of the note, which cites the proposal.
+    pub revision: Hash,
+    /// Whether the revision's bytes are exactly the proposal's content.
+    pub matches_proposal: bool,
+    /// The step's terminal line, `accept <proposal>`.
     pub line: String,
 }
 
@@ -240,5 +253,51 @@ impl LocalEvents {
         let kind = event.kind();
         let event = self.send_thread_event(group, *event)?;
         Ok(SentThreadStep { kind, event, line })
+    }
+
+    /// Accepts `proposal` in `group`: revises its note with `content`, citing it, on
+    /// `parents` or, with none, on the proposal's base. The revision is the acceptance
+    /// (§3 of the decision record); whether it counts is the fold's call, against the
+    /// note's authority. `id talk accept` and the web form both take this path.
+    ///
+    /// # Errors
+    ///
+    /// Fails if this node is not a member of the group, sees no such proposal there, a
+    /// parent is not a revision of the note, or [`Self::accept_proposal`] refuses the
+    /// revision.
+    pub fn accept_thread_proposal(
+        &mut self,
+        group: Hash,
+        proposal: Hash,
+        media_type: &str,
+        content: &[u8],
+        parents: &[Hash],
+    ) -> Result<AcceptedThreadProposal> {
+        let line = format_command(&ThreadCommand::Accept { proposal })?;
+        let view = self.thread_view(group)?;
+        let record = view
+            .proposals
+            .iter()
+            .find(|record| record.id == proposal)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no proposal {} in the group's threads that this node can see",
+                    proposal.to_hex()
+                )
+            })?;
+        let note = record.proposal.object.object_id;
+        let matches_proposal = record.proposal.content.verify_blob(content).is_ok();
+        let parents = if parents.is_empty() {
+            vec![record.proposal.base]
+        } else {
+            parents.to_vec()
+        };
+        let revision = self.accept_proposal(note, media_type, content, &parents, Some(proposal))?;
+        Ok(AcceptedThreadProposal {
+            note,
+            revision,
+            matches_proposal,
+            line,
+        })
     }
 }
