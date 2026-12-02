@@ -27,8 +27,8 @@ use crate::cli::{RegistryArgs, RegistryCommand};
 ///
 /// A list does not read or verify, or a detail lookup finds no single
 /// world.
-pub fn cmd_registry(args: RegistryArgs) -> Result<()> {
-    let view = registry_view_for(&args, now())?;
+pub fn cmd_registry(args: &RegistryArgs) -> Result<()> {
+    let view = registry_view_for(args, now())?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&view)?);
     } else {
