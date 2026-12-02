@@ -162,6 +162,8 @@ FIELDS = {
 # the manager sends to the main process on stop — the relay kit's unit
 # carries KillSignal=SIGINT because the relay ignores SIGTERM (S11 in
 # the kit: pkgs/id/tests/fixtures/relay/iroh-relay.service).
+# workingDirectory and environmentFiles carry machine-local systemd
+# runtime paths; EnvironmentFile contents remain outside the registry.
 OPTIONAL_FIELDS = {
     "healthTimeoutSeconds",
     "timer",
@@ -169,6 +171,8 @@ OPTIONAL_FIELDS = {
     "restartDelaySec",
     "startLimitIntervalSec",
     "killSignal",
+    "workingDirectory",
+    "environmentFiles",
 }
 TIMER_FIELDS = {"onCalendar", "persistent", "randomizedDelaySec"}
 DEFAULT_HEALTH_TIMEOUT_SECONDS = 120
@@ -269,6 +273,38 @@ def validate(registry):
             )
         ):
             errors.append(f"{where}: environment must be an object of string -> string")
+        if "workingDirectory" in defn:
+            working_directory = defn["workingDirectory"]
+            if not (
+                isinstance(working_directory, str)
+                and working_directory.startswith("/")
+                and not any(ord(ch) < 32 or ord(ch) == 127 for ch in working_directory)
+            ):
+                errors.append(
+                    f"{where}: workingDirectory must be an absolute single-line path"
+                )
+        if "environmentFiles" in defn:
+            environment_files = defn["environmentFiles"]
+            if not (
+                isinstance(environment_files, list)
+                and environment_files
+                and all(isinstance(path, str) and path for path in environment_files)
+            ):
+                errors.append(
+                    f"{where}: environmentFiles must be a non-empty list of absolute paths"
+                )
+            else:
+                for path in environment_files:
+                    actual_path = path[1:] if path.startswith("-") else path
+                    if not (
+                        actual_path.startswith("/")
+                        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in actual_path)
+                    ):
+                        errors.append(
+                            f"{where}: environmentFiles entries must be absolute single-line paths"
+                        )
+                if len(set(environment_files)) != len(environment_files):
+                    errors.append(f"{where}: environmentFiles must not repeat a path")
         if "secrets" in defn and not (
             isinstance(defn["secrets"], list)
             and all(isinstance(s, str) and s for s in defn["secrets"])
@@ -439,6 +475,13 @@ def validate(registry):
             isinstance(defn["class"], str) and defn["class"] in CLASSES
         ):
             errors.append(f"{where}: class must be one of {', '.join(sorted(CLASSES))}")
+        elif (
+            ("workingDirectory" in defn or "environmentFiles" in defn)
+            and defn.get("class") not in {"systemd", "sandbox"}
+        ):
+            errors.append(
+                f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
+            )
     return errors
 
 
@@ -509,6 +552,14 @@ def _systemd_quote(value):
     return f'"{escaped}"'
 
 
+def _systemd_environment_file(value):
+    # systemd accepts a leading '-' to make a missing EnvironmentFile
+    # optional; quote only the path so the flag keeps its meaning.
+    optional = value.startswith("-")
+    path = value[1:] if optional else value
+    return ("-" if optional else "") + _systemd_quote(path)
+
+
 def render_unit(name, defn, base=None):
     """Render the systemd unit for a definition (design §4.1)."""
     link = profile_link(name, base)
@@ -531,6 +582,10 @@ def render_unit(name, defn, base=None):
         f"User={defn['user']}",
         f"Restart={defn['restart']}",
     ]
+    if "workingDirectory" in defn:
+        lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
+    for path in defn.get("environmentFiles", []):
+        lines.append(f"EnvironmentFile={_systemd_environment_file(path)}")
     if "restartDelaySec" in defn:
         lines.append(f"RestartSec={defn['restartDelaySec']}")
     if "killSignal" in defn:
@@ -609,6 +664,10 @@ def render_sandbox_service(name, defn, base=None):
         f"ExecStart={argv}",
         f"User={defn['user']}",
     ]
+    if "workingDirectory" in defn:
+        lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
+    for path in defn.get("environmentFiles", []):
+        lines.append(f"EnvironmentFile={_systemd_environment_file(path)}")
     if defn.get("timer") is not None:
         lines.append("Type=oneshot")
     else:
