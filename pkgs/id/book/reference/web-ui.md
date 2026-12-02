@@ -110,7 +110,7 @@ The 10 HTTP paths in this table are merged into the main router always. The WebS
 | POST      | `/explore/act`               | Explorer directory action.                                                                                                      |
 | GET       | `/invite`                    | Invite landing page.                                                                                                            |
 | POST      | `/id/session/{id}`           | HTTPS fallback carrier (#5811 §3.2, #8215): batched client-to-server session frames, the same frames as the WebSocket bridge.    |
-| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier: the server-to-client session frame stream (SSE).                                                       |
+| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier: meant to be the server-to-client session frame stream (SSE). Not implemented yet: it answers an empty stream that ends at once, and each `POST /id/session/{id}` runs and ends its own session. |
 | WS        | `/ws/world` (default socket) | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                            |
 
 ## Program gallery routes

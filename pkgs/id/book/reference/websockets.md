@@ -2,13 +2,15 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/collab.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/tags_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_session/types.rs
 
-`id serve --web` exposes three WebSocket protocols. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for each.
+`id serve --web` exposes five WebSocket routes. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for the first three. The other two are listed here so the table is complete.
 
 | Socket       | Route                                          | Encoding           | Direction             |
 | ------------ | ---------------------------------------------- | ------------------ | --------------------- |
 | Collab       | `/ws/collab/{doc_id}`                          | Binary MessagePack | Both                  |
 | Tags         | `/ws/tags`                                     | JSON text          | Server to client only |
 | World bridge | `/ws/world` (default; from `[interfaces.web]`) | JSON text          | Both                  |
+| Activity stream | `/ws/stream` (`default_home/stream_ui.rs`)  | JSON text; a `snapshot` message first | Both      |
+| Run session  | `/v1/sessions/{id}/socket` (`sessions.rs`; loopback peers only) | JSON text: each event as `{ id, event, data }`; input frames answered as the input endpoint answers | Both |
 
 ## Collab: collaborative editing
 
