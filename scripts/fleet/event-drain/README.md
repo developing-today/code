@@ -53,8 +53,11 @@ drain_events.py --run            # actually drain the due kinds
 ```
 
 Live mode reads the fleet-queue store over the libSQL
-`/v2/pipeline` route: `TURSO_QUEUE_URL` plus a token from
-`--token-file` / `TURSO_QUEUE_TOKEN_FILE` / `TURSO_QUEUE_TOKEN`.
+`/v2/pipeline` route using `curl`: `TURSO_QUEUE_URL` plus a token from
+`--token-file` / `TURSO_QUEUE_TOKEN_FILE` / `TURSO_QUEUE_TOKEN`. The
+bearer header is passed to curl through stdin config, never argv or a
+temporary file; this is the same transport used by the installed Muse
+detector for the D1 Gateway.
 Enqueues go through `fleet queue enqueue` (broker route via
 `--broker-url` / `--queue-token-file` when needed). `--fixture
 JSON` runs the whole decision path offline against a fixture

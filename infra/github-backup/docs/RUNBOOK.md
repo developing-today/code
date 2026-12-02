@@ -98,64 +98,42 @@ A new giant fork appearing anywhere is NOT auto-cloned: the sweep lists
 it under "pending Drew review" in `reconcile-*.md`. To approve one, add
 it to `force_include` (with a reason) in config.json and re-run reconcile.
 
-## 5. Worker deploy / upgrade
+## 5. Worker releases and rollback
 
-Deploys follow the shape of the repo's Cloudflare Worker deployment
-standard (`doc/2026-10-31T23-00-00Z_design_cloudflare_worker_deployment_standard.md`):
-a just recipe calls the nix flake app, secrets are gathered at deploy
-time (Bitwarden by name + SOPS account id), a version is uploaded
-first (tagged `git-<sha12>`), and going live is a separate deployment
-at 100% — so rollback is `--deploy-version <id>` at an old version.
+Changes under `infra/github-backup/worker/` on `main` trigger
+`developing-today-backup-deploy.yml`. The shared release workflow runs
+the Worker tests, uploads the merge commit with the required
+`DRAIN_BEARER` and `GITHUB_WEBHOOK_SECRET` bindings, verifies those
+bindings and the existing `GHB_EVENTS` namespace on the candidate,
+stages the candidate at 0%, and checks that the version-overridden
+`/version` response equals the merge SHA before promoting it. It then
+checks the normal `/version` route and records the deployed commit in
+`pm-stack/platform/workers.json`. This is the production release path;
+do not use the local `just deploy-developing-today-backup` command for
+routine releases.
 
-```sh
-just deploy-developing-today-backup     # from the repo root
-# equivalently: nix run .#developing-today-backup-deploy
-curl https://developing-today-backup.developing-today.workers.dev/health
-```
+Verified production release: Actions run [46943529961](https://github.com/developing-today/code/actions/runs/46943529961)
+deployed `f16383638f51bf448b9236796ba765bd27651199`; live `/version` and
+the `workers.json` record both report that SHA.
 
-The deploy script drives wrangler's versions commands rather than
-the standard's cf CLI: this Worker is a dependency-free plain-JS
-worker configured by `wrangler.toml`, while the cf flow is built
-around a TypeScript `cf/config` project (tool gap recorded on #3215).
-The deploy also (re)sets the Worker secrets `DRAIN_BEARER` and
-`GITHUB_WEBHOOK_SECRET` from Bitwarden by name; no secret is written
-to disk or printed.
+To roll back, open Actions → `cf-worker versions release`, select
+`developing-today-backup`, choose `rollback`, and provide the full
+version UUID. The workflow verifies the selected version retains both
+secret bindings and the existing KV namespace before changing traffic.
+It does not create, delete, or migrate storage or edit Worker routes.
 
-### Optional GitHub Actions release path
+The release job reads repository Actions secrets `BACKUP_WORKER_BEARER`
+and `BACKUP_WEBHOOK_SECRET`, populated from the existing Bitwarden names
+`github-app.backup-worker-bearer` and
+`github-app.backup-webhook-secret`. It writes only the secret upload
+file to the runner's temporary directory with mode 0600 and removes it
+after the command completes. Cloudflare account and API credentials use
+the repository's existing Actions secret names.
 
-The manual `github-backup Worker release` workflow is an additional
-release path; it does not replace the operator command above. It has
-two separate actions: `upload` creates a version and prints its UUID,
-while `promote` requires that full UUID, verifies the version has both
-secret bindings and the existing `GHB_EVENTS` KV namespace, then creates
-a deployment at 100%. Upload does not change traffic. Promotion verifies
-the latest deployment and `/health` afterward. It does not create,
-delete, or migrate storage, and it does not edit Worker routes.
-
-Before enabling the workflow, configure the GitHub environment
-`developing-today-backup-production` in repository settings with at
-least one required reviewer and restrict deployments to `main`. Add:
-
-- Environment variable `CLOUDFLARE_ACCOUNT_ID`.
-- Environment secret `CLOUDFLARE_API_TOKEN`, using the Workers `Editor`
-  role scoped to this existing Worker. The workflow does not need
-  Workers Routes write permission or direct KV access.
-- Environment secrets `BACKUP_WORKER_BEARER` and
-  `BACKUP_WEBHOOK_SECRET`, populated from the existing Bitwarden entries
-  `github-app.backup-worker-bearer` and
-  `github-app.backup-webhook-secret`.
-
-Then use Actions → `github-backup Worker release`, select `main`, and
-run `upload`. Copy the resulting version UUID into a second manual run
-with operation `promote`. The environment approval is required for both
-operations. The workflow runs only on manual dispatch from `main`; it
-does not receive credentials on pull requests.
-
-The workflow pins `cf@1.0.0-rc.1`, Wrangler `4.163.0`, and Node.js
-`24.22.0`. The TypeScript `cloudflare.config.ts` is the `cf` config for
-the same Worker; the existing `wrangler.toml` remains in place for the
-operator tool and local Wrangler workflows. Keep the worker name,
-compatibility date, and KV namespace ID in those two configs aligned.
+The TypeScript `cloudflare.config.ts` remains the `cf` config for the
+same Worker; the existing `wrangler.toml` remains the source for this
+plain-JavaScript Worker. Keep the worker name, compatibility date, and
+KV namespace ID aligned in both configs.
 
 First time only — the KV namespace the Worker binds:
 

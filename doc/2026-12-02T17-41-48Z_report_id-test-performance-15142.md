@@ -12,47 +12,47 @@ The per-crate totals below are sums of the individual durations printed by nexte
 
 ## Per-crate timings
 
-| Crate | Tests | Summed test time |
-|---|---:|---:|
-| `id-worlds` | 1,660 | 325.230s |
-| `id-events` | 455 | 149.766s |
-| `id-groups` | 123 | 133.952s |
-| `id` | 773 | 133.815s |
-| `id-directory` | 312 | 106.820s |
-| `id-cli` | 817 | 93.737s |
-| `id-core` | 715 | 79.407s |
-| `id-sync` | 351 | 77.367s |
-| `id-web` | 847 | 47.959s |
-| `id-store` | 383 | 18.596s |
-| `id-caps` | 404 | 8.664s |
-| `id-import-atproto` | 52 | 0.632s |
-| `id-pg` | 45 | 0.298s |
-| `id-import-notion` | 34 | 0.244s |
-| `id-client` | 3 | 0.047s |
-| `id-config` | 4 | 0.029s |
-| `id-platform-gemini` | 2 | 0.015s |
-| `id-render` | 2 | 0.015s |
-| `id-platform-html` | 1 | 0.010s |
-| `id-platform-gopher` | 1 | 0.008s |
+| Crate                | Tests | Summed test time |
+| -------------------- | ----: | ---------------: |
+| `id-worlds`          | 1,660 |         325.230s |
+| `id-events`          |   455 |         149.766s |
+| `id-groups`          |   123 |         133.952s |
+| `id`                 |   773 |         133.815s |
+| `id-directory`       |   312 |         106.820s |
+| `id-cli`             |   817 |          93.737s |
+| `id-core`            |   715 |          79.407s |
+| `id-sync`            |   351 |          77.367s |
+| `id-web`             |   847 |          47.959s |
+| `id-store`           |   383 |          18.596s |
+| `id-caps`            |   404 |           8.664s |
+| `id-import-atproto`  |    52 |           0.632s |
+| `id-pg`              |    45 |           0.298s |
+| `id-import-notion`   |    34 |           0.244s |
+| `id-client`          |     3 |           0.047s |
+| `id-config`          |     4 |           0.029s |
+| `id-platform-gemini` |     2 |           0.015s |
+| `id-render`          |     2 |           0.015s |
+| `id-platform-html`   |     1 |           0.010s |
+| `id-platform-gopher` |     1 |           0.008s |
 
 `id-worlds` accounts for the largest summed time (325.230s); `id-events`, `id-groups`, and the root `id` crate follow. The crate totals point to several independent costs rather than one dominant crate.
 
 ## Slowest tests
 
-| Time | Crate | Test |
-|---:|---|---|
-| 38.670s | `id-cli` | `commands::serve::tests::serve_group_warnings_fire_once_at_each_size_threshold` |
-| 27.974s | `id-events` | `event_store::sync::tests::test_an_interrupted_session_restarts_without_duplicates` |
-| 27.795s | `id-worlds` | `sandbox::tests::bytes_per_frame_baseline_for_checked_in_examples` |
-| 26.764s | `id-directory` | `keyset::tests::generated_histories_fold_to_the_model_state` |
-| 23.865s | `id-events` | `event_store::sync::tests::test_loopback_converges_for_mixed_k_and_t` |
-| 23.116s | `id-worlds` | `world_replication_net::tests::writer_outage_and_restart_resync_without_journal_drift` |
-| 19.146s | `id-worlds` | `sandbox::tests::checked_in_examples_stay_within_fuel_budgets` |
-| 18.898s | `id-groups` | `encryption::tests::test_a_refused_change_above_the_cap_loses_no_merge` |
-| 18.639s | `id` | `artifact::tests::a_pull_of_maximum_size_documents_takes_several_pages` |
-| 18.247s | `id-cli` | `commands::serve::tests::serve_group_warnings_evaluate_custom_groups_log` |
-| 17.584s | `id-groups` | `encryption::tests::test_a_group_above_32_heads_merges_and_publishes_again` |
-| 17.007s | `id-sync` | `federation::record_store::tests::restart_matches_the_in_memory_model` |
+|    Time | Crate          | Test                                                                                   |
+| ------: | -------------- | -------------------------------------------------------------------------------------- |
+| 38.670s | `id-cli`       | `commands::serve::tests::serve_group_warnings_fire_once_at_each_size_threshold`        |
+| 27.974s | `id-events`    | `event_store::sync::tests::test_an_interrupted_session_restarts_without_duplicates`    |
+| 27.795s | `id-worlds`    | `sandbox::tests::bytes_per_frame_baseline_for_checked_in_examples`                     |
+| 26.764s | `id-directory` | `keyset::tests::generated_histories_fold_to_the_model_state`                           |
+| 23.865s | `id-events`    | `event_store::sync::tests::test_loopback_converges_for_mixed_k_and_t`                  |
+| 23.116s | `id-worlds`    | `world_replication_net::tests::writer_outage_and_restart_resync_without_journal_drift` |
+| 19.146s | `id-worlds`    | `sandbox::tests::checked_in_examples_stay_within_fuel_budgets`                         |
+| 18.898s | `id-groups`    | `encryption::tests::test_a_refused_change_above_the_cap_loses_no_merge`                |
+| 18.639s | `id`           | `artifact::tests::a_pull_of_maximum_size_documents_takes_several_pages`                |
+| 18.247s | `id-cli`       | `commands::serve::tests::serve_group_warnings_evaluate_custom_groups_log`              |
+| 17.584s | `id-groups`    | `encryption::tests::test_a_group_above_32_heads_merges_and_publishes_again`            |
+| 17.007s | `id-sync`      | `federation::record_store::tests::restart_matches_the_in_memory_model`                 |
 
 ## Comparison and next slice
 

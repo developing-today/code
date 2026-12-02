@@ -95,18 +95,18 @@ PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -v scripts/graph-hygiene/
 
 Verified read-only against live `developing-today/code` GraphQL state on `2026-12-01T15:06Z` (recorded machine-readably under `manifests/p0_p3_manifests.json#live_census_baseline`):
 
-| Graph Metric | Nov 30 (`2026-11-30`) | Dec 1 (`2026-12-01T15:06Z`) | Delta / Status |
-|---|---:|---:|---|
-| Open issues | `752` | `713` | `-39` |
-| Open→Open native `blockedBy` edges | `308` | `294` | `-14` |
-| Tarjan SCC cycles (`verify-dag`) | `0` | `0` | Clean |
-| Open issues with `CLOSED` native parent (P3.1) | `58` | `0` | 100% cleared upstream |
-| Stale `CLOSED` `blockedBy` edges / issues (P1.2) | `123` / `55` | `39` / `30` | `-84` edges pruned; `39` remain |
-| Open-blocked missing `status/blocked` (P1.4) | `44` | `25` | `-19`; `25` remain |
-| Legacy colon `status:*` labels (P3.2) | `138` | `55` | `55` `status:to-do` remain |
-| Strict multi-status collisions (P3.2) | `39` | `3` | `-36` cleared upstream |
-| `status/in-progress` with open blockers (P0.6) | `7` | `1` | `#1400` umbrella only |
-| `#1184` sub-issues total / `CLOSED` (P3.1 cap) | `100` (`95` closed) | `100` (`95` closed) | Still at hard 100-cap blocking `#9060` |
+| Graph Metric                                     | Nov 30 (`2026-11-30`) | Dec 1 (`2026-12-01T15:06Z`) | Delta / Status                         |
+| ------------------------------------------------ | --------------------: | --------------------------: | -------------------------------------- |
+| Open issues                                      |                 `752` |                       `713` | `-39`                                  |
+| Open→Open native `blockedBy` edges               |                 `308` |                       `294` | `-14`                                  |
+| Tarjan SCC cycles (`verify-dag`)                 |                   `0` |                         `0` | Clean                                  |
+| Open issues with `CLOSED` native parent (P3.1)   |                  `58` |                         `0` | 100% cleared upstream                  |
+| Stale `CLOSED` `blockedBy` edges / issues (P1.2) |          `123` / `55` |                 `39` / `30` | `-84` edges pruned; `39` remain        |
+| Open-blocked missing `status/blocked` (P1.4)     |                  `44` |                        `25` | `-19`; `25` remain                     |
+| Legacy colon `status:*` labels (P3.2)            |                 `138` |                        `55` | `55` `status:to-do` remain             |
+| Strict multi-status collisions (P3.2)            |                  `39` |                         `3` | `-36` cleared upstream                 |
+| `status/in-progress` with open blockers (P0.6)   |                   `7` |                         `1` | `#1400` umbrella only                  |
+| `#1184` sub-issues total / `CLOSED` (P3.1 cap)   |   `100` (`95` closed) |         `100` (`95` closed) | Still at hard 100-cap blocking `#9060` |
 
 - **Remaining Class [B] eligible mutations:** `238` (`p0_blockers`: `6`, `p1_edges`: `84`, `p3_hierarchy`: `148`), ready for capped `--apply` execution from a write-scoped seat.
 - **Class [C] non-mutating audit ledger:** `91` entries (`class_c_ledger.json`).

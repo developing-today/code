@@ -20,9 +20,7 @@
     {
       "feature_id": 30,
       "title": "Bedside & Away",
-      "issues": [
-        11967
-      ],
+      "issues": [11967],
       "disposition": "separate_repo",
       "reason": "Issue #11967 (Bedside & Away) is a separate standalone product epic tracked outside the core developing-today/code id multi-platform app suite and is intentionally triaged out of scope for this PR series."
     }
@@ -36,19 +34,11 @@
       "patch_end": 3,
       "title": "feat(id): standalone roc-web-wasm platform, embed element, and fleet lane rules",
       "description": "Introduces the standalone import-free roc-web-wasm browser platform, extracts chess/checkers/space-invaders/tic-tac-toe into pure generic game packages, fixes renderer.mjs style-span handling, adds <roc-wasm-app> with isolated CapBridge/WasmSessionPool, and codifies direct GitHub fallback and multi-blocker DAG rules.",
-      "labels": [
-        "area/id",
-        "platform/wasm",
-        "enhancement"
-      ],
+      "labels": ["area/id", "platform/wasm", "enhancement"],
       "dependencies": [],
       "issues": {
         "fixes": [],
-        "refs": [
-          14861,
-          14862,
-          14938
-        ]
+        "refs": [14861, 14862, 14938]
       },
       "verification_commands": [
         "node pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs",
@@ -87,20 +77,11 @@
       "patch_end": 5,
       "title": "feat(id): pure Roc Ui/Line/Layout/Qr/Pdf libs, platform-pure, and roc-stdio",
       "description": "Adds pure platform-agnostic Roc libraries (Ui.roc, Line.roc, id-layout Layout.roc, id-qr Qr.roc, id-pdf Pdf.roc), compile-time capability-free platform-pure.roc, standalone x64musl line-oriented roc-stdio platform (zero 0x1B ESC bytes), and OP_LAYOUT support in native_worker.zig and world_native.rs.",
-      "labels": [
-        "area/id",
-        "platform/stdio",
-        "roc"
-      ],
-      "dependencies": [
-        "PR-01"
-      ],
+      "labels": ["area/id", "platform/stdio", "roc"],
+      "dependencies": ["PR-01"],
       "issues": {
         "fixes": [],
-        "refs": [
-          14056,
-          14861
-        ]
+        "refs": [14056, 14861]
       },
       "verification_commands": [
         "bash pkgs/id/examples/roc-world/test-platform-pure.sh",
@@ -133,24 +114,11 @@
       "patch_end": 7,
       "title": "feat(id): purity algebra, Embed vs Integrate caps, layout engine, and QR helpers",
       "description": "Implements structural PurityClass (Pure vs Impure), Embed containment vs Integrate upsert-union composition algebra, Tier 0-3 layout introspection ladder in id-caps, Rust mirror layout engine (12 presets, deterministic solver, XL/LG/MD/SM), QR render/decode helpers in id-core, and 256 MiB MediaStream ceiling in id-store.",
-      "labels": [
-        "area/id",
-        "security/permissions",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-02"
-      ],
+      "labels": ["area/id", "security/permissions", "enhancement"],
+      "dependencies": ["PR-02"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5956,
-          5994,
-          10405,
-          12640,
-          12921,
-          14050
-        ]
+        "refs": [5956, 5994, 10405, 12640, 12921, 14050]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-caps",
@@ -184,22 +152,11 @@
       "patch_end": 8,
       "title": "feat(id): WorldSurface::Semantic, id-render lowerers, D1 URI v2, and IDBUNDLE v1",
       "description": "Adds WorldSurface::Semantic with escape-free text_projection, zero-dependency id-render lowerers for native zero-WASM HTML5 (+ <roc-wasm-app> WASM-in-HTML with <noscript>), ANSI/plain terminal, RFC 1436 Gopher, and Gemtext/Gemini, canonical D1 id:// v2 URI parser, IDBUNDLE/1 BLAKE3 codec, and validated app.toml [platforms].",
-      "labels": [
-        "area/id",
-        "platform/html",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-03"
-      ],
+      "labels": ["area/id", "platform/html", "enhancement"],
+      "dependencies": ["PR-03"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5679,
-          5849,
-          13880,
-          13889
-        ]
+        "refs": [5679, 5849, 13880, 13889]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-render",
@@ -227,22 +184,11 @@
       "patch_end": 9,
       "title": "feat(id): standalone html, gopher, gemini, telnet, ssh platforms and transport",
       "description": "Adds id-platform-html, id-platform-gopher (+ /compat/gopher gateway), id-platform-gemini (TLS + /compat/gemini gateway), id-worlds world_telnet (RFC 854/1073/1091 IAC + #13929 Q4 plaintext gate), multi_transport asymmetric carrier routing/revocation contract, ssh line: mode, and 5 Roc protocol platforms.",
-      "labels": [
-        "area/id",
-        "protocols",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-04"
-      ],
+      "labels": ["area/id", "protocols", "enhancement"],
+      "dependencies": ["PR-04"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5902,
-          10392,
-          13926,
-          13929
-        ]
+        "refs": [5902, 10392, 13926, 13929]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-platform-html -p id-platform-gopher -p id-platform-gemini",
@@ -270,23 +216,11 @@
       "patch_end": 10,
       "title": "feat(id): upgrade chess, checkers, space-invaders, tic-tac-toe with stdio/results",
       "description": "Upgrades chess, checkers, space-invaders, and tic-tac-toe with validated [platforms] manifests, generic app_result records emission for the global stream, escape-free roc-stdio line-mode shims, UTF-8-safe board handling, and total snapshot restore.",
-      "labels": [
-        "area/id",
-        "apps/games",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-04"
-      ],
+      "labels": ["area/id", "apps/games", "enhancement"],
+      "dependencies": ["PR-04"],
       "issues": {
         "fixes": [],
-        "refs": [
-          2053,
-          13240,
-          14861,
-          14862,
-          14938
-        ]
+        "refs": [2053, 13240, 14861, 14862, 14938]
       },
       "verification_commands": [
         "roc test pkgs/id/apps/chess/game/main.roc",
@@ -315,24 +249,11 @@
       "patch_end": 11,
       "title": "feat(id): add asteroids, pacifism, burrow, colony, orbit, cells, territory, chip8",
       "description": "Adds eight platform-agnostic Roc games (deterministic fixed-point asteroids and Geometry Wars pacifism/shepard, burrow, colony, orbit, Conway cells, 8-player territory, and CHIP-8 bytecode VM) with roc-world, roc-web-wasm, and roc-stdio shims, zero-import validated WASM modules, and generic app_result emission.",
-      "labels": [
-        "area/id",
-        "apps/games",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-06"
-      ],
+      "labels": ["area/id", "apps/games", "enhancement"],
+      "dependencies": ["PR-06"],
       "issues": {
         "fixes": [],
-        "refs": [
-          2053,
-          2054,
-          13240,
-          13603,
-          13605,
-          13606
-        ]
+        "refs": [2053, 2054, 13240, 13603, 13605, 13606]
       },
       "verification_commands": [
         "for g in asteroids pacifism burrow colony orbit cells territory chip8; do roc test pkgs/id/apps/$g/game/main.roc; done"
@@ -358,22 +279,11 @@
       "patch_end": 12,
       "title": "feat(id): add docs, decks, image, media, sheets, notebook, file, graph, qr apps",
       "description": "Adds nine multi-platform Roc viewer/compute/data apps: docs-viewer (with id-pdf PDF 1.4 export), decks, image-viewer (magic-byte MIME & terminal ladder), media-viewer (WebVTT & 256 MiB ceiling), Python sheets (#CYCLE! & sandbox refusal), Jupyter/Roclet notebook, composable file-explorer, D5 polar graph-explorer, and qr.",
-      "labels": [
-        "area/id",
-        "apps/viewers",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-04"
-      ],
+      "labels": ["area/id", "apps/viewers", "enhancement"],
+      "dependencies": ["PR-04"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5970,
-          5971,
-          10235,
-          13888
-        ]
+        "refs": [5970, 5971, 10235, 13888]
       },
       "verification_commands": [
         "for a in docs-viewer decks image-viewer media-viewer sheets notebook file-explorer graph-explorer qr; do roc test pkgs/id/apps/$a/core/main.roc; done",
@@ -400,24 +310,11 @@
       "patch_end": 13,
       "title": "feat(id): add protocol viewers, qotd, recommendations, and pure layout meta-app",
       "description": "Adds html-viewer (XSS-sanitized Lynx/w3m TUI + WASM embed), gopher-viewer, gemini-viewer (TLS TOFU + status codes), telnet-viewer (#13929 Q4 gate), ssh-viewer (#5902 PTY cap), qotd, recommendations, and the strictly pure platform-pure.roc Embed-only recursive layout meta-app (12 presets, BG sessions).",
-      "labels": [
-        "area/id",
-        "apps/layout",
-        "protocols"
-      ],
-      "dependencies": [
-        "PR-05",
-        "PR-08"
-      ],
+      "labels": ["area/id", "apps/layout", "protocols"],
+      "dependencies": ["PR-05", "PR-08"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5732,
-          5902,
-          9140,
-          13926,
-          13929
-        ]
+        "refs": [5732, 5902, 9140, 13926, 13929]
       },
       "verification_commands": [
         "for a in html-viewer gopher-viewer gemini-viewer telnet-viewer ssh-viewer qotd recommendations layout; do roc test pkgs/id/apps/$a/core/main.roc; done"
@@ -443,26 +340,11 @@
       "patch_end": 14,
       "title": "feat(id): add irc, phpbb, twitter, instagram, and sticky-didit apps",
       "description": "Adds five multi-platform social/communications Roc apps: irc (multi-channel with composable id-layout and D3 links), phpbb (depth<=32 nested boards/moderation), twitter (microblog + ATProto DID verification), instagram (BLAKE3 media & MIME checks), and sticky-didit (concurrent revision DAG & WriterSet trust).",
-      "labels": [
-        "area/id",
-        "apps/social",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-04"
-      ],
+      "labels": ["area/id", "apps/social", "enhancement"],
+      "dependencies": ["PR-04"],
       "issues": {
         "fixes": [],
-        "refs": [
-          2031,
-          2049,
-          2051,
-          2054,
-          3790,
-          9128,
-          13096,
-          13787
-        ]
+        "refs": [2031, 2049, 2051, 2054, 3790, 9128, 13096, 13787]
       },
       "verification_commands": [
         "for a in irc phpbb twitter instagram sticky-didit; do roc test pkgs/id/apps/$a/core/main.roc; done"
@@ -488,28 +370,11 @@
       "patch_end": 15,
       "title": "feat(id): add notion, obsidian, jira, core-graph, mind-map, and sketch apps",
       "description": "Adds six multi-platform knowledge/productivity Roc apps: notion, obsidian (YAML frontmatter, wikilinks, backlinks, 3-pane id-layout), jira (Kanban + multi-blocker DAG cycle rejection), core-graph (Rummager + Cobweb transclusion), mind-map (stable-ID cycle-rejecting tree), and sketch (vector canvas with owner-scoped undo).",
-      "labels": [
-        "area/id",
-        "apps/knowledge",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-04"
-      ],
+      "labels": ["area/id", "apps/knowledge", "enhancement"],
+      "dependencies": ["PR-04"],
       "issues": {
         "fixes": [],
-        "refs": [
-          2048,
-          3424,
-          5678,
-          5845,
-          6436,
-          6513,
-          9201,
-          13608,
-          13609,
-          14037
-        ]
+        "refs": [2048, 3424, 5678, 5845, 6436, 6513, 9201, 13608, 13609, 14037]
       },
       "verification_commands": [
         "for a in notion obsidian jira core-graph mind-map sketch; do roc test pkgs/id/apps/$a/core/main.roc; done"
@@ -535,23 +400,11 @@
       "patch_end": 16,
       "title": "feat(id): add default-view app, TUI default view, and unified WASM launcher",
       "description": "Adds packaged pkgs/id/apps/default-view (roc-world, roc-web-wasm, roc-stdio with zero-ESC 5-page switching), id-tui-shell default_view module (XL/LG/MD/SM column breakpoints with restarts=0), and updates roc-web-wasm build-apps.sh and the categorized multi-app browser launcher with WasmSessionPool layout presets.",
-      "labels": [
-        "area/id",
-        "ui/tui",
-        "platform/wasm"
-      ],
-      "dependencies": [
-        "PR-07",
-        "PR-09",
-        "PR-10",
-        "PR-11"
-      ],
+      "labels": ["area/id", "ui/tui", "platform/wasm"],
+      "dependencies": ["PR-07", "PR-09", "PR-10", "PR-11"],
       "issues": {
         "fixes": [],
-        "refs": [
-          1071,
-          12821
-        ]
+        "refs": [1071, 12821]
       },
       "verification_commands": [
         "roc test pkgs/id/apps/default-view/core/main.roc",
@@ -578,27 +431,11 @@
       "patch_end": 17,
       "title": "feat(web): Default id Layout View, multi-platform APIs, and #176/#17070 fixes",
       "description": "Upgrades GET / (and /default-home) in id-web with the 5-region responsive Default id Layout View (QOTD, XSS-safe global all-id stream, center Explorer+D5 Graph, merged Recent+Recs+Activity, Open/Background app tabs with contained <roc-wasm-app>), zero-JS /?mode=zero-js and /?view= 5-page switching, /native/{app}, /embed/{app}, /compat/{gopher,gemini}/*, scoped /hash/{hash} isolation (#176), and #17070 draft fix.",
-      "labels": [
-        "area/web",
-        "area/home",
-        "bug",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-12"
-      ],
+      "labels": ["area/web", "area/home", "bug", "enhancement"],
+      "dependencies": ["PR-12"],
       "issues": {
-        "fixes": [
-          176,
-          17070
-        ],
-        "refs": [
-          2037,
-          2038,
-          2039,
-          5834,
-          7849
-        ]
+        "fixes": [176, 17070],
+        "refs": [2037, 2038, 2039, 5834, 7849]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-web --lib default_home",
@@ -626,20 +463,11 @@
       "patch_end": 20,
       "title": "test(e2e): add lounge app, manifest alignment, layout fix, and 4-tier E2E suite",
       "description": "Packages lounge as the 42nd multi-platform app (UTF-8 Line.sanitize, web/plaza parity), adds validated purity/default_composition_mode fields to AppInfo with a 42-app discover_apps integration test, maps layout JSON recursion limit errors to MaxDepthExceeded, and adds the dependency-free 4-tier opaque-box E2E harness.",
-      "labels": [
-        "area/id",
-        "testing/e2e",
-        "bug"
-      ],
-      "dependencies": [
-        "PR-13"
-      ],
+      "labels": ["area/id", "testing/e2e", "bug"],
+      "dependencies": ["PR-13"],
       "issues": {
         "fixes": [],
-        "refs": [
-          13926,
-          14056
-        ]
+        "refs": [13926, 14056]
       },
       "verification_commands": [
         "roc test pkgs/id/apps/lounge/core/main.roc",
@@ -679,18 +507,11 @@
       "patch_end": 21,
       "title": "docs(repo): add authoritative PR_SERIES_MANIFEST for clean 15-PR merge series",
       "description": "Publishes the single authoritative PR_SERIES_MANIFEST.json and PR_SERIES_MANIFEST.md mapping all 21 commits on feat/id-multiplatform-suite into 15 contiguous, DAG-ordered PRs synchronized 1:1 with the Google Drive antigravity-patches archive, including Feature #30 (#11967 Bedside & Away) out-of-scope triage.",
-      "labels": [
-        "documentation",
-        "release/pr-series"
-      ],
-      "dependencies": [
-        "PR-14"
-      ],
+      "labels": ["documentation", "release/pr-series"],
+      "dependencies": ["PR-14"],
       "issues": {
         "fixes": [],
-        "refs": [
-          11967
-        ]
+        "refs": [11967]
       },
       "verification_commands": [
         "node pkgs/id/tests/e2e_multiplatform/bin/run-e2e.mjs --suite pipeline --target-repo . --fleet-repo ../fleet --base-ref main --head-ref feat/id-multiplatform-suite --drive-mode live"
@@ -716,22 +537,11 @@
       "patch_end": 22,
       "title": "feat(web): persist DefaultHomeState to ACID id-store redb and blobs",
       "description": "Persists id-web DefaultHomeState (global stream posts and replies, QOTD entries, live app sessions, and #176 scoped store) to ACID redb tables and content-addressed blobs via id-store so mutations survive server restarts cleanly.",
-      "labels": [
-        "area/web",
-        "area/storage",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-13"
-      ],
+      "labels": ["area/web", "area/storage", "enhancement"],
+      "dependencies": ["PR-13"],
       "issues": {
         "fixes": [],
-        "refs": [
-          176,
-          2037,
-          2038,
-          2039
-        ]
+        "refs": [176, 2037, 2038, 2039]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib default_home_store",
@@ -758,21 +568,11 @@
       "patch_end": 23,
       "title": "feat(id): wire live WorldHub WASM pane multiplexing in id-tui-shell",
       "description": "Wires id-tui-shell default_view to dynamically launch and multiplex multiple concurrent child WorldHub WASM app panes inside recursive split-tree slots from the terminal Explorer while keeping backgrounded sessions alive across layout and page switches.",
-      "labels": [
-        "area/id",
-        "ui/tui",
-        "platform/wasm",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-12"
-      ],
+      "labels": ["area/id", "ui/tui", "platform/wasm", "enhancement"],
+      "dependencies": ["PR-12"],
       "issues": {
         "fixes": [],
-        "refs": [
-          1071,
-          12821
-        ]
+        "refs": [1071, 12821]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-tui-shell",
@@ -799,22 +599,11 @@
       "patch_end": 24,
       "title": "feat(id): wire html, gopher, gemini, and telnet listeners in id serve",
       "description": "Wires standalone id-platform-html, id-platform-gopher, id-platform-gemini, and id-worlds::world_telnet listeners into id serve CLI flags, enforcing each app [platforms].supported manifest declaration and the #13929 Q4 non-loopback plaintext Telnet gate.",
-      "labels": [
-        "area/id",
-        "protocols",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-05"
-      ],
+      "labels": ["area/id", "protocols", "enhancement"],
+      "dependencies": ["PR-05"],
       "issues": {
         "fixes": [],
-        "refs": [
-          5902,
-          10392,
-          13926,
-          13929
-        ]
+        "refs": [5902, 10392, 13926, 13929]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-cli --features web,ssh",
@@ -841,20 +630,11 @@
       "patch_end": 25,
       "title": "fix(e2e): fix Drive branch detection, E2E probes, and roc-stdio ID_DISPLAY",
       "description": "Fixes Tier 3 and Tier 4 Drive branch name detection when --head-ref is HEAD, aligns E2E suite probes with canonical live endpoints, and enforces strict fail-closed ID_DISPLAY validation in the roc-stdio host.",
-      "labels": [
-        "area/id",
-        "testing/e2e",
-        "bug"
-      ],
-      "dependencies": [
-        "PR-14"
-      ],
+      "labels": ["area/id", "testing/e2e", "bug"],
+      "dependencies": ["PR-14"],
       "issues": {
         "fixes": [],
-        "refs": [
-          14056,
-          14861
-        ]
+        "refs": [14056, 14861]
       },
       "verification_commands": [
         "bash pkgs/id/examples/roc-stdio/test/smoke.sh",
@@ -881,24 +661,11 @@
       "patch_end": 26,
       "title": "feat(web): port multi-app, viewers, layout, and caps HTTP surface into id-web",
       "description": "Ports the canonical multi-app, viewers (docs/PDF, decks, image, media, sheets, notebook, file-explorer, graph-explorer, qr), recursive layout, and purity/capabilities HTTP endpoints into id-web with persistent ACID id-store backing.",
-      "labels": [
-        "area/web",
-        "area/id",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-16"
-      ],
+      "labels": ["area/web", "area/id", "enhancement"],
+      "dependencies": ["PR-16"],
       "issues": {
         "fixes": [],
-        "refs": [
-          176,
-          2054,
-          5678,
-          13888,
-          13889,
-          17070
-        ]
+        "refs": [176, 2054, 5678, 13888, 13889, 17070]
       },
       "verification_commands": [
         "cargo test --manifest-path pkgs/id/Cargo.toml -p id-web --all-features --lib default_home"
@@ -924,26 +691,11 @@
       "patch_end": 29,
       "title": "feat(e2e): bootstrap live multi-protocol id serve and harden CDP/PDF checks",
       "description": "Adds live multi-protocol id serve bootstrap (HTTP, HTML, Gopher, Gemini, Telnet, SSH) to run-e2e.mjs, extracts PDF text during parse, hardens bootstrap teardown and CLI checks, and eliminates headless Chrome initial-tab CDP navigation races and crash hangs.",
-      "labels": [
-        "testing/e2e",
-        "protocols",
-        "bug",
-        "enhancement"
-      ],
-      "dependencies": [
-        "PR-18",
-        "PR-19",
-        "PR-20"
-      ],
+      "labels": ["testing/e2e", "protocols", "bug", "enhancement"],
+      "dependencies": ["PR-18", "PR-19", "PR-20"],
       "issues": {
         "fixes": [],
-        "refs": [
-          2053,
-          2054,
-          13889,
-          13926,
-          14861
-        ]
+        "refs": [2053, 2054, 13889, 13926, 14861]
       },
       "verification_commands": [
         "node pkgs/id/tests/e2e_multiplatform/bin/run-e2e.mjs --self-test",
@@ -982,23 +734,11 @@
       "patch_end": 36,
       "title": "fix(id): enforce roc-stdio RFC 3629 UTF-8 and harden id-web/id-store",
       "description": "Tier 5 security and DoS hardening across roc-stdio, id-store, id-platform-html, and id-web, plus final determinism, lint, and live WASM-in-HTML runtime remediation: enforces RFC 3629 UTF-8 validation and C1 CSI filtering in stdio_host.zig, splits default_home modules, fixes #176 alias overwrite, caps shared cumulative parser and sheets recursion depth, bounds evaluation ops with failed-depth memoization and lazy range iteration, neutralizes duplicate-cell and NameError fan-out bombs, aligns the tic-tac-toe determinism fixture hash with tracked tic-tac-toe.wasm, resolves clippy/doc warnings in id-store, id-web, and id-cli, serves allowlisted /static/roc-web-wasm/{embed,runtime,renderer}.mjs and styles.css in id-web and id-platform-html, adds data-app/data-mode/wasm-url/data-wasm attribute parity to <roc-wasm-app>, and hides .archive.N entries from /api/files/list.",
-      "labels": [
-        "area/id",
-        "area/web",
-        "security",
-        "bug"
-      ],
-      "dependencies": [
-        "PR-19",
-        "PR-20",
-        "PR-21"
-      ],
+      "labels": ["area/id", "area/web", "security", "bug"],
+      "dependencies": ["PR-19", "PR-20", "PR-21"],
       "issues": {
         "fixes": [],
-        "refs": [
-          176,
-          14861
-        ]
+        "refs": [176, 14861]
       },
       "verification_commands": [
         "bash pkgs/id/examples/roc-stdio/test/smoke.sh",
@@ -1065,20 +805,11 @@
       "patch_end": 37,
       "title": "docs(repo): update authoritative PR_SERIES_MANIFEST for full 37-commit series",
       "description": "Publishes the final authoritative PR_SERIES_MANIFEST.json and PR_SERIES_MANIFEST.md mapping all 37 commits on feat/id-multiplatform-suite into 23 contiguous, DAG-ordered PRs synchronized 1:1 with the Google Drive antigravity-patches archive, including Feature #30 (#11967 Bedside & Away) out-of-scope triage.",
-      "labels": [
-        "documentation",
-        "release/pr-series"
-      ],
-      "dependencies": [
-        "PR-15",
-        "PR-17",
-        "PR-22"
-      ],
+      "labels": ["documentation", "release/pr-series"],
+      "dependencies": ["PR-15", "PR-17", "PR-22"],
       "issues": {
         "fixes": [],
-        "refs": [
-          11967
-        ]
+        "refs": [11967]
       },
       "verification_commands": [
         "node pkgs/id/tests/e2e_multiplatform/bin/run-e2e.mjs --suite pipeline --target-repo . --fleet-repo ../fleet --base-ref main --head-ref feat/id-multiplatform-suite --drive-mode live"

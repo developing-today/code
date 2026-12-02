@@ -21,7 +21,7 @@ operation="deploy"
 rollback=""
 if (($# == 0)); then
   :
-elif [[ "${1-}" == "--deploy-version" ]]; then
+elif [[ ${1-} == "--deploy-version" ]]; then
   if (($# != 2)); then
     echo "d1-gateway deploy: unexpected argument: ${3:-missing rollback version}" >&2
     usage
@@ -29,7 +29,7 @@ elif [[ "${1-}" == "--deploy-version" ]]; then
   fi
   rollback="$2"
   uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-  if [[ ! "$rollback" =~ $uuid_re ]]; then
+  if [[ ! $rollback =~ $uuid_re ]]; then
     echo "d1-gateway deploy: --deploy-version needs a full version UUID" >&2
     usage
     exit 2
@@ -49,7 +49,7 @@ worker="d1-gateway"
 version_url="https://d1-gateway.developing-today.workers.dev/version"
 health_url="https://d1-gateway.developing-today.workers.dev/health"
 sha="${GITHUB_SHA:-$(git -C "$repo_root" rev-parse HEAD)}"
-if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+if [[ ! $sha =~ ^[0-9a-fA-F]{40}$ ]]; then
   echo "d1-gateway deploy: GITHUB_SHA must be a full commit SHA" >&2
   exit 2
 fi
@@ -68,16 +68,16 @@ deployment_list="$("$wrangler_bin" deployments list 2>/dev/null)" || {
   echo "d1-gateway deploy: cannot read the current deployment; refusing to deploy" >&2
   exit 1
 }
-previous="$(printf '%s\n' "$deployment_list" \
-  | grep -oE "$version_pattern" \
-  | head -n 1 || true)"
+previous="$(printf '%s\n' "$deployment_list" |
+  grep -oE "$version_pattern" |
+  head -n 1 || true)"
 
-if [[ "$operation" == "rollback" ]]; then
-  if [[ -z "$previous" ]]; then
+if [[ $operation == "rollback" ]]; then
+  if [[ -z $previous ]]; then
     echo "d1-gateway deploy: cannot roll back because no current version is readable" >&2
     exit 1
   fi
-  if [[ "$rollback" == "$previous" ]]; then
+  if [[ $rollback == "$previous" ]]; then
     echo "d1-gateway already serves version $rollback"
     exit 0
   fi
@@ -92,10 +92,13 @@ if [[ "$operation" == "rollback" ]]; then
       --header "Cloudflare-Workers-Version-Overrides: ${worker}=\"${rollback}\"" \
       "$health_url" 2>/dev/null || true)"
     got="$(printf '%s' "$body" | jq -r '.version // empty' 2>/dev/null || true)"
-    if [[ "$got" == "$rollback" ]]; then healthy=true; break; fi
+    if [[ $got == "$rollback" ]]; then
+      healthy=true
+      break
+    fi
     sleep 5
   done
-  if [[ "$healthy" != true ]]; then
+  if [[ $healthy != true ]]; then
     "$wrangler_bin" versions deploy "${previous}@100" --yes \
       --message "restore d1-gateway previous version after rollback gate failure" || true
     echo "d1-gateway deploy: rollback candidate did not report its version id; previous version restored" >&2
@@ -111,21 +114,24 @@ if [[ "$operation" == "rollback" ]]; then
   for _ in $(seq 1 20); do
     body="$("$curl_bin" -fsS --max-time 10 "$health_url" 2>/dev/null || true)"
     got="$(printf '%s' "$body" | jq -r '.version // empty' 2>/dev/null || true)"
-    if [[ "$got" == "$rollback" ]]; then healthy=true; break; fi
+    if [[ $got == "$rollback" ]]; then
+      healthy=true
+      break
+    fi
     sleep 5
   done
-  if [[ "$healthy" != true ]]; then
+  if [[ $healthy != true ]]; then
     "$wrangler_bin" versions deploy "${previous}@100" --yes \
       --message "restore d1-gateway previous version after rollback verification failure" || true
     echo "d1-gateway deploy: rollback version failed its health check; previous version restored" >&2
     exit 1
   fi
-  echo "version_id=$rollback" >> "$output_file"
+  echo "version_id=$rollback" >>"$output_file"
   echo "d1-gateway rolled back to version $rollback"
   exit 0
 fi
 
-if [[ -n "$previous" ]]; then
+if [[ -n $previous ]]; then
   bash "$repo_root/.github/scripts/cf-worker-version-release.sh" \
     --worker "$worker" \
     --commit "$sha" \
@@ -142,7 +148,7 @@ bootstrap_output="$("$wrangler_bin" deploy --var "VERSION:$sha" --message "boots
   exit 1
 }
 version_id="$(printf '%s\n' "$bootstrap_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
-if [[ -z "$version_id" ]]; then
+if [[ -z $version_id ]]; then
   echo "d1-gateway deploy: bootstrap produced no version id" >&2
   exit 1
 fi
@@ -150,13 +156,16 @@ healthy=false
 for _ in $(seq 1 20); do
   body="$("$curl_bin" -fsS --max-time 10 "$version_url" 2>/dev/null || true)"
   got="$(printf '%s' "$body" | jq -r '.version // empty' 2>/dev/null || true)"
-  if [[ "$got" == "$sha" ]]; then healthy=true; break; fi
+  if [[ $got == "$sha" ]]; then
+    healthy=true
+    break
+  fi
   sleep 5
 done
-if [[ "$healthy" != true ]]; then
+if [[ $healthy != true ]]; then
   echo "d1-gateway deploy: first-version health check did not report $sha" >&2
   exit 1
 fi
-echo "version_id=$version_id" >> "$output_file"
-echo "deployed_commit=$sha" >> "$output_file"
+echo "version_id=$version_id" >>"$output_file"
+echo "deployed_commit=$sha" >>"$output_file"
 echo "d1-gateway bootstrapped and reports exact commit $sha"

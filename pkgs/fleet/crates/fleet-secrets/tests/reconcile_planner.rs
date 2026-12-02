@@ -139,11 +139,17 @@ fn null_empty_absent_are_distinct_states() {
         FieldDecision::TakeLocal
     );
     // base null, local empty, remote absent → divergent.
-    assert!(decide_field(
-        &spec(false),
-        &input(null, Observation::Known(FieldValue::Empty), Observation::Absent)
-    )
-    .is_conflict());
+    assert!(
+        decide_field(
+            &spec(false),
+            &input(
+                null,
+                Observation::Known(FieldValue::Empty),
+                Observation::Absent
+            )
+        )
+        .is_conflict()
+    );
 }
 
 /// Unseen is not evidence: inaccessible/unknown/unsupported
@@ -233,9 +239,8 @@ fn reference_decision(
     l: &Observation<FieldValue>,
     r: &Observation<FieldValue>,
 ) -> FieldDecision {
-    let evidence = |o: &Observation<FieldValue>| {
-        matches!(o, Observation::Known(_) | Observation::Absent)
-    };
+    let evidence =
+        |o: &Observation<FieldValue>| matches!(o, Observation::Known(_) | Observation::Absent);
     if l == r && evidence(l) {
         return FieldDecision::Agree;
     }

@@ -52,71 +52,93 @@ seen_delay=false
 
 while (($#)); do
   option="$1"
-  if [[ "$option" == *=* ]]; then
+  if [[ $option == *=* ]]; then
     usage_error "--opt=value is not supported: $option"
   fi
   case "$option" in
-    --worker|--commit|--health-url|--wrangler-bin|--curl-bin|--github-output|--secrets-file|--version-checker|--attempts|--delay-seconds)
-      if (($# < 2)); then
-        usage_error "missing value for $option"
-      fi
-      value="$2"
-      case "$option" in
-        --worker)
-          [[ "$seen_worker" == false ]] || usage_error "duplicate --worker"
-          worker="$value"; seen_worker=true ;;
-        --commit)
-          [[ "$seen_commit" == false ]] || usage_error "duplicate --commit"
-          commit="$value"; seen_commit=true ;;
-        --health-url)
-          [[ "$seen_health_url" == false ]] || usage_error "duplicate --health-url"
-          health_url="$value"; seen_health_url=true ;;
-        --wrangler-bin)
-          [[ "$seen_wrangler_bin" == false ]] || usage_error "duplicate --wrangler-bin"
-          wrangler_bin="$value"; seen_wrangler_bin=true ;;
-        --curl-bin)
-          [[ "$seen_curl_bin" == false ]] || usage_error "duplicate --curl-bin"
-          curl_bin="$value"; seen_curl_bin=true ;;
-        --github-output)
-          [[ "$seen_github_output" == false ]] || usage_error "duplicate --github-output"
-          github_output="$value"; seen_github_output=true ;;
-        --secrets-file)
-          [[ "$seen_secrets_file" == false ]] || usage_error "duplicate --secrets-file"
-          secrets_file="$value"; seen_secrets_file=true ;;
-        --version-checker)
-          [[ "$seen_version_checker" == false ]] || usage_error "duplicate --version-checker"
-          version_checker="$value"; seen_version_checker=true ;;
-        --attempts)
-          [[ "$seen_attempts" == false ]] || usage_error "duplicate --attempts"
-          attempts="$value"; seen_attempts=true ;;
-        --delay-seconds)
-          [[ "$seen_delay" == false ]] || usage_error "duplicate --delay-seconds"
-          delay_seconds="$value"; seen_delay=true ;;
-      esac
-      shift 2 ;;
-    *)
-      usage_error "unexpected argument: $option" ;;
+  --worker | --commit | --health-url | --wrangler-bin | --curl-bin | --github-output | --secrets-file | --version-checker | --attempts | --delay-seconds)
+    if (($# < 2)); then
+      usage_error "missing value for $option"
+    fi
+    value="$2"
+    case "$option" in
+    --worker)
+      [[ $seen_worker == false ]] || usage_error "duplicate --worker"
+      worker="$value"
+      seen_worker=true
+      ;;
+    --commit)
+      [[ $seen_commit == false ]] || usage_error "duplicate --commit"
+      commit="$value"
+      seen_commit=true
+      ;;
+    --health-url)
+      [[ $seen_health_url == false ]] || usage_error "duplicate --health-url"
+      health_url="$value"
+      seen_health_url=true
+      ;;
+    --wrangler-bin)
+      [[ $seen_wrangler_bin == false ]] || usage_error "duplicate --wrangler-bin"
+      wrangler_bin="$value"
+      seen_wrangler_bin=true
+      ;;
+    --curl-bin)
+      [[ $seen_curl_bin == false ]] || usage_error "duplicate --curl-bin"
+      curl_bin="$value"
+      seen_curl_bin=true
+      ;;
+    --github-output)
+      [[ $seen_github_output == false ]] || usage_error "duplicate --github-output"
+      github_output="$value"
+      seen_github_output=true
+      ;;
+    --secrets-file)
+      [[ $seen_secrets_file == false ]] || usage_error "duplicate --secrets-file"
+      secrets_file="$value"
+      seen_secrets_file=true
+      ;;
+    --version-checker)
+      [[ $seen_version_checker == false ]] || usage_error "duplicate --version-checker"
+      version_checker="$value"
+      seen_version_checker=true
+      ;;
+    --attempts)
+      [[ $seen_attempts == false ]] || usage_error "duplicate --attempts"
+      attempts="$value"
+      seen_attempts=true
+      ;;
+    --delay-seconds)
+      [[ $seen_delay == false ]] || usage_error "duplicate --delay-seconds"
+      delay_seconds="$value"
+      seen_delay=true
+      ;;
+    esac
+    shift 2
+    ;;
+  *)
+    usage_error "unexpected argument: $option"
+    ;;
   esac
 done
 
-[[ "$seen_worker" == true ]] || usage_error "missing required --worker"
-[[ "$seen_commit" == true ]] || usage_error "missing required --commit"
-[[ "$seen_health_url" == true ]] || usage_error "missing required --health-url"
-[[ "$seen_wrangler_bin" == true ]] || usage_error "missing required --wrangler-bin"
-[[ "$seen_curl_bin" == true ]] || usage_error "missing required --curl-bin"
-[[ "$seen_github_output" == true ]] || usage_error "missing required --github-output"
-[[ "$worker" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || usage_error "invalid worker name"
-[[ "$commit" =~ ^[0-9a-fA-F]{40}$ ]] || usage_error "commit must be a full 40-character SHA"
-[[ "$health_url" =~ ^https://[^[:space:]]+$ ]] || usage_error "health URL must be an HTTPS URL without whitespace"
-[[ "$attempts" =~ ^[1-9][0-9]*$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
-[[ "$delay_seconds" =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
-[[ -x "$wrangler_bin" ]] || usage_error "wrangler binary is not executable"
-[[ -x "$curl_bin" ]] || usage_error "curl binary is not executable"
-if [[ "$seen_secrets_file" == true ]]; then
-  [[ -f "$secrets_file" && ! -L "$secrets_file" ]] || usage_error "secrets file must be a regular, non-symlink file"
+[[ $seen_worker == true ]] || usage_error "missing required --worker"
+[[ $seen_commit == true ]] || usage_error "missing required --commit"
+[[ $seen_health_url == true ]] || usage_error "missing required --health-url"
+[[ $seen_wrangler_bin == true ]] || usage_error "missing required --wrangler-bin"
+[[ $seen_curl_bin == true ]] || usage_error "missing required --curl-bin"
+[[ $seen_github_output == true ]] || usage_error "missing required --github-output"
+[[ $worker =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || usage_error "invalid worker name"
+[[ $commit =~ ^[0-9a-fA-F]{40}$ ]] || usage_error "commit must be a full 40-character SHA"
+[[ $health_url =~ ^https://[^[:space:]]+$ ]] || usage_error "health URL must be an HTTPS URL without whitespace"
+[[ $attempts =~ ^[1-9][0-9]*$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
+[[ $delay_seconds =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
+[[ -x $wrangler_bin ]] || usage_error "wrangler binary is not executable"
+[[ -x $curl_bin ]] || usage_error "curl binary is not executable"
+if [[ $seen_secrets_file == true ]]; then
+  [[ -f $secrets_file && ! -L $secrets_file ]] || usage_error "secrets file must be a regular, non-symlink file"
 fi
-if [[ "$seen_version_checker" == true ]]; then
-  [[ -f "$version_checker" && ! -L "$version_checker" ]] || usage_error "version checker must be a regular, non-symlink file"
+if [[ $seen_version_checker == true ]]; then
+  [[ -f $version_checker && ! -L $version_checker ]] || usage_error "version checker must be a regular, non-symlink file"
 fi
 
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -125,7 +147,7 @@ list_output="$("$wrangler_bin" deployments list 2>/dev/null)" || {
   exit 1
 }
 previous="$(printf '%s\n' "$list_output" | grep -oE "$version_pattern" | head -n 1 || true)"
-if [[ -z "$previous" ]]; then
+if [[ -z $previous ]]; then
   echo "$worker: no current deployment; use the explicit first-deploy bootstrap path" >&2
   exit 1
 fi
@@ -134,7 +156,7 @@ upload_args=(versions upload
   --tag "gha-${commit:0:12}"
   --message "GHA deploy $commit"
   --var "VERSION:$commit")
-if [[ "$seen_secrets_file" == true ]]; then
+if [[ $seen_secrets_file == true ]]; then
   upload_args+=(--secrets-file "$secrets_file")
 fi
 upload_output="$("$wrangler_bin" "${upload_args[@]}" 2>/dev/null)" || {
@@ -142,15 +164,15 @@ upload_output="$("$wrangler_bin" "${upload_args[@]}" 2>/dev/null)" || {
   exit 1
 }
 candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
-if [[ -z "$candidate" ]]; then
+if [[ -z $candidate ]]; then
   echo "$worker: version upload returned no version id; the serving deployment is unchanged" >&2
   exit 1
 fi
 
-if [[ "$seen_version_checker" == true ]]; then
+if [[ $seen_version_checker == true ]]; then
   version_file="$(mktemp)"
   trap 'rm -f "$version_file"' EXIT
-  if ! "$wrangler_bin" versions view "$candidate" --json > "$version_file" 2>/dev/null ||
+  if ! "$wrangler_bin" versions view "$candidate" --json >"$version_file" 2>/dev/null ||
     ! node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null; then
     echo "$worker: uploaded version is missing required runtime bindings; serving deployment is unchanged" >&2
     exit 1
@@ -183,7 +205,7 @@ reported_version() {
 healthy=false
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   observed="$(reported_version || true)"
-  if [[ "$observed" == "$commit" ]]; then
+  if [[ $observed == "$commit" ]]; then
     healthy=true
     break
   fi
@@ -191,7 +213,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     sleep "$delay_seconds"
   fi
 done
-if [[ "$healthy" != true ]]; then
+if [[ $healthy != true ]]; then
   restore_previous "candidate health gate failure"
   echo "$worker: candidate /version did not report the merge SHA; previous version remains at 100%" >&2
   exit 1
@@ -208,7 +230,7 @@ healthy=false
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   body="$("$curl_bin" -fsS --max-time 10 "$health_url" 2>/dev/null || true)"
   observed="$(printf '%s' "$body" | python3 -c 'import json,sys; value=json.load(sys.stdin); print(value.get("version", "") if isinstance(value, dict) else "")' 2>/dev/null || true)"
-  if [[ "$observed" == "$commit" ]]; then
+  if [[ $observed == "$commit" ]]; then
     healthy=true
     break
   fi
@@ -216,7 +238,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     sleep "$delay_seconds"
   fi
 done
-if [[ "$healthy" != true ]]; then
+if [[ $healthy != true ]]; then
   restore_previous "post-promotion health failure"
   echo "$worker: normal /version route did not report the merge SHA; previous version restored" >&2
   exit 1
@@ -225,5 +247,5 @@ fi
 {
   printf 'version_id=%s\n' "$candidate"
   printf 'deployed_commit=%s\n' "$commit"
-} >> "$github_output"
+} >>"$github_output"
 printf '%s: promoted version %s after exact commit health gate\n' "$worker" "$candidate"

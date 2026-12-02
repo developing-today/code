@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "896bde0160f6533a702246d22bc25e2360fba135"
+      "lastDeployedCommit": "f16383638f51bf448b9236796ba765bd27651199"
     },
     {
       "name": "voice-line",
@@ -219,9 +219,9 @@
       "does": "The webhook half of the GitHub mirrors: tells the mirrors what changed so they stay fresh.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
+      "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
       "lastDeployedCommit": "f16383638f51bf448b9236796ba765bd27651199"
     },
     {
