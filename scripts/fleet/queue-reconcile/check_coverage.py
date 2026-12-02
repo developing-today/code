@@ -1363,11 +1363,12 @@ def main(argv: list[str] | None = None) -> int:
         # never imported for triage.
         issue_by_number = {i["number"]: i for i in issues}
         standing = [
-            i
+            {**i, "title": issue_by_number.get(i["number"], i).get("title", "")}
             for i in uncovered
             if is_standing_bot_issue(issue_by_number.get(i["number"], i))
         ]
-        uncovered = [i for i in uncovered if i not in standing]
+        standing_numbers = {i["number"] for i in standing}
+        uncovered = [i for i in uncovered if i["number"] not in standing_numbers]
         pr_covered = [
             {**i, "prs": pr_coverage[i["number"]]}
             for i in broker_uncovered
