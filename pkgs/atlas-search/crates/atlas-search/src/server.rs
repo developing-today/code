@@ -3912,6 +3912,49 @@ mod tests {
     }
 
     #[test]
+    fn result_cache_realtime_never_serves_a_stale_snapshot_entry() {
+        // Acceptance (#18628): realtime serves only a fresh entry.
+        // Service entries are snapshot-bound, so after a snapshot
+        // change a realtime submit runs rather than serves the
+        // pre-change entry (oracle = StubBackend branch-call
+        // count); on the unchanged snapshot a realtime repeat
+        // serves the fresh entry with no new execution, and the
+        // flag does not fragment the key (a plain repeat after a
+        // realtime fill serves the same entry).
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot.clone());
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "realtime on an unchanged snapshot serves the fresh entry"
+        );
+        *snapshot.lock().unwrap() = "snap-2".to_string();
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "realtime after a snapshot change must run, not serve the stale entry"
+        );
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "the realtime fill serves the next plain repeat (same cache key)"
+        );
+    }
+
+    #[test]
     fn result_cache_mbt_snapshot_rotation_never_serves_pre_rotation_entries() {
         // MBT (testing doctrine; oracle = backend call count):
         // a deterministic model drives submits, snapshot
