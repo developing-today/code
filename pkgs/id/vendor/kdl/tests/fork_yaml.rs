@@ -152,9 +152,12 @@ fn binary_tag_becomes_base64_annotation() {
     );
 }
 
+/// A YAML input and the refusal it must get.
+type Refusal = (&'static str, fn(&YamlError) -> bool);
+
 #[test]
 fn refusals() {
-    let cases: &[(&str, fn(&YamlError) -> bool)] = &[
+    let cases: &[Refusal] = &[
         // Lossy edge 1: anchors, aliases and merge keys are refused.
         ("kdl: 2\nnodes: &n []\n", |e| matches!(e, YamlError::Anchor)),
         ("kdl: 2\nx: &a 1\nnodes: []\ny: *a\n", |e| {
