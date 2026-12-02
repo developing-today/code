@@ -13,7 +13,7 @@
  * Routes:
  *   GET  /health                    (open; liveness only)
  *   GET  /version                   (open; deployed commit, #15793)
- *   POST /v1/search  {query, k?, session?} (gated) -> miss or hit envelope
+ *   POST /v1/search  {query, k?, session?, no_cache?, realtime?} (gated) -> miss or hit envelope
  *   GET  /v1/cache/inspect?query=&k= (gated) -> DO metadata readback
  *   POST /v1/cache/purge {query, k?} (gated) -> delete one cached query
  *   POST /mcp                       (gated) -> MCP endpoint (#8625; src/mcp.ts)
@@ -197,7 +197,7 @@ export default {
       if (raw === null) {
         return errorJson(413, "payload_too_large", "body is larger than the 64 KiB limit");
       }
-      let body: { query?: unknown; k?: unknown; session?: unknown };
+      let body: { query?: unknown; k?: unknown; session?: unknown; no_cache?: unknown; realtime?: unknown };
       try {
         body = JSON.parse(raw) as typeof body;
       } catch {
@@ -219,8 +219,20 @@ export default {
       if (session === null) {
         return errorJson(400, "bad_request", "session must be 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' or '-'");
       }
+      // Cache flags (#9092 A3, issue #18629; design s5.3): absent
+      // = false, present must be a boolean — a stated flag of the
+      // wrong shape is refused, never silently dropped.
+      if (body.no_cache !== undefined && typeof body.no_cache !== "boolean") {
+        return errorJson(400, "bad_request", "no_cache must be a boolean");
+      }
+      if (body.realtime !== undefined && typeof body.realtime !== "boolean") {
+        return errorJson(400, "bad_request", "realtime must be a boolean");
+      }
       const k = clampK(body.k);
-      const { status, payload } = await executeSearch(env, query, k);
+      const { status, payload } = await executeSearch(env, query, k, {
+        noCache: body.no_cache === true,
+        realtime: body.realtime === true,
+      });
       if (status === 200 && session !== undefined) {
         // Search history (#9140 slice 3) is best effort: it never changes
         // or fails the answer.
