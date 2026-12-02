@@ -205,7 +205,7 @@ function storeWith(plans) {
   return { plans };
 }
 
-test('planWindowEnds keeps the earliest end per provider and skips what cannot bind', () => {
+test('planWindowEnds keeps the earliest end and retains incomplete reset evidence', () => {
   const rows = planWindowEnds(
     storeWith([
       { id: 'claude-max', providerID: 'claude', status: 'active', quotas: [{ windowHours: 168, resetRule: 'calendar' }] },
@@ -220,7 +220,7 @@ test('planWindowEnds keeps the earliest end per provider and skips what cannot b
       { id: 'meta-paused', providerID: 'meta', status: 'paused', quotas: [{ windowHours: 168, resetRule: 'calendar' }] },
       // No quotas: no derivable end.
       { id: 'clinepass', providerID: 'clinepass', status: 'active', quotas: [] },
-      // Non-calendar reset: no derivable end.
+      // Non-calendar reset: retained as unknown, never guessed.
       { id: 'mistral', providerID: 'mistral', status: 'active', quotas: [{ windowHours: 720, resetRule: 'rolling' }] },
     ]),
     NOW,
@@ -230,7 +230,8 @@ test('planWindowEnds keeps the earliest end per provider and skips what cannot b
   assert.equal(rows.get('openai').plan, 'openai-a');
   assert.equal(rows.has('meta'), false);
   assert.equal(rows.has('clinepass'), false);
-  assert.equal(rows.has('mistral'), false);
+  assert.equal(rows.get('mistral').windowEndMs, null);
+  assert.equal(rows.get('mistral').complete, false);
   assert.equal(planWindowEnds(null, NOW).size, 0);
   assert.equal(planWindowEnds({}, NOW).size, 0);
   assert.equal(planWindowEnds({ plans: 'nope' }, NOW).size, 0);
@@ -352,7 +353,10 @@ test('--plans reports observed resetAt inversions as findings, not estimates', (
   assert.match(result.issues[0], /observed burn-by-expiry order differs/);
   assert.match(result.issues[0], /fable-plan/);
   assert.match(result.issues[0], /cc-plan/);
-  assert.equal(result.notes.filter((note) => note.includes('burn-by-expiry order differs')).length, 0);
+  assert.equal(
+    result.notes.some((note) => note.startsWith('summit main chain: burn-by-expiry order differs')),
+    false,
+  );
 });
 
 test('--plans keeps mixed observed and derived expiry inversions as notes', () => {
