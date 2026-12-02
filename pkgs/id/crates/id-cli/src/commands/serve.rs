@@ -486,6 +486,11 @@ pub struct ServeOptions {
     pub gallery_dir: Option<std::path::PathBuf>,
     /// Accept registry publishes from any peer over Iroh.
     pub gallery_accept_publish: bool,
+    /// Registry list files or directories served read-only under
+    /// `/api/registry` with `--web` (#18467), in attribution order.
+    pub registry_lists: Vec<std::path::PathBuf>,
+    /// When not empty, the only registry keys whose lists are served.
+    pub registry_keys: Vec<String>,
     /// Host a multiplayer world (durable unless `ephemeral`).
     pub world: bool,
     /// Admin secret required to mint world guest capabilities.
@@ -916,6 +921,8 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         web_cookie_secure,
         gallery_dir,
         gallery_accept_publish,
+        registry_lists,
+        registry_keys,
         world,
         world_admin_token,
         world_module,
@@ -1630,6 +1637,23 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         }
         None => None,
     };
+    // #18467: the operator's registry list copies, verified as a client
+    // verifies them. A list that does not verify stops the start rather
+    // than being served or skipped.
+    #[cfg(not(feature = "web"))]
+    let _ = (registry_lists, registry_keys);
+    #[cfg(feature = "web")]
+    let registry_lists = if registry_lists.is_empty() {
+        Vec::new()
+    } else {
+        let lists = crate::commands::registry::load_lists(&registry_lists, &registry_keys)
+            .map_err(|error| anyhow::anyhow!("load the --registry-list lists: {error:#}"))?;
+        info!(
+            "registry: serving {} verified lists read-only under /api/registry",
+            lists.len()
+        );
+        lists
+    };
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
         .accept(BLOBS_ALPN, blobs)
@@ -2073,6 +2097,9 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 minter
             };
             let gallery = gallery.clone();
+            let registry = (!registry_lists.is_empty()).then(|| {
+                Arc::new(id_web::registry::RegistryService::new(registry_lists.clone()))
+            });
             let (web_routers, surface) = id_web::web_routers_with_surface(
                 store_handle.clone(),
                 Some(peer_discovery.clone()),
@@ -2090,6 +2117,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 Some(endpoint.clone()),
                 Some(std::sync::Arc::clone(&transport_ad_minter)),
                 gallery,
+                registry,
                 Some(run_apps),
             )
             .await?;

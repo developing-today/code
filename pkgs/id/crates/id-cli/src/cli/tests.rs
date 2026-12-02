@@ -2368,6 +2368,37 @@ fn test_cli_parse_gallery_dir_and_publish() {
 }
 
 #[test]
+fn test_cli_parse_serve_registry_lists() {
+    match Cli::parse_from([
+        "id",
+        "serve",
+        "--web",
+        "--registry-list",
+        "/lists",
+        "--registry-list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.registry_lists.len(), 2);
+            assert_eq!(args.registry_keys, ["ab"]);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--registry-list", "/lists"]).is_err(),
+        "the registry endpoint is a web surface"
+    );
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--web", "--registry-key", "ab"]).is_err(),
+        "a registry key needs a list to filter"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_boot_window() {
     let cli = Cli::parse_from([
         "id",

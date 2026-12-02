@@ -1062,6 +1062,7 @@ pub async fn web_routers(
         None,
         None,
         None,
+        None,
     )
     .await?;
     Ok(routers)
@@ -1149,6 +1150,7 @@ pub async fn web_routers_with_surface(
     transfer_endpoint: Option<iroh::endpoint::Endpoint>,
     transport_ad: Option<Arc<id_core::transport_advertisement::AdMinter>>,
     gallery: Option<gallery::SharedGallery>,
+    registry: Option<registry::SharedRegistry>,
     run_apps: Option<runs::RunApps>,
 ) -> anyhow::Result<(Vec<Router>, WebSurfaceFactory)> {
     let note_snapshot_path = identity_db_path.with_file_name(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
@@ -1180,6 +1182,7 @@ pub async fn web_routers_with_surface(
     state.set_transfer_endpoint(transfer_endpoint);
     state.set_transport_ad(transport_ad);
     state.set_gallery(gallery);
+    state.set_registry(registry);
     if let Some(apps) = run_apps {
         state.set_run_apps(apps);
     }
