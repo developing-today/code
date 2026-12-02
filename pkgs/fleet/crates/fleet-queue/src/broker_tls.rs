@@ -59,7 +59,7 @@ mod server {
     use rustls::ServerConfig;
     use rustls::StreamOwned;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
-    use rustls::server::ServerConnection;
+    use rustls::server::{ServerConnection, WebPkiClientVerifier};
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     use std::net::TcpStream;
