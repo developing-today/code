@@ -19,7 +19,7 @@ jobs:
   metered-provider-guard:
     name: "basic: OpenCode metered-provider guard"
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7.1.0
@@ -50,3 +50,9 @@ jobs:
         run: node --test bin/check-pool-ordering.test.mjs
       - name: Check canonical pool ordering
         run: node bin/check-pool-ordering.mjs .opencode/opencode.jsonc
+      # The profile uses the pinned v2 SDK and an isolated config directory;
+      # the v1 plugin mirror is checked separately by the mcpx workflow.
+      - name: Install the pinned OpenCode v2 CLI and plugin SDK
+        run: npm ci --prefix .opencode --no-audit --no-fund
+      - name: Load the mcpx adapter with OpenCode v2
+        run: node --test .opencode/scripts/mcpx-v2-cli.test.mjs
