@@ -55,20 +55,40 @@ class PmAggregatorTargetTests(unittest.TestCase):
         environment_start = self.pm_stack.index("Environment = [", unit_start)
         environment_end = self.pm_stack.index("];", environment_start)
         unit_block = self.pm_stack[environment_start:environment_end]
-        unit_keys = {
-            key
-            for key, _ in re.findall(r'"([A-Z][A-Z0-9_]*)=([^"\\]*)"', unit_block)
-        }
+        unit_environment = dict(
+            re.findall(r'"([A-Z][A-Z0-9_]*)=([^"\\]*)"', unit_block)
+        )
 
         target = self.target()
         target_environment = re.search(r"environment = \{(.*?)\n    \};", target, re.S)
         self.assertIsNotNone(target_environment, "deploy target has no environment map")
-        target_keys = set(
-            re.findall(r"^\s*([A-Z][A-Z0-9_]*)\s*=", target_environment.group(1), re.M)
+        target_values = dict(
+            re.findall(
+                r'^\s*([A-Z][A-Z0-9_]*)\s*=\s*"([^\"]*)"',
+                target_environment.group(1),
+                re.M,
+            )
         )
 
-        missing = sorted(unit_keys - target_keys)
+        missing = sorted(unit_environment.keys() - target_values.keys())
         self.assertFalse(missing, f"deploy target drops active unit environment keys: {missing}")
+
+        # Normalize the unit module's local Nix bindings and its default
+        # projector port before comparing source and target values.
+        replacements = {
+            "${home}": "/home/user",
+            "${aggState}": "/home/user/.local/state/pm-aggregator",
+            "${projState}": "/home/user/.local/state/pm-projector",
+            "${toString cfg.projectorPort}": "7801",
+        }
+        mismatched = {}
+        for key, value in unit_environment.items():
+            expected = value
+            for source, replacement in replacements.items():
+                expected = expected.replace(source, replacement)
+            if target_values[key] != expected:
+                mismatched[key] = {"unit": expected, "deploy": target_values[key]}
+        self.assertEqual(mismatched, {}, f"deploy target changes active unit values: {mismatched}")
 
 
 if __name__ == "__main__":
