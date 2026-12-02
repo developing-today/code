@@ -434,10 +434,10 @@
   # ~/.local/state/pm-projector (mode 600, rendered from the pm-stack
   # SOPS file; credentials carried BY NAME there) and the tunnel token
   # file rendered by the pm-kaneo deploy flow. These definitions are
-  # registration only - the activation cutover is the bundled slice
-  # Drew ruled on 2026-11-22, and it must port the module's full
-  # Environment/EnvironmentFile set before any of these targets is
-  # activated through the deploy CLI.
+  # registration only. The pm-aggregator target now declares its
+  # machine-local working directory and EnvironmentFile paths, but its
+  # remaining Environment parity and the Home Manager unit-ownership
+  # handoff still precede activation through the deploy CLI.
   pm-aggregator = {
     package = pmAggregator;
     entryPoint = "bin/pm-aggregator";
@@ -449,9 +449,14 @@
       # reader at the bundled copy the same way.
       PM_KANEO_PROJECTS_FILE = "${pmAggregator}/libexec/pm-aggregator/kaneo-projects.json";
     };
-    # Credentials arrive via the state .env (the unit's
-    # EnvironmentFile) and the BWS token file the app reads itself -
-    # no broker-resolved secret names, the laptop-agent shape.
+    workingDirectory = "/home/user/.local/state/pm-aggregator";
+    environmentFiles = [
+      "/home/user/.local/state/pm-aggregator/.env"
+      "-/home/user/.local/state/opencode/mistral-api-key.env"
+    ];
+    # File contents stay on the laptop; the generation carries only
+    # their paths. The BWS token is read by the app from its existing
+    # local token file, not copied into this registry.
     secrets = [ ];
     user = "user";
     ports = [

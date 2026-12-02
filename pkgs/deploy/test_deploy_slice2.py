@@ -114,6 +114,23 @@ class RenderTests(unittest.TestCase):
                     f"expected {field} validation error, got {errors!r}",
                 )
 
+    def test_unit_location_fields_are_systemd_only(self):
+        # Oracle: launchd and Cloudflare renderers cannot silently ignore
+        # systemd-only working-directory or EnvironmentFile settings.
+        defn = dict(
+            DEFN,
+            **{
+                "class": "launchd",
+                "workingDirectory": "/home/user/state",
+                "environmentFiles": ["/home/user/state/.env"],
+            },
+        )
+        errors = deploy.validate({"svc": defn})
+        self.assertTrue(
+            any("require a systemd or sandbox class" in error for error in errors),
+            errors,
+        )
+
     def test_unit_points_at_profile_current_link(self):
         unit = deploy.render_unit("svc", DEFN, base=BASE)
         self.assertIn(
