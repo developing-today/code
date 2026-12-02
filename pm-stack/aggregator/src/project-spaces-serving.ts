@@ -105,15 +105,23 @@ export function renderTimeline(view: TimelineView): string {
         .map((month) => {
           const weeks = month.weeks
             .map((week) => {
+              const weeklyReports = week.reportBlocks
+                .map((report) => `<li><strong>Weekly report</strong><ul>${report.blocks
+                  .map((block) => `<li>${esc(block.text)}</li>`)
+                  .join("")}</ul></li>`)
+                .join("");
               const days = week.days
                 .map((day) => {
                   const bits = [`${day.recordIds.length} record(s)`];
                   if (day.designMilestones.length > 0) bits.push(`${day.designMilestones.length} design milestone(s)`);
                   if (day.specialReports.length > 0) bits.push(`${day.specialReports.length} special report(s)`);
-                  return `<li>${esc(day.day)}: ${esc(bits.join(", "))}</li>`;
+                  const reportBlocks = day.reportBlocks
+                    .map((report) => `<ul>${report.blocks.map((block) => `<li>${esc(block.text)}</li>`).join("")}</ul>`)
+                    .join("");
+                  return `<li><strong>${esc(day.day)}</strong>: ${esc(bits.join(", "))}${reportBlocks}</li>`;
                 })
                 .join("");
-              return `<details><summary>Week of ${esc(week.week)}</summary><ul>${days}</ul></details>`;
+              return `<details><summary>Week of ${esc(week.week)}</summary>${weeklyReports ? `<ul>${weeklyReports}</ul>` : ""}<ul>${days}</ul></details>`;
             })
             .join("");
           return `<details><summary>Month ${esc(month.month)}</summary>${weeks || "<p>No day-level records.</p>"}</details>`;
