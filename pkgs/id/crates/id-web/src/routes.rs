@@ -1338,7 +1338,7 @@ async fn talk_threads_page_handler(
     State(state): State<AppState>,
     Query(query): Query<TalkThreadsPageQuery>,
 ) -> Response {
-    let raw = query.group.as_deref().map(str::trim).unwrap_or("");
+    let raw = query.group.as_deref().map_or("", str::trim);
     let mut content = format!(
         "<h1>Threads</h1>\
          <p>Thread resolutions and change proposals in a conversation group, as this node \
@@ -1365,10 +1365,9 @@ async fn talk_threads_page_handler(
             }
             Err((code, error)) => {
                 status = code;
-                content.push_str(&format!(
-                    "<p class=\"error\">{}</p>",
-                    super::templates::html_escape(&error)
-                ));
+                content.push_str("<p class=\"error\">");
+                content.push_str(&super::templates::html_escape(&error));
+                content.push_str("</p>");
             }
         }
     }
