@@ -42,6 +42,7 @@ jobs:
             opencode-mirror
           permission-contents: write
           permission-workflows: write
+          permission-actions: write
 
       - name: Create ephemeral backup root
         id: root

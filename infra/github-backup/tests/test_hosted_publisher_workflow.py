@@ -70,6 +70,7 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         self.assertIn("owner: developing-today", workflow)
         self.assertIn("permission-contents: write", workflow)
         self.assertIn("permission-workflows: write", workflow)
+        self.assertIn("permission-actions: write", workflow)
         for repo in (
             "code-mirror",
             "fleet-mirror",
