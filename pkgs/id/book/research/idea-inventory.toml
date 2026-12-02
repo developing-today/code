@@ -6031,8 +6031,9 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
 depends_on = "#5811 HTTPS fallback design; world_session SessionIo"
 unblocks = "asymmetric routing (#13929); HTTP push door; long-poll; store-and-forward carriers; mobile resume"
 
@@ -6044,8 +6045,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
 depends_on = "IDEA-0458"
 unblocks = "REST-only agents; restrictive-network clients"
 
@@ -6070,8 +6072,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18622]
 depends_on = "—"
 unblocks = "generated agent clients; route conformance checks"
 
@@ -6083,8 +6086,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18620]
 depends_on = "—"
 unblocks = "long-lived agent sessions"
 
@@ -6096,8 +6100,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
 depends_on = "IDEA-0458"
 unblocks = "contract-level proof that HTTP is a full carrier"
 
@@ -6109,8 +6114,9 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18621]
 depends_on = "Track D specialization declarations"
 unblocks = "one world, one authority and one history on every platform"
 
@@ -6122,8 +6128,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18621]
 depends_on = "#13929 adapter levels"
 unblocks = "per-world transport policy"
 
@@ -6135,8 +6142,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18619]
 depends_on = "—"
 unblocks = "measured latency budgets per transport class"
 

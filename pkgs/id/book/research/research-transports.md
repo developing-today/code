@@ -162,13 +162,13 @@ Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0458 to IDEA-04
 
 ## Candidate issues
 
-Checked against open issues on 2026-12-02. #5811 (closed) designed the HTTPS fallback; [#5674](https://github.com/developing-today/code/issues/5674) and [#13929](https://github.com/developing-today/code/issues/13929) remain the umbrella designs, so these are filed as implementation children rather than new designs.
+Checked against open issues on 2026-12-02. #5811 (closed) designed the HTTPS fallback; [#5674](https://github.com/developing-today/code/issues/5674) and [#13929](https://github.com/developing-today/code/issues/13929) remain the umbrella designs, so these were filed as implementation issues rather than new designs.
 
-1. **The HTTPS fallback holds no session and its SSE stream is empty** (IDEA-0458, IDEA-0459, IDEA-0463). Includes the inferred 64-frame stall, which the first test should confirm or rule out.
-2. **Transport adapters for the world benchmark harness** (IDEA-0466).
-3. **Keepalive pings on the world WebSocket** (IDEA-0462).
-4. **The protocol listeners bypass the world session** (IDEA-0464, IDEA-0465), which needs Track D's specialization declarations before it can be closed by declaration rather than code.
-5. **An OpenAPI description for the world HTTP routes** (IDEA-0461), which also settles the inconsistent admin-secret header.
+1. [#18618](https://github.com/developing-today/code/issues/18618): **the HTTPS fallback holds no session and its SSE stream is empty** (IDEA-0458, IDEA-0459, IDEA-0463). Includes the inferred 64-frame stall, which the first test should confirm or rule out.
+2. [#18619](https://github.com/developing-today/code/issues/18619): **transport adapters for the world benchmark harness** (IDEA-0466).
+3. [#18620](https://github.com/developing-today/code/issues/18620): **keepalive pings on the world WebSocket** (IDEA-0462).
+4. [#18621](https://github.com/developing-today/code/issues/18621): **the protocol listeners bypass the world session** (IDEA-0464, IDEA-0465), which needs Track D's specialization declarations before it can be closed by declaration rather than code.
+5. [#18622](https://github.com/developing-today/code/issues/18622): **an OpenAPI description for the world HTTP routes** (IDEA-0461), which also settles the inconsistent admin-secret header.
 6. GraphQL (IDEA-0467) stays an inventory entry until Track C reports, so it does not start a third query surface by accident.
 
 The book's reference chapters also disagreed with the code; this pass corrected them: [The web UI](../reference/web-ui.md) now says the fallback's SSE stream is not implemented, and [WebSocket protocols](../reference/websockets.md) lists all five sockets.
