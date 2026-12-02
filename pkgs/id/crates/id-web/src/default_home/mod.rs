@@ -57,7 +57,6 @@ pub const VALID_DEFAULT_VIEWS: &[&str] = &["explore_graph", "stream", "discover"
 
 const STREAM_BROADCAST_CAPACITY: usize = 64;
 const D5_DRAWN_VERBS: &[&str] = &["reply", "quote", "embed", "mention", "attach", "nest"];
-const DEFAULT_SSH_FP: &str = "SHA256:fixed-fixture-fp";
 const MAX_CLIENT_SESSION_NUM: u64 = 1_000_000_000;
 
 fn parse_prefixed_u64(id: &str, prefix: &str) -> Option<u64> {
@@ -94,12 +93,13 @@ pub struct DefaultHomeState {
     revoked_caps: RwLock<BTreeSet<String>>,
     recommendation_edges: RwLock<Vec<RecommendationEdge>>,
     next_reco_version: AtomicU64,
-    ssh_expected_fp: RwLock<String>,
+    ssh_expected_fp: RwLock<Option<String>>,
     ssh_expected_fp_explicit: bool,
     scoped_fs_root: Option<PathBuf>,
     native_apps: RwLock<Option<Arc<dyn NativeAppExecutor>>>,
     persistence: Option<Arc<DefaultHomeStore>>,
     write_lock: tokio::sync::Mutex<()>,
+    d5_graph: RwLock<graph::D5Dataset>,
     routes_state: crate::default_home_routes::DefaultHomeRoutesState,
 }
 
@@ -217,9 +217,6 @@ impl DefaultHomeState {
             escalated: false,
         }];
 
-        let mut revoked_caps = BTreeSet::new();
-        revoked_caps.insert("cap-revoked-after-send".to_owned());
-
         DefaultHomeSnapshot {
             qotd_quotes,
             stream_entries,
@@ -229,8 +226,9 @@ impl DefaultHomeState {
             scoped_hashes: BTreeMap::new(),
             carrier_signing_key_bytes: SigningKey::generate(&mut rand::rng()).to_bytes(),
             tofu_pins: BTreeMap::new(),
-            revoked_caps,
+            revoked_caps: BTreeSet::new(),
             recommendation_edges: Vec::new(),
+            route_states: BTreeMap::new(),
             journal_seq: 0,
             journal_head_hash: [0u8; 32],
         }
@@ -247,7 +245,6 @@ impl DefaultHomeState {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty());
         let ssh_expected_fp_explicit = env_ssh_fp.is_some();
-        let ssh_expected_fp = env_ssh_fp.unwrap_or_else(|| DEFAULT_SSH_FP.to_owned());
         if let Ok(raw_pins) = std::env::var("ID_GEMINI_TOFU_PINS") {
             for entry in raw_pins.split([',', ';']) {
                 let trimmed = entry.trim();
@@ -268,6 +265,24 @@ impl DefaultHomeState {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
+        let d5_graph = snapshot
+            .route_states
+            .get(crate::default_home_routes::NS_D5_GRAPH)
+            .and_then(|bytes| match serde_json::from_slice::<graph::D5Dataset>(bytes) {
+                Ok(ds) => Some(ds),
+                Err(err) => {
+                    tracing::warn!(
+                        namespace = crate::default_home_routes::NS_D5_GRAPH,
+                        error = %err,
+                        "d5_graph snapshot schema mismatch; falling back to empty default"
+                    );
+                    None
+                }
+            })
+            .unwrap_or_default();
+        let routes_state = crate::default_home_routes::DefaultHomeRoutesState::from_persisted_map(
+            &snapshot.route_states,
+        );
 
         Self {
             qotd_quotes: RwLock::new(snapshot.qotd_quotes),
@@ -282,13 +297,14 @@ impl DefaultHomeState {
             revoked_caps: RwLock::new(snapshot.revoked_caps),
             recommendation_edges: RwLock::new(snapshot.recommendation_edges),
             next_reco_version: AtomicU64::new(next_reco_version),
-            ssh_expected_fp: RwLock::new(ssh_expected_fp),
+            ssh_expected_fp: RwLock::new(env_ssh_fp),
             ssh_expected_fp_explicit,
             scoped_fs_root,
             native_apps: RwLock::new(None),
             persistence,
             write_lock: tokio::sync::Mutex::new(()),
-            routes_state: crate::default_home_routes::DefaultHomeRoutesState::default(),
+            d5_graph: RwLock::new(d5_graph),
+            routes_state,
         }
     }
 
@@ -402,7 +418,7 @@ impl DefaultHomeState {
             .ssh_expected_fp
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        fp.clone_into(&mut guard);
+        *guard = Some(fp.to_owned());
     }
 
     /// Attach a host [`NativeAppExecutor`] backing `/native/{app}`, `/embed/{app}`,
@@ -854,6 +870,77 @@ impl DefaultHomeState {
     pub(crate) const fn routes_state(&self) -> &crate::default_home_routes::DefaultHomeRoutesState {
         &self.routes_state
     }
+
+    fn snapshot_d5_graph(&self) -> graph::D5Dataset {
+        self.d5_graph
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn upsert_d5_graph(
+        &self,
+        objects: Vec<graph::D5Object>,
+        links: Vec<graph::D5Link>,
+        replace: bool,
+    ) -> Result<(usize, usize), &'static str> {
+        let mut guard = self
+            .d5_graph
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.apply_upsert(objects, links, replace)
+    }
+
+    /// Persist a single modular route-state namespace (or `d5_graph`) atomically
+    /// into `dh_route_state_v1`, strictly serialized via `self.write_lock`.
+    ///
+    /// Callers MUST drop any `std::sync::RwLock` guard before awaiting this method.
+    #[allow(clippy::result_large_err)]
+    pub(crate) async fn persist_route_namespace(
+        &self,
+        namespace: &'static str,
+    ) -> Result<(), axum::response::Response> {
+        let Some(store) = &self.persistence else {
+            return Ok(());
+        };
+        let _guard = self.write_lock.lock().await;
+        let bytes = if namespace == crate::default_home_routes::NS_D5_GRAPH {
+            let snap = self.snapshot_d5_graph();
+            serde_json::to_vec(&snap)
+        } else {
+            self.routes_state.snapshot_namespace_bytes(namespace)
+        }
+        .map_err(|err| {
+            tracing::error!(
+                namespace,
+                error = %err,
+                "failed to serialize route state namespace"
+            );
+            crate::default_home_routes::apps_common::json_nosniff(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "ok": false, "error": "persistence_failed" }),
+            )
+        })?;
+        let store_handle = Arc::clone(store);
+        let save_res = tokio::task::spawn_blocking(move || {
+            store_handle.save_route_state(namespace, &bytes)
+        })
+        .await
+        .map_err(map_join_err);
+        let save_err = match save_res {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(err)) | Err(err) => err,
+        };
+        tracing::error!(
+            namespace,
+            error = %save_err,
+            "failed to persist route state namespace"
+        );
+        Err(crate::default_home_routes::apps_common::json_nosniff(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "ok": false, "error": "persistence_failed" }),
+        ))
+    }
 }
 
 fn map_join_err(err: tokio::task::JoinError) -> DefaultHomeStoreError {
@@ -1161,6 +1248,53 @@ mod tests {
     async fn d5_polar_graph_deterministic_and_private_focus_byte_identical() {
         let (state, _dir) = test_app_state().await;
         let router = create_router(state, WebSecurity::default());
+
+        // Fresh empty graph starts with zero pre-seeded nodes.
+        let (s_empty, _, b_empty) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/graph/frame")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"viewer":"bob","focus":"obj-root"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s_empty, StatusCode::BAD_REQUEST);
+        let empty_j: Value = serde_json::from_slice(&b_empty).unwrap();
+        assert_eq!(empty_j["error"], "focus_unavailable");
+
+        // Ingest real graph dataset via POST /api/graph/dataset.
+        let (s_ds, _, b_ds) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/graph/dataset")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "objects": [
+                            { "id": "obj-root", "kind": "note", "label": "Root Design Note", "author": "alice", "created_claim": "2026-11-01T10:00:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "obj-reply-1", "kind": "note", "label": "Peer Review Comment", "author": "bob", "created_claim": "2026-11-04T10:00:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "obj-quote-1", "kind": "note", "label": "Spec Excerpt", "author": "alice", "created_claim": "2026-11-05T10:00:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "obj-private", "kind": "note", "label": "Top Secret Private Note", "author": "alice", "created_claim": "2026-11-08T10:00:00Z", "readable_by": ["alice"] }
+                        ],
+                        "links": [
+                            { "id": "lnk-reply", "verb": "reply", "source": "obj-reply-1", "target": "obj-root", "author": "bob", "created_claim": "2026-11-04T10:01:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "lnk-quote", "verb": "quote", "source": "obj-root", "target": "obj-quote-1", "author": "alice", "created_claim": "2026-11-05T10:01:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "lnk-mention-cross", "verb": "mention", "source": "obj-reply-1", "target": "obj-quote-1", "author": "bob", "created_claim": "2026-11-06T12:00:00Z", "readable_by": ["alice", "bob"] },
+                            { "id": "lnk-priv", "verb": "mention", "source": "obj-root", "target": "obj-private", "author": "alice", "created_claim": "2026-11-08T10:01:00Z", "readable_by": ["alice"] }
+                        ]
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s_ds, StatusCode::OK);
+        let ds_j: Value = serde_json::from_slice(&b_ds).unwrap();
+        assert_eq!(ds_j["object_count"], 4);
+        assert_eq!(ds_j["link_count"], 4);
 
         let (s, _, b) = send_req(
             &router,
@@ -1517,6 +1651,7 @@ mod tests {
     #[tokio::test]
     async fn sheets_notebook_files_qr_and_protocol_security_apis_work() {
         let (state, _dir) = test_app_state().await;
+        let home = Arc::clone(&state.default_home);
         let router = create_router(state, WebSecurity::default());
 
         // Sheets DAG + cycle + sandbox refusal
@@ -1687,6 +1822,7 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::FORBIDDEN);
 
+        // Unconfigured SSH host key MUST fail closed (no hardcoded fixture fingerprint!)
         let (s, _, b) = send_req(
             &router,
             Request::builder()
@@ -1694,7 +1830,25 @@ mod tests {
                 .uri("/api/ssh-viewer/connect")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"presentedFingerprint":"SHA256:fixed-fixture-fp","requestRawPty":true,"rawPtyCapabilityGranted":false}"#,
+                    r#"{"presentedFingerprint":"SHA256:test-ssh-fp-1","requestRawPty":false}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let uncfg: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(uncfg["error"], "ssh_host_key_unconfigured");
+
+        // Once configured with a live host-key fingerprint, raw PTY still requires explicit cap.
+        home.set_default_ssh_expected_fp("SHA256:test-ssh-fp-1");
+        let (s, _, b) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/ssh-viewer/connect")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"presentedFingerprint":"SHA256:test-ssh-fp-1","requestRawPty":true,"rawPtyCapabilityGranted":false}"#,
                 ))
                 .unwrap(),
         )

@@ -21,7 +21,7 @@ use id_core::layout::{SessionDescriptor, SessionStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::graph::{D5FrameRequest, compute_d5_frame, default_d5_dataset};
+use super::graph::{D5FrameRequest, compute_d5_frame};
 use super::{
     DefaultHomeState, RecommendationEdge, StreamEntry, blake3_bytes, blake3_hex,
     escape_json_for_script, persistence_error_response, truncate_ellipsis,
@@ -58,13 +58,13 @@ pub fn normalize_default_view(raw: Option<&str>) -> &'static str {
 
 fn sanitize_doc_id(raw: Option<&str>) -> String {
     let cleaned: String = raw
-        .unwrap_or("note-17070")
+        .unwrap_or("untitled")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(128)
         .collect();
     if cleaned.is_empty() {
-        "note-17070".to_owned()
+        "untitled".to_owned()
     } else {
         cleaned
     }
@@ -97,21 +97,24 @@ pub fn render_default_home_html_with_doc(
     let safe_doc_id = sanitize_doc_id(doc_id);
     let qotd = select_daily_qotd(state, "2026-11-30", false, false);
     let stream_entries = state.snapshot_stream();
-    let d5_frame = compute_d5_frame(
-        &D5FrameRequest {
-            viewer: Some("bob".to_owned()),
-            focus: Some("obj-root".to_owned()),
-            radius: Some(2),
-            budget: Some(50),
-            verbs: None,
-            authors: None,
-            since: None,
-            until: None,
-            within: None,
-            dataset: None,
-        },
-        &default_d5_dataset(),
-    );
+    let public_d5 = state.snapshot_d5_graph().public_only();
+    let d5_frame = public_d5.first_readable_focus("anon").map(|focus_id| {
+        compute_d5_frame(
+            &D5FrameRequest {
+                viewer: Some("anon".to_owned()),
+                focus: Some(focus_id),
+                radius: Some(2),
+                budget: Some(50),
+                verbs: None,
+                authors: None,
+                since: None,
+                until: None,
+                within: None,
+                dataset: None,
+            },
+            &public_d5,
+        )
+    });
 
     let mut stream_html = String::new();
     for entry in &stream_entries {
@@ -148,7 +151,11 @@ pub fn render_default_home_html_with_doc(
 
     let mut graph_nodes_html = String::new();
     let mut graph_svg_parts = String::new();
-    if let Some(nodes) = d5_frame.get("nodes").and_then(Value::as_array) {
+    if let Some(nodes) = d5_frame
+        .as_ref()
+        .and_then(|f| f.get("nodes"))
+        .and_then(Value::as_array)
+    {
         for n in nodes {
             let id = n.get("id").and_then(Value::as_str).unwrap_or("");
             let label = n.get("label").and_then(Value::as_str).unwrap_or("");
@@ -176,6 +183,9 @@ pub fn render_default_home_html_with_doc(
                 html_escape(label),
             );
         }
+    }
+    if graph_nodes_html.is_empty() {
+        graph_nodes_html.push_str("<li class=\"empty-state\">No graph nodes yet.</li>\n");
     }
 
     let qotd_banner = qotd
@@ -631,8 +641,8 @@ window.__idWasmHost = Object.freeze({
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json =
-            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"note-17070\"".to_owned());
+        let doc_json = serde_json::to_string(&safe_doc_id)
+            .unwrap_or_else(|_err| "\"untitled\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -1303,6 +1313,13 @@ async fn api_stream_reply(
             .routes_state()
             .layout_caps
             .push_stream_reply(target_id, reply.clone());
+        if let Err(resp) = state
+            .default_home
+            .persist_route_namespace(crate::default_home_routes::NS_LAYOUT_CAPS)
+            .await
+        {
+            return resp;
+        }
         return (
             StatusCode::OK,
             Json(json!({

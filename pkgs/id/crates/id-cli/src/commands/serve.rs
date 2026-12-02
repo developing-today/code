@@ -2155,6 +2155,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 gallery,
                 registry,
                 Some(run_apps),
+                ephemeral,
             )
             .await?;
             surface.default_home().set_native_app_executor(Arc::new(

@@ -3,7 +3,7 @@
 //! checks plus the pre-flight batch writer. Extracted from
 //! `apps_knowledge` so that module stays under the production-line
 //! guard limit (#1411, #19013); every call site is an Interchange
-//! handler in `apps_knowledge`.
+//! handler in `apps_interchange`.
 
 use std::path::Path as FsPath;
 

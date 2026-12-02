@@ -16,11 +16,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaSort, MediaStream};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
 
+use super::NS_VIEWERS_MEDIA;
 use super::apps_common::{
     blake3_bytes, blake3_hex, evaluate_read_authority, hex_encode, image_magic_matches,
     json_nosniff, unix_now_ms,
@@ -30,6 +31,8 @@ const MAX_BUNDLE_MANIFEST_BYTES: usize = 1_048_576;
 const MAX_BUNDLE_ENTRIES: usize = 4096;
 const MAX_BUNDLE_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
 const BUNDLE_SIGNING_PREFIX: &[u8] = b"id-bundle/1\0manifest\0";
+const MAX_CAPTION_ID_CHARS: usize = 128;
+const MAX_CAPTION_WEBVTT_BYTES: usize = 256 * 1024;
 
 /// In-progress media stream tracked per [`AppState`].
 #[derive(Debug)]
@@ -42,8 +45,78 @@ struct MediaStreamRec {
     raw_matches_buffered: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MediaStreamSnap {
+    ceiling: u64,
+    credit: usize,
+    buffered_bytes: u64,
+    ended: bool,
+    raw_matches_buffered: bool,
+    #[serde(default)]
+    raw_b64: Option<String>,
+}
+
+impl MediaStreamRec {
+    fn to_snap(&self) -> MediaStreamSnap {
+        let raw_b64 = (!self.ended
+            && self.raw_matches_buffered
+            && !self.inner.buffered_bytes().is_empty())
+        .then(|| BASE64_STD.encode(self.inner.buffered_bytes()));
+        MediaStreamSnap {
+            ceiling: self.ceiling,
+            credit: self.credit,
+            buffered_bytes: self.buffered_bytes,
+            ended: self.ended,
+            raw_matches_buffered: self.raw_matches_buffered,
+            raw_b64,
+        }
+    }
+
+    fn from_snap(snap: &MediaStreamSnap) -> Self {
+        let decoded = snap
+            .raw_b64
+            .as_deref()
+            .and_then(|b64| BASE64_STD.decode(b64.as_bytes()).ok());
+        let chunks: Vec<&[u8]> = decoded
+            .as_deref()
+            .map(|bytes| bytes.chunks(MAX_STREAM_FRAME_BYTES).collect())
+            .unwrap_or_default();
+        let initial_credit = snap.credit.saturating_add(chunks.len());
+        let mut inner = MediaStream::new(
+            MediaSort::Video,
+            "video/webm",
+            Some(640),
+            Some(360),
+            Some(4000),
+            0,
+            initial_credit,
+        )
+        .with_ceiling(snap.ceiling);
+        let mut raw_matches_buffered = snap.raw_matches_buffered;
+        if !snap.ended && raw_matches_buffered {
+            for chunk in chunks {
+                if inner.push_frame(chunk).is_err() {
+                    raw_matches_buffered = false;
+                    break;
+                }
+            }
+        }
+        if snap.ended {
+            let _ = inner.finish_discarded("persisted");
+        }
+        Self {
+            ceiling: snap.ceiling,
+            credit: snap.credit,
+            buffered_bytes: snap.buffered_bytes,
+            ended: snap.ended,
+            inner,
+            raw_matches_buffered,
+        }
+    }
+}
+
 /// Stored store-and-forward transport envelope awaiting receipt.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TransportEnvelopeRec {
     /// Envelope identifier (`env-{n}`).
     pub id: String,
@@ -60,15 +133,36 @@ pub(crate) struct TransportEnvelopeRec {
 }
 
 /// Caption track stored in [`ViewersMediaState`] with `#5678` read authority.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CaptionTrack {
     owner: String,
+    #[serde(default)]
     object_policy: Option<Value>,
     webvtt: String,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ViewersMediaStateSnap {
+    #[serde(default)]
+    media_streams: BTreeMap<String, MediaStreamSnap>,
+    #[serde(default)]
+    next_stream_seq: u64,
+    #[serde(default)]
+    completed_artifacts: Vec<Value>,
+    #[serde(default)]
+    captions: BTreeMap<String, CaptionTrack>,
+    #[serde(default)]
+    bundle_stores: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    peer_stores: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    transport_envelopes: BTreeMap<String, TransportEnvelopeRec>,
+    #[serde(default)]
+    next_env_seq: u64,
+}
+
 /// Per-`AppState` mutable state for viewers, media streams, captions, bundles, and transport envelopes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct ViewersMediaState {
     media_streams: RwLock<BTreeMap<String, MediaStreamRec>>,
     next_stream_seq: AtomicU64,
@@ -80,36 +174,75 @@ pub(crate) struct ViewersMediaState {
     next_env_seq: AtomicU64,
 }
 
-impl Default for ViewersMediaState {
-    fn default() -> Self {
-        let mut captions = BTreeMap::new();
-        captions.insert(
-            "clip-1".to_owned(),
-            CaptionTrack {
-                owner: "alice".to_owned(),
-                object_policy: Some(json!(["alice", "bob"])),
-                webvtt: "WEBVTT\n\n\
-00:00:00.000 --> 00:00:02.000\n\
-ID Media Caption Track\n\n\
-00:00:02.000 --> 00:00:04.000\n\
-Graceful degradation when audio device is unavailable.\n"
-                    .to_owned(),
-            },
-        );
-        Self {
-            media_streams: RwLock::new(BTreeMap::new()),
-            next_stream_seq: AtomicU64::new(0),
-            completed_artifacts: RwLock::new(Vec::new()),
-            captions: RwLock::new(captions),
-            bundle_stores: RwLock::new(BTreeMap::new()),
-            peer_stores: RwLock::new(BTreeMap::new()),
-            transport_envelopes: RwLock::new(BTreeMap::new()),
-            next_env_seq: AtomicU64::new(0),
-        }
-    }
-}
-
 impl ViewersMediaState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence.
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let media_streams: BTreeMap<String, MediaStreamSnap> = self
+            .media_streams
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_snap()))
+            .collect();
+        let next_stream_seq = self.next_stream_seq.load(Ordering::Acquire);
+        let completed_artifacts = self
+            .completed_artifacts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let captions = self
+            .captions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let bundle_stores = self
+            .bundle_stores
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let peer_stores = self
+            .peer_stores
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let transport_envelopes = self
+            .transport_envelopes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let next_env_seq = self.next_env_seq.load(Ordering::Acquire);
+        serde_json::to_vec(&ViewersMediaStateSnap {
+            media_streams,
+            next_stream_seq,
+            completed_artifacts,
+            captions,
+            bundle_stores,
+            peer_stores,
+            transport_envelopes,
+            next_env_seq,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: ViewersMediaStateSnap = serde_json::from_slice(bytes)?;
+        let media_streams: BTreeMap<String, MediaStreamRec> = snap
+            .media_streams
+            .into_iter()
+            .map(|(k, v)| (k, MediaStreamRec::from_snap(&v)))
+            .collect();
+        Ok(Self {
+            media_streams: RwLock::new(media_streams),
+            next_stream_seq: AtomicU64::new(snap.next_stream_seq),
+            completed_artifacts: RwLock::new(snap.completed_artifacts),
+            captions: RwLock::new(snap.captions),
+            bundle_stores: RwLock::new(snap.bundle_stores),
+            peer_stores: RwLock::new(snap.peer_stores),
+            transport_envelopes: RwLock::new(snap.transport_envelopes),
+            next_env_seq: AtomicU64::new(snap.next_env_seq),
+        })
+    }
+
     /// Store a store-and-forward transport envelope and return its generated ID.
     pub(crate) fn store_transport_envelope(
         &self,
@@ -148,7 +281,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/media/stream/abort", post(api_media_stream_abort))
         .route("/api/media/artifacts", get(api_media_artifacts))
         .route("/api/media/upload", post(api_media_upload))
-        .route("/api/media/captions/{id}", get(api_media_captions))
+        .route(
+            "/api/media/captions/{id}",
+            get(api_media_captions).post(api_media_captions_post),
+        )
         // Binary D4 #13889 IDBUNDLE v1 (both /api/bundle/* and /api/idbundle/*)
         .route("/api/bundle/store", get(api_bundle_store))
         .route("/api/bundle/import", post(api_bundle_import))
@@ -250,20 +386,29 @@ async fn api_media_stream_open(
     )
     .with_ceiling(ceiling);
 
-    vm.media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(
-            stream_id.clone(),
-            MediaStreamRec {
-                ceiling,
-                credit,
-                buffered_bytes: 0,
-                ended: false,
-                inner,
-                raw_matches_buffered: true,
-            },
-        );
+    {
+        vm.media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                stream_id.clone(),
+                MediaStreamRec {
+                    ceiling,
+                    credit,
+                    buffered_bytes: 0,
+                    ended: false,
+                    inner,
+                    raw_matches_buffered: true,
+                },
+            );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::CREATED,
@@ -320,124 +465,134 @@ async fn api_media_stream_push(
     };
     let repeat = req.repeat.unwrap_or(1).clamp(1, 100_000);
 
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
+    let (buffered_bytes, credit) = {
+        let mut streams = vm
+            .media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
 
-    if let Some(init_bytes) = req.initial_bytes {
-        streams.entry(stream_id.clone()).or_insert_with(|| {
-            let ceiling = MAX_MEDIA_BYTES;
-            let inner = MediaStream::new(
-                MediaSort::Video,
-                "video/webm",
-                Some(640),
-                Some(360),
-                Some(4000),
-                unix_now_ms(),
-                100_000,
-            )
-            .with_ceiling(ceiling);
-            MediaStreamRec {
-                ceiling,
-                credit: 100_000,
-                buffered_bytes: init_bytes.min(ceiling),
-                ended: false,
-                inner,
-                raw_matches_buffered: false,
+        if let Some(init_bytes) = req.initial_bytes {
+            streams.entry(stream_id.clone()).or_insert_with(|| {
+                let ceiling = MAX_MEDIA_BYTES;
+                let inner = MediaStream::new(
+                    MediaSort::Video,
+                    "video/webm",
+                    Some(640),
+                    Some(360),
+                    Some(4000),
+                    unix_now_ms(),
+                    100_000,
+                )
+                .with_ceiling(ceiling);
+                MediaStreamRec {
+                    ceiling,
+                    credit: 100_000,
+                    buffered_bytes: init_bytes.min(ceiling),
+                    ended: false,
+                    inner,
+                    raw_matches_buffered: false,
+                }
+            });
+        }
+
+        let Some(stream) = streams.get_mut(&stream_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "stream_not_found" }),
+            );
+        };
+
+        if stream.ended {
+            return json_nosniff(
+                StatusCode::CONFLICT,
+                json!({
+                    "ok": false,
+                    "error": "AlreadyEnded",
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        let max_frame_u64 = u64::try_from(MAX_STREAM_FRAME_BYTES).unwrap_or(65_536);
+        if single_frame_len > max_frame_u64 {
+            return json_nosniff(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({
+                    "ok": false,
+                    "error": "FrameTooLarge",
+                    "size": single_frame_len,
+                    "max": MAX_STREAM_FRAME_BYTES,
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        let repeat_u64 = u64::try_from(repeat).unwrap_or(1);
+        let total_add = single_frame_len.saturating_mul(repeat_u64);
+        let proposed = stream.buffered_bytes.saturating_add(total_add);
+        if proposed > stream.ceiling {
+            return json_nosniff(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({
+                    "ok": false,
+                    "error": "Oversize",
+                    "named": proposed,
+                    "max": stream.ceiling,
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        if stream.credit < repeat {
+            return json_nosniff(
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({
+                    "ok": false,
+                    "error": "Backpressure",
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        if let Some(ref frame_bytes) = decoded_frame
+            && repeat == 1
+            && stream.raw_matches_buffered
+            && proposed <= 8 * 1024 * 1024
+        {
+            if stream.inner.push_frame(frame_bytes).is_err() {
+                stream.raw_matches_buffered = false;
             }
-        });
-    }
-
-    let Some(stream) = streams.get_mut(&stream_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "stream_not_found" }),
-        );
-    };
-
-    if stream.ended {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({
-                "ok": false,
-                "error": "AlreadyEnded",
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    let max_frame_u64 = u64::try_from(MAX_STREAM_FRAME_BYTES).unwrap_or(65_536);
-    if single_frame_len > max_frame_u64 {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "FrameTooLarge",
-                "size": single_frame_len,
-                "max": MAX_STREAM_FRAME_BYTES,
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    let repeat_u64 = u64::try_from(repeat).unwrap_or(1);
-    let total_add = single_frame_len.saturating_mul(repeat_u64);
-    let proposed = stream.buffered_bytes.saturating_add(total_add);
-    if proposed > stream.ceiling {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "Oversize",
-                "named": proposed,
-                "max": stream.ceiling,
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    if stream.credit < repeat {
-        return json_nosniff(
-            StatusCode::TOO_MANY_REQUESTS,
-            json!({
-                "ok": false,
-                "error": "Backpressure",
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    if let Some(ref frame_bytes) = decoded_frame
-        && repeat == 1
-        && stream.raw_matches_buffered
-        && proposed <= 8 * 1024 * 1024
-    {
-        if stream.inner.push_frame(frame_bytes).is_err() {
+        } else {
             stream.raw_matches_buffered = false;
         }
-    } else {
-        stream.raw_matches_buffered = false;
-    }
 
-    stream.buffered_bytes = proposed;
-    stream.credit = stream.credit.saturating_sub(repeat);
+        stream.buffered_bytes = proposed;
+        stream.credit = stream.credit.saturating_sub(repeat);
+        (stream.buffered_bytes, stream.credit)
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
         json!({
             "ok": true,
-            "bufferedBytes": stream.buffered_bytes,
-            "buffered_bytes": stream.buffered_bytes,
-            "credit": stream.credit,
+            "bufferedBytes": buffered_bytes,
+            "buffered_bytes": buffered_bytes,
+            "credit": credit,
         }),
     )
 }
@@ -453,42 +608,54 @@ async fn api_media_stream_finish(
     State(state): State<AppState>,
     Json(req): Json<MediaStreamIdRequest>,
 ) -> Response {
-    let vm = &state.default_home.routes_state().viewers_media;
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(stream) = streams.get_mut(&req.stream_id) else {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "AlreadyEnded" }),
-        );
+    let artifact = {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let artifact = {
+            let mut streams = vm
+                .media_streams
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(stream) = streams.get_mut(&req.stream_id) else {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "AlreadyEnded" }),
+                );
+            };
+            if stream.ended {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "AlreadyEnded" }),
+                );
+            }
+            stream.ended = true;
+            let size = stream.buffered_bytes;
+            let hash = if stream.raw_matches_buffered {
+                match stream.inner.finish_artifact() {
+                    Ok(media_ref) => media_ref.blob_hash().to_string(),
+                    Err(_err) => blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes()),
+                }
+            } else {
+                blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes())
+            };
+            json!({
+                "streamId": req.stream_id,
+                "size": size,
+                "hash": hash,
+            })
+        };
+        vm.completed_artifacts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(artifact.clone());
+        artifact
     };
-    if stream.ended {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "AlreadyEnded" }),
-        );
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
     }
-    stream.ended = true;
-    let size = stream.buffered_bytes;
-    let hash = if stream.raw_matches_buffered {
-        match stream.inner.finish_artifact() {
-            Ok(media_ref) => media_ref.blob_hash().to_string(),
-            Err(_err) => blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes()),
-        }
-    } else {
-        blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes())
-    };
-    let artifact = json!({
-        "streamId": req.stream_id,
-        "size": size,
-        "hash": hash,
-    });
-    vm.completed_artifacts
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(artifact.clone());
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "artifact": artifact }))
 }
@@ -497,21 +664,30 @@ async fn api_media_stream_abort(
     State(state): State<AppState>,
     Json(req): Json<MediaStreamIdRequest>,
 ) -> Response {
-    let vm = &state.default_home.routes_state().viewers_media;
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(stream) = streams.get_mut(&req.stream_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "stream_not_found" }),
-        );
-    };
-    let reason = req.reason.as_deref().unwrap_or("aborted");
-    let _ = stream.inner.finish_discarded(reason);
-    stream.ended = true;
-    stream.buffered_bytes = 0;
+    {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let mut streams = vm
+            .media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(stream) = streams.get_mut(&req.stream_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "stream_not_found" }),
+            );
+        };
+        let reason = req.reason.as_deref().unwrap_or("aborted");
+        let _ = stream.inner.finish_discarded(reason);
+        stream.ended = true;
+        stream.buffered_bytes = 0;
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({
@@ -595,7 +771,12 @@ async fn api_media_captions(
             json!({ "ok": false, "error": "transcript_unavailable" }),
         );
     };
-    let actor = query.viewer.as_deref().map_or("alice", str::trim);
+    let actor = query
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("anon");
     let server_deny = Value::String("deny".to_owned());
     let decision = evaluate_read_authority(
         &track.owner,
@@ -619,6 +800,84 @@ async fn api_media_captions(
         track.webvtt,
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptionsPostReq {
+    owner: Option<String>,
+    actor: Option<String>,
+    object_policy: Option<Value>,
+    webvtt: String,
+}
+
+async fn api_media_captions_post(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CaptionsPostReq>,
+) -> Response {
+    let trimmed_id = id.trim();
+    if trimmed_id.is_empty()
+        || trimmed_id.chars().count() > MAX_CAPTION_ID_CHARS
+        || trimmed_id.chars().any(char::is_control)
+    {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_caption_id" }),
+        );
+    }
+    if req.webvtt.len() > MAX_CAPTION_WEBVTT_BYTES || !req.webvtt.trim_start().starts_with("WEBVTT")
+    {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_webvtt" }),
+        );
+    }
+    let owner = req
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("alice")
+        .to_owned();
+    let object_policy = Some(
+        req.object_policy
+            .unwrap_or_else(|| Value::String("private".to_owned())),
+    );
+    {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let mut captions = vm
+            .captions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = captions.get(trimmed_id) {
+            let caller = req.actor.as_deref().unwrap_or("anon");
+            if caller != existing.owner {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "access_denied" }),
+                );
+            }
+        }
+        captions.insert(
+            trimmed_id.to_owned(),
+            CaptionTrack {
+                owner: owner.clone(),
+                object_policy,
+                webvtt: req.webvtt,
+            },
+        );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(
+        StatusCode::CREATED,
+        json!({ "ok": true, "id": trimmed_id, "owner": owner }),
+    )
 }
 
 // =============================================================================
@@ -1071,15 +1330,24 @@ async fn api_bundle_import(
     let vm = &state.default_home.routes_state().viewers_media;
     match verify_idbundle_v1(&raw) {
         Ok(verified) => {
-            let mut stores = vm
-                .bundle_stores
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let entry = stores.entry(scope).or_default();
-            for dig in &verified.imported_digests {
-                entry.insert(dig.clone());
+            let store_count = {
+                let mut stores = vm
+                    .bundle_stores
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let entry = stores.entry(scope).or_default();
+                for dig in &verified.imported_digests {
+                    entry.insert(dig.clone());
+                }
+                entry.len()
+            };
+            if let Err(resp) = state
+                .default_home
+                .persist_route_namespace(NS_VIEWERS_MEDIA)
+                .await
+            {
+                return resp;
             }
-            let store_count = entry.len();
             json_nosniff(
                 StatusCode::OK,
                 json!({
@@ -1239,15 +1507,25 @@ async fn api_idbundle_import(State(state): State<AppState>, raw: Bytes) -> Respo
     match verify_idbundle_v1(&bundle_bytes) {
         Ok(verified) => {
             let peer_total = if let Some(ref peer_id) = peer_store_id {
-                let mut stores = vm
-                    .peer_stores
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let set = stores.entry(peer_id.clone()).or_default();
-                for dig in &verified.imported_digests {
-                    set.insert(dig.clone());
+                let total = {
+                    let mut stores = vm
+                        .peer_stores
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let set = stores.entry(peer_id.clone()).or_default();
+                    for dig in &verified.imported_digests {
+                        set.insert(dig.clone());
+                    }
+                    set.len()
+                };
+                if let Err(resp) = state
+                    .default_home
+                    .persist_route_namespace(NS_VIEWERS_MEDIA)
+                    .await
+                {
+                    return resp;
                 }
-                Some(set.len())
+                Some(total)
             } else {
                 None
             };
@@ -1402,6 +1680,7 @@ async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
 
 #[derive(Debug, Deserialize)]
 struct TransportRevokeRequest {
+    #[serde(alias = "capability_ref")]
     cap_token: String,
 }
 

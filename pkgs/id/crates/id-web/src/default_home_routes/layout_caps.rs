@@ -31,11 +31,12 @@ use id_caps::world_caps::{
 use id_core::layout::{
     self, CAP_LAYOUT_SELF, IntrospectionTier, LayoutNode, Rect, ResolvedSlot, SessionStatus,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
 
+use super::NS_LAYOUT_CAPS;
 use super::apps_common::{html_nosniff, json_nosniff};
 use super::viewers_media::is_valid_wasm_app_slug;
 
@@ -171,19 +172,63 @@ pub(crate) fn app_capability_profile(app_id: &str) -> CapabilityProfile {
     profile_from_manifest(manifest.as_ref()).0
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct LayoutCapsStateSnap {
+    #[serde(default)]
+    page_presets: BTreeMap<String, String>,
+    #[serde(default)]
+    synced_drafts: BTreeMap<String, String>,
+    #[serde(default)]
+    stream_replies: BTreeMap<String, Vec<Value>>,
+}
+
 /// Per-`AppState` mutable state for workspace presets, discovered app manifests,
 /// synced drafts, and cross-app stream D3 reply backlinks.
 #[derive(Debug, Default)]
 pub(crate) struct LayoutCapsState {
     /// Active preset name per `page_id`, updated by `POST /api/layout/workspace`.
     page_presets: RwLock<BTreeMap<String, String>>,
-    /// Cached parsed `app.toml` metadata keyed by `app_id`.
+    /// Cached parsed `app.toml` metadata keyed by `app_id` (ephemeral read-through disk cache).
     manifest_cache: RwLock<BTreeMap<String, Option<DiscoveredAppManifest>>>,
     synced_drafts: RwLock<BTreeMap<String, String>>,
     stream_replies: RwLock<BTreeMap<String, Vec<Value>>>,
 }
 
 impl LayoutCapsState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence (excluding disk `manifest_cache`).
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let page_presets = self
+            .page_presets
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let synced_drafts = self
+            .synced_drafts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let stream_replies = self
+            .stream_replies
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        serde_json::to_vec(&LayoutCapsStateSnap {
+            page_presets,
+            synced_drafts,
+            stream_replies,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: LayoutCapsStateSnap = serde_json::from_slice(bytes)?;
+        Ok(Self {
+            page_presets: RwLock::new(snap.page_presets),
+            manifest_cache: RwLock::new(BTreeMap::new()),
+            synced_drafts: RwLock::new(snap.synced_drafts),
+            stream_replies: RwLock::new(snap.stream_replies),
+        })
+    }
     /// Append a D3 cross-app reply backlink targeting `target_id` without mutating
     /// the original stream item's content digest.
     pub(crate) fn push_stream_reply(&self, target_id: &str, reply: Value) {
@@ -973,10 +1018,19 @@ async fn api_layout_workspace(
         .unwrap_or("workspace");
 
     let lc = &state.default_home.routes_state().layout_caps;
-    lc.page_presets
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(page_id.to_owned(), preset_name.clone());
+    {
+        lc.page_presets
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(page_id.to_owned(), preset_name.clone());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_LAYOUT_CAPS)
+        .await
+    {
+        return resp;
+    }
 
     let live_sessions = match state.default_home.tick_active_sessions().await {
         Ok(s) => s,
@@ -1519,11 +1573,20 @@ async fn api_drafts_sync_post(
     State(state): State<AppState>,
     Json(req): Json<DraftSyncPostReq>,
 ) -> Response {
-    let lc = &state.default_home.routes_state().layout_caps;
-    lc.synced_drafts
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(req.doc_id.clone(), req.content.clone());
+    {
+        let lc = &state.default_home.routes_state().layout_caps;
+        lc.synced_drafts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(req.doc_id.clone(), req.content.clone());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_LAYOUT_CAPS)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({
@@ -1538,7 +1601,7 @@ async fn api_drafts_sync_get(
     State(state): State<AppState>,
     Query(query): Query<DraftSyncQuery>,
 ) -> Response {
-    let doc_id = query.doc_id.unwrap_or_else(|| "note-17070".to_owned());
+    let doc_id = query.doc_id.unwrap_or_else(|| "untitled".to_owned());
     let lc = &state.default_home.routes_state().layout_caps;
     let content = lc
         .synced_drafts
