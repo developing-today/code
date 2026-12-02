@@ -89,9 +89,8 @@ buildNpmPackage {
     '
   '';
 
-  # The vendored lock changed with cross-spawn 7.1.2; refresh the fixed
-  # dependency hash from the package-lock-derived build output.
-  npmDepsHash = lib.fakeHash;
+  # Refreshed after the vendored cross-spawn 7.1.2 lockfile change.
+  npmDepsHash = "sha256-D/+jHsZ4q0nQPWO1/oNBHgki5G7kRdte0Bj+yDfG5I8=";
 
   npmFlags = [
     "--ignore-scripts"
