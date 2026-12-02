@@ -5,9 +5,10 @@ name: cf-worker versions release
 # doc/2026-11-25_design_cloudflare-first-migration.md §4. The
 # github-ci Worker also has an automatic main-push workflow; both paths
 # use .github/scripts/cf-worker-version-release.sh.
-# fleet-hosted and fleet-git-rehost also run this workflow through
-# worker-scoped main-push wrappers; other shared-workflow Workers remain
-# manual until their U6 slices add scoped triggers.
+# fleet-hosted, cold-store-rehydrator, fleet-git-rehost, and
+# cf-container-hello also run this workflow through worker-scoped
+# main-push wrappers; other shared-workflow Workers remain manual until
+# their U6 slices add scoped triggers.
 #
 # Other workers already have bespoke release workflows (message-bridge,
 # voice-line, muse-agent-handoff, desktop-commander,
@@ -223,7 +224,7 @@ jobs:
               health_marker="lab-ops-hub"
               version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
             cf-container-hello)
-              dir="pkgs/cf-container-hello"; build=""
+              dir="pkgs/cf-container-hello"; build="npm test"
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker=""
               version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
@@ -291,6 +292,7 @@ jobs:
           python3 scripts/tests/test_fleet_hosted_auto_release.py
           python3 scripts/tests/test_cold_store_auto_release.py
           python3 scripts/tests/test_fleet_git_rehost_auto_release.py
+          python3 scripts/tests/test_cf_container_hello_auto_release.py
       - name: Upload, deploy, and health-gate the version
         id: deploy
         if: steps.secrets.outputs.ready == 'true'
