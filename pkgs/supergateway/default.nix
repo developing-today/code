@@ -50,7 +50,6 @@ buildNpmPackage {
     cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
     chmod +w package.json package-lock.json
-    chmod +w package.json package-lock.json
 
     ${lib.getExe nodejs} -e '
       const fs = require("fs");
