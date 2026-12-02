@@ -129,7 +129,7 @@ class VendorExceptionTests(unittest.TestCase):
     def test_exception_manifest_names_owned_read_only_vendor_probes(self):
         exceptions = census.load_vendor_exceptions(HERE.parent)
         by_name = {entry["service"]: entry for entry in exceptions}
-        self.assertEqual(set(by_name), {"claude", "codex"})
+        self.assertEqual(set(by_name), {"claude", "codex", "codebase-memory-mcp"})
         for entry in by_name.values():
             self.assertTrue(entry["owner"])
             self.assertTrue(entry["reason"])
@@ -138,6 +138,22 @@ class VendorExceptionTests(unittest.TestCase):
             self.assertIsInstance(entry["installed_probe"], list)
             self.assertEqual(entry["latest_probe"]["kind"], "npm-registry")
             self.assertTrue(entry["latest_probe"]["package"])
+
+    def test_codebase_memory_exception_reports_npm_version_lag(self):
+        fixture = {
+            "laptop": {"pinned": "system-1", "running": "system-1", "lag_s": 0},
+            "vendor_versions": {
+                "claude": {"installed": "2.1.334", "latest": "2.1.334"},
+                "codex": {"installed": "0.173.0", "latest": "0.173.0"},
+                "codebase-memory-mcp": {"installed": "0.12.0", "latest": "0.12.1"},
+            },
+        }
+        report = census.build(["laptop"], HERE.parent, fixture, NOW, WINDOW)
+        rows = {row["service"]: row for row in report["rows"]}
+        self.assertEqual(rows["codebase-memory-mcp"]["running"], "0.12.0")
+        self.assertEqual(rows["codebase-memory-mcp"]["pinned"], "0.12.1")
+        self.assertEqual(rows["codebase-memory-mcp"]["state"], "drifted")
+        self.assertIn("no forced convergence", rows["codebase-memory-mcp"]["reason"].lower())
 
     def test_laptop_census_reports_vendor_version_lag_without_forcing_convergence(self):
         fixture = {
