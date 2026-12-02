@@ -19,6 +19,7 @@ threshold) — age arithmetic against the threshold, nothing else.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,101 @@ class ConductorSilenceTests(unittest.TestCase):
             NOW,
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["evaluation"]["status"], "error")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    # --- The hosted door source (code#16851 repoint) ---
+
+    def test_door_rows_prefer_finished_at_then_started_at(self):
+        rows = [
+            {
+                "cycle_id": "hosted-20261125124500",
+                "driver": "hosted",
+                "started_at": "2026-11-25T12:44:50Z",
+                "finished_at": "2026-11-25T12:45:00Z",
+            },
+            {
+                "cycle_id": "agent-1",
+                "driver": "archer",
+                "started_at": "2026-11-25T11:00:00Z",
+                "finished_at": None,
+            },
+            {"cycle_id": "broken", "driver": "hosted"},
+            {"cycle_id": "bad-ts", "started_at": "not-a-time"},
+        ]
+        cycles = check_conductor.cycles_from_door_rows(rows)
+        self.assertEqual(
+            cycles,
+            [
+                check_conductor.parse_ts("2026-11-25T12:45:00Z"),
+                check_conductor.parse_ts("2026-11-25T11:00:00Z"),
+            ],
+        )
+
+    def test_door_rows_reject_a_non_list(self):
+        with self.assertRaises(ValueError):
+            check_conductor.cycles_from_door_rows({"cycles": []})
+
+    def test_door_fixture_silence_fires(self):
+        result = run_fixture(
+            {
+                "door_cycles": [
+                    {
+                        "cycle_id": "hosted-20261124042500",
+                        "driver": "hosted",
+                        "started_at": "2026-11-24T04:25:00Z",
+                        "finished_at": "2026-11-24T04:25:00Z",
+                    }
+                ],
+                "tracking": None,
+            }
+        )
+        self.assertEqual(result["evaluation"]["status"], "silent")
+        self.assertEqual(result["actions"][0]["action"], "file")
+
+    def test_door_fixture_fresh_cycle_stays_quiet(self):
+        result = run_fixture(
+            {
+                "door_cycles": [
+                    {
+                        "cycle_id": "hosted-20261125124500",
+                        "driver": "hosted",
+                        "started_at": "2026-11-25T12:45:00Z",
+                        "finished_at": "2026-11-25T12:45:00Z",
+                    }
+                ],
+                "tracking": None,
+            }
+        )
+        self.assertEqual(result["evaluation"]["status"], "ok")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    def run_door_cmd(self, extra_args: list[str], env: dict) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(SCRIPT), "--now", NOW] + extra_args
+        return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+    def test_door_unreachable_is_an_error_not_a_verdict(self):
+        env = dict(os.environ)
+        env["FLEET_CONDUCTOR_TOKEN"] = "test-token"
+        # Never route the loopback probe through a proxy: the refusal
+        # must come from the door address itself.
+        env["NO_PROXY"] = "127.0.0.1"
+        env["no_proxy"] = "127.0.0.1"
+        proc = self.run_door_cmd(["--door-url", "http://127.0.0.1:9"], env)
+        self.assertEqual(proc.returncode, 1)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["source"]["kind"], "door")
+        self.assertEqual(result["evaluation"]["status"], "error")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+    def test_door_missing_token_is_an_error_not_a_verdict(self):
+        env = dict(os.environ)
+        env.pop("FLEET_CONDUCTOR_TOKEN", None)
+        proc = self.run_door_cmd(
+            ["--token-file", str(HERE / "does-not-exist.token")], env
+        )
         self.assertEqual(proc.returncode, 1)
         result = json.loads(proc.stdout)
         self.assertEqual(result["evaluation"]["status"], "error")
