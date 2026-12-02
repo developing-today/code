@@ -1,5 +1,5 @@
-//! Per-function Wasm instances behind the publish/swap state machine
-//! (design #5964 §3.1 to §3.3, §4).
+//! Per-function Wasm instances behind the publish/swap state machine, and
+//! the call path into them (design #5964 §3.1 to §3.3, §4).
 //!
 //! [`FunctionHost`] is the host half of [`FunctionRegistry`]: it owns one
 //! [`WorldInstance`] per active function version and at most one per
@@ -21,11 +21,37 @@
 //!   (`plaza_restore`, §3.3). On activation the candidate instance becomes
 //!   the active one and the old instance is dropped; a failed snapshot or
 //!   restore rejects the swap, the candidate instance is dropped and the
-//!   old instance stays active with its state.
+//!   old version stays active with its state.
 //! - An old version that exports no snapshot/restore pair holds no state
 //!   the host can hand over, so the candidate keeps its fresh init. A
 //!   candidate that cannot restore a blob the old version produced is
 //!   rejected: state is never dropped silently.
+//! - [`FunctionHost::call`] resolves (user, name) to the active version's
+//!   instance and runs one call on it: the input is the guest's update
+//!   event, the output its view after the update, and the call ends with a
+//!   state snapshot that becomes the version's last good state. A pending
+//!   candidate is never called (§1.2: discovery is by the mapping).
+//! - Crash recovery (§4): a call that traps or exhausts its fuel loses its
+//!   turn, its instance is discarded and the crash is recorded
+//!   ([`FunctionHost::crashes`]). The function answers
+//!   [`CallOutcome::AwaitingRecovery`] for the rest of the tick; at the
+//!   next tick boundary the host re-instantiates the same version from its
+//!   artifact and restores its last good snapshot
+//!   ([`FunctionHost::recoveries`]). The mapping never moves on a crash:
+//!   the world and every other function continue.
+//! - The world's per-tick fuel ceiling (§4 "Hang", #5962) is enforced over
+//!   per-function budgets, not as a common pot: every call runs on its own
+//!   instance's fuel, and a call is admitted only when its whole budget
+//!   ([`FunctionHost::call_allowance`]) fits in both what remains of its
+//!   function's per-tick budget and what remains of the world's ceiling
+//!   ([`TickBudget`]). The fuel a call actually spends is charged to both.
+//!   [`FunctionHost::tick`] resets the accounting.
+//!
+//! In-flight calls (§3.2): calls are synchronous here, and both a swap and
+//! a recovery need the host mutably, so neither can happen while a call
+//! runs. A call in flight at a boundary therefore always finishes on the
+//! old instance, and the old instance is dropped only after it returned;
+//! there is no in-flight drain to build.
 //!
 //! Isolation (§4): every function version runs in its own Wasmtime store,
 //! built from the artifact's own module bytes under the host's per-function
@@ -33,30 +59,225 @@
 //! limit per guest call; no function shares a store or a fuel pool with
 //! another function.
 //!
-//! Not here, and arriving with later slices: crash recovery after a
-//! trapping call (the sandbox already poisons an instance whose call
-//! trapped; re-instantiating from the last good version
-//! and its last good snapshot is §4's next step), draining in-flight calls
-//! before the old instance is dropped (calls are synchronous here, so none
-//! are in flight at a boundary), per-function limits and the world's
-//! per-tick ceiling over them (#5962), and persistence.
+//! Not here, and arriving with later slices: the #5967 mapping integration
+//! (resolving a world's call sites through the per-user mapping into this
+//! host), per-function limits that differ between functions, and
+//! persistence of the instances, last good snapshots and logs.
 
 use std::collections::BTreeMap;
 
-use crate::sandbox::{Sandbox, SandboxLimits, WorldInstance};
+use crate::sandbox::{GuestCall, Sandbox, SandboxLimits, WorldInstance};
 use crate::world_compile::{FunctionArtifact, FunctionBinding, check_activation};
 use crate::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, PublishAccepted, RejectionReason,
     RestoreOutcome, Swap, Version,
 };
 
-/// The instances held for one (user, binding name).
+/// The participant a call's input is delivered as: a function call has no
+/// connection behind it, so every call is the host's own event.
+const CALL_PARTICIPANT: u64 = 0;
+
+/// Guest calls one [`FunctionHost::call`] makes, each under the
+/// per-guest-call fuel limit: the update, the view and the state snapshot.
+pub const GUEST_CALLS_PER_CALL: u64 = 3;
+
+/// The world's per-tick fuel budget over its functions (design #5964 §4,
+/// #5962).
+///
+/// A ceiling, not a shared pot: a call is admitted only when its whole
+/// budget fits in what remains of both its function's own per-tick budget
+/// and the world's ceiling, so one function can never spend another's
+/// budget, and a spinning function burns at most one call's budget before
+/// it is out until the next tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickBudget {
+    /// Fuel all functions together may spend in one tick.
+    pub world: u64,
+    /// Fuel any one function may spend in one tick.
+    pub per_function: u64,
+}
+
+impl TickBudget {
+    /// No per-tick limit beyond each call's own fuel budget.
+    pub const UNBOUNDED: Self = Self {
+        world: u64::MAX,
+        per_function: u64::MAX,
+    };
+}
+
+impl Default for TickBudget {
+    fn default() -> Self {
+        Self::UNBOUNDED
+    }
+}
+
+/// Which per-tick budget refused a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetScope {
+    /// The called function's own per-tick budget.
+    Function,
+    /// The world's per-tick ceiling.
+    World,
+}
+
+/// How a call crashed (design #5964 §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrashKind {
+    /// The guest trapped.
+    Trap,
+    /// The guest spent its whole per-guest-call fuel: a hang bounded by
+    /// fuel, handled like a trap.
+    FuelExhausted,
+}
+
+/// One recorded crash of an active function version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crash {
+    /// The version whose instance crashed.
+    pub version: Version,
+    /// The guest call that failed.
+    pub call: GuestCall,
+    /// Trap or fuel exhaustion.
+    pub kind: CrashKind,
+    /// The failure, as the sandbox reported it.
+    pub message: String,
+    /// Fuel the crashing call spent, all its guest calls together.
+    pub fuel: u64,
+}
+
+/// What re-instantiating a crashed version did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecoveryOutcome {
+    /// A fresh instance of the same version serves the function again.
+    Recovered {
+        /// Whether a last good snapshot was restored into it; `false`
+        /// when the version exports no snapshot/restore pair, so the fresh
+        /// instance keeps its init.
+        restored: bool,
+    },
+    /// Instantiation, init or the restore failed; the function stays
+    /// crashed and recovery runs again at the next tick boundary.
+    Failed {
+        /// The failure, as the sandbox reported it.
+        message: String,
+    },
+}
+
+/// One recovery attempt at a tick boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recovery {
+    /// The version re-instantiated.
+    pub version: Version,
+    /// What happened.
+    pub outcome: RecoveryOutcome,
+}
+
+/// What one [`FunctionHost::call`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallOutcome {
+    /// The call ran: its update is committed and its state snapshot is the
+    /// version's last good state.
+    Returned {
+        /// The version that served the call.
+        version: Version,
+        /// The function's view after the update.
+        output: Vec<u8>,
+        /// Fuel the call spent, all its guest calls together.
+        fuel: u64,
+    },
+    /// The call trapped and lost its turn; the instance was discarded and
+    /// the crash recorded.
+    Trapped {
+        /// The version that crashed.
+        version: Version,
+        /// The trap, as the sandbox reported it.
+        message: String,
+    },
+    /// The call exhausted its fuel and lost its turn; handled like a trap.
+    FuelExhausted {
+        /// The version that crashed.
+        version: Version,
+        /// The failure, as the sandbox reported it.
+        message: String,
+    },
+    /// The sandbox refused the input before the guest ran (for example an
+    /// oversized input); the instance and its state are untouched.
+    Refused {
+        /// The active version.
+        version: Version,
+        /// Why.
+        message: String,
+    },
+    /// The active version crashed earlier and waits for the next tick
+    /// boundary to be re-instantiated; nothing ran.
+    AwaitingRecovery {
+        /// The crashed version.
+        version: Version,
+    },
+    /// The call's budget does not fit in what remains of a per-tick
+    /// budget; nothing ran and nothing was charged.
+    TickBudgetExhausted {
+        /// The budget that refused it.
+        scope: BudgetScope,
+        /// The call's whole budget, [`FunctionHost::call_allowance`].
+        needed: u64,
+        /// What remained of that budget this tick.
+        remaining: u64,
+    },
+    /// (user, name) has no active version.
+    NotPublished,
+}
+
+/// What [`FunctionHost::tick`] did for one binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BindingBoundary {
+    /// The publishing user.
+    pub user: String,
+    /// The binding name.
+    pub name: String,
+    /// The binding's tick boundary.
+    pub outcome: BoundaryOutcome,
+}
+
+/// One function version the host holds: its artifact's module and seed,
+/// so it can be re-instantiated, its instance, and its last good state.
+struct Loaded {
+    version: Version,
+    module: Vec<u8>,
+    seed: u64,
+    /// `None` once a call crashed it, until a tick boundary recovers it.
+    instance: Option<WorldInstance>,
+    /// The state blob after the version's last successful call, or the
+    /// blob handed over when it activated; `None` while its fresh init is
+    /// its last good state, or when it exports no snapshot/restore pair.
+    last_good: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Loaded")
+            .field("version", &self.version)
+            .field("seed", &self.seed)
+            .field("instance", &self.instance)
+            .field("last_good", &self.last_good.as_ref().map(Vec::len))
+            .finish_non_exhaustive()
+    }
+}
+
+/// The instances and per-function records held for one (user, binding
+/// name).
 #[derive(Debug, Default)]
 struct Instances {
-    /// The active version and its instance.
-    active: Option<(Version, WorldInstance)>,
-    /// The pending candidate and its freshly initialized instance.
-    pending: Option<(Version, WorldInstance)>,
+    /// The active version.
+    active: Option<Loaded>,
+    /// The pending candidate, freshly initialized.
+    pending: Option<Loaded>,
+    /// Fuel this binding's calls spent this tick.
+    tick_fuel: u64,
+    /// Every crash, oldest first.
+    crashes: Vec<Crash>,
+    /// Every recovery attempt, oldest first.
+    recoveries: Vec<Recovery>,
 }
 
 /// Per-function instances driving a [`FunctionRegistry`] with real
@@ -64,12 +285,15 @@ struct Instances {
 #[derive(Debug)]
 pub struct FunctionHost {
     limits: SandboxLimits,
+    tick_budget: TickBudget,
+    world_tick_fuel: u64,
     registry: FunctionRegistry,
     instances: BTreeMap<String, BTreeMap<String, Instances>>,
 }
 
 impl FunctionHost {
-    /// An empty host whose function instances each run under `limits`.
+    /// An empty host whose function instances each run under `limits`,
+    /// with no per-tick limit ([`TickBudget::UNBOUNDED`]).
     ///
     /// The limits apply per instance and per guest call: every function
     /// version gets its own store, so one function's fuel and memory are
@@ -78,6 +302,8 @@ impl FunctionHost {
     pub const fn new(limits: SandboxLimits) -> Self {
         Self {
             limits,
+            tick_budget: TickBudget::UNBOUNDED,
+            world_tick_fuel: 0,
             registry: FunctionRegistry::new(),
             instances: BTreeMap::new(),
         }
@@ -89,10 +315,65 @@ impl FunctionHost {
         self.limits
     }
 
+    /// The per-tick budgets calls are admitted against.
+    #[must_use]
+    pub const fn tick_budget(&self) -> TickBudget {
+        self.tick_budget
+    }
+
+    /// Replace the per-tick budgets. Fuel already spent this tick stays
+    /// charged; the new budgets apply from the next call on.
+    pub const fn set_tick_budget(&mut self, budget: TickBudget) {
+        self.tick_budget = budget;
+    }
+
+    /// One call's whole fuel budget: [`GUEST_CALLS_PER_CALL`] guest calls,
+    /// each under the per-guest-call fuel limit. A call is admitted only
+    /// when this much fits in what remains of the per-tick budgets.
+    #[must_use]
+    pub const fn call_allowance(&self) -> u64 {
+        self.limits.fuel.saturating_mul(GUEST_CALLS_PER_CALL)
+    }
+
+    /// Fuel all functions' calls spent this tick.
+    #[must_use]
+    pub const fn world_tick_fuel(&self) -> u64 {
+        self.world_tick_fuel
+    }
+
+    /// Fuel (user, name)'s calls spent this tick.
+    #[must_use]
+    pub fn tick_fuel(&self, user: &str, name: &str) -> u64 {
+        self.slot(user, name).map_or(0, |slot| slot.tick_fuel)
+    }
+
     /// The publish/swap state the host drives.
     #[must_use]
     pub const fn registry(&self) -> &FunctionRegistry {
         &self.registry
+    }
+
+    /// Every recorded crash of (user, name), oldest first.
+    #[must_use]
+    pub fn crashes(&self, user: &str, name: &str) -> &[Crash] {
+        self.slot(user, name)
+            .map_or(&[], |slot| slot.crashes.as_slice())
+    }
+
+    /// Every recovery attempt for (user, name), oldest first.
+    #[must_use]
+    pub fn recoveries(&self, user: &str, name: &str) -> &[Recovery] {
+        self.slot(user, name)
+            .map_or(&[], |slot| slot.recoveries.as_slice())
+    }
+
+    /// Whether (user, name)'s active version crashed and waits for the
+    /// next tick boundary to be re-instantiated.
+    #[must_use]
+    pub fn awaiting_recovery(&self, user: &str, name: &str) -> bool {
+        self.slot(user, name)
+            .and_then(|slot| slot.active.as_ref())
+            .is_some_and(|active| active.instance.is_none())
     }
 
     fn slot(&self, user: &str, name: &str) -> Option<&Instances> {
@@ -123,7 +404,7 @@ impl FunctionHost {
             .instances
             .get_mut(user)
             .and_then(|names| names.get_mut(&name))
-            && slot.pending.as_ref().map(|(version, _)| *version) != pending
+            && slot.pending.as_ref().map(|loaded| loaded.version) != pending
         {
             slot.pending = None;
         }
@@ -138,7 +419,8 @@ impl FunctionHost {
     /// per-function limits, instantiated with `seed`, and its init runs;
     /// the outcome goes to [`FunctionRegistry::publish`]. On success the
     /// instance becomes the pending candidate's, replacing the instance of
-    /// any candidate it superseded.
+    /// any candidate it superseded; the host keeps the module and seed so
+    /// a crash can re-instantiate the version later.
     ///
     /// # Errors
     ///
@@ -168,7 +450,7 @@ impl FunctionHost {
             };
             return self.registry.publish(user, name, artifact, skipped);
         }
-        let (outcome, instance) = match self.instantiate(artifact, seed) {
+        let (outcome, instance) = match instantiate(&artifact.module, self.limits, seed) {
             Ok(instance) => (InstantiateOutcome::Ready, Some(instance)),
             Err(error) => (
                 InstantiateOutcome::Trapped {
@@ -178,132 +460,390 @@ impl FunctionHost {
             ),
         };
         let accepted = self.registry.publish(user, name, artifact, outcome)?;
-        self.slot_mut(user, name).pending = instance.map(|instance| (accepted.version, instance));
+        self.slot_mut(user, name).pending = instance.map(|instance| Loaded {
+            version: accepted.version,
+            module: artifact.module.clone(),
+            seed,
+            instance: Some(instance),
+            last_good: None,
+        });
         Ok(accepted)
     }
 
-    /// Compile `artifact`'s module under the per-function limits and
-    /// instantiate it fresh, running its init.
-    fn instantiate(&self, artifact: &FunctionArtifact, seed: u64) -> anyhow::Result<WorldInstance> {
-        Sandbox::compile(&artifact.module, self.limits)?.instantiate(seed)
-    }
-
-    /// Run the tick boundary for (user, name) with the real state handoff
-    /// (§3.2, §3.3).
+    /// Run the tick boundary for (user, name): crash recovery, then the
+    /// real state handoff (§3.2, §3.3, §4).
+    ///
+    /// A crashed active version is re-instantiated first, from its
+    /// artifact, with its last good snapshot restored; the attempt is
+    /// recorded in [`Self::recoveries`], and a failed attempt leaves the
+    /// version crashed until the next boundary.
     ///
     /// When a version is already active, its instance is snapshotted and
-    /// the blob restored into the candidate's instance. On activation the
-    /// candidate instance becomes the active one and the old instance is
-    /// dropped; on a rejected swap the candidate instance is dropped and
-    /// the old instance stays active with its state.
+    /// the blob restored into the candidate's instance; a crashed version
+    /// that could not be recovered hands over its last good snapshot
+    /// instead. On activation the candidate instance becomes the active one
+    /// and the old instance is dropped; on a rejected swap the candidate
+    /// instance is dropped and the old version stays active with its state.
+    /// A snapshot that traps poisons the old instance, so it is discarded
+    /// and recorded as a crash, and recovers from its last good state at
+    /// the next boundary.
+    ///
+    /// Calls are synchronous and need the host mutably, so no call is in
+    /// flight while this runs: a call that started on the old instance has
+    /// already finished on it (§3.2).
+    ///
+    /// This is one binding's part of the boundary and does not reset the
+    /// per-tick accounting; [`Self::tick`] runs the whole world's.
     #[must_use]
     pub fn tick_boundary(&mut self, user: &str, name: &str) -> BoundaryOutcome {
         let Self {
+            limits,
             registry,
             instances,
             ..
         } = self;
+        let limits = *limits;
         let mut unknown = Instances::default();
-        let Instances { active, pending } = instances
+        let slot = instances
             .get_mut(user)
             .and_then(|names| names.get_mut(name))
             .unwrap_or(&mut unknown);
-        let mut candidate = pending.take();
+        if let Some(active) = slot.active.as_mut()
+            && let Some(recovery) = recover(limits, active)
+        {
+            slot.recoveries.push(recovery);
+        }
+        let mut candidate = slot.pending.take();
+        let mut crashed = None;
+        let active = &mut slot.active;
         let outcome = registry.tick_boundary(user, name, |swap| {
-            hand_over(swap, active.as_mut(), candidate.as_mut())
+            let (outcome, crash) = hand_over(swap, limits, active.as_mut(), candidate.as_mut());
+            crashed = crash;
+            outcome
         });
+        if let Some(crash) = crashed {
+            slot.crashes.push(crash);
+        }
         if matches!(outcome, BoundaryOutcome::Activated { .. }) {
             *active = candidate;
         }
         outcome
     }
 
-    /// Call the active version of (user, name) with `input` and return its
-    /// rendered output. A pending candidate is not callable until a tick
-    /// boundary activates it. A guest trap is returned by the sandbox and
-    /// poisons only this function instance.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when no active instance exists or when the guest
-    /// update or view traps or otherwise fails.
-    pub fn call(&mut self, user: &str, name: &str, input: &[u8]) -> anyhow::Result<Vec<u8>> {
-        let instance = self
-            .active_instance_mut(user, name)
-            .ok_or_else(|| anyhow::anyhow!("no active function instance for ({user}, {name})"))?;
-        instance.update(0, input)?;
-        instance.view()
+    /// Run the world's tick boundary: reset the per-tick fuel accounting,
+    /// then run [`Self::tick_boundary`] for every binding the host holds,
+    /// in (user, name) order, recovering crashed versions and promoting
+    /// pending candidates.
+    pub fn tick(&mut self) -> Vec<BindingBoundary> {
+        self.world_tick_fuel = 0;
+        let mut bindings = Vec::new();
+        for (user, names) in &mut self.instances {
+            for (name, slot) in names {
+                slot.tick_fuel = 0;
+                bindings.push((user.clone(), name.clone()));
+            }
+        }
+        bindings
+            .into_iter()
+            .map(|(user, name)| {
+                let outcome = self.tick_boundary(&user, &name);
+                BindingBoundary {
+                    user,
+                    name,
+                    outcome,
+                }
+            })
+            .collect()
     }
 
-    /// The active version's instance of (user, name), if any.
+    /// Call (user, name)'s active version with `input` (§3.2, §4).
+    ///
+    /// The input is delivered as the guest's update event; the output is
+    /// the guest's view after the update; then the host snapshots the
+    /// state, and that blob becomes the version's last good state. Each of
+    /// the three guest calls runs on the function's own instance under the
+    /// per-guest-call fuel limit, so the call's own budget is
+    /// [`Self::call_allowance`].
+    ///
+    /// Admission comes first: the call runs only when its whole budget fits
+    /// in what remains of the function's per-tick budget and of the world's
+    /// per-tick ceiling ([`CallOutcome::TickBudgetExhausted`] otherwise).
+    /// The fuel it actually spent is then charged to both, whether it
+    /// returned or crashed.
+    ///
+    /// A trap or fuel exhaustion in any of the three guest calls crashes
+    /// the call: it loses its turn (its update is not kept, since recovery
+    /// restores the state from before it), the instance is discarded, the
+    /// crash is recorded, and the function answers
+    /// [`CallOutcome::AwaitingRecovery`] until the next tick boundary
+    /// re-instantiates it.
+    #[must_use]
+    pub fn call(&mut self, user: &str, name: &str, input: &[u8]) -> CallOutcome {
+        let allowance = self.call_allowance();
+        let Self {
+            limits,
+            tick_budget,
+            world_tick_fuel,
+            instances,
+            ..
+        } = self;
+        let Some(slot) = instances
+            .get_mut(user)
+            .and_then(|names| names.get_mut(name))
+        else {
+            return CallOutcome::NotPublished;
+        };
+        let Some(active) = slot.active.as_mut() else {
+            return CallOutcome::NotPublished;
+        };
+        let version = active.version;
+        let Some(instance) = active.instance.as_mut() else {
+            return CallOutcome::AwaitingRecovery { version };
+        };
+        let remaining = tick_budget.per_function.saturating_sub(slot.tick_fuel);
+        if allowance > remaining {
+            return CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::Function,
+                needed: allowance,
+                remaining,
+            };
+        }
+        let remaining = tick_budget.world.saturating_sub(*world_tick_fuel);
+        if allowance > remaining {
+            return CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::World,
+                needed: allowance,
+                remaining,
+            };
+        }
+        let updates = instance.metrics().get(GuestCall::Update).calls;
+        let before = fuel_total(instance);
+        let result = run_call(instance, input);
+        let fuel = fuel_total(instance).saturating_sub(before);
+        slot.tick_fuel = slot.tick_fuel.saturating_add(fuel);
+        *world_tick_fuel = world_tick_fuel.saturating_add(fuel);
+        match result {
+            Ok((output, state)) => {
+                if let Some(state) = state {
+                    active.last_good = Some(state);
+                }
+                CallOutcome::Returned {
+                    version,
+                    output,
+                    fuel,
+                }
+            }
+            // The update never reached the guest (an oversized input, an
+            // unresolvable charge account): nothing ran, nothing changed.
+            Err((GuestCall::Update, error))
+                if instance.metrics().get(GuestCall::Update).calls == updates =>
+            {
+                CallOutcome::Refused {
+                    version,
+                    message: format!("{error:#}"),
+                }
+            }
+            Err((call, error)) => {
+                let crash = crash(version, call, instance, *limits, &error, fuel);
+                active.instance = None;
+                let message = crash.message.clone();
+                let outcome = match crash.kind {
+                    CrashKind::Trap => CallOutcome::Trapped { version, message },
+                    CrashKind::FuelExhausted => CallOutcome::FuelExhausted { version, message },
+                };
+                slot.crashes.push(crash);
+                outcome
+            }
+        }
+    }
+
+    /// The active version's instance of (user, name), if any; `None` while
+    /// a crashed version awaits recovery.
     #[must_use]
     pub fn active_instance(&self, user: &str, name: &str) -> Option<&WorldInstance> {
-        self.slot(user, name)?
-            .active
-            .as_ref()
-            .map(|(_, instance)| instance)
+        self.slot(user, name)?.active.as_ref()?.instance.as_ref()
     }
 
-    /// The active version's instance of (user, name), mutably: the seam a
-    /// later call path drives.
+    /// The active version's instance of (user, name), mutably.
+    ///
+    /// Guest calls made through it bypass [`Self::call`]: they are not
+    /// admitted against or charged to the per-tick budgets, and they do not
+    /// move the version's last good state.
     #[must_use]
     pub fn active_instance_mut(&mut self, user: &str, name: &str) -> Option<&mut WorldInstance> {
         self.instances
             .get_mut(user)?
             .get_mut(name)?
             .active
+            .as_mut()?
+            .instance
             .as_mut()
-            .map(|(_, instance)| instance)
     }
 
     /// The pending candidate's instance of (user, name), if any.
     #[must_use]
     pub fn pending_instance(&self, user: &str, name: &str) -> Option<&WorldInstance> {
-        self.slot(user, name)?
-            .pending
-            .as_ref()
-            .map(|(_, instance)| instance)
+        self.slot(user, name)?.pending.as_ref()?.instance.as_ref()
     }
 }
 
-/// Snapshot `from`'s instance and restore the blob into `to`'s (§3.3).
+/// Compile `module` under the per-function limits and instantiate it
+/// fresh, running its init.
+fn instantiate(module: &[u8], limits: SandboxLimits, seed: u64) -> anyhow::Result<WorldInstance> {
+    Sandbox::compile(module, limits)?.instantiate(seed)
+}
+
+/// Fuel `instance` has spent across every guest call kind.
+fn fuel_total(instance: &WorldInstance) -> u64 {
+    instance
+        .metrics()
+        .iter()
+        .fold(0, |sum, (_, stats)| sum.saturating_add(stats.fuel_total))
+}
+
+/// What one call returns: the view output and the new state snapshot.
+type CallResult = (Vec<u8>, Option<Vec<u8>>);
+
+/// Run one call's three guest calls: the update, the view, the snapshot.
+/// A failure names the guest call that failed.
+fn run_call(
+    instance: &mut WorldInstance,
+    input: &[u8],
+) -> Result<CallResult, (GuestCall, anyhow::Error)> {
+    instance
+        .update(CALL_PARTICIPANT, input)
+        .map_err(|error| (GuestCall::Update, error))?;
+    let output = instance.view().map_err(|error| (GuestCall::View, error))?;
+    let state = instance
+        .snapshot()
+        .map_err(|error| (GuestCall::Snapshot, error))?;
+    Ok((output, state))
+}
+
+/// Record a crash of `instance` in guest call `call`. A guest call that
+/// spent its whole per-guest-call fuel ran out of it: the sandbox leaves
+/// the store at zero after fuel exhaustion and reports the full limit as
+/// spent, while any other trap stops short of it.
+fn crash(
+    version: Version,
+    call: GuestCall,
+    instance: &WorldInstance,
+    limits: SandboxLimits,
+    error: &anyhow::Error,
+    fuel: u64,
+) -> Crash {
+    let kind = if instance.last_fuel(call) >= limits.fuel {
+        CrashKind::FuelExhausted
+    } else {
+        CrashKind::Trap
+    };
+    Crash {
+        version,
+        call,
+        kind,
+        message: format!("{error:#}"),
+        fuel,
+    }
+}
+
+/// Re-instantiate a crashed version and restore its last good snapshot
+/// (§4). `None` when the version is not crashed.
+fn recover(limits: SandboxLimits, loaded: &mut Loaded) -> Option<Recovery> {
+    if loaded.instance.is_some() {
+        return None;
+    }
+    let restored = loaded.last_good.is_some();
+    let outcome = reinstantiate(limits, loaded).map_or_else(
+        |error| RecoveryOutcome::Failed {
+            message: format!("{error:#}"),
+        },
+        |instance| {
+            loaded.instance = Some(instance);
+            RecoveryOutcome::Recovered { restored }
+        },
+    );
+    Some(Recovery {
+        version: loaded.version,
+        outcome,
+    })
+}
+
+/// A fresh instance of `loaded`'s version holding its last good state.
+fn reinstantiate(limits: SandboxLimits, loaded: &Loaded) -> anyhow::Result<WorldInstance> {
+    let mut instance = instantiate(&loaded.module, limits, loaded.seed)?;
+    if let Some(state) = &loaded.last_good {
+        instance.restore(state)?;
+    }
+    Ok(instance)
+}
+
+/// Hand `from`'s state over to `to` (§3.3): snapshot `from`'s instance, or
+/// take its last good snapshot when it crashed and could not be recovered,
+/// and restore the blob into `to`'s instance, which then holds it as its
+/// last good state. A snapshot that traps discards `from`'s poisoned
+/// instance and returns the crash to record.
 fn hand_over(
     swap: Swap<'_>,
-    from: Option<&mut (Version, WorldInstance)>,
-    to: Option<&mut (Version, WorldInstance)>,
-) -> RestoreOutcome {
-    let (Some((from_version, old)), Some((to_version, fresh))) = (from, to) else {
-        return RestoreOutcome::Failed {
-            message: format!(
-                "the host holds no instance for version {} or version {}",
-                swap.from.version, swap.to.version
-            ),
-        };
+    limits: SandboxLimits,
+    from: Option<&mut Loaded>,
+    to: Option<&mut Loaded>,
+) -> (RestoreOutcome, Option<Crash>) {
+    let (Some(old), Some(new)) = (from, to) else {
+        let message = format!(
+            "the host holds no instance for version {} or version {}",
+            swap.from.version, swap.to.version
+        );
+        return (RestoreOutcome::Failed { message }, None);
     };
-    if *from_version != swap.from.version || *to_version != swap.to.version {
-        return RestoreOutcome::Failed {
-            message: format!(
-                "the host holds versions {from_version} and {to_version}, the swap moves {} to {}",
-                swap.from.version, swap.to.version
-            ),
-        };
+    if old.version != swap.from.version || new.version != swap.to.version {
+        let message = format!(
+            "the host holds versions {} and {}, the swap moves {} to {}",
+            old.version, new.version, swap.from.version, swap.to.version
+        );
+        return (RestoreOutcome::Failed { message }, None);
     }
-    match old.snapshot() {
-        // No snapshot/restore pair on the old version: it holds no state
-        // the host can hand over, so the candidate keeps its fresh init.
-        Ok(None) => RestoreOutcome::Restored,
-        Ok(Some(state)) => match fresh.restore(&state) {
-            Ok(()) => RestoreOutcome::Restored,
-            Err(error) => RestoreOutcome::Failed {
-                message: format!("restore into version {} failed: {error:#}", swap.to.version),
-            },
+    let state = match old.instance.as_mut() {
+        Some(instance) => match instance.snapshot() {
+            Ok(state) => state,
+            Err(error) => {
+                let fuel = instance.last_fuel(GuestCall::Snapshot);
+                let crash = crash(
+                    old.version,
+                    GuestCall::Snapshot,
+                    instance,
+                    limits,
+                    &error,
+                    fuel,
+                );
+                old.instance = None;
+                let message = format!(
+                    "snapshot of version {} failed: {error:#}",
+                    swap.from.version
+                );
+                return (RestoreOutcome::Failed { message }, Some(crash));
+            }
         },
-        Err(error) => RestoreOutcome::Failed {
-            message: format!(
-                "snapshot of version {} failed: {error:#}",
-                swap.from.version
-            ),
-        },
+        None => old.last_good.clone(),
+    };
+    // No state blob: the old version exports no snapshot/restore pair (or
+    // could not even be re-instantiated), so the candidate keeps its fresh
+    // init.
+    let Some(state) = state else {
+        return (RestoreOutcome::Restored, None);
+    };
+    let Some(fresh) = new.instance.as_mut() else {
+        let message = format!("the host holds no instance for version {}", swap.to.version);
+        return (RestoreOutcome::Failed { message }, None);
+    };
+    match fresh.restore(&state) {
+        Ok(()) => {
+            new.last_good = Some(state);
+            (RestoreOutcome::Restored, None)
+        }
+        Err(error) => {
+            let message = format!("restore into version {} failed: {error:#}", swap.to.version);
+            (RestoreOutcome::Failed { message }, None)
+        }
     }
 }
 
@@ -311,16 +851,23 @@ fn hand_over(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::sandbox::GuestCall;
     use crate::world::ModuleProvenance;
     use crate::world_compile::{ActivationRefusal, FunctionInterface, FunctionShape};
 
     const USER: &str = "alice";
     const NAME: &str = "counter";
+    /// A second counter binding of the same user.
+    const OTHER: &str = "other";
+    /// A binding whose update never returns.
+    const SPIN: &str = "spin";
 
     fn interface(state_schema: &str) -> FunctionInterface {
+        named_interface(NAME, state_schema)
+    }
+
+    fn named_interface(name: &str, state_schema: &str) -> FunctionInterface {
         FunctionInterface::new(
-            NAME.to_owned(),
+            name.to_owned(),
             FunctionShape {
                 input: "Str".to_owned(),
                 output: "U32".to_owned(),
@@ -336,13 +883,19 @@ mod tests {
         Healthy,
         InitTraps,
         RestoreTraps,
+        /// The update traps on an empty event, after it already wrote the
+        /// incremented counter into the model's memory.
+        UpdateTrapsOnEmpty,
+        /// Every update traps.
         UpdateTraps,
+        /// Each update also adds the event's first byte.
         UseInputByte,
     }
 
     /// A counter guest built without the Roc compiler: the model is a
     /// little-endian `u32` at address 16, init stores the seed, every
-    /// update adds `step`, and snapshot/restore move the 4-byte counter.
+    /// update adds `step`, the view is the 4-byte counter, and
+    /// snapshot/restore move the 4-byte counter.
     fn counter(step: u32, fault: Fault) -> Vec<u8> {
         let init_fault = if matches!(fault, Fault::InitTraps) {
             "unreachable"
@@ -354,13 +907,13 @@ mod tests {
         } else {
             ""
         };
-        let update_fault = if matches!(fault, Fault::UpdateTraps) {
-            "unreachable"
-        } else {
-            ""
+        let update_fault = match fault {
+            Fault::UpdateTrapsOnEmpty => "(if (i32.eqz (local.get $len)) (then unreachable))",
+            Fault::UpdateTraps => "unreachable",
+            _ => "",
         };
         let input_step = if matches!(fault, Fault::UseInputByte) {
-            "(i32.load8_u (local.get $input))"
+            "(i32.load8_u (local.get $ptr))"
         } else {
             "(i32.const 0)"
         };
@@ -380,11 +933,13 @@ mod tests {
                 {init_fault}
                 (i32.store (i32.const 16) (i32.wrap_i64 (local.get $seed)))
                 (i32.const 16))
-              (func (export "plaza_update") (param $m i32) (param i32) (param $input i32) (param i32) (result i32)
-                {update_fault}
+              (func (export "plaza_update")
+                (param $m i32) (param $who i32) (param $ptr i32) (param $len i32)
+                (result i32)
                 (i32.store (local.get $m)
                   (i32.add (i32.load (local.get $m))
                     (i32.add (i32.const {step}) {input_step})))
+                {update_fault}
                 (local.get $m))
               (func (export "plaza_view") (param $m i32) (result i32)
                 (global.set $out (i32.const 4))
@@ -461,6 +1016,58 @@ mod tests {
         host
     }
 
+    /// A guest whose update never returns: only fuel exhaustion ends the
+    /// call. It exports no snapshot/restore pair.
+    const SPINNER: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 64))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32) (i32.const 16))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            (i32.const 0)
+            (loop $again (br $again)))
+          (func (export "plaza_view") (param i32) (result i32) (i32.const 16))
+          (func (export "plaza_out_len") (result i32) (i32.const 0)))
+    "#;
+
+    /// Expect, publish (seed 0) and activate `module` as a fresh binding
+    /// (USER, `name`).
+    fn deploy(host: &mut FunctionHost, name: &str, module: Vec<u8>) {
+        let interface = named_interface(name, "counter-u32");
+        assert_eq!(
+            host.set_expectation(USER, FunctionBinding::expecting(&interface)),
+            1
+        );
+        let accepted = host
+            .publish(USER, name, &artifact(interface, module), 0)
+            .unwrap();
+        assert_eq!(
+            host.tick_boundary(USER, name),
+            BoundaryOutcome::Activated {
+                version: accepted.version,
+                previous: None
+            }
+        );
+    }
+
+    /// The counter a call returned.
+    fn returned(outcome: &CallOutcome) -> u32 {
+        let CallOutcome::Returned { output, .. } = outcome else {
+            panic!("expected a returned call, got {outcome:?}");
+        };
+        u32::from_le_bytes(output.as_slice().try_into().expect("a 4-byte counter"))
+    }
+
+    /// The only boundary a [`FunctionHost::tick`] ran for (USER, NAME).
+    fn only_boundary(outcome: BoundaryOutcome) -> Vec<BindingBoundary> {
+        vec![BindingBoundary {
+            user: USER.to_owned(),
+            name: NAME.to_owned(),
+            outcome,
+        }]
+    }
+
     #[test]
     fn first_publish_activates_without_restore() {
         // Oracle: design #5964 §3.1, §3.3 — the candidate is instantiated
@@ -503,10 +1110,7 @@ mod tests {
         // host returns the guest's rendered state.
         let v1 = interface("counter-u32");
         let mut host = host_expecting(&v1);
-        assert_eq!(
-            host.call(USER, NAME, b"A").unwrap_err().to_string(),
-            "no active function instance for (alice, counter)"
-        );
+        assert_eq!(host.call(USER, NAME, b"A"), CallOutcome::NotPublished);
         host.publish(
             USER,
             NAME,
@@ -514,22 +1118,19 @@ mod tests {
             7,
         )
         .unwrap();
-        assert_eq!(
-            host.call(USER, NAME, b"A").unwrap_err().to_string(),
-            "no active function instance for (alice, counter)"
-        );
+        assert_eq!(host.call(USER, NAME, b"A"), CallOutcome::NotPublished);
         assert!(matches!(
             host.tick_boundary(USER, NAME),
             BoundaryOutcome::Activated { version: 1, .. }
         ));
-        assert_eq!(host.call(USER, NAME, b"A").unwrap(), 73_u32.to_le_bytes());
+        assert_eq!(returned(&host.call(USER, NAME, b"A")), 73);
     }
 
     #[test]
     fn trapping_call_is_contained_to_its_user_instance() {
         // Oracle: design #5964 §4 — a trapping function loses its call and
-        // poisons only its own instance; another user's active instance can
-        // still answer calls.
+        // only its own instance; another user's active instance still
+        // answers calls, and the crashed one waits for its recovery.
         let v1 = interface("counter-u32");
         let mut host = host_expecting(&v1);
         host.set_expectation("bob", FunctionBinding::expecting(&v1));
@@ -551,14 +1152,19 @@ mod tests {
             BoundaryOutcome::Activated { .. }
         ));
 
-        let error = host.call(USER, NAME, b"event").unwrap_err().to_string();
-        assert!(error.contains("plaza_update"), "{error}");
-        assert!(host.call("bob", NAME, b"event").is_ok());
-        assert!(
-            host.call(USER, NAME, b"event")
-                .unwrap_err()
-                .to_string()
-                .contains("poisoned")
+        let outcome = host.call(USER, NAME, b"event");
+        let CallOutcome::Trapped {
+            version: 1,
+            message,
+        } = &outcome
+        else {
+            panic!("expected a trap, got {outcome:?}");
+        };
+        assert!(message.contains("plaza_update"), "{message}");
+        assert_eq!(returned(&host.call("bob", NAME, b"event")), 4);
+        assert_eq!(
+            host.call(USER, NAME, b"event"),
+            CallOutcome::AwaitingRecovery { version: 1 }
         );
         assert_eq!(host.registry().resolve(USER, NAME).unwrap().version, 1);
         assert_eq!(host.registry().resolve("bob", NAME).unwrap().version, 1);
@@ -749,5 +1355,311 @@ mod tests {
             BoundaryOutcome::NothingPending
         );
         assert_eq!(state(&mut host), 2);
+    }
+
+    #[test]
+    fn call_returns_output_and_advances_state() {
+        // Oracle: design #5964 §3.2, §4 — (user, name) resolves to the
+        // active version's instance, the call runs on it under its own
+        // fuel, and the fuel it spent is charged to the function and to the
+        // world for this tick.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        deploy(&mut host, NAME, counter(1, Fault::Healthy));
+        let first = host.call(USER, NAME, b"tick");
+        assert_eq!(returned(&first), 1);
+        let CallOutcome::Returned {
+            version: 1,
+            fuel: first_fuel,
+            ..
+        } = &first
+        else {
+            panic!("expected version 1 to return, got {first:?}");
+        };
+        let first_fuel = *first_fuel;
+        assert!(first_fuel > 0 && first_fuel <= host.call_allowance());
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        let active = host.active_instance(USER, NAME).unwrap();
+        assert_eq!(active.metrics().get(GuestCall::Update).calls, 2);
+        assert_eq!(active.metrics().get(GuestCall::View).calls, 2);
+        assert_eq!(active.metrics().get(GuestCall::Snapshot).calls, 2);
+        assert!(host.tick_fuel(USER, NAME) > first_fuel);
+        assert_eq!(host.world_tick_fuel(), host.tick_fuel(USER, NAME));
+        // An input the sandbox refuses never reaches the guest: no crash,
+        // no state change, no fuel.
+        let spent = host.world_tick_fuel();
+        let oversized = vec![0; SandboxLimits::default().message_bytes + 1];
+        let outcome = host.call(USER, NAME, &oversized);
+        assert!(
+            matches!(outcome, CallOutcome::Refused { version: 1, .. }),
+            "{outcome:?}"
+        );
+        assert!(host.crashes(USER, NAME).is_empty());
+        assert!(!host.awaiting_recovery(USER, NAME));
+        assert_eq!(host.world_tick_fuel(), spent);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 3);
+        assert_eq!(state(&mut host), 3);
+    }
+
+    #[test]
+    fn trapping_call_is_recorded_and_next_tick_restores_last_good_state() {
+        // Oracle: design #5964 §4 — a trapping call loses its turn; the
+        // instance is poisoned and discarded; the world continues; the next
+        // tick re-instantiates the last good version and restores its last
+        // good state snapshot.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        deploy(&mut host, NAME, counter(1, Fault::UpdateTrapsOnEmpty));
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        // The trap comes after the guest already wrote 3 into its memory.
+        let outcome = host.call(USER, NAME, b"");
+        let CallOutcome::Trapped {
+            version: 1,
+            message,
+        } = &outcome
+        else {
+            panic!("expected a trap, got {outcome:?}");
+        };
+        assert!(message.contains("plaza_update"), "{message}");
+        let crashes = host.crashes(USER, NAME);
+        assert_eq!(crashes.len(), 1);
+        assert_eq!(crashes[0].version, 1);
+        assert_eq!(crashes[0].call, GuestCall::Update);
+        assert_eq!(crashes[0].kind, CrashKind::Trap);
+        assert!(host.awaiting_recovery(USER, NAME));
+        assert!(host.active_instance(USER, NAME).is_none());
+        // Until the next tick the function loses its turns; the mapping
+        // never moved.
+        assert_eq!(
+            host.call(USER, NAME, b"tick"),
+            CallOutcome::AwaitingRecovery { version: 1 }
+        );
+        assert_eq!(host.registry().resolve(USER, NAME).unwrap().version, 1);
+        assert!(host.recoveries(USER, NAME).is_empty());
+        assert_eq!(host.tick(), only_boundary(BoundaryOutcome::NothingPending));
+        assert_eq!(
+            host.recoveries(USER, NAME).to_vec(),
+            vec![Recovery {
+                version: 1,
+                outcome: RecoveryOutcome::Recovered { restored: true },
+            }]
+        );
+        assert!(!host.awaiting_recovery(USER, NAME));
+        let fresh = host.active_instance(USER, NAME).unwrap();
+        assert_eq!(fresh.metrics().get(GuestCall::Init).calls, 1);
+        assert_eq!(fresh.metrics().get(GuestCall::Restore).calls, 1);
+        assert_eq!(fresh.metrics().get(GuestCall::Update).calls, 0);
+        // The trapping call lost its turn: the state is the one before it.
+        assert_eq!(state(&mut host), 2);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 3);
+        assert_eq!(host.crashes(USER, NAME).len(), 1);
+        assert_eq!(host.registry().resolve(USER, NAME).unwrap().version, 1);
+    }
+
+    #[test]
+    fn crashed_version_hands_its_last_good_state_to_a_new_version() {
+        // Oracle: design #5964 §3.3, §4 — a crash never drops state: the
+        // boundary recovers the crashed version from its last good snapshot
+        // first, and a new version then receives that state.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        deploy(&mut host, NAME, counter(1, Fault::UpdateTrapsOnEmpty));
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        let outcome = host.call(USER, NAME, b"");
+        assert!(
+            matches!(outcome, CallOutcome::Trapped { version: 1, .. }),
+            "{outcome:?}"
+        );
+        let accepted = host
+            .publish(
+                USER,
+                NAME,
+                &artifact(interface("counter-u32"), counter(10, Fault::Healthy)),
+                0,
+            )
+            .unwrap();
+        assert_eq!(accepted.version, 2);
+        assert_eq!(
+            host.tick(),
+            only_boundary(BoundaryOutcome::Activated {
+                version: 2,
+                previous: Some(1)
+            })
+        );
+        assert_eq!(
+            host.recoveries(USER, NAME).to_vec(),
+            vec![Recovery {
+                version: 1,
+                outcome: RecoveryOutcome::Recovered { restored: true },
+            }]
+        );
+        assert_eq!(state(&mut host), 2);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 12);
+        let outcome = host.call(USER, NAME, b"");
+        assert!(
+            matches!(outcome, CallOutcome::Returned { version: 2, .. }),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn fuel_exhaustion_is_a_crash_that_spares_other_functions() {
+        // Oracle: design #5964 §4 — a hang is bounded by the function's own
+        // fuel budget; fuel exhaustion is a trap-class event handled like a
+        // crash, and a function cannot consume another function's budget.
+        const FUEL: u64 = 100_000;
+        let mut host = FunctionHost::new(SandboxLimits {
+            fuel: FUEL,
+            ..SandboxLimits::default()
+        });
+        deploy(&mut host, NAME, counter(1, Fault::Healthy));
+        deploy(&mut host, SPIN, wat::parse_str(SPINNER).unwrap());
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        let outcome = host.call(USER, SPIN, b"go");
+        assert!(
+            matches!(outcome, CallOutcome::FuelExhausted { version: 1, .. }),
+            "{outcome:?}"
+        );
+        let crashes = host.crashes(USER, SPIN);
+        assert_eq!(crashes.len(), 1);
+        assert_eq!(crashes[0].kind, CrashKind::FuelExhausted);
+        assert_eq!(crashes[0].call, GuestCall::Update);
+        assert_eq!(crashes[0].fuel, FUEL);
+        assert_eq!(host.tick_fuel(USER, SPIN), FUEL);
+        // The counter keeps its own budget and its own state.
+        let counter_fuel = host.tick_fuel(USER, NAME);
+        assert!(counter_fuel > 0 && counter_fuel < FUEL, "{counter_fuel}");
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        assert!(host.crashes(USER, NAME).is_empty());
+        assert_eq!(host.world_tick_fuel(), FUEL + host.tick_fuel(USER, NAME));
+        assert_eq!(
+            host.call(USER, SPIN, b"go"),
+            CallOutcome::AwaitingRecovery { version: 1 }
+        );
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 3);
+        // The next tick re-instantiates the spinner (it has no state to
+        // restore) and resets the accounting.
+        host.tick();
+        assert_eq!(
+            host.recoveries(USER, SPIN).to_vec(),
+            vec![Recovery {
+                version: 1,
+                outcome: RecoveryOutcome::Recovered { restored: false },
+            }]
+        );
+        assert!(host.recoveries(USER, NAME).is_empty());
+        assert_eq!(host.world_tick_fuel(), 0);
+        assert_eq!(host.tick_fuel(USER, SPIN), 0);
+        assert_eq!(host.tick_fuel(USER, NAME), 0);
+        let outcome = host.call(USER, SPIN, b"go");
+        assert!(
+            matches!(outcome, CallOutcome::FuelExhausted { version: 1, .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(host.crashes(USER, SPIN).len(), 2);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 4);
+    }
+
+    #[test]
+    fn world_tick_ceiling_refuses_once_spent_and_resets_next_tick() {
+        // Oracle: design #5964 §4 — the world's per-tick budget is a ceiling
+        // over per-function budgets: a call is admitted only while its own
+        // whole budget fits in what remains of the world's, and the next
+        // tick starts afresh.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        let allowance = host.call_allowance();
+        assert_eq!(
+            allowance,
+            SandboxLimits::default().fuel * GUEST_CALLS_PER_CALL
+        );
+        host.set_tick_budget(TickBudget {
+            world: allowance,
+            per_function: u64::MAX,
+        });
+        deploy(&mut host, NAME, counter(1, Fault::Healthy));
+        deploy(&mut host, OTHER, counter(1, Fault::Healthy));
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        let spent = host.world_tick_fuel();
+        assert!(spent > 0 && spent < allowance, "{spent}");
+        let refused = CallOutcome::TickBudgetExhausted {
+            scope: BudgetScope::World,
+            needed: allowance,
+            remaining: allowance - spent,
+        };
+        assert_eq!(host.call(USER, NAME, b"tick"), refused);
+        assert_eq!(host.call(USER, OTHER, b"tick"), refused);
+        // A refused call runs nothing and is charged nothing.
+        assert_eq!(host.world_tick_fuel(), spent);
+        assert_eq!(host.tick_fuel(USER, OTHER), 0);
+        assert_eq!(state(&mut host), 1);
+        host.tick();
+        assert_eq!(host.world_tick_fuel(), 0);
+        assert_eq!(returned(&host.call(USER, OTHER, b"tick")), 1);
+        let spent = host.world_tick_fuel();
+        assert_eq!(
+            host.call(USER, NAME, b"tick"),
+            CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::World,
+                needed: allowance,
+                remaining: allowance - spent,
+            }
+        );
+        host.tick();
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+    }
+
+    #[test]
+    fn function_tick_budget_bounds_one_function_without_touching_another() {
+        // Oracle: design #5964 §4 — no common pot: a function that spent its
+        // own per-tick budget is refused while another function's calls
+        // still run on theirs.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        let allowance = host.call_allowance();
+        host.set_tick_budget(TickBudget {
+            world: u64::MAX,
+            per_function: allowance,
+        });
+        assert_eq!(host.tick_budget().per_function, allowance);
+        deploy(&mut host, NAME, counter(1, Fault::Healthy));
+        deploy(&mut host, OTHER, counter(1, Fault::Healthy));
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        let spent = host.tick_fuel(USER, NAME);
+        assert_eq!(
+            host.call(USER, NAME, b"tick"),
+            CallOutcome::TickBudgetExhausted {
+                scope: BudgetScope::Function,
+                needed: allowance,
+                remaining: allowance - spent,
+            }
+        );
+        assert_eq!(returned(&host.call(USER, OTHER, b"tick")), 1);
+        assert_eq!(host.world_tick_fuel(), spent + host.tick_fuel(USER, OTHER));
+        host.tick();
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+    }
+
+    #[test]
+    fn calling_an_unpublished_function_returns_not_published() {
+        // Oracle: design #5964 §1.2, §3.2 — calls resolve through the
+        // mapping to the active version only: a binding with no active
+        // version, or with only a pending candidate, has nothing to call.
+        let v1 = interface("counter-u32");
+        let mut host = host_expecting(&v1);
+        assert_eq!(host.call(USER, NAME, b"tick"), CallOutcome::NotPublished);
+        host.publish(USER, NAME, &artifact(v1, counter(1, Fault::Healthy)), 0)
+            .unwrap();
+        assert!(host.pending_instance(USER, NAME).is_some());
+        assert_eq!(host.call(USER, NAME, b"tick"), CallOutcome::NotPublished);
+        assert_eq!(host.call("bob", NAME, b"tick"), CallOutcome::NotPublished);
+        assert_eq!(host.call(USER, OTHER, b"tick"), CallOutcome::NotPublished);
+        assert_eq!(host.world_tick_fuel(), 0);
+        assert!(!host.awaiting_recovery(USER, NAME));
+        assert_eq!(
+            host.tick_boundary(USER, NAME),
+            BoundaryOutcome::Activated {
+                version: 1,
+                previous: None
+            }
+        );
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
     }
 }
