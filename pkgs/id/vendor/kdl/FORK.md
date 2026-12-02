@@ -151,13 +151,39 @@ property tests over 1,500 seeded generated documents (fixed point,
 idempotence, Tier A facts through JSON and through KDL text, the
 extension marker).
 
+## Fork changes (Packet B, #5753): XML export
+
+`src/xml.rs` adds `kdl_to_xml` and `KdlDocument::to_xml`, the one-way
+export #5906 §4.1 specifies. The module docs give the mapping. Choices
+the contract left open:
+
+- Namespace `urn:x-developing-today:kdl-xml:1` (`KDL_XML_NAMESPACE`),
+  root `<kdl:document kdl:version="2">`.
+- Name escaping: each character that may not stand where it is becomes
+  `_xHHHH_` (`_xHHHHHH_` past `U+FFFF`); a `_` followed by `x` is
+  escaped too, so every `_x` begins an escape; names starting `xml`
+  have their first character escaped; the empty name is `_x_`.
+  `unescape_xml_name` reverses it.
+- A property is an attribute `kdl:prop-<key>` only when its value is an
+  unannotated string and its key is an XML name; otherwise it is a
+  `<kdl:prop name="…">` element carrying `kdl:value-type`, `kdl:type`
+  and `kdl:key-type`. Attributes cannot carry a type.
+- The annotation separator is `,`; an annotation containing it is
+  refused rather than exported ambiguously.
+- Strings holding a character XML 1.0 cannot carry are refused.
+
+`tests/fork_xml.rs` checks the output is well-formed (with `roxmltree`,
+a dev-dependency), that it carries exactly the document's Tier A facts
+for the round-trip corpus and the in-tree files, and each known lossy
+edge.
+
 ## Known Packet B limits
 
 - **KDL 2 only.** `"kdl":1` is refused and KDL input is parsed as
   2.0; `pkgs/mappy/migrations/limit.kdl` predates 2.0 and is reported
   as skipped by the in-tree test.
-- **Not yet here:** the YAML and XML renderings (#5906 §4) and the
-  triple stream (#5907) are later slices.
+- **Not yet here:** the YAML rendering (#5906 §4.2) and the triple
+  stream (#5907) are later slices.
 
 ## Known Packet A limits
 
