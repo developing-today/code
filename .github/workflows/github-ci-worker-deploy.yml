@@ -1,57 +1,90 @@
-name: github-ci Worker deploy
+name: github-ci Worker release
 
-# Deploys pkgs/github-ci/worker (the webhook-fed CI sink and GitHub
-# mirror projector) from main. Deploys are not CI and keep their push
-# trigger (.github/ci-policy.md); the vitest suite still runs nightly in
-# github-ci-worker-tests.yml and runs here once more before the upload,
-# so a red suite never ships.
-#
-# The Worker had no deploy workflow: `npm run deploy` from a laptop was
-# the only path, so merged projector changes (#14170 Q5's
-# github_label_history) waited on a person. The mirror ensures its DDL
-# on every write, so a deploy is all a schema addition needs.
+# U6 (#18339) puts this existing, merge-triggered Worker on the same
+# versions path as the non-PM release pipeline. The current version stays
+# at 100%; the candidate is staged at 0%, its /version must report this
+# merge SHA through a Cloudflare version override, and only then is it
+# promoted. A failed check leaves the previous version serving.
 
 on:
   push:
     branches: [main]
     paths:
       - "pkgs/github-ci/worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/scripts/record-worker-deploy.sh"
+      - ".github/workflows/cf-worker-versions-release.yml"
       - ".github/workflows/github-ci-worker-deploy.yml"
+      - "scripts/tests/test_cf_worker_version_release.py"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: github-ci-worker-release
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    outputs:
+      deployed_commit: ${{ steps.deploy.outputs.deployed_commit }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
       - name: Install dependencies
         working-directory: pkgs/github-ci/worker
         run: npm ci --no-audit --no-fund
+      - name: Test the release gate fixtures
+        run: |
+          python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_record_worker_deploy.py
       - name: Test and type-check the Worker
         working-directory: pkgs/github-ci/worker
         run: |
           npx tsc --noEmit
           npm test
-      - name: Deploy this commit
-        working-directory: pkgs/github-ci/worker
+      - name: Stage, verify, then promote the exact commit
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          set -euo pipefail
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to deploy github-ci." >&2
+            echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to release github-ci." >&2
             exit 1
           fi
-          npx wrangler deploy --var "VERSION:${GITHUB_SHA}" --message "github-ci ${GITHUB_SHA}"
+          bash .github/scripts/cf-worker-version-release.sh \
+            --worker github-ci \
+            --commit "$GITHUB_SHA" \
+            --health-url https://github-ci.developing-today.workers.dev/version \
+            --wrangler-bin "$GITHUB_WORKSPACE/pkgs/github-ci/worker/node_modules/.bin/wrangler" \
+            --curl-bin "$(command -v curl)" \
+            --github-output "$GITHUB_OUTPUT"
+
+  record:
+    name: record the deploy in workers.json
+    needs: release
+    if: needs.release.outputs.deployed_commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Record the exact deployed commit
+        env:
+          WORKER: github-ci
+          WORKFLOW: github-ci-worker-deploy.yml
+          DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+        run: bash .github/scripts/record-worker-deploy.sh
