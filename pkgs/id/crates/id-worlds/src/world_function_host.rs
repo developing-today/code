@@ -1727,14 +1727,14 @@ mod tests {
         host.publish(USER, NAME, &artifact(v1, counter(10, Fault::Healthy)), 0)
             .unwrap();
         let boundaries = host.tick();
+        let swap = boundaries[0].fuel;
         assert_eq!(
-            outcomes(boundaries.clone()),
+            outcomes(boundaries),
             only_boundary(BoundaryOutcome::Activated {
                 version: 2,
                 previous: Some(1)
             })
         );
-        let swap = boundaries[0].fuel;
         assert!(swap > 0, "{swap}");
         assert_eq!(host.boundary_fuel(USER, NAME), swap);
         assert_eq!(host.tick_fuel(USER, NAME), swap);
