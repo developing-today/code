@@ -95,6 +95,8 @@ mod invocation_ledger;
 mod kv;
 #[cfg(feature = "laptop")]
 mod laptop;
+#[cfg(feature = "mcp-serve")]
+mod mcp;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
@@ -149,6 +151,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "kv") {
         caps.insert(Capability::Kv);
+    }
+    if cfg!(feature = "mcp-serve") {
+        caps.insert(Capability::McpServe);
     }
     if cfg!(feature = "dispatch-test") {
         caps.insert(Capability::DispatchTest);
@@ -1139,6 +1144,17 @@ fn run_domain_with_initializer(
             #[cfg(feature = "kv")]
             if d.name == "kv" {
                 return kv::run(args);
+            }
+            // Design #10405 D1, slice S1: fleet itself as a stdio MCP
+            // server over this invocation's effective domain set.
+            #[cfg(feature = "mcp-serve")]
+            if d.name == "mcp" {
+                let tools = mcp::tools_for(
+                    fleet_registry::DOMAINS
+                        .iter()
+                        .filter(|domain| surface.domain_state(domain) == CapState::Available),
+                );
+                return mcp::run(args, tools, invoked_as);
             }
             // code#15430 (design #10391 §4.1): the id domain runs
             // for real — session key lifecycle + stamping. Slice 2
