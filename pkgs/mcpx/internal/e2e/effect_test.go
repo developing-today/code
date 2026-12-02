@@ -684,6 +684,68 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 	}
 }
 
+// TestScriptCheckSyntaxRefusesBeforeAnySideEffect shows script.check=syntax
+// (#1911 slice 3) stopping a program the selected runtime cannot parse
+// before anything the run does has happened. The oracle is Node's own
+// parser, and the side effect is a script.before phase that writes a
+// marker file: the phase runs inside the launcher before the program is
+// imported, so with the check off it runs and only then does Node refuse
+// the program. With the check on and fatal, the marker never appears; warn
+// reports the error and runs; and a program with valid syntax but a type
+// error runs, because a syntax check checks no types.
+func TestScriptCheckSyntaxRefusesBeforeAnySideEffect(t *testing.T) {
+	testsupport.RequireBinary(t, "node")
+	e := newEnv(t, oneServer)
+	marker := filepath.Join(e.dir, "before-ran")
+	bad := filepath.Join(e.dir, "bad.ts")
+	mustWrite(t, bad, "const n: number = ;\nexport default function () { return n; }\n")
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv(fmt.Sprintf(`MCPX_SCRIPT_BEFORE=(await import("node:fs")).writeFileSync(%q, "ran");`, marker))
+	markerExists := func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK=off")
+	out, err := e.try("run", bad)
+	if err == nil {
+		t.Fatalf("node should refuse a program it cannot parse:\n%s", out)
+	}
+	if !markerExists() {
+		t.Fatalf("with the check off the before phase should run before node refuses the program, or this probe cannot see a side effect:\n%s", out)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK=syntax")
+	out, err = e.try("run", bad)
+	if err == nil || !strings.Contains(out, "node cannot parse the program") {
+		t.Fatalf("script.check=syntax should refuse the program and name node (err=%v):\n%s", err, out)
+	}
+	if !strings.Contains(out, "types were not checked") || strings.Contains(out, "does not type check") {
+		t.Errorf("the refusal should say it checked syntax only:\n%s", out)
+	}
+	if markerExists() {
+		t.Fatalf("a fatal syntax result should stop the run before the before phase:\n%s", out)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=warn")
+	out, _ = e.try("run", bad)
+	if !strings.Contains(out, "node cannot parse the program") || !markerExists() {
+		t.Fatalf("warn should report the syntax error and still run:\n%s", out)
+	}
+
+	good := filepath.Join(e.dir, "good.ts")
+	mustWrite(t, good, "enum Color { Red = \"syntax-ok-marker\" }\n"+
+		"const n: number = \"not a number\";\n"+
+		"export default function () { return Color.Red + n; }\n")
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=fail")
+	if out := e.run("run", good); !strings.Contains(out, "syntax-ok-marker") {
+		t.Fatalf("a program node parses should run under script.check=syntax, type error and all:\n%s", out)
+	}
+}
+
 // TestScriptCheckJsDecidesWhetherJavaScriptIsChecked is the effect probe
 // for script.checkJs. A // @ts-check JavaScript entry whose JSDoc names a
 // type from an adjacent .d.ts is checked under Deno in types mode.
