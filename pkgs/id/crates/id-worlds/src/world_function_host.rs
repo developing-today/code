@@ -64,7 +64,7 @@
 //! host), per-function limits that differ between functions, and
 //! persistence of the instances, last good snapshots and logs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sandbox::{GuestCall, Sandbox, SandboxLimits, WorldInstance};
 use crate::world_compile::{FunctionArtifact, FunctionBinding, check_activation};
@@ -240,6 +240,66 @@ pub struct BindingBoundary {
     /// Fuel the boundary's own work spent (recovery, the old version's
     /// snapshot and the new version's restore), charged to this tick.
     pub fuel: u64,
+}
+
+/// One mapped binding invocation the world selected for a tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionInvocation {
+    /// The user whose binding is called.
+    pub user: String,
+    /// The binding name within that user's mapping.
+    pub name: String,
+    /// The world-projected input supplied to the function for this tick.
+    pub input: Vec<u8>,
+}
+
+/// One call outcome in the deterministic order the world tick executed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledFunctionCall {
+    /// The user whose binding was called.
+    pub user: String,
+    /// The binding name.
+    pub name: String,
+    /// The host's call result, including its output or isolated failure.
+    pub outcome: CallOutcome,
+}
+
+/// Boundary activations/recoveries and mapped calls for one world tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionTickOutcome {
+    /// The pending swaps and crash recoveries applied before invocation.
+    pub boundaries: Vec<BindingBoundary>,
+    /// One result per supplied binding, in deterministic rotated order.
+    pub calls: Vec<ScheduledFunctionCall>,
+}
+
+/// A caller supplied a binding more than once in one tick.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FunctionTickError {
+    /// A binding must contribute at most one outcome in a tick.
+    #[error("duplicate invocation for user {user:?}, binding {name:?}")]
+    DuplicateBinding {
+        /// The duplicated user.
+        user: String,
+        /// The duplicated binding name.
+        name: String,
+    },
+}
+
+/// Sort the frozen binding set and rotate its start by the tick number.
+/// This is the #5967 mapping model's fairness oracle: the same tick and
+/// binding set always produce the same order, and budget cuts move through
+/// the set instead of always falling on the same final bindings.
+fn scheduled_invocations(
+    mut invocations: Vec<FunctionInvocation>,
+    tick_id: u64,
+) -> Vec<FunctionInvocation> {
+    invocations.sort_by(|left, right| (&left.user, &left.name).cmp(&(&right.user, &right.name)));
+    if !invocations.is_empty() {
+        let start = (tick_id % invocations.len() as u64) as usize;
+        invocations.rotate_left(start);
+    }
+    invocations
 }
 
 /// One function version the host holds: its artifact's module and seed,
@@ -612,6 +672,43 @@ impl FunctionHost {
             .collect()
     }
 
+    /// Run the mapping for one world tick. This resets the tick's fuel
+    /// accounting and applies every pending boundary before calling the
+    /// supplied, frozen binding set. Invocations are sorted by `(user,
+    /// name)` and rotated by `tick_id`, as specified in #5967 §2 and §6.
+    /// The caller supplies each binding's already-projected input and
+    /// applies successful outputs through #5968's intent resolution.
+    ///
+    /// Duplicate `(user, name)` entries are refused before boundaries or
+    /// guest calls run, so one binding can never contribute two outcomes
+    /// in the same tick.
+    pub fn run_tick(
+        &mut self,
+        tick_id: u64,
+        invocations: Vec<FunctionInvocation>,
+    ) -> Result<FunctionTickOutcome, FunctionTickError> {
+        let mut seen = BTreeSet::new();
+        for invocation in &invocations {
+            if !seen.insert((invocation.user.clone(), invocation.name.clone())) {
+                return Err(FunctionTickError::DuplicateBinding {
+                    user: invocation.user.clone(),
+                    name: invocation.name.clone(),
+                });
+            }
+        }
+
+        let boundaries = self.tick();
+        let calls = scheduled_invocations(invocations, tick_id)
+            .into_iter()
+            .map(|invocation| ScheduledFunctionCall {
+                user: invocation.user.clone(),
+                name: invocation.name.clone(),
+                outcome: self.call(&invocation.user, &invocation.name, &invocation.input),
+            })
+            .collect();
+        Ok(FunctionTickOutcome { boundaries, calls })
+    }
+
     /// Call (user, name)'s active version with `input` (§3.2, §4).
     ///
     /// The input is delivered as the guest's update event; the output is
@@ -919,6 +1016,7 @@ mod tests {
     use super::*;
     use crate::world::ModuleProvenance;
     use crate::world_compile::{ActivationRefusal, FunctionInterface, FunctionShape};
+    use proptest::prelude::*;
 
     const USER: &str = "alice";
     const NAME: &str = "counter";
@@ -1115,6 +1213,134 @@ mod tests {
                 previous: None
             }
         );
+    }
+
+    #[test]
+    fn run_tick_calls_each_user_binding_in_the_rotating_model_order() {
+        // Oracle: #5967 §2 fixes the order as a stable (user, binding-name)
+        // order rotated by tick. Function state is per binding, and every
+        // invocation is returned once in that order for #5968 intent handling.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        for user in ["alice", "bob", "carol"] {
+            let interface = named_interface("main", "counter-u32");
+            assert_eq!(
+                host.set_expectation(user, FunctionBinding::expecting(&interface)),
+                1
+            );
+            host.publish(
+                user,
+                "main",
+                &artifact(interface, counter(0, Fault::UseInputByte)),
+                0,
+            )
+            .unwrap();
+        }
+
+        let invocations = vec![
+            FunctionInvocation {
+                user: "carol".to_owned(),
+                name: "main".to_owned(),
+                input: vec![3],
+            },
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![1],
+            },
+            FunctionInvocation {
+                user: "bob".to_owned(),
+                name: "main".to_owned(),
+                input: vec![2],
+            },
+        ];
+
+        let first = host.run_tick(0, invocations.clone()).unwrap();
+        assert_eq!(
+            first
+                .calls
+                .iter()
+                .map(|call| call.user.as_str())
+                .collect::<Vec<_>>(),
+            ["alice", "bob", "carol"]
+        );
+        for call in &first.calls {
+            let expected = match call.user.as_str() {
+                "alice" => 1,
+                "bob" => 2,
+                "carol" => 3,
+                other => panic!("unexpected user {other}"),
+            };
+            assert_eq!(returned(&call.outcome), expected);
+        }
+
+        let second = host.run_tick(1, invocations).unwrap();
+        assert_eq!(
+            second
+                .calls
+                .iter()
+                .map(|call| call.user.as_str())
+                .collect::<Vec<_>>(),
+            ["bob", "carol", "alice"]
+        );
+        for call in &second.calls {
+            let expected = match call.user.as_str() {
+                "alice" => 2,
+                "bob" => 4,
+                "carol" => 6,
+                other => panic!("unexpected user {other}"),
+            };
+            assert_eq!(returned(&call.outcome), expected);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn run_tick_order_matches_the_sorted_rotation_model(
+            users in prop::collection::btree_set("[a-z]{1,12}", 1..32),
+            tick in any::<u64>(),
+        ) {
+            let calls = users.iter().map(|user| FunctionInvocation {
+                user: user.clone(),
+                name: "main".to_owned(),
+                input: Vec::new(),
+            }).collect::<Vec<_>>();
+            let mut expected = users.into_iter().collect::<Vec<_>>();
+            let start = (tick % expected.len() as u64) as usize;
+            expected.rotate_left(start);
+            let actual = scheduled_invocations(calls, tick)
+                .into_iter()
+                .map(|call| call.user)
+                .collect::<Vec<_>>();
+            prop_assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn run_tick_rejects_duplicate_binding_inputs_before_any_boundary() {
+        // Oracle: a binding has exactly one outcome per tick (#5967 §2);
+        // duplicate scheduling is a caller contract error and must not reset
+        // budgets or activate pending versions first.
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        let calls = vec![
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![1],
+            },
+            FunctionInvocation {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+                input: vec![2],
+            },
+        ];
+        assert_eq!(
+            host.run_tick(0, calls),
+            Err(FunctionTickError::DuplicateBinding {
+                user: "alice".to_owned(),
+                name: "main".to_owned(),
+            })
+        );
+        assert_eq!(host.world_tick_fuel(), 0);
     }
 
     /// The counter a call returned.
