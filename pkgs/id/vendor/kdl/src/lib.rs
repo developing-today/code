@@ -208,6 +208,8 @@ pub use node::*;
 // pub use query::*;
 pub use value::*;
 pub use xml::*;
+#[cfg(feature = "yaml")]
+pub use yaml::*;
 
 mod canonical;
 mod document;
@@ -223,6 +225,8 @@ mod node;
 // mod v1_parser;
 mod value;
 mod xml;
+#[cfg(feature = "yaml")]
+mod yaml;
 
 mod v2_parser;
 

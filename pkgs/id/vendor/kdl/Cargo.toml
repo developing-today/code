@@ -20,6 +20,8 @@ default = ["span", "serde"]
 span = []
 v1-fallback = ["v1"]
 v1 = ["kdlv1"]
+# KDL ⇄ YAML through the canonical JSON (#5906 §4.2); fork addition.
+yaml = ["dep:yaml-rust2"]
 
 [dependencies]
 miette = { version = "7.6.0", default-features = false }
@@ -27,6 +29,7 @@ num-traits = "0.2.19"
 serde = { version = "1.0.210", optional = true }
 winnow = { version = "0.7.13", features = ["alloc", "unstable-recover"] }
 kdlv1 = { package = "kdl", version = "4.7.0", optional = true }
+yaml-rust2 = { version = "0.13.2", optional = true }
 
 [dev-dependencies]
 miette = { version = "7.6.0", default-features = false, features = ["derive", "fancy"] }

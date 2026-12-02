@@ -177,13 +177,37 @@ a dev-dependency), that it carries exactly the document's Tier A facts
 for the round-trip corpus and the in-tree files, and each known lossy
 edge.
 
+## Fork changes (Packet B, #5753): YAML through canonical JSON
+
+`src/yaml.rs`, behind the `yaml` feature (it adds the `yaml-rust2`
+dependency for reading), implements #5906 §4.2: `kdl_to_yaml`,
+`canonical_json_to_yaml`, `yaml_to_canonical_json`, `yaml_to_kdl`,
+`KdlDocument::to_yaml` and `KdlDocument::from_yaml`. YAML is only a
+serialiser swap over the canonical JSON, so the `$int`/`$float`
+wrappers carry over unchanged.
+
+- The emitter writes YAML 1.2 core schema in block style, with no
+  anchors, aliases, merge keys or tags. A string is written plain only
+  when it starts with an ASCII letter or `_`, holds only ASCII letters,
+  digits, `_`, `-` and `.`, and is not one of `y n yes no on off true
+  false null` in any case; every other string is double-quoted, so
+  YAML 1.1 readers keep it a string too (the Norway problem).
+- The reader resolves plain scalars by the 1.2 core schema and refuses
+  anchors, aliases, merge keys, tags outside the core schema, core tags
+  on values they do not describe, non-scalar keys, repeated keys, an
+  empty stream and more than one document. `!!binary` becomes a
+  `(base64)`-annotated string with whitespace removed.
+
+`tests/fork_yaml.rs` (run with `--features yaml`) round-trips the
+corpus and the in-tree files through YAML, and tests the risky
+strings, the number wrappers, hand-written YAML and every refusal.
+
 ## Known Packet B limits
 
 - **KDL 2 only.** `"kdl":1` is refused and KDL input is parsed as
   2.0; `pkgs/mappy/migrations/limit.kdl` predates 2.0 and is reported
   as skipped by the in-tree test.
-- **Not yet here:** the YAML rendering (#5906 §4.2) and the triple
-  stream (#5907) are later slices.
+- **Not yet here:** the triple stream (#5907) is a later slice.
 
 ## Known Packet A limits
 
